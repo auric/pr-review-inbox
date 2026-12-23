@@ -28,6 +28,8 @@ export class ApiError extends Error {
     message: string,
     // The server restarted and the page holds an old session token.
     readonly stale = false,
+    // TaskConflict field: the part of the form that the refusal is about.
+    readonly field?: "branch",
   ) {
     super(message);
   }
@@ -47,11 +49,11 @@ export async function read<T>(res: Res): Promise<T> {
   if (res.ok) return (await res.json()) as T;
   const text = await res.text();
   if (res.status === 403 && text === "session_stale") throw new ApiError(403, "The service restarted. Reload the page.", true);
-  let message = text || `Request failed (${res.status}).`;
+  let body: { error?: string; field?: "branch" } = {};
   try {
-    message = (JSON.parse(text) as { error?: string }).error ?? message;
+    body = JSON.parse(text) ?? {};
   } catch {}
-  throw new ApiError(res.status, message);
+  throw new ApiError(res.status, body.error ?? (text || `Request failed (${res.status}).`), false, body.field);
 }
 
 export type Status = { sync: SyncStatus; dashboard: CheckpointDto | null };

@@ -98,20 +98,28 @@ const lsError = (e: unknown, remote: BranchRemote) => {
   return new WorkspaceError(m, e instanceof GitError && e.stopped);
 };
 
-// The remote branches name and name-* with their heads (`git ls-remote --heads`). paths: also the branches whose path blocks name
-// (pathBlock), in the same call.
-export async function remoteBranches(dataDir: string, remote: BranchRemote, name: string, paths = false): Promise<Map<string, string>> {
+// The remote branches name and name-* of each name with their heads (`git ls-remote --heads`). paths: also the branches whose path
+// blocks a name (pathBlock), in the same call.
+export async function remoteBranches(
+  dataDir: string,
+  remote: BranchRemote,
+  names: string | readonly string[],
+  paths = false,
+): Promise<Map<string, string>> {
   const { empty, env } = gitSetup(longPath(dataDir));
-  await git(["check-ref-format", "--branch", name], { env }).catch(() => {
-    throw new WorkspaceError(`${name} is not a valid branch name.`);
-  });
+  const list = typeof names === "string" ? [names] : names;
+  for (const name of list)
+    await git(["check-ref-format", "--branch", name], { env }).catch(() => {
+      throw new WorkspaceError(`${name} is not a valid branch name.`);
+    });
   let out: string;
   try {
-    const parts = name.split("/");
-    const blocks = paths
-      ? [...parts.slice(0, -1).map((_, i) => `refs/heads/${parts.slice(0, i + 1).join("/")}`), `refs/heads/${name}/*`]
-      : [];
-    out = await git(["ls-remote", "--heads", "--end-of-options", remote.url, `refs/heads/${name}`, `refs/heads/${name}-*`, ...blocks], {
+    const refs = list.flatMap((name) => {
+      const parts = name.split("/");
+      const blocks = paths ? [...parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/")), `${name}/*`] : [];
+      return [name, `${name}-*`, ...blocks].map((r) => `refs/heads/${r}`);
+    });
+    out = await git(["ls-remote", "--heads", "--end-of-options", remote.url, ...new Set(refs)], {
       env: gitEnv(empty, remote.config),
       timeoutMs: LS_REMOTE_MS,
     });

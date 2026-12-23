@@ -15,11 +15,11 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { BranchCheckDto, TaskDto } from "../../shared/dto";
-import { PREFIX_MAX, type TaskSize } from "../../shared/task";
+import { blockedBranch, PREFIX_MAX, type TaskSize } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
 import { usePrs } from "../shell/data";
 import { useBranches } from "./data";
-import { type BranchPick, blockedBranch, branchesError, branchNote, pickedPrefix, plannedBranch, prefixProblem } from "./model";
+import { type BranchPick, branchesError, branchNote, pickedPrefix, plannedBranch, prefixProblem } from "./model";
 
 // The selected chip shows by its fill and its weight, not by color alone.
 const chip =

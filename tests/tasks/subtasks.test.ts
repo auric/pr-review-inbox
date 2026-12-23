@@ -21,7 +21,7 @@ import { createSettings } from "../../src/server/settings";
 import { approveSubtasks, checkSubtaskPlan, type SubtaskRow } from "../../src/server/tasks/subtasks";
 import { ADOPTED, type TaskRow, taskFilesOf, taskRow } from "../../src/server/tasks/tasks";
 import type { ApiError, TaskDto, TaskIssueDto } from "../../src/shared/dto";
-import { MAX_OPEN_DEFAULT, namesKey, specResult, subtasksFirst } from "../../src/shared/task";
+import { branchName, MAX_OPEN_DEFAULT, namesKey, specResult, subtasksFirst } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, readRecords } from "../support/fake-claude";
 import { ISSUE_KEY, JIRA_TOKEN, logOf, pngOf, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
@@ -619,6 +619,31 @@ describe("found work, the plan, and its approval (spec.md sections 6.20.2, 6.20.
     SLOW,
   );
 });
+
+test(
+  "the approval refuses a sub-task plan when a server branch blocks the branch of any part",
+  async () => {
+    const h = await setup({
+      ...echoSpec(),
+      parts: [part(1, { keys: ["ABC-12"], start: "base" }), part(2, { keys: ["ABC-13"], start: "base" }), part(3, { keys: ["ABC-14"] })],
+    });
+    const c = await h.create();
+    const t = await h.settle(c.body.id);
+    const summary = t.subtasks?.find((s) => s.key === "ABC-13")?.summary as string;
+    const name = branchName("feature/", "ABC-13", { kind: "small", title: summary });
+    await h.r.g(["update-ref", `refs/heads/${name}/old`, h.r.base]);
+    const r = await h.json<TaskDto & ApiError>(`/api/tasks/${t.id}/plan`, {
+      body: { version: t.version, size: "small", commands: [], warning: true, prefix: "feature/" },
+    });
+    expect([r.status, r.body.error]).toEqual([
+      409,
+      `The server has the branch ${name}/old, so git cannot create ${name}. Pick another branch type.`,
+    ]);
+    const after = await h.get(t.id);
+    expect([after.version, after.parts.length]).toEqual([t.version, 0]);
+  },
+  SLOW,
+);
 
 describe("the plan check of a sub-task task (spec.md section 6.22.5, AC-B103 server part)", () => {
   test(

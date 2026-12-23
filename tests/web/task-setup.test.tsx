@@ -16,6 +16,7 @@ const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { TaskView } = await import("../../src/web/tasks/TaskView");
+const { ApiError, read } = await import("../../src/web/shell/data");
 if (stub) delete g.document;
 
 console.log(`task-setup.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/TaskView", import.meta.dir)}`);
@@ -145,4 +146,13 @@ describe("the commit note", () => {
     expect(h).toContain("<li>The commit has no test.</li>");
     expect(html({ parts: [{ ...part, head: null }] })).toContain(`<li>Commit ${HASH}</li>`);
   });
+});
+
+test("a refused plan approval names the field that gets the focus; another refusal names none", async () => {
+  const refusal = (body: string) => read(new Response(body, { status: 409 })).catch((e: unknown) => e);
+  const branch = await refusal(JSON.stringify({ error: "The server has the branch feature.", field: "branch" }));
+  expect(branch).toBeInstanceOf(ApiError);
+  expect(branch).toMatchObject({ message: "The server has the branch feature.", field: "branch", stale: false });
+  expect(await refusal(JSON.stringify({ error: "The task changed." }))).toMatchObject({ message: "The task changed.", field: undefined });
+  expect(await refusal("no JSON")).toMatchObject({ message: "no JSON", field: undefined });
 });

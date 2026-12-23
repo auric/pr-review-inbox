@@ -140,7 +140,7 @@ const branchPicks = new Map<number, BranchPick>();
 
 // onProblem: null after a change of the form, so no old problem stays. The focus goes to the field.
 type Problems = { problem: FormProblem | null; onProblem: (p: FormProblem | null) => void };
-const showProblem = (p: FormProblem, onProblem: Problems["onProblem"]) => {
+export const showProblem = (p: FormProblem, onProblem: Problems["onProblem"]) => {
   onProblem(p);
   if (p.field) document.getElementById(p.field)?.focus();
 };

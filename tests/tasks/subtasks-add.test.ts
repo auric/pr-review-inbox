@@ -136,7 +136,7 @@ async function setup() {
   // The requests that change a fake server: every method but GET.
   const writes = () => [...fake.requests, ...jira.requests].filter((x) => !x.startsWith("GET ")).length;
   const fixed = () => db.query("SELECT * FROM task_part WHERE task = $id ORDER BY id").all({ id: t.id });
-  return { db, jira, runner, fixture, json, get, settle, sync, calls, writes, fixed, id: t.id };
+  return { r, db, jira, runner, fixture, json, get, settle, sync, calls, writes, fixed, id: t.id };
 }
 
 test(
@@ -210,6 +210,17 @@ test(
     expect([refused.status, refused.body.error]).toEqual([409, "ABC-13 stays as it is. The changed plan only adds new sub-tasks."]);
     expect(h.fixed()).toEqual(before);
     expect((await h.get(h.id)).plan?.adding).toBe(true);
+
+    // A server branch blocks the name of the new part. The branch type is fixed, so the sentence names the way out on the server.
+    const ref = (...args: string[]) => h.r.g(["update-ref", ...args]);
+    await ref("refs/heads/feature", h.r.base);
+    const blocked = await approve([]);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toMatch(
+      /^The server has the branch feature, so git cannot create feature\/ABC-17-\S+\. Rename or delete feature on the server, then try again\.$/,
+    );
+    expect(h.fixed()).toEqual(before);
+    await ref("-d", "refs/heads/feature");
 
     const ok = await approve([]);
     expect(ok.status).toBe(200);

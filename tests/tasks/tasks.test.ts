@@ -1180,7 +1180,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect(spec?.status).toBe("incomplete");
       expect((JSON.parse(spec?.summary_json ?? "{}") as { coverage: { skipped: string[] } }).coverage.skipped).toEqual(texts);
       // AC-B93: the app checks never block the approval.
-      const body = { version: t.version, size: "medium", commands: ["new-1"], warning: true };
+      const body = { version: t.version, size: "medium", commands: ["new-1"], warning: true, prefix: "task/" };
       const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, { body });
       expect([ok.status, ok.body.state, ok.body.plan?.checks.length]).toEqual([200, "implementing", 6]);
     },
@@ -1235,7 +1235,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect([r.body.plan?.minimum, r.body.plan?.rules, r.body.plan?.budget]).toEqual(["small", [], 1000]);
       const s = await h.json<TaskDto>(`/api/tasks/${t.id}/size`, { body: { version: r.body.version, size: "small" } });
       expect([s.status, s.body.size]).toEqual([200, "small"]);
-      const body = { version: s.body.version, size: "small", commands: ["new-1"], warning: true };
+      const body = { version: s.body.version, size: "small", commands: ["new-1"], warning: true, prefix: "task/" };
       const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, { body });
       expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
     },
@@ -1269,7 +1269,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
     async () => {
       const h = await setup();
       const t = await h.toPlan();
-      const body = { version: t.version, size: "small", commands: ["new-1"] };
+      const body = { version: t.version, size: "small", commands: ["new-1"], prefix: "task/" };
       const warn = await h.json<TaskConflict>(`/api/tasks/${t.id}/plan`, { body });
       expect([warn.status, warn.body.error]).toEqual([409, "Accept the warning first"]);
       expect((await h.json<ApiError>(`/api/tasks/${t.id}/plan`, { body: { ...body, commands: ["nope"], warning: true } })).body).toEqual({
@@ -1307,7 +1307,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       // A path in the repository passes the approval, because only the run can judge it (task-builder-v2.md section 6.1).
       const edited = { id: "new-1", name: "unit", kind: "test", argv: ["build/unittests", "--all"], timeoutSec: 600 };
       const added = { id: "new-u1", name: "venv", kind: "setup", argv: [process.execPath, "-e", "1"], timeoutSec: 600 };
-      const body = { version: t.version, size: "small", warning: true };
+      const body = { version: t.version, size: "small", warning: true, prefix: "task/" };
       // An object needs an offered ID or a "new-" ID, and the IDs stay unique.
       expect((await h.json<ApiError>(`/api/tasks/${t.id}/plan`, { body: { ...body, commands: [{ ...added, id: "cmd9" }] } })).body).toEqual(
         {
@@ -1511,7 +1511,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
         true,
         { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
       ]);
-      const body = { version: t.version, size: "small", commands: ["new-1"], warning: true };
+      const body = { version: t.version, size: "small", commands: ["new-1"], warning: true, prefix: "task/" };
       const picks = ["new-1", { id: "new-u1", pattern: "scp -r repo build1:*", reason: "Copy." }];
       const plan = (b: Record<string, unknown>) => h.json<ApiError>(`/api/tasks/${t.id}/plan`, { body: { ...body, ...b } });
       expect((await plan({ allow: ["nope"] })).body).toEqual({ error: "Command pattern nope is not in the plan." });
@@ -1547,7 +1547,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect(
         (
           await h.json(`/api/tasks/${first.id}/plan`, {
-            body: { version: first.version, size: "small", commands: ["new-1"], warning: true },
+            body: { version: first.version, size: "small", commands: ["new-1"], warning: true, prefix: "task/" },
           })
         ).status,
       ).toBe(200);
@@ -1561,7 +1561,9 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect(t.plan?.commands).toEqual([
         { id: "cmd1", name: "test", kind: "test", argv: ["bun", "test"], timeoutSec: 600, saved: true, unused: false, local: "runs" },
       ]);
-      const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, { body: { version: t.version, size: "large", commands: ["cmd1"] } });
+      const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, {
+        body: { version: t.version, size: "large", commands: ["cmd1"], prefix: "task/" },
+      });
       // spec-pr-path.md section 2: an API call without review gets the spec PR. Section 3.2: APPROVE goes to implementing.
       expect([ok.status, ok.body.state, ok.body.plan?.approved, ok.body.settings.planReview]).toEqual([
         200,
@@ -1579,7 +1581,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
     async () => {
       const h = await setup();
       const first = await h.toPlan();
-      const body = { version: first.version, size: "small", commands: ["new-1"], warning: true };
+      const body = { version: first.version, size: "small", commands: ["new-1"], warning: true, prefix: "task/" };
       expect((await h.json(`/api/tasks/${first.id}/plan`, { body })).status).toBe(200);
       h.jira.addIssue("ABC-47", "Second task");
       const venv = { name: "venv", kind: "setup" as const, argv: [process.execPath, "-e", "1"] };
@@ -1607,10 +1609,12 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
         { id: "new-1", ...unit, timeoutSec: 600, ...fresh, local: null },
       ]);
       const picked = ["new-2", "new-3", "cmd1", "new-1"];
-      const no = await h.json<ApiError>(`/api/tasks/${t.id}/plan`, { body: { version: t.version, size: "small", commands: picked } });
+      const no = await h.json<ApiError>(`/api/tasks/${t.id}/plan`, {
+        body: { version: t.version, size: "small", commands: picked, prefix: "task/" },
+      });
       expect(no.body).toEqual({ error: "deps is not found on this computer. Untick it, or change the command." });
       const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, {
-        body: { version: t.version, size: "small", commands: picked.filter((x) => x !== "new-3") },
+        body: { version: t.version, size: "small", commands: picked.filter((x) => x !== "new-3"), prefix: "task/" },
       });
       expect(ok.status).toBe(200);
       const row = h.db.query("SELECT commands_json FROM repo_task_settings WHERE project = 'PROJ' AND repo = 'repo'").get() as {
@@ -1630,7 +1634,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
     async () => {
       const h = await setup();
       const first = await h.toPlan();
-      const body = { version: first.version, size: "small", commands: ["new-1"], warning: true };
+      const body = { version: first.version, size: "small", commands: ["new-1"], warning: true, prefix: "task/" };
       expect((await h.json(`/api/tasks/${first.id}/plan`, { body })).status).toBe(200);
       const plan = async (key: string, keep: string[] | null) => {
         h.jira.addIssue(key, "Next task");
@@ -1841,6 +1845,78 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       gate.release();
       const r = await pending;
       expect([r.status, r.body.openPr, r.body.exists]).toEqual([200, null, []]);
+    },
+    SLOW,
+  );
+
+  const approval = (h: Awaited<ReturnType<typeof setup>>, t: TaskDto, o: Record<string, unknown> = {}) =>
+    h.json<TaskDto & TaskConflict>(`/api/tasks/${t.id}/plan`, {
+      body: { version: t.version, size: "small", commands: [], warning: true, prefix: "feature/", ...o },
+    });
+
+  test(
+    "the approval refuses each planned branch name that a server branch blocks, and changes nothing",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const title = "flush-the-cache-before-the-write-lock";
+      const sentence = (by: string, name: string) =>
+        `The server has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
+      await h.branchAt("feature");
+      for (const [o, name] of [
+        [{}, `feature/${ISSUE_KEY}-${title}`],
+        [{ size: "medium", review: "self" }, `feature/${ISSUE_KEY}-${title}`],
+        [{ size: "medium", review: "spec-pr" }, `feature/${ISSUE_KEY}-spec`],
+        [{ size: "large", review: "spec-pr" }, `feature/${ISSUE_KEY}-spec`],
+      ] as const) {
+        const r = await approval(h, t, o);
+        expect([r.status, r.body.error, r.body.field]).toEqual([409, sentence("feature", name), "branch"]);
+      }
+      // A self-approved large plan: only the name of part 1 is blocked.
+      const blocked = (await approval(h, t, { size: "large", review: "self" })).body.error;
+      const part = /cannot create feature\/(\S+)\. Pick/.exec(blocked)?.[1];
+      expect(part).toStartWith(`${ISSUE_KEY}-1-`);
+      await h.branchAt(`fix/${part}/old`);
+      expect((await approval(h, t, { size: "large", review: "self", prefix: "fix/" })).body.error).toBe(
+        sentence(`fix/${part}/old`, `fix/${part}`),
+      );
+      const after = await h.get(t.id);
+      expect([after.state, after.version, after.plan?.warning]).toEqual(["spec_draft", t.version, true]);
+      // "Continue on <branch>": the branch of the user exists, so nothing blocks it.
+      await h.branchAt(`task/${ISSUE_KEY}-${title}`);
+      const ok = await approval(h, t, { prefix: "task/", existing: "continue" });
+      expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the approval goes on when the server does not answer the branch check",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      rmSync(h.remote.remote, { recursive: true, force: true });
+      const r = await approval(h, t);
+      expect([r.status, r.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a change of the task during the branch check of the approval gives the stale answer and approves nothing",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const gate = h.hold();
+      const pending = approval(h, t);
+      await gate.entered;
+      const note = await h.json<TaskDto>(`/api/tasks/${t.id}/note`, { method: "PUT", body: { version: t.version, note: "Use tabs." } });
+      expect(note.status).toBe(200);
+      gate.release();
+      const r = await pending;
+      expect([r.status, r.body.error, r.body.field]).toEqual([409, TASK_CHANGED, undefined]);
+      const after = await h.get(t.id);
+      expect([after.state, after.version, after.note, after.plan?.warning]).toEqual(["spec_draft", note.body.version, "Use tabs.", true]);
     },
     SLOW,
   );

@@ -174,6 +174,12 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
 
   // 1. The plan screen: the commands by kind, the saved one before the proposals of its kind. Setup gets the proposed limit with Claude's
   // reason. Each command shows that it runs on this computer.
+  // The branch check of the form gets no answer before the first click on "Approve the plan" (step 1a).
+  const answer = Promise.withResolvers<void>();
+  await page.route(/\/api\/tasks\/\d+\/branch\?/, async (route) => {
+    await answer.promise;
+    await route.continue();
+  });
   await buildTask(page, REPO);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
@@ -184,6 +190,17 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(page.getByLabel("Time limit (min) of test")).toHaveValue("10");
   await expect(page.locator("[data-command-row]", { hasText: REASON })).toHaveCount(1);
   await expect(page.getByText("Commands run one at a time by kind: setup, build, test, then lint.")).toBeVisible();
+
+  // 1a. The user approves before the branch check answers: the server refuses with the same sentence, and the focus goes to the field.
+  const understand = page.getByRole("checkbox", { name: "I understand" });
+  await understand.check();
+  await primary(page).click();
+  await expect(page.locator("#plan-problem")).toHaveText(/^The server has the branch feature, .* Pick another branch type\.$/);
+  await expect(page.locator("#task-prefix-chip")).toBeFocused();
+  await expect(page.locator("[data-branch-blocked]")).toHaveCount(0);
+  await understand.uncheck();
+  await expect(page.locator("#plan-problem")).toHaveCount(0);
+  answer.resolve();
 
   // 1b. ux-audit-2026-12-22.md finding 8: "Read the plan" goes to the Spec tab. A refused approval says why at the button and at the
   // field, and the focus goes to the field. A change of the form clears it.
@@ -211,7 +228,7 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await run.check();
   await expect(page.locator("#plan-problem")).toHaveCount(0);
   await expect(page.locator("[data-command-local='runs']")).toHaveCount(3);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
+  await understand.check();
   await primary(page).click();
 
   // 2. The Log tab shows the setup output while the command runs. At its limit, the row says "time limit".

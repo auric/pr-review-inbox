@@ -184,7 +184,7 @@ async function setup(o: { planCheck?: boolean } = {}) {
   };
   const approve = (t: TaskDto) =>
     json<TaskDto & ApiError>(`/api/tasks/${t.id}/plan`, {
-      body: { version: t.version, size: "small", commands: ["new-1"], warning: true },
+      body: { version: t.version, size: "small", commands: ["new-1"], warning: true, prefix: "task/" },
     });
   const docsOf = (id: number) => JSON.parse((taskRow(db, id) as TaskRow).docs_json ?? "null") as Docs;
   return {

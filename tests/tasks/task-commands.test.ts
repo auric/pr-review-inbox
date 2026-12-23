@@ -108,8 +108,8 @@ test(
     const h = await harness();
     const a = h.draft("K-2");
     const b = h.draft("K-3");
-    expect(h.approve(a, ["u", "ci"]).status).toBe(200);
-    expect(h.approve(b, ["ci"]).status).toBe(200);
+    expect((await h.approve(a, ["u", "ci"])).status).toBe(200);
+    expect((await h.approve(b, ["ci"])).status).toBe(200);
     expect(await h.checks(a)).toEqual(["unittests", "CI python tests"]);
     expect(await h.checks(b)).toEqual(["CI python tests"]);
   },
@@ -124,7 +124,7 @@ test(
     const edited = { ...CI, argv: [process.execPath, "-e", "console.log('edited')"], timeoutSec: 90 };
     const fresh = { ...cmd("new-1", "coverage"), timeoutSec: 120 };
     const clash = cmd("new-2", "unittests", "test", "other unittests");
-    expect(h.approve(b, [edited, fresh, clash]).status).toBe(200);
+    expect((await h.approve(b, [edited, fresh, clash])).status).toBe(200);
     // R2: cmd1 is a default, so the new commands take cmd2 and cmd3.
     expect(taskCommands(h.db, b)).toEqual([edited, { ...fresh, id: "cmd2" }, { ...clash, id: "cmd3" }]);
     expect(h.defaultsNow()).toEqual([UNIT, CI, { ...fresh, id: "cmd2" }, LINT]);
@@ -134,7 +134,7 @@ test(
     const full = Array.from({ length: 20 }, (_, i) => cmd(`d${i}`, `check ${i}`, "lint"));
     h.setDefaults(full);
     const c = h.draft("K-4");
-    expect(h.approve(c, ["d0", cmd("new-1", "coverage")]).status).toBe(200);
+    expect((await h.approve(c, ["d0", cmd("new-1", "coverage")])).status).toBe(200);
     expect(h.defaultsNow()).toEqual(full);
     expect(taskCommands(h.db, c).map((x) => [x.id, x.name])).toEqual([
       ["cmd1", "coverage"],
@@ -149,7 +149,7 @@ test(
   async () => {
     const h = await harness([SETUP, UNIT, CI]);
     const a = h.draft("K-2");
-    expect(h.approve(a, ["s", "u", "ci"]).status).toBe(200);
+    expect((await h.approve(a, ["s", "u", "ci"])).status).toBe(200);
     const before = taskCommands(h.db, a);
     const hashes = () => [
       setupHash(taskCommands(h.db, a).filter((c) => c.kind === "setup")),
@@ -179,8 +179,8 @@ test(
     const h = await harness([UNIT, CI, LINT]);
     const a = h.draft("K-2");
     const b = h.draft("K-3");
-    expect(h.approve(a, ["u", "ci"]).status).toBe(200);
-    expect(h.approve(b, ["ci"]).status).toBe(200);
+    expect((await h.approve(a, ["u", "ci"])).status).toBe(200);
+    expect((await h.approve(b, ["ci"])).status).toBe(200);
     const defaults = h.defaultsNow();
     const listA = taskCommands(h.db, a);
     // A repair row of B with two open changes and the reason command. The row names no part, and B is ready, so Approve starts no build.
@@ -316,8 +316,8 @@ test(
       body: { error: TASK_STATE_TEXT.spec_draft },
     });
     expect(h.row(a).commands_json).toBeNull();
-    expect(h.approve(a, ["u", "ci"]).status).toBe(200);
-    expect(h.approve(b, ["ci"]).status).toBe(200);
+    expect((await h.approve(a, ["u", "ci"])).status).toBe(200);
+    expect((await h.approve(b, ["ci"])).status).toBe(200);
     // The Claude-run check patterns, their count, and canSetup come from the list of the task.
     h.db.query("UPDATE repo_task_settings SET run_checks = 1").run();
     const checksOf = (id: number) => buildShell(h.db, h.row(id), [])?.checks ?? [];
@@ -528,8 +528,8 @@ test(
     const h = await harness([UNIT, CI]);
     const a = h.draft("K-2");
     const b = h.draft("K-3");
-    expect(h.approve(a, ["u", "ci"]).status).toBe(200);
-    expect(h.approve(b, ["ci"]).status).toBe(200);
+    expect((await h.approve(a, ["u", "ci"])).status).toBe(200);
+    expect((await h.approve(b, ["ci"])).status).toBe(200);
     const app = createApp({ port: 7317, token: SESSION, live: h.live, settings: h.settings, review: h.jobs });
     const put = async (id: number, body: unknown) => {
       const r = await app.request(`${ORIGIN}/api/tasks/${id}/commands`, { method: "PUT", headers: HEADERS, body: JSON.stringify(body) });

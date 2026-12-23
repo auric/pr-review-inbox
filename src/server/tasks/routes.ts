@@ -264,7 +264,7 @@ export function createTaskRoutes(opts: {
       return r.running
         ? c.json<RunConflict>({ error: r.error, running: r.running }, 409)
         : r.task
-          ? c.json<TaskConflict>({ error: r.error, task: live(r.task) }, 409)
+          ? c.json<TaskConflict>({ error: r.error, task: live(r.task), ...(r.field && { field: r.field }) }, 409)
           : c.json<ApiError>({ error: r.error }, 409);
     if (r.status === 422) return c.json({ error: r.error, line: r.line }, 422);
     return c.json<ApiError>({ error: r.error }, r.status);
@@ -389,11 +389,11 @@ export function createTaskRoutes(opts: {
         const db = openDb();
         return db ? answer(c, tasks.docs(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
       })
-      .post("/tasks/:id/plan", idParam, body(taskPlanInput, "Invalid plan approval."), (c) => {
+      .post("/tasks/:id/plan", idParam, body(taskPlanInput, "Invalid plan approval."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id } = c.req.valid("param");
-        const r = tasks.plan(db, id, c.req.valid("json"));
+        const r = await tasks.plan(db, id, c.req.valid("json"));
         // spec.md section 6.2: a small plan approval starts part 1.
         if (r.status === 200 && "task" in r && r.task.state === "implementing") loop.build(db, id);
         return answer(c, r);

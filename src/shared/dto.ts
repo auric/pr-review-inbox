@@ -2733,4 +2733,5 @@ export type TaskPlanChangeInput = z.infer<typeof taskPlanChangeInput>;
 export type TaskBaseDto = { taskRepo: number; branch: string; newCommits: number; conflicted: boolean; changed: boolean };
 
 // 409 of a task mutation: the version is old, or the state takes no such change. task: the current task.
-export type TaskConflict = ApiError & { task: TaskDto };
+// field "branch": a server branch blocks a planned branch name, so the form moves the focus to the branch type.
+export type TaskConflict = ApiError & { task: TaskDto; field?: "branch" };

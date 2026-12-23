@@ -117,7 +117,7 @@ import {
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
 import { OwnPoints } from "./OwnPoints";
-import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
+import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
 import { useRowFocus } from "./RowTalk";
@@ -315,7 +315,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         if (a.kind === "commands" && a.defaults) qc.invalidateQueries({ queryKey: ["task-settings", t.project, t.repo] });
         after?.(dto);
       },
-      onError: (e) => setErrorText(e.message),
+      onError: (e) => {
+        if (!(e instanceof ApiError && e.field === "branch")) return setErrorText(e.message);
+        const field = document.getElementById("task-prefix") ? "task-prefix" : "task-prefix-chip";
+        showProblem({ text: e.message, field }, setPlanProblem);
+      },
     });
   };
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus({ preventScroll: false }));

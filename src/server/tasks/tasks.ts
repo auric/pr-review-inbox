@@ -25,6 +25,7 @@ import {
   type TaskAdviceDto,
   type TaskAnswersInput,
   type TaskCommandFindDto,
+  type TaskConflict,
   type TaskCreateInput,
   type TaskDto,
   type TaskExternalInput,
@@ -50,6 +51,7 @@ import {
   BASH_TIMEOUT_DEFAULT_SEC,
   BUILDS_AT_ONCE_DEFAULT,
   BUILT_PARTS,
+  blockedBranch,
   branchName,
   byKind,
   INTERVIEW_QUESTIONS,
@@ -190,6 +192,7 @@ import {
   sentProblems,
 } from "./plan-check";
 import { dropProposals, staleProposal } from "./proposals";
+import { blockedPush } from "./push";
 import { relatedWorkFile } from "./related";
 import { prRows, type RepoDeps, repoDtos, resolveTaskRepos, saveMainRepo, taskRepos, updateRepos } from "./repos";
 import { nextPart, type Schedule } from "./schedule";
@@ -1007,6 +1010,17 @@ function patch(db: Database, id: number, version: number, p: Patch, now: number)
   });
   return version + 1;
 }
+
+// The remote read of the plan approval waits at most this long.
+const APPROVE_CHECK_MS = 15_000;
+// The first name that a branch of heads blocks, with that branch.
+const firstBlock = (names: readonly string[], heads: readonly string[]): [name: string, by: string] | null => {
+  for (const name of names) {
+    const by = pathBlock(name, heads);
+    if (by !== null) return [name, by];
+  }
+  return null;
+};
 
 const blocked = (b: TaskBlocked | null) => (b === null ? null : JSON.stringify(b));
 
@@ -2113,7 +2127,7 @@ export type TaskResult =
   | { status: 200 | 201 | 202; task: TaskDto; defaultsNote?: string }
   | { status: 400 | 404 | 413 | 502; error: string }
   | { status: 422; error: string; line: number }
-  | { status: 409; error: string; task?: TaskDto; running?: RunConflict["running"] };
+  | { status: 409; error: string; task?: TaskDto; running?: RunConflict["running"]; field?: TaskConflict["field"] };
 
 // task.md of a task and its included files (spec.md section 6.17): the issue of its origin PR or of its create, with the task files.
 // A task with sub-tasks adds subtasks.md (spec.md section 6.20.3). o.keys: the sub-task keys of a part run.
@@ -3149,13 +3163,37 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
-  // POST /api/tasks/:id/plan: the plan approval with the size and the picked commands. The first plan of a repository needs the warning.
-  function plan(db: Database, id: number, input: TaskPlanInput): TaskResult {
+  // POST /api/tasks/:id/plan: the plan approval. The first pass only checks and names the new branches. The second pass checks all of it
+  // again and writes, with no await between, so a change during the remote read gives the normal refusal. No answer of the server blocks
+  // no approval.
+  async function plan(db: Database, id: number, input: TaskPlanInput): Promise<TaskResult> {
+    const first = approve(db, id, input, null);
+    if (!("names" in first)) return first;
+    const { project, repo } = first.t;
+    const read = async () => [...(await remoteBranches(review.dataDir, await review.taskRemote(project, repo), first.names, true)).keys()];
+    const heads = first.names.length
+      ? await Promise.race([
+          read().catch((e: Error) => {
+            log(`The branch check at the approval of task ${id} failed: ${noUrl(e.message)}`);
+            return [];
+          }),
+          Bun.sleep(APPROVE_CHECK_MS).then(() => []),
+        ])
+      : [];
+    return approve(db, id, input, heads) as TaskResult;
+  }
+
+  // The new branches of an approval, for the remote read. t: the task of that pass.
+  type Planned = { t: TaskRow; names: string[] };
+
+  // The size and the picked commands of the plan approval. The first plan of a repository needs the warning. heads: the server branches
+  // of the branch check. null: write nothing and return the names to check.
+  function approve(db: Database, id: number, input: TaskPlanInput, heads: string[] | null): TaskResult | Planned {
     const t0 = taskRow(db, id);
     // spec-pr-path.md section 2: only a medium or large plan of a task without sub-tasks takes a plan review choice.
     if (input.review && t0?.subtasks === 1)
       return { status: 400, error: "A task with sub-tasks builds one PR per sub-task. It takes no plan review." };
-    if (t0?.subtasks === 1 && (t0.state === "implementing" || t0.state === "ready")) return approveAdded(db, t0, input);
+    if (t0?.subtasks === 1 && (t0.state === "implementing" || t0.state === "ready")) return approveAdded(db, t0, input, heads);
     const l = loadPlan(db, id, input.version);
     if ("status" in l) return l;
     const { t, docs } = l;
@@ -3244,6 +3282,13 @@ export function createTaskService(opts: TaskServiceOptions) {
     const review = size === "large" ? (input.review ?? "spec-pr") : size === "medium" ? (input.review ?? "self") : undefined;
     if (review === "spec-pr" && size !== "small") sub = { parts: specParts(t, docs.parsed.parts, prefix, size), maxOpen: repo.maxOpen };
     else if (review === "self" && size === "large") sub = { parts: stackParts(t, docs.parsed.parts, prefix), maxOpen: repo.maxOpen };
+    // The app creates no branch for a tracked PR.
+    const names = sub
+      ? sub.parts.filter((p) => !p.pr).map((p) => p.branch)
+      : [branchName(prefix, t.key, { kind: "small", title: t.title })];
+    if (heads === null) return { t, names };
+    const taken = firstBlock(names, heads);
+    if (taken) return { ...conflict(db, t, blockedBranch(...taken)), field: "branch" } as TaskResult;
     // task-commands.md R2: a picked proposal gets the first free ID cmd<n> of the task and of the defaults.
     const used = new Set([...repo.commands, ...picked.filter((c) => !c.id.startsWith(NEW_COMMAND))].map((c) => c.id));
     let n = 1;
@@ -3314,7 +3359,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   // POST /api/tasks/:id/plan while the task builds (spec.md section 6.20.14): the approval of the changed plan of "Add to plan". It adds
   // parts for the new keys only. Every part of the approved plan stays as it is, so a start for one of them is refused with 409. An
   // approval with no part ends the changed plan. The size, the commands, and the branch prefix stay those of the first approval.
-  function approveAdded(db: Database, t: TaskRow, input: TaskPlanInput): TaskResult {
+  function approveAdded(db: Database, t: TaskRow, input: TaskPlanInput, heads: string[] | null): TaskResult | Planned {
     const id = t.id;
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
     const docs = docsOf(t) as SubDocs | null;
@@ -3340,6 +3385,11 @@ export function createTaskService(opts: TaskServiceOptions) {
     });
     if (typeof a === "string") return conflict(db, t, a);
     if ("bad" in a) return { status: 400, error: a.bad };
+    const planned = a.parts.filter((p) => !p.pr).map((p) => p.branch);
+    if (heads === null) return { t, names: planned };
+    const taken = firstBlock(planned, heads);
+    // The changed plan keeps the branch type of the first approval, so the way out is on the server.
+    if (taken) return conflict(db, t, blockedPush(...taken));
     try {
       db.transaction(() => {
         const at = now();

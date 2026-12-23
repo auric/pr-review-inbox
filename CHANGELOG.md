@@ -11,6 +11,7 @@
 - Threads: a thread with a reply that you did not post yet says "Reply drafted" and not "Answered".
 - Build a Jira task: "Find the commands" keeps your unsaved edits. Its proposals show above the list, and you take the ones that you want. When you close the dialog, the task shows that the search runs and how it ended, with a button back to the result, "Run log", and "Stop".
 - Build a Jira task: when "Approve the plan" cannot go on, the reason shows at the button and at the field, and the focus goes to the field. "Read the plan" opens the Spec tab.
+- Build a Jira task: "Approve the plan" now checks again that git can create the branches of the task on the server. Before, a quick click could skip the check, and the push failed at the end of the build.
 - Build a Jira task: you can close a finished task that you do not want, also before its pull request and with sub-tasks. "Close the task" first says which pull requests stay open and which work is only on this computer.
 - Build a Jira task: when Jira is not set up, the form says so before you fill it in, and "Set up Jira" opens the setting.
 - A wrong or expired Claude login now names the command that signs you in, also in the result of a run.

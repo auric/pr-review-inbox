@@ -17,11 +17,13 @@ const PUSH_MS = 120_000;
 export const staleText = (branch: string) => `Someone else pushed to ${branch}. Get their commits first.`;
 // git refs.c refs_verify_refname_available: "'%s' exists; cannot create '%s'". git refs are paths, so "a" and "a/b" cannot both exist.
 const TAKEN = /'refs\/heads\/([^'\s]+)' exists; cannot create 'refs\/heads\//;
+export const blockedPush = (branch: string, taken: string) =>
+  `The server has the branch ${taken}, so git cannot create ${branch}. Rename or delete ${taken} on the server, then try again.`;
 // The one line of a failed push. The raw git output can hold local paths, so it goes only to the Log.
 export function failedText(branch: string, message: string): string {
   const taken = TAKEN.exec(message)?.[1];
   return taken
-    ? `The server has the branch ${taken}, so git cannot create ${branch}. Rename or delete ${taken} on the server, then try again.`
+    ? blockedPush(branch, taken)
     : `The push of ${branch} failed. Read the git output in the Log, fix the cause, then try again.`;
 }
 

@@ -412,6 +412,11 @@ export function branchName(
   return `${head}${capSlug(slug(part.title), room) || (part.kind === "small" ? "task" : "part")}`;
 }
 
+// A server branch whose path blocks the planned name (worktree.ts pathBlock). The plan form and the plan approval say the same sentence.
+// It names the same cause as the push error (push.ts blockedPush).
+export const blockedBranch = (name: string, by: string) =>
+  `The server has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
+
 // spec.md section 6.20.13: the one count base of a task with sub-tasks, for the header, the step strip, and the part labels "(k of n)".
 // build: the code parts, one PR each. done: the code parts that merged or were dropped. tracker: the sub-tasks done in the tracker that
 // no part builds.

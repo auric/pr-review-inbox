@@ -32,6 +32,7 @@ import { formatPrTitle } from "../../shared/pr-title";
 import type { ReplyPayload } from "../../shared/review";
 import {
   BUILT_PARTS,
+  blockedBranch,
   branchName,
   CHECK_STOPS,
   type CiCause,
@@ -1958,10 +1959,6 @@ export function firstPick(stored: string | undefined, prefixes: string[]): Branc
 }
 
 export const pickedPrefix = (p: BranchPick) => p.chip ?? p.other;
-
-// BranchCheckDto blockedBy: the warning before the approval. It names the same cause as the push error (push.ts failedText).
-export const blockedBranch = (name: string, by: string) =>
-  `The server has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
 
 // The branch part of the plan approval. existing goes only with a check of the picked prefix that found the name on the server.
 // checked: the prefix of that check.
