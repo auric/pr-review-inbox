@@ -123,6 +123,7 @@ import { OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
+import { RepoAskForm, type RepoPick } from "./RepoAsk";
 import { useRowFocus } from "./RowTalk";
 import { SortLine, TalkLine } from "./SortLine";
 import { SpecDocs } from "./SpecDocs";
@@ -212,6 +213,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const profileId = taskProfileId(meta.profiles, t.profile);
   const profileName = meta.profiles.find((p) => p.id === profileId)?.name;
   const act = useTaskAction(t);
+  // add-repo.md section 5.3: the answer to a repository request. The first copy of a repository can take minutes, so it is a mutation of
+  // its own, and Stop can go out beside it.
+  const repoAct = useTaskAction(t);
   const [errorText, setErrorText] = useState<string | null>(null);
   // spec.md section 6.16.8: the task_pr ID whose merge commit the forge did not name. The pointer button then sends newest.
   const [newest, setNewest] = useState<number | null>(null);
@@ -325,6 +329,20 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         showProblem({ text: e.message, field }, setPlanProblem);
       },
     });
+  };
+  // The form shows the error. A disabled button loses the focus, so the focus goes back to the main button after a refused send.
+  const answerRepo = (add: RepoPick | null) => {
+    if (!t.repoAsk) return;
+    setErrorText(null);
+    repoAct.mutate(
+      { kind: "repo-ask", step: t.repoAsk.step, add },
+      {
+        onError: () =>
+          requestAnimationFrame(() => {
+            if (!document.activeElement || document.activeElement === document.body) primaryRef.current?.focus({ preventScroll: true });
+          }),
+      },
+    );
   };
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus({ preventScroll: false }));
   const readPlan = () => {
@@ -594,9 +612,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         return (document.getElementById(COMMAND_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "add-repo":
         return (document.getElementById(REPO_ASK_FORM) as HTMLFormElement | null)?.requestSubmit();
-      // WAR-3 of add-repo.md sends the choice.
       case "refuse-repo":
-        return;
+        return answerRepo(null);
       case "edit-plan": {
         const d = docList(t)[0] ?? null;
         setTab("spec");
@@ -802,7 +819,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   }, [allOpen]);
   const openPrAction = [view.primary, ...view.more].some((a) => a?.kind === "open-pr");
 
-  const busy = act.isPending || posting;
+  // After Stop, the request is gone and its add still ends on the server. The new main button takes the focus, so it is on.
+  const busy = act.isPending || (repoAct.isPending && t.repoAsk !== null) || posting;
   const primary = view.primary;
   const gone = goneBase(t);
   // An action with a part acts on that part, else on the part that the view shows.
@@ -1207,6 +1225,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         problem={planProblem}
         onProblem={setPlanProblem}
         onRunLog={openLog}
+        repoAct={{ pending: repoAct.isPending, sent: repoAct.variables, error: repoAct.error, reset: repoAct.reset }}
+        stopping={act.isPending}
+        onRepo={answerRepo}
       />
 
       <Assumptions t={t} runner={runner} />
@@ -1379,6 +1400,10 @@ export function Content(props: {
   problem: FormProblem | null;
   onProblem: (p: FormProblem | null) => void;
   onRunLog: (run: number) => void;
+  // The answer to a repository request that runs or that the server refused. stopping: another action of the task runs, such as Stop.
+  repoAct?: { pending: boolean; sent: TaskAction | undefined; error: Error | null; reset: () => void };
+  stopping?: boolean;
+  onRepo?: (add: RepoPick) => void;
 }) {
   const { t, runner, screen, busy, part } = props;
   const advice = useAdvice(t.id);
@@ -1561,6 +1586,28 @@ export function Content(props: {
         }
       />
     );
+
+  if (b?.kind === "repo" && t.repoAsk) {
+    const { repoAct } = props;
+    // An answer to an earlier request of the task says nothing about this one.
+    const sent = repoAct?.sent?.kind === "repo-ask" && repoAct.sent.step === t.repoAsk.step ? repoAct.sent : null;
+    return (
+      <RepoAskForm
+        key={t.repoAsk.step}
+        ask={t.repoAsk}
+        runner={runner}
+        main={`${t.project}/${t.repo}`}
+        branch={part?.branch ?? null}
+        busy={busy}
+        sending={sent && repoAct?.pending ? { add: sent.add } : null}
+        error={sent ? (repoAct?.error?.message ?? null) : null}
+        stopping={props.stopping ?? false}
+        onAdd={(add) => props.onRepo?.(add)}
+        onEdit={() => repoAct?.reset()}
+        onStop={() => props.onSend({ kind: "stop" })}
+      />
+    );
+  }
 
   if (b?.kind === "command" && t.commandAsk)
     return (

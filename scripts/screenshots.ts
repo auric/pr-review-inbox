@@ -28,7 +28,7 @@ const LOCALE = { locale: "en-US", timezoneId: "UTC" } as const;
 
 // Starts the demo and resolves when it prints its URL.
 function startDemo(temp: string): Promise<ChildProcess> {
-  const env = { ...process.env, DEMO_PORT: String(PORT), TEMP: temp, TMP: temp, TMPDIR: temp };
+  const env = { ...process.env, DEMO_PORT: String(PORT), DEMO_REPO_ASK: "0", TEMP: temp, TMP: temp, TMPDIR: temp };
   const child = spawn("bun", ["scripts/demo.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "inherit"] });
   return new Promise((ok, fail) => {
     const timer = setTimeout(() => fail(new Error(`The demo did not start in ${START_MS} ms.`)), START_MS);

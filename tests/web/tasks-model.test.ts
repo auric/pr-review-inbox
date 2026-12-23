@@ -557,8 +557,10 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
   test("add-repo.md section 5.4: blocked repo: the server sentence, Add the repository, Go on without it, and Stop; no Tell box", () => {
     const text = "Needs you: Claude needs another repository: PROJ/lib.";
     const t = building({ blocked: { kind: "repo", step: 4, text }, repoAsk: { step: 4, repo: "PROJ/lib", why: "The parser is there." } });
-    expect(shape(view(t))).toEqual({ status: text, primary: "Add the repository", more: ["Go on without it", "Stop"], screen: "build" });
-    expect([view(t).primary?.kind, view(t).more[0]?.kind, view(t).needsYou]).toEqual(["add-repo", "refuse-repo", true]);
+    expect(shape(view(t))).toEqual({ status: text, primary: "Add the repository", more: ["Stop"], screen: "build" });
+    expect([view(t).primary?.kind, view(t).needsYou]).toEqual(["add-repo", true]);
+    // Beside the main button, so the refusal is one click.
+    expect(view(t).second).toEqual({ kind: "refuse-repo", label: "Go on without it" });
     expect(tellBox(t)).toBe("none");
     expect(rowStatus(t)).toEqual({ text: "Needs you: Claude asks for another repository", needsYou: true });
     // Without the request the page cannot send a choice.

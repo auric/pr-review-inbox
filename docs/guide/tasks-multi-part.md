@@ -162,6 +162,19 @@ The plan can also need another repository that your token can push to. Then the 
 
 ![The plan screen of a task with a submodule: each repository with its access, a base branch for each one that can change, and a proposal with Add and Skip](../screenshots/task-repos-plan.webp)
 
+### Claude asks for another repository during the build
+
+Claude can find during the build that the change also needs another repository. Then the task waits and says "Needs you: Claude needs another repository: PROJ/lib." The form below it shows the reason. The changes of the run stay in the copy of the app.
+
+1. Check "Repository" and "Base branch". The app fills them when exactly one repository that you can push to has the name that Claude gave. Otherwise, pick the repository yourself.
+2. Click "Add the repository". The app copies it and creates the task branch in its own copy. The first copy can take some minutes, and "Stop" stops it. Then Claude goes on and can change both repositories.
+3. Or click "Go on without it". Claude then finishes the change without that repository.
+
+- Nothing goes to the server until you push. The pull request dialog then has a row for each changed repository.
+- No checks run in the added repository. The commands of the task run only in the main repository. The row of the added repository in the pull request dialog says "No checks ran in this repository."
+- Claude follows the instructions and skills of the added repository, so add only a repository that you trust.
+- The Log tab keeps the request, the reason, and your answer.
+
 ### See the change in a submodule
 
 The Diff tab of the task shows one group of files per repository. The main repository comes first, then each submodule that the part changes. The gitlink row of the main repository has "See the changes in <path>", which moves to the group of that submodule.

@@ -28,6 +28,7 @@ import {
   type LogRow,
   logRows,
   patchText,
+  repoAskLine,
   type SendGroup,
   type SessionGroup,
   STEP_TEXT,
@@ -394,6 +395,16 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
               );
             })}
           </ul>
+        </div>
+      )}
+      {d.repoAsk && (
+        <div data-repo-ask={d.repoAsk.state} className="grid gap-0.5 text-xs text-ink-2 [overflow-wrap:anywhere]">
+          <p className="m-0 text-foreground">{repoAskLine(d.repoAsk, runner)}</p>
+          {d.repoAsk.why && (
+            <p className="m-0">
+              {runner}'s reason: {d.repoAsk.why}
+            </p>
+          )}
         </div>
       )}
       {d.findings.length > 0 && (

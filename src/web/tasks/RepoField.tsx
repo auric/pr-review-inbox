@@ -17,6 +17,7 @@ export function RepoField(props: {
   note: string | null;
   onPick: (key: string) => void;
   disabled?: boolean;
+  invalid?: boolean;
   // The ID of a hint or error under the field.
   describedBy?: string;
   // Gets the typed text, and "" when the list closes.
@@ -89,6 +90,7 @@ export function RepoField(props: {
         aria-autocomplete="list"
         aria-activedescendant={open && items[at] ? optId(at) : undefined}
         aria-describedby={props.describedBy}
+        aria-invalid={props.invalid}
         disabled={props.disabled}
         autoComplete="off"
         spellCheck={false}

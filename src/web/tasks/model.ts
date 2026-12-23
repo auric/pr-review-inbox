@@ -48,6 +48,7 @@ import {
   type RepoAccess,
   START_MODES,
   type StartMode,
+  type StepDetail,
   setupMissing,
   subtaskTally,
   TASK_DOCS,
@@ -1435,7 +1436,10 @@ export function taskView(
       case "repo":
         // add-repo.md section 4.1: Continue of the reason gives 409. Without the request the page cannot send a choice.
         return t.repoAsk
-          ? blocked({ kind: "add-repo", label: "Add the repository" }, [{ kind: "refuse-repo", label: "Go on without it" }, STOP])
+          ? {
+              ...blocked({ kind: "add-repo", label: "Add the repository" }, [STOP]),
+              second: { kind: "refuse-repo", label: "Go on without it" },
+            }
           : blocked(null, [STOP]);
       case "update":
         // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." REASON_EXITS: no Stop.
@@ -2135,6 +2139,28 @@ export function repoMatches(choices: RepoChoice[], text: string): { items: RepoC
   const q = text.trim().toLowerCase();
   const all = q ? choices.filter((c) => c.key.toLowerCase().includes(q)) : choices;
   return { items: all.slice(0, REPOS_SHOWN), more: Math.max(0, all.length - REPOS_SHOWN) };
+}
+
+// ---------- The repository request of a step (docs/plans/review-v2/add-repo.md sections 3 N6 and 5.4) ----------
+
+// The name of the runner means this repository: "PROJ/lib" or "lib", ignoring case.
+const isNamed = (name: string, r: { project: string; repo: string }) =>
+  [`${r.project}/${r.repo}`, r.repo].some((x) => x.toLowerCase() === name.trim().toLowerCase());
+
+// The repository that the form fills: the only one of the writable list that the name means. complete: the list holds every match. A
+// list that is not complete gives only a name with its project, because another project can have the same slug.
+export function askedRepo(name: string, choices: RepoChoice[], complete: boolean): RepoChoice | null {
+  const [one, other] = choices.filter((c) => isNamed(name, c));
+  return one && !other && (complete || one.key.toLowerCase() === name.trim().toLowerCase()) ? one : null;
+}
+
+// The Log line of a request. An open request can have lapsed after Stop, so it names no wait.
+export function repoAskLine(a: NonNullable<StepDetail["repoAsk"]>, runner: string): string {
+  const asked = `${runner} asked for ${a.repo}.`;
+  if (a.state === "refused") return `${asked} You went on without it.`;
+  if (a.state === "open") return asked;
+  const it = !a.project || !a.slug || isNamed(a.repo, { project: a.project, repo: a.slug });
+  return it ? `${asked} You added it.` : `${asked} You added ${a.project}/${a.slug} instead.`;
 }
 
 // ---------- The workflow of the Build form (docs/plans/review-v2/writing-subagents.md R8) ----------

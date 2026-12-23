@@ -165,10 +165,11 @@ function useDebounced<T>(value: T, ms: number): T {
 
 // GET /api/repos/:project/:repo/branches: one page of the branch search. filter: the text of that page, for its no-match sentence.
 // The list keeps the previous page while the next one loads.
-export function useBranches(project: string, repo: string, text: string) {
+export function useBranches(project: string, repo: string, text: string, enabled = true) {
   const filter = useDebounced(text, TYPE_WAIT_MS);
   return useQuery({
     queryKey: ["branches", project, repo, filter],
+    enabled,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
     queryFn: async () => ({
@@ -240,9 +241,10 @@ export const useTaskRepos = (enabled: boolean, access: "write" | "read" = "write
 export const REPO_SEARCH_MIN = 2;
 
 // GET /api/tasks/repos with q: one forge search after the typing wait, only when the list stopped at REPO_LIST_MAX. setText takes the
-// text of the field. repos: the found repositories of the newest search. note: the state of the search, for the field.
-export function useRepoSearch(cut: boolean, access: "write" | "read" = "write") {
-  const [text, setText] = useState("");
+// text of the field. repos: the found repositories of the newest search. note: the state of the search, for the field. first: the text of
+// the first search. complete: the server gave every match of the newest search.
+export function useRepoSearch(cut: boolean, access: "write" | "read" = "write", first = "") {
+  const [text, setText] = useState(first);
   const q = useDebounced(text.trim(), TYPE_WAIT_MS);
   const on = cut && q.length >= REPO_SEARCH_MIN;
   const found = useQuery({
@@ -260,7 +262,7 @@ export function useRepoSearch(cut: boolean, access: "write" | "read" = "write") 
       : on && found.error
         ? `Cannot search the repositories. ${found.error.message}`
         : `The list stops at ${REPO_LIST_MAX} repositories. Type ${REPO_SEARCH_MIN} or more characters to search all of them.`;
-  return { text, setText, repos: (on && found.data?.repos) || [], searching, note };
+  return { text, setText, repos: (on && found.data?.repos) || [], complete: on && found.data?.complete === true, searching, note };
 }
 
 // POST /api/tasks: 201 with a new task, or 200 with the open task of the same key.
@@ -366,6 +368,9 @@ export type TaskAction =
   | { kind: "fix"; part: number; points?: number[] }
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
   | { kind: "allow"; step: number; decisions: TaskAllowInput["decisions"]; shellWarning?: true }
+  // add-repo.md section 5.3: the answer to the repository request of the step (202). add null: "Go on without it". base absent: the
+  // server picks it.
+  | { kind: "repo-ask"; step: number; add: { project: string; repo: string; base?: string } | null }
   // fix-setup-checks.md section 7: Approve or Discard for each command change of the repair step (202 after an Approve).
   // task-commands.md R8: defaults is "Also save it for new tasks of <repo>".
   | { kind: "commands"; step: number; decisions: TaskCommandsInput["decisions"]; defaults?: true }
@@ -489,6 +494,13 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
         await tasks.allow.$post({
           param,
           json: { version, step: a.step, decisions: a.decisions, ...(a.shellWarning && { shellWarning: a.shellWarning }) },
+        }),
+      );
+    case "repo-ask":
+      return read(
+        await tasks["repo-ask"].$post({
+          param,
+          json: a.add ? { version, step: a.step, choice: "add", ...a.add } : { version, step: a.step, choice: "refuse" },
         }),
       );
     case "commands":

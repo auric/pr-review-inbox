@@ -440,6 +440,8 @@ export function OpenPrsDialog(props: {
                         </span>
                         {size && ` · ${size}`}
                       </span>
+                      {/* add-repo.md section 5.4: the commands of the task run in the main repository only. */}
+                      {r.role === "added" && <span className="text-xs text-ink-2">No checks ran in this repository.</span>}
                     </div>
                     {look.state !== "failed" && <RowState look={look} />}
                   </div>

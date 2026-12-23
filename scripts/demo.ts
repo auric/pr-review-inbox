@@ -20,9 +20,13 @@ import { editRows, type Located, locate } from "../src/server/review/edits";
 import { git, gitEnv } from "../src/server/review/git";
 import { saveReadRef, saveReadRepos } from "../src/server/review/instructions";
 import { createReviewJobs } from "../src/server/review/jobs";
+import { fetchInto } from "../src/server/review/workspace";
 import { createSecrets } from "../src/server/secrets";
 import { createSettings } from "../src/server/settings";
 import { createSyncEngine } from "../src/server/sync/engine";
+import { insertStep, patchStep } from "../src/server/tasks/implement";
+import { type Docs, renderDocs, toPlan } from "../src/server/tasks/plan";
+import { repoAskText, specResult } from "../src/shared/task";
 import {
   buildStatuses,
   FAKE_TOKEN,
@@ -502,6 +506,23 @@ const SUB_SPEC = {
 // approval commits the plan, and the spec PR opens on the click. No build run starts before the review. The task comes after
 // ABC-10730, so the fake CLI gives it the fifth spec run.
 const SPEC_PR_KEY = "ABC-10740";
+// A task whose build asks for another repository (docs/plans/review-v2/add-repo.md section 2). The demo seeds it at the end of this file.
+const ASK_KEY = "ABC-10750";
+const ASK_TITLE = "Report the lock waits of a flush";
+// The fake CLI merges a match entry over the seq entry, so this one replaces the bash and implement fields of the ABC-10688 run.
+const ASK_DONE = {
+  bash: [],
+  implement: {
+    summary: "flush() reports its lock waits.",
+    done: true,
+    tests: [],
+    question: null,
+    specChange: "",
+    notes: [],
+    coverage: READ_FLUSH,
+  },
+  ticks: { path: "*", ids: ["*"] },
+};
 const SPEC_PR_SPEC = {
   ...TASK_SPEC,
   title: "Report the flush time of each batch",
@@ -806,6 +827,37 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
     { when: "## Problems of the plan check", seq: { spec: [{ spec: TASK_REPAIRED }] } },
     { when: "# Plan check of ABC-10688", seq: { planCheck: [{ planCheck: CHECK_MAJOR }] } },
     { when: TASK_ASK, seq: { reply: [{ replies: TASK_REPLIES }] } },
+    // add-repo.md section 2: after "Add the repository", the run of ABC-10750 changes both repositories.
+    {
+      when: "repos/PROJ1/lib",
+      seq: {
+        "implement:build": [
+          {
+            writes: [
+              { path: "repo/tests/flush.test.ts", text: TASK_TEST },
+              { path: "repo/src/cache/flush.ts", text: TASK_FLUSH },
+              { path: "repos/PROJ1/lib/lock.c", text: MULTI_LOCK },
+            ],
+            ...ASK_DONE,
+          },
+        ],
+      },
+    },
+    // The same task without the added repository.
+    {
+      when: ASK_KEY,
+      seq: {
+        "implement:build": [
+          {
+            writes: [
+              { path: "repo/tests/flush.test.ts", text: TASK_TEST },
+              { path: "repo/src/cache/flush.ts", text: TASK_FLUSH },
+            ],
+            ...ASK_DONE,
+          },
+        ],
+      },
+    },
     { when: "The app builds it for task ABC-10720 on the branch", seq: { describe: [{ taskDescribe: MULTI_DESCRIBE }] } },
   ],
   // The task runs and the re-check of posted findings get no subagent, as the verify phase.
@@ -1457,6 +1509,7 @@ realPrs(multi.forges.app, multi.app.remote);
 realPrs(multi.forges.lib, multi.lib.remote);
 jira.addIssue(MULTI_KEY, "Count the lock waits");
 jira.addIssue(SPEC_PR_KEY, SPEC_PR_SPEC.title);
+jira.addIssue(ASK_KEY, ASK_TITLE);
 // The task with sub-tasks: ABC-10733 is blocked by ABC-10732 in the tracker.
 jira.addSubtasks(
   SUB_KEY,
@@ -1908,6 +1961,54 @@ if (db && ownPr) {
   });
 }
 
+// ABC-10750 waits on a repository request (add-repo.md section 5.4). DEMO_REPO_ASK=0 leaves it out: scripts/screenshots.ts keeps the task
+// counts of its pictures.
+if (db && process.env.DEMO_REPO_ASK !== "0") {
+  const plan = toPlan(specResult.parse({ ...TASK_SPEC, title: ASK_TITLE }), remote.target, [], []);
+  const docs: Docs = { ...renderDocs(ASK_KEY, ASK_TITLE, "small", plan), version: 1, parsed: plan, approved: true };
+  const at = min(12);
+  const { id: task } = db
+    .query(
+      `INSERT INTO task (project, repo, key, title, state, size, size_by, target_branch, base_commit, spec_dir, docs_json, commands_json,
+        created_at, updated_at)
+      VALUES ('PROJ1', 'sample-repo-4', $key, $title, 'implementing', 'small', 'claude', 'topic/sample-4', $base, $dir, $docs, $commands, $at, $at)
+      RETURNING id`,
+    )
+    .get({
+      commands: JSON.stringify([{ id: "cmd1", name: "test", kind: "test", argv: ["bun", "test"], timeoutSec: 600 }]),
+      key: ASK_KEY,
+      title: ASK_TITLE,
+      base: remote.target,
+      dir: `specs/${ASK_KEY}/`,
+      docs: JSON.stringify(docs),
+      at,
+    }) as {
+    id: number;
+  };
+  const { id: part } = db
+    .query(
+      `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+      VALUES ($task, 1, 'single', $title, $branch, 'topic/sample-4', 'implementing', $at, $at) RETURNING id`,
+    )
+    .get({ task, title: ASK_TITLE, branch: `task/${ASK_KEY}-report-the-lock-waits-of-a-flush`, at }) as { id: number };
+  const step = insertStep(db, { task, part, kind: "implement", item: "build", state: "ok" }, at);
+  const repo = "PROJ1/lib";
+  const why = "flush() can report its lock waits only when the lock library counts them. lock_waits() in lock.c always returns 0.";
+  patchStep(db, step, { repoAsk: { repo, why, state: "open" } });
+  db.query("UPDATE task_step SET ended_at = $end WHERE id = $step").run({ step, end: min(9) });
+  db.query("UPDATE task SET blocked_json = $b WHERE id = $task").run({
+    task,
+    b: JSON.stringify({ kind: "repo", step, text: repoAskText(repo) }),
+  });
+  // The approval of the plan accepted the warning about app-run commands.
+  db.query(
+    "INSERT INTO repo_task_settings (project, repo, commands_json, warned_at, updated_at) VALUES ('PROJ1', 'sample-repo-4', '[]', $at, $at)",
+  ).run({ at });
+  // The next run opens its worktree from the cached copy of the app.
+  const ref = `+refs/heads/topic/sample-4:refs/rl/task/${task}/remote`;
+  await fetchInto(dataDir, "PROJ1", "sample-repo-4", { url: remote.remote, config: [] }, [ref]);
+}
+
 const server = startServer({
   port: PORT,
   token: randomBytes(32).toString("hex"),
@@ -1925,6 +2026,7 @@ console.log(`PR Review Inbox demo: http://127.0.0.1:${server.port}/ (pid ${proce
 console.log(`Fake Bitbucket: ${fake.url}. Fake Jira: ${jira.url}. Data: ${dataDir}`);
 console.log(`Follow by URL: paste ${fake.url}/projects/PROJ3/repos/tools/pull-requests/5 into the filter.`);
 console.log(`Judge comments: open "Release the write lock after each entry" and press F. Apply commits in ${cloneDir}.`);
+console.log(`A repository request: open ${ASK_KEY} in the Tasks view.`);
 console.log(`Several repositories: scripts/screenshots.ts builds ${MULTI_KEY} of PROJ1/app through the API, after ABC-10688.`);
 
 async function stop() {

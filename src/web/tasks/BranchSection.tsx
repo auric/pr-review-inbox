@@ -228,6 +228,7 @@ export function BranchSection(props: {
 // spec.md section 6.16.3: the base branch combobox of one repository. The closed field shows the base. A pick other than the base asks
 // one confirm, because the plan exists on this screen. name: the repository for screen readers and the confirm, when the screen lists
 // several. gone: "Pick a base branch" of the pre-flight (spec.md section 6.16.7), whose base no longer exists and whose plan stays.
+// direct: a pick counts at once with no confirm, for the form of add-repo.md section 5.4, which sends the base with its own button.
 export function BaseField(props: {
   id: string;
   project: string;
@@ -236,6 +237,7 @@ export function BaseField(props: {
   name?: string;
   help?: string;
   gone?: boolean;
+  direct?: boolean;
   onBase: (branch: string) => Promise<unknown>;
 }) {
   const { id, base, onBase } = props;
@@ -267,6 +269,7 @@ export function BaseField(props: {
   const choose = (branch: string, key: boolean) => {
     close();
     if (branch === base) return;
+    if (props.direct) return void onBase(branch);
     setError(null);
     setTo({ branch, key });
   };
@@ -336,7 +339,7 @@ export function BaseField(props: {
             type="button"
             tabIndex={-1}
             aria-label={open ? "Hide the branches" : "Show the branches"}
-            className="absolute inset-y-0 right-0 grid w-8 cursor-pointer place-items-center rounded-r-lg text-ink-2 hover:text-foreground"
+            className="absolute inset-y-0 right-0 grid w-8 cursor-pointer place-items-center rounded-r-lg text-ink-2 hover:text-foreground disabled:cursor-default disabled:opacity-50"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               if (open) close();
