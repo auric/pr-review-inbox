@@ -22,7 +22,7 @@ Press `?` in the app for the full list of keys.
 | `c` | Review only the commits since the last review |
 | `q` | Ask a question |
 | `w` | Open the Explain page. `Esc` goes back to the pull request. |
-| `t` | Ask Claude about the current finding or question, or about the verdict of the current row in Judge comments. `Esc` closes the talk. |
+| `t` | Ask Claude about the current finding or question, or about the verdict of the current comment in Judge comments or in a task. `Esc` closes the talk. |
 | `Ctrl+Enter` | Start the review from the brief, or send the question or the message |
 | `a` `e` `d` | Accept, edit, or discard the current draft |
 | `p` | Post the accepted items |

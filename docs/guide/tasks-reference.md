@@ -75,7 +75,7 @@ Each task keeps its own command list from its plan approval. A change in one tas
 - Tick "Also save it for new tasks of <repo>" to save the approved changes in Settings, Repository commands and rules too. Without the box, only the task changes.
 - A search that finds nothing shows "Claude found no new command." The Log tab lists each search as "Find the commands".
 
-![More, Commands of this task, after Find the commands: the changes that Claude found, each with its reason and Approve or Discard, the check box Also save it for new tasks, and the button Save the choices](../screenshots/task-commands-found.webp)
+![More, Commands of this task, after Find the commands: the change that Claude found with its reason, Approve or Discard, the check box Also save it for new tasks, and Save the choices, above the command list with Save](../screenshots/task-commands-found.webp)
 
 The plan screen names each saved command that you did not tick: "“<name>” does not run for this task. It stays in the list for new tasks."
 

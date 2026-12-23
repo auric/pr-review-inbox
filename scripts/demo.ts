@@ -134,6 +134,19 @@ const TASK_REPLIES = {
   ],
 };
 
+// The talk about the verdict of TASK_DOUBT (docs/plans/review-v2/verdict-talk.md): a new verdict that waits for the click of the user.
+const TASK_TALK = {
+  answer:
+    "No caller in this repository reads two entries together, so the lock per entry is safe today. But no comment says that a flush is not one step. Alex is right that a new caller can miss this.",
+  reason: "The code is safe today, but it does not state the rule.",
+  revision: {
+    judgement: "partly",
+    body: "The lock per entry stays, because each caller asks for one key. I will add a comment that a flush is not one step.",
+    proof: { path: "src/cache/flush.ts", line: 2, quote: "for (const entry of cache.dirty()) {" },
+  },
+  coverage: { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] },
+};
+
 // The fake CLI, its stream, and the git remote. PR 81 has new commits, so its head is the "next" commit.
 const claudeDir = mkdtempSync(join(tmpdir(), "review-loop-demo-claude-"));
 const runner = fakeRunner(claudeDir);
@@ -646,6 +659,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   describe: DESCRIBE,
   taskDescribe: TASK_DESCRIBE,
   discuss: DISCUSS,
+  verdict: TASK_TALK,
   interview: TASK_INTERVIEW,
   spec: TASK_SPEC,
   planCheck: CHECK_MINOR,
@@ -1080,7 +1094,10 @@ function diffOf(line: number, code: string[]) {
   const at = (i: number) => ({ source: line - 3 + (i > 3 ? i - 1 : i), destination: line - 3 + i, line: code[i] ?? "", truncated: false });
   const seg = (type: string, from: number, to: number) => ({
     type,
-    lines: code.slice(from, to).map((_, k) => at(from + k)),
+    lines: code
+      .slice(from, to)
+      .map((_, k) => at(from + k))
+      .filter((l) => l.destination > 0),
     truncated: false,
   });
   return {
@@ -1415,11 +1432,10 @@ fake.routes[key("POST", `${taskWrites.path}/pull-requests`)] = async (req) => {
     const pr = taskWrites.prs.get(id);
     if (pr?.fromRef.id.includes("ABC-10732"))
       setTimeout(() => {
-        const code = ["export function flush(cache: Cache) {", "  for (const entry of cache.dirty()) {", "    const lock = cache.lock();"];
         const asks = thread([], 2900, kenji, 0, TASK_ASK, {
           path: "src/cache/flush.ts",
           line: 3,
-          code: ["", ...code, "    try {", "", ""],
+          code: ["", ...TASK_FLUSH.split("\n").slice(0, 6)],
         });
         const posts = S.commentPosts(path, () => thread(asks, 2910, alex, 0, TASK_DOUBT), me, 5_900_001);
         Object.assign(fake.routes, posts.routes);

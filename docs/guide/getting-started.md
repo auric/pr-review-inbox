@@ -112,7 +112,7 @@ Changes save by themselves. The connection forms have a Save button, because Sav
 - The app tracks each discussion per message: new comments, edits, replies, and deletions. Read state survives restarts.
 - A message counts as read when at least half of it stays on screen for about 1 second, or when you leave the pull request while it is on screen. A message that you only scroll past stays unread.
 - To mark a pull request unread, press `u` or use "Mark unread" in its More actions menu. Its newest message shows as new again. A pull request that is open when you mark it stays unread until you open it again.
-- A row says how many drafts wait for your decision, such as "36 drafts to check". The number is the one of "Check N drafts" in the pull request: new findings, questions, and reply drafts. Findings under More and Pre-existing do not count.
+- A row says how many drafts wait for your decision, such as "36 drafts". The number is the one of "Check N drafts" in the pull request: new findings, questions, and reply drafts. Findings under More and Pre-existing do not count.
 - A row shows the task key once, above the title. Point at the title to read it in full.
 - My PRs lists the pull requests that you wrote.
 

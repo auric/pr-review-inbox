@@ -418,6 +418,8 @@ You can also start on the pull request. Its header button is "Judge comments · 
 
 The replies to these comments have one place, the task. On the pull request, the card of such a reply shows its text and state, and "Open in the task" opens the task at that comment. "Fix" in the thread does the same. The cards are normal again when the task closes, or when you drop the part. You can always write a reply by hand on the pull request.
 
+![The pull request of a task: each reply draft shows its text and verdict, with Open in the task instead of Accept, Edit, and Discard](../screenshots/task-pr-reply.webp)
+
 1. Click "Sort the comments", or "Judge comments" on the pull request. Claude drafts a reply for each thread and puts threads with one cause into one group. While it works, the task shows "Claude sorts 3 comments", the time, "Log", and "Stop". "Log" opens the live log of the run. You can leave the page: the line is there when you come back.
 2. Check the choice of each group: Fix or Reply. Fix is pressed for a valid comment. Reply is pressed for a question, and for a comment that is not valid, already done, or out of scope. No choice is pressed when a comment needs your decision, when the app did not find a quote, or when only the plan speaks against the comment. Such a group waits until you choose. You can also change the text with Edit, or drop the reply with Discard. Restore brings it back.
 3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
@@ -425,12 +427,15 @@ The replies to these comments have one place, the task. On the pull request, the
 5. Read the final replies in the same list, such as "Fixed in <commit>: <what changed>". Edit and Discard still work.
 6. Click "Push and post 2 replies". One confirm shows the branch and each reply with its pull request and its exact text. Click "Push and post": this is your approval of the replies. The app pushes first, then posts them.
 
-![The sorted comments of a task: the comment of each colleague, Claude's verdict with its quote, the reply draft, and the choice for each group](../screenshots/task-comments.webp)
+![The sorted comments of a task: the comment of each colleague, Claude's verdict with its quote, the reply draft with Edit and Discard, and Fix or Reply for each group](../screenshots/task-comments.webp)
 
 - Each row shows the author and the text of the comment, then Claude's verdict and its reply draft. "Show all" opens a long text. In a thread with several messages, the row shows the newest one from another person.
 - Each comment shows Claude's verdict, with the same words as [Judge comments](fix-and-consult.md). A line below shows "Quote found at" with the file and line, or the warning "Proof not found".
 - Without a Fix group, steps 3 to 5 drop out, and the button is "Post 2 replies". To answer before the fix is ready, use "Post 2 replies" in the More menu.
 - Only the replies of the confirm post. When a reply, a comment, or the pull request changed after the confirm opened, nothing is pushed or posted. A line says what changed, and the list shows the new state.
+
+![The confirm Post 2 replies: each reply with its pull request, its comment, and its exact text](../screenshots/task-post-replies.webp)
+
 - When one reply does not go out, the others do. Its row says why, and "Post 1 reply" sends only that one. "Back to the draft" lets you change it first. When the thread got a newer message in the meantime, the old reply cannot post any more.
 - When a reply went out but the thread did not resolve, the row says why. "Resolve again" sends only the resolve, never the reply.
 - Tick "Resolve after posting" on a reply to resolve its thread after the post. The confirm names each thread that it resolves.
@@ -440,6 +445,9 @@ The replies to these comments have one place, the task. On the pull request, the
 - When Claude proposes a new verdict, the comment shows the old and the new verdict and reply. Nothing changes until you pick "Use this verdict" or "Keep mine". After "Use this verdict", the group has the choice of the new verdict, and you can still change it. When a colleague writes in the meantime, the proposal is out of date and its buttons leave.
 - When only the plan speaks against a comment, the comment says "This push-back rests on the plan. Check it before you choose." "Is the plan wrong here?" asks Claude at once. When Claude agrees, you see the old and the new plan text. "Change the plan and fix" takes both the new verdict and the new text, and Fix is pressed. "Keep the plan" drops the proposal.
 - After a change of the plan, the comment says "You changed the plan here." with the old text and what applies now. "Undo" brings the old text back until Claude starts on it. The verdict stays. No click in a talk posts, pushes, or starts work on the code.
+
+![The talk about a verdict under a comment: the question, Claude's answer, and the new verdict and reply with Use this verdict and Keep mine](../screenshots/task-comment-talk.webp)
+
 - The Log tab lists each sort with its result and "Run log", also after a failure or a Stop.
 - Claude also reads a record of the build: the decisions that it took alone, its earlier verdicts, and its run notes. Such a decision cannot back a push-back. When a comment disagrees with one and both ways work, the comment gets "Needs your decision". The draft names both options.
 - When a verdict rests on the plan, your answers, or the task text, a line shows the source and the quote. "Quote not found" means that the app did not find that quote in the text that Claude got.

@@ -1,6 +1,6 @@
 # One place for the comments of a task PR
 
-Status: designed on 2026-12-22. UC-D and UC1 to UC4 are built. Of UC5, the screenshots are open. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
+Status: designed on 2026-12-22. UC-D and UC1 to UC5 are built. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
 
 This design needs no migration. Only FB2 (section 3.6, built) changes a prompt, the one of the comment run. Line numbers are of commit a1a857a3.
 
@@ -323,7 +323,7 @@ UC1 starts with these failing tests:
 - `docs/guide/tasks.md`: table 363-368, section "Comments of colleagues" 411-438. Step 5 "in the pull request as usual" goes.
 - `docs/guide/reviews.md` 32 and 36-37, `fix-and-consult.md` 85, `posting-and-replies.md` 37 and 80-97, `keyboard.md` 27.
 - `docs/smoke-task.md` 126-131.
-- `docs/screenshots/task-comments.webp`, made at `scripts/screenshots.ts:652-661`.
+- `docs/screenshots/task-comments.webp`, `task-comment-talk.webp`, `task-post-replies.webp`, and `task-pr-reply.webp`, made in `scripts/screenshots.ts`.
 
 ## 9. What the plan relies on
 

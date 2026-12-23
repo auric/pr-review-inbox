@@ -229,6 +229,8 @@ async function shots(browser: Browser) {
   await first.locator("[data-talk] [data-verdict]").waitFor({ timeout: RUN_MS });
   await first.locator("[data-revision]").waitFor();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // The pointer leaves the "More" fold, so no row shows its hover color.
+  await page.mouse.move(0, 0);
   await page.waitForTimeout(400);
   // The card actions, the new text, and the talk under them.
   await toTop(first.locator("[data-revision]"), 150);
@@ -658,6 +660,39 @@ async function shots(browser: Browser) {
   await still();
   await toTop(s.locator("[data-task]"));
   await save(s, "task-comments");
+  // docs/plans/review-v2/verdict-talk.md: the talk about the second verdict, with the new verdict that waits. Keep mine drops it.
+  const doubt = s.locator("[data-comment-groups] [data-thread='2910']");
+  await doubt.getByRole("button", { name: "Ask Claude about this" }).click();
+  const doubtBox = doubt.locator("[data-talk] textarea");
+  await doubtBox.fill("Is this rule written down anywhere? A new caller could read two entries.");
+  await doubtBox.press("Control+Enter");
+  await doubt.getByRole("button", { name: "Use this verdict" }).waitFor({ timeout: RUN_MS });
+  await still();
+  await toTop(doubt, 64);
+  await still();
+  await save(s, "task-comment-talk");
+  await doubt.getByRole("button", { name: "Keep mine" }).click();
+  await doubt.getByRole("button", { name: "Use this verdict" }).waitFor({ state: "detached" });
+  // task-comments.md section 3.5: with Reply on both groups, the confirm lists the exact text of each reply. Cancel posts nothing.
+  for (const n of [1, 2]) await s.locator(`[data-group='${n}']`).getByRole("button", { name: "Reply", exact: true }).click();
+  await s.locator("[data-primary]", { hasText: "Post 2 replies" }).click();
+  const confirm = s.getByRole("dialog");
+  await confirm.getByRole("button", { name: "Post", exact: true }).waitFor();
+  await still();
+  await save(s, "task-post-replies");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await confirm.waitFor({ state: "hidden" });
+  // task-comments.md section 3.8: the pull request shows the same draft read-only, with "Open in the task".
+  await s.getByRole("button", { name: "More actions" }).click();
+  await s.getByRole("menuitem", { name: "Go to the PR" }).click();
+  const asked2900 = s.locator("#th-2900");
+  await asked2900.waitFor({ timeout: RUN_MS });
+  if ((await asked2900.getAttribute("aria-expanded")) !== "true") await asked2900.click();
+  await s.locator("#t-2900 [data-open-in-task]").waitFor();
+  await still();
+  await toTop(s.locator("#t-2900"), 64);
+  await still();
+  await save(s, "task-pr-reply");
   await subs.close();
 
   // A medium plan that colleagues review first (docs/plans/review-v2/spec-pr-path.md, scripts/demo.ts SPEC_PR_*): ABC-10740 of
