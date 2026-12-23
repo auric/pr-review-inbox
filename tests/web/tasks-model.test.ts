@@ -554,6 +554,17 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(view({ ...t, allowAsk: null }).primary).toBeNull();
   });
 
+  test("add-repo.md section 5.4: blocked repo: the server sentence, Add the repository, Go on without it, and Stop; no Tell box", () => {
+    const text = "Needs you: Claude needs another repository: PROJ/lib.";
+    const t = building({ blocked: { kind: "repo", step: 4, text }, repoAsk: { step: 4, repo: "PROJ/lib", why: "The parser is there." } });
+    expect(shape(view(t))).toEqual({ status: text, primary: "Add the repository", more: ["Go on without it", "Stop"], screen: "build" });
+    expect([view(t).primary?.kind, view(t).more[0]?.kind, view(t).needsYou]).toEqual(["add-repo", "refuse-repo", true]);
+    expect(tellBox(t)).toBe("none");
+    expect(rowStatus(t)).toEqual({ text: "Needs you: Claude asks for another repository", needsYou: true });
+    // Without the request the page cannot send a choice.
+    expect(shape(view({ ...t, repoAsk: null }))).toMatchObject({ primary: null, more: ["Stop"] });
+  });
+
   test("AC-B375: blocked blocker: Continue, then Go on without these fixes, See why, and Stop", () => {
     const v = view(building({ blocked: { kind: "blocker", step: 4, text: "Needs you: Claude's review of part 1 still finds 1 point." } }));
     expect(shape(v)).toMatchObject({ primary: "Continue", more: ["Go on without these fixes", "See why", "Stop"] });
@@ -3197,6 +3208,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     "PUT /repos/:project/:repo/task-settings": ["time-limit"],
     "POST /tasks/:id/spec-change/:step": ["review-change"],
     "POST /tasks/:id/allow": ["allow"],
+    "POST /tasks/:id/repo-ask": ["add-repo"],
     "POST /tasks/:id/commands/:step": ["commands"],
     "POST /tasks/:id/parts/:part/wait-merge": ["wait-merge"],
     "POST /tasks/:id/parts/:part/skip": ["skip"],
@@ -3244,6 +3256,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
       ];
     if (kind === "allow") o.allowAsk = { step: 4, requests: [{ pattern: "make", command: "make", reason: "It builds." }], warning: false };
     if (kind === "command") o.commandAsk = { step: 4, proposals: [{ ...PROPOSAL, stale: false }] };
+    if (kind === "repo") o.repoAsk = { step: 4, repo: "PROJ/lib", why: "The parser is there." };
     if (kind === "slot") o.steps = [{ ...s4, state: "waiting", endedAt: null }];
     return view(building(o));
   };

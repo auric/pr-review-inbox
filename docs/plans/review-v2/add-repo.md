@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-1, WAR-2, and WAR-3 are approved and not built. WAR-D, WAR-0, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-2 and WAR-3 are approved and not built. WAR-D, WAR-0, WAR-1, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -113,7 +113,7 @@ A run may ask when all of these are true:
 | added, refused | any click | - | same | 409 "No repository request waits for your choice." |
 | lapsed | any click | - | lapsed | 409, same sentence |
 
-In code, `repoAskMachine` holds open, added, and refused with the events ADD (guard: ready) and REFUSE, in the form of `proposalMachine` (`machine.ts:199`).
+In code, `repoAskMachine` (`machine.ts`) holds open, added, and refused with the events ADD (guard: ready) and REFUSE (guard: live), in the form of `proposalMachine`. The context has two facts. live: the reason names the step of the request, and no other driver works. ready: every check of section 4.2 passed. ADD needs both. Without the guard on REFUSE, the machine would take a refusal of a busy task or of a lapsed request.
 
 ### 4.2 The checks of the add, in order
 
@@ -135,6 +135,7 @@ In code, `repoAskMachine` holds open, added, and refused with the events ADD (gu
 | Task branch in the app copy | left from an earlier task | 409 "The app copy of PROJ/lib still has the branch <branch> of an earlier task." |
 | Transaction: task still implementing, same live request | no | 409 "The task changed on another page. Check it again." |
 
+- The first row uses the existing sentences: the changed page has TASK_CHANGED (`tasks.ts`), and the busy task has BUSY (`loop.ts`). No live request gives "No repository request waits for your choice."
 - The transaction checks the request, not the version. A note that the user saves during a long fetch must not throw the fetch away.
 - A dirty or missing clone cannot occur. The app never uses the user's clone here. The fetch makes a missing app copy.
 - An earlier proposed or skipped row of the same repository becomes the added row, because the index allows one row per repository.
@@ -201,16 +202,16 @@ None. The next free number is 075. The CHECKs of 035 allow the row, and blocked_
 
 ```ts
 // implementResult
-needsRepo: z.object({ repo: z.string().max(200), why: z.string().max(300) }).nullable().default(null)
+needsRepo: z.object({ repo: z.string().min(1).max(200), why: z.string().max(300) }).nullable().default(null)
 
 // stepDetail
 repoAsk: z.object({
   repo: z.string(), why: z.string(),
-  state: z.enum(["open", "added", "refused"]),
+  state: z.enum(REPO_ASK_STATES),   // open, added, refused
   project: z.string().optional(), slug: z.string().optional(),
 }).nullable().default(null)
 
-// TaskDto. null unless the task waits on kind repo.
+// TaskDto (TaskRepoAskDto). null unless the task waits on kind repo.
 repoAsk: { step: number; repo: string; why: string } | null
 
 // constants
@@ -218,21 +219,25 @@ ADDED_REPOS_MAX = 10   // per task
 REPO_ASKS_MAX = 10     // requests per part
 ```
 
+- `implementJsonSchema(comments, askRepo)` gives Claude the field needsRepo only when askRepo is true. WAR-2 sets it for a run that may ask. So the schema of every other run stays the same.
+- `project` and `slug` of the step detail name the repository that the user added. It can differ from the name that Claude gave.
+- The two exits in REASON_EXITS have the mark `planned: "WAR-2"`. WAR-2 adds the route, removes both marks, and removes the entry in NEW_ROUTES of `tests/shared/reasons.test.ts`.
+
 BLOCKED_KINDS gets `repo`. Its REASON_EXITS row has the primary "Add the repository" and the others "Go on without it" and Stop.
 
 ### 5.3 Route
 
-`POST /api/tasks/:id/repo-ask`
+`POST /api/tasks/:id/repo-ask` with `taskRepoAskInput` (`dto.ts`)
 
 ```ts
 z.discriminatedUnion("choice", [
   z.object({ version, step: positiveInt, choice: z.literal("refuse") }),
   z.object({ version, step: positiveInt, choice: z.literal("add"),
-    project: z.string().regex(REPO_NAME), repo: z.string().regex(REPO_NAME), base: branchInput.optional() }),
+    project: z.string().regex(REPO_NAME), repo: z.string().regex(REPO_NAME), base: branchName.optional() }),
 ])
 ```
 
-- `branchInput` stands for the branch rule that PUT `/base` already uses.
+- `branchName` is the branch rule that PUT `/base` already uses.
 - Answers: 202 with the task, 400 for a bad input, 404, 409, or 502 as in section 4.2.
 - The route settles the loop first, as `/allow` does.
 - `tests/tasks/routes-grid.test.ts` gets a ROUTES row with the body `{ step: ":step", choice: "refuse" }`.
@@ -251,6 +256,7 @@ z.discriminatedUnion("choice", [
 | During the add | Adding PROJ/lib. The first copy of a repository can take some minutes. |
 | PR dialog, row of an added repository | No checks ran in this repository. |
 | Log | Claude asked for PROJ/lib. You added it. / You went on without it. |
+| Log, when the user picked another repository | Claude asked for PROJ/lib. You added PROJ/tools instead. |
 | Log note of a dropped request | Claude asked for PROJ/lib. The app did not ask you, because <cause>. |
 
 ### 5.5 What Claude reads

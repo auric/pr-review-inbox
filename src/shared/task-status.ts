@@ -216,6 +216,7 @@ const NEEDS: Record<NonNullable<TaskRowDto["blocked"]>["kind"], string> = {
   stuck: "Needs you: Claude is stuck",
   unfinished: "Needs you: open tasks are left",
   command: "Needs you: Claude proposes a command change",
+  repo: "Needs you: Claude asks for another repository",
 };
 // "Building part 2 of 4", or "Building parts 2 and 3 of 4" while parts build at the same time. Without a part in its build, the first
 // open part.

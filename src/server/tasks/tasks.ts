@@ -2088,6 +2088,8 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
   const b = blockedOf(t);
   const ask = b?.kind === "allow" && b.step ? db.query(Q.stepDetail).get({ id: b.step }) : null;
   const allowAsk = ask ? stepDetail.parse(JSON.parse((ask as { detail_json: string }).detail_json)).allowAsk : null;
+  const repoStep = b?.kind === "repo" && b.step ? db.query(Q.stepDetail).get({ id: b.step }) : null;
+  const repoAsk = repoStep ? stepDetail.parse(JSON.parse((repoStep as { detail_json: string }).detail_json)).repoAsk : null;
   // fix-setup-checks.md section 7: the command changes of the repair row of the reason command, each with its stale check now.
   const proposals = b?.kind === "command" && b.step ? (steps.find((s) => s.id === b.step)?.detail.proposals ?? []) : [];
   return {
@@ -2165,6 +2167,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
         : 0,
     },
     allowAsk: allowAsk && b?.step ? { step: b.step, requests: allowAsk.requests, warning: repo.shellWarnedAt === null } : null,
+    repoAsk: repoAsk?.state === "open" && b?.step ? { step: b.step, repo: repoAsk.repo, why: repoAsk.why } : null,
     commandAsk:
       proposals.length && b?.step && proposals.every((p) => p.decision === "open")
         ? { step: b.step, proposals: proposals.map((p) => ({ ...p, stale: staleProposal(p, commands) })) }

@@ -140,6 +140,9 @@ export type ActionKind =
   | "allow"
   // fix-setup-checks.md section 7: "Continue" sends Approve or Discard for each command change.
   | "commands"
+  // add-repo.md section 5.4: "Add the repository" submits the form REPO_ASK_FORM. "Go on without it" refuses the request.
+  | "add-repo"
+  | "refuse-repo"
   // spec.md section 6.20: the actions of a task with sub-tasks. Each one acts on the focused part.
   | "ask-again"
   | "start-now"
@@ -174,6 +177,8 @@ export type ActionKind =
   // ps6-ps7-plan.md section 5, PS7a-B: fix-build opens the paste dialog of a failed build. go-build opens the build page in the browser.
   | "fix-build"
   | "go-build";
+// The ID of the form of a repository request.
+export const REPO_ASK_FORM = "task-repo-ask";
 // part: the task_part ID of an action that acts on one part. Absent: the part that the view shows. pr: the pull request that "Go to
 // PR" opens, of a part with several PRs (PartCommentsDto.pr).
 export type Action = { kind: ActionKind; label: string; part?: number; pr?: number };
@@ -1427,6 +1432,11 @@ export function taskView(
         // fix-setup-checks.md section 7: "Continue" sends the choices, and Continue of the reason gives 409. The form keeps the button
         // off until each change has a choice.
         return blocked(t.commandAsk ? { kind: "commands", label: "Continue" } : null, [...why, STOP]);
+      case "repo":
+        // add-repo.md section 4.1: Continue of the reason gives 409. Without the request the page cannot send a choice.
+        return t.repoAsk
+          ? blocked({ kind: "add-repo", label: "Add the repository" }, [{ kind: "refuse-repo", label: "Go on without it" }, STOP])
+          : blocked(null, [STOP]);
       case "update":
         // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." REASON_EXITS: no Stop.
         return blocked(

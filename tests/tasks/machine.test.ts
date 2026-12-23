@@ -36,7 +36,9 @@ import {
   partMachine,
   phaseMachine,
   proposalMachine,
+  REPO_ASK_EVENTS,
   RESERVED,
+  repoAskMachine,
   TASK_EVENTS,
   type TaskContext,
   taskMachine,
@@ -52,6 +54,8 @@ import {
   type PartState,
   PROPOSAL_DECISIONS,
   type ProposalDecision,
+  REPO_ASK_STATES,
+  type RepoAskState,
   TASK_STATE_TEXT,
   TASK_STATES,
   type TaskState,
@@ -499,6 +503,74 @@ const FIND_TABLE: Record<CommandFindState, Partial<Record<FindEventType, [FindGu
   open: { DECIDED: [["decidable", "idle"]], DROP: [[null, "idle"]] },
 };
 const FIND_CONTEXTS = combos(["startable", "live", "decidable"] as const, { startable: false, live: false, decidable: false });
+
+// add-repo.md section 4.1: the stored state of a repository request. The rows of the table that end in open, adding, or lapsed write no
+// state, so they are refusals here. A pair that the table leaves out is refused.
+const REPO_ASK_TABLE: Record<RepoAskState, Partial<Record<(typeof REPO_ASK_EVENTS)[number], RepoAskState>>> = {
+  open: { ADD: "added", REFUSE: "refused" },
+  added: {},
+  refused: {},
+};
+
+describe("repository request machine (add-repo.md section 4.1)", () => {
+  const step = (state: RepoAskState, type: (typeof REPO_ASK_EVENTS)[number], context: { live: boolean; ready: boolean }) => {
+    const snapshot = repoAskMachine.resolveState({ value: state, context });
+    const [next, actions] = transition(repoAskMachine, snapshot, { type });
+    expect(actions).toEqual([]);
+    return { can: snapshot.can({ type }), to: next.value as RepoAskState };
+  };
+  const CONTEXTS = combos(["live", "ready"] as const, { live: false, ready: false });
+
+  test("its states are the stored states, its events are the table, and a run end writes open", () => {
+    expect(Object.keys(repoAskMachine.config.states ?? {}).sort()).toEqual([...REPO_ASK_STATES].sort());
+    expect(Object.keys(REPO_ASK_TABLE.open).sort()).toEqual([...REPO_ASK_EVENTS].sort());
+    expect(initialTransition(repoAskMachine)[0].value).toBe("open");
+  });
+
+  test("guard grid: ADD needs live and ready, REFUSE needs live, and a decided request takes no event", () => {
+    for (const context of CONTEXTS)
+      for (const state of REPO_ASK_STATES)
+        for (const type of REPO_ASK_EVENTS) {
+          const row = REPO_ASK_TABLE[state][type];
+          const to = row && context.live && (type === "REFUSE" || context.ready) ? row : null;
+          expect({ state, type, context, ...step(state, type, context) }).toEqual({
+            state,
+            type,
+            context,
+            can: to !== null,
+            to: to ?? state,
+          });
+        }
+  });
+
+  test("the 409 rows: a busy task, a failed check, a lapsed request, and a second click keep the state", () => {
+    // Busy or lapsed: live is false, also after every check passed (Stop during the fetch).
+    for (const type of REPO_ASK_EVENTS) expect(step("open", type, { live: false, ready: true })).toEqual({ can: false, to: "open" });
+    expect(step("open", "ADD", { live: true, ready: false })).toEqual({ can: false, to: "open" });
+    for (const s of ["added", "refused"] as const)
+      for (const type of REPO_ASK_EVENTS) expect(step(s, type, { live: true, ready: true })).toEqual({ can: false, to: s });
+  });
+
+  test("each state is reachable, and added and refused are final", () => {
+    const { seen, leaves } = explore(repoAskMachine, REPO_ASK_EVENTS, () => CONTEXTS);
+    expect([...seen].sort()).toEqual([...REPO_ASK_STATES].sort());
+    expect([...(leaves.get("open") ?? [])].sort()).toEqual(["added", "refused"]);
+    for (const s of ["added", "refused"] as const) expect(repoAskMachine.config.states?.[s]?.type).toBe("final");
+  });
+
+  test("the Mermaid diagram", () => {
+    expect(machineMermaid(repoAskMachine)).toBe(
+      [
+        "stateDiagram-v2",
+        "  [*] --> open",
+        "  open --> added: ADD if ready",
+        "  open --> refused: REFUSE if live",
+        "  added --> [*]",
+        "  refused --> [*]",
+      ].join("\n"),
+    );
+  });
+});
 
 describe("command find machine (find-commands.md section 2.6)", () => {
   const step = (state: CommandFindState, type: FindEventType, context: CommandFindContext) => {
@@ -959,7 +1031,7 @@ describe("purity", () => {
       : Object.entries(v).flatMap(([k, x]) => [...(EFFECTS.includes(k) ? [`${path}.${k}`] : []), ...effectKeys(x, `${path}.${k}`)]);
 
   test("the machine configs have no entry, exit, or transition actions and no invoke", () => {
-    for (const m of [taskMachine, partMachine, phaseMachine, proposalMachine, commandFindMachine]) {
+    for (const m of [taskMachine, partMachine, phaseMachine, proposalMachine, repoAskMachine, commandFindMachine]) {
       expect(effectKeys(m.config, m.id)).toEqual([]);
       expect(Object.keys(m.implementations.actions)).toEqual([]);
       expect(Object.keys(m.implementations.actors)).toEqual([]);

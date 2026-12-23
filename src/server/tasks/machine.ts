@@ -210,6 +210,28 @@ export const proposalMachine = setup({
   },
 });
 
+export const REPO_ASK_EVENTS = ["ADD", "REFUSE"] as const;
+export type RepoAskEvent = { type: (typeof REPO_ASK_EVENTS)[number] };
+// live: the reason of the task has kind repo and names the step of the request, and no other driver works on the task. ready: every check
+// of add-repo.md section 4.2 passed.
+export type RepoAskContext = { live: boolean; ready: boolean };
+
+// add-repo.md section 4.1: the request of one step (StepDetail.repoAsk.state). The run end writes the initial state. No other event of
+// the task changes the stored state: a request without its reason has lapsed, and live is false for it.
+export const repoAskMachine = setup({
+  types: { context: {} as RepoAskContext, events: {} as RepoAskEvent },
+  guards: { live: ({ context }) => context.live, ready: ({ context }) => context.live && context.ready },
+}).createMachine({
+  id: "repoAsk",
+  initial: "open",
+  context: { live: false, ready: false },
+  states: {
+    open: { on: { ADD: { guard: "ready", target: "added" }, REFUSE: { guard: "live", target: "refused" } } },
+    added: { type: "final" },
+    refused: { type: "final" },
+  },
+});
+
 export const COMMAND_FIND_STATES = ["idle", "running", "open"] as const;
 export type CommandFindState = (typeof COMMAND_FIND_STATES)[number];
 // RESTART: the run recovery of an app start marks the run failed (run-rows.ts recover). No code sends it, and no row is written.

@@ -112,6 +112,7 @@ export function task(o: Partial<TaskDto> = {}): TaskDto {
     issueStatus: null,
     shell: { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
     allowAsk: null,
+    repoAsk: null,
     commandAsk: null,
     commandFind: { run: null, ask: null, last: null },
     capabilities: [],

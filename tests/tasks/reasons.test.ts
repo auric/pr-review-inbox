@@ -13,7 +13,7 @@ import type { Phase } from "../../src/server/tasks/machine";
 import { openPoints, rowDto, taskDto } from "../../src/server/tasks/tasks";
 import { setupMark } from "../../src/server/tasks/worktree";
 import type { FindingPayload } from "../../src/shared/review";
-import type { TaskBlocked } from "../../src/shared/task";
+import { repoAskText, type TaskBlocked } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
 import { cleanupAll, FIXED, point, review, SLOW, setup, TEST_FILE, TICK, WORKS } from "./loop-fixture";
 
@@ -103,6 +103,26 @@ describe("reason exits in implementing", () => {
     },
     SLOW,
   );
+});
+
+// add-repo.md section 5.2: the request of the step that the reason repo names, only while it is open.
+test("TaskDto.repoAsk: the open request of the reason; null for a decided request, another reason, and no reason", async () => {
+  const s = await setup();
+  const row = insertStep(s.db, { task: s.task, part: partRow(s, "implementing"), kind: "implement", item: "build", state: "ok" });
+  const ask = { repo: "PROJ/lib", why: "The parser is there." };
+  patchStep(s.db, row, { repoAsk: { ...ask, state: "open" } });
+  const dto = () => taskDto(s.db, s.t()).repoAsk;
+  expect(dto()).toBeNull();
+  seed(s, { kind: "repo", step: row, text: repoAskText(ask.repo) });
+  expect(dto()).toEqual({ step: row, ...ask });
+  expect(rowStatus(rowDto(s.db, s.t(), null))).toEqual({ text: "Needs you: Claude asks for another repository", needsYou: true });
+  for (const state of ["added", "refused"] as const) {
+    patchStep(s.db, row, { repoAsk: { ...ask, state } });
+    expect(dto()).toBeNull();
+  }
+  patchStep(s.db, row, { repoAsk: { ...ask, state: "open" } });
+  seed(s, { kind: "allow", step: row, text: "x" });
+  expect(dto()).toBeNull();
 });
 
 describe("reason exits in ready", () => {

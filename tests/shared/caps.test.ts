@@ -320,4 +320,21 @@ describe("over-cap results complete with the cut and a note", () => {
     const e = await task(implementResult, { summary: "S.", done: true, notes: times(21, () => "N."), coverage: NONE });
     expect(e.result?.summary.coverage.skipped).toEqual(["Claude returned 21 notes; the app kept the first 20."]);
   });
+
+  // add-repo.md section 5.2: the name only fills a form, so the app cuts it and the run counts.
+  test("implement: a long repository request is cut; only a run that may ask gets the field", async () => {
+    const needsRepo = { repo: "r".repeat(201), why: "w".repeat(301) };
+    const e = await task(implementResult, { summary: "S.", done: false, needsRepo, coverage: NONE });
+    expect(e.result?.summary.coverage.skipped).toEqual([
+      "The app cut needsRepo.repo from 201 to 200 characters.",
+      "The app cut needsRepo.why from 301 to 300 characters.",
+    ]);
+    const has = (s: Record<string, unknown>) => "needsRepo" in (s.properties as object);
+    expect([has(implementJsonSchema()), has(implementJsonSchema(true)), has(implementJsonSchema(false, true))]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(implementResult.parse({ summary: "S.", done: true, coverage: NONE }).needsRepo).toBeNull();
+  });
 });

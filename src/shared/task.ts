@@ -262,6 +262,14 @@ export const COMMAND_CHANGES_MAX = 3;
 export const FOUND_COMMANDS_MAX = 10;
 export const PROPOSAL_DECISIONS = ["open", "approved", "discarded"] as const;
 export type ProposalDecision = (typeof PROPOSAL_DECISIONS)[number];
+// docs/plans/review-v2/add-repo.md: the added repositories of one task, and the repository requests of one part. The states are the
+// stored states of a request (section 4.1).
+export const ADDED_REPOS_MAX = 10;
+export const REPO_ASKS_MAX = 10;
+export const REPO_ASK_STATES = ["open", "added", "refused"] as const;
+export type RepoAskState = (typeof REPO_ASK_STATES)[number];
+// The text of the reason. repo: the name as Claude wrote it.
+export const repoAskText = (repo: string) => `Needs you: Claude needs another repository: ${repo}.`;
 // part-session.md section 2.2: context/continue-diff.md of a fresh session holds at most this many bytes of the diff.
 export const CONTINUE_DIFF_MAX = 2 * 1024 * 1024;
 // spec.md section 6.18: the text of "Tell Claude" (MAX_QUESTION of spec.md section 0), the conflict stops of one repository in one
@@ -523,6 +531,8 @@ export const BLOCKED_KINDS = [
   "unfinished",
   // fix-setup-checks.md section 6.4: a repair run proposes a command change.
   "command",
+  // add-repo.md section 5.2: Claude asks for another repository.
+  "repo",
 ] as const;
 export type BlockedKind = (typeof BLOCKED_KINDS)[number];
 // part-session.md section 9.4: Continue decides by kind and cause, never by text. Old rows have no cause.
@@ -640,6 +650,11 @@ export const REASON_EXITS = {
   allow: { primary: exit("Allow", "POST /tasks/:id/allow"), other: [STOP] },
   // fix-setup-checks.md section 6.4: Continue sends Approve or Discard for each command change.
   command: { primary: CONTINUE_COMMANDS, other: [SEE_WHY, STOP] },
+  // add-repo.md section 5.2: Continue answers 409.
+  repo: {
+    primary: exit("Add the repository", "POST /tasks/:id/repo-ask", { planned: "WAR-2" }),
+    other: [exit("Go on without it", "POST /tasks/:id/repo-ask", { planned: "WAR-2" }), STOP],
+  },
   "denied_path/path": PATH,
   "denied_path/git_state": PATH,
   "denied_path/commit": { primary: CONTINUE, other: [SEE_WHY, STOP] },
@@ -1110,6 +1125,18 @@ export const stepDetail = z.object({
     })
     .nullable()
     .default(null),
+  // add-repo.md section 5.2: the repository that the step asks for. repo, why: the words of Claude. project, slug: the repository that
+  // the user added, which can differ from repo. Absent until then.
+  repoAsk: z
+    .object({
+      repo: z.string(),
+      why: z.string(),
+      state: z.enum(REPO_ASK_STATES),
+      project: z.string().optional(),
+      slug: z.string().optional(),
+    })
+    .nullable()
+    .default(null),
   // ps5-plan.md D5: a build, fix, or instruct run row holds the task IDs that the tasks file ticks against HEAD at the run end. A commit
   // row holds the ticks of its commit.
   ticked: z.array(z.string()).default([]),
@@ -1523,6 +1550,12 @@ export const implementResult = z.object({
     .max(OUTSIDE_MAX)
     .default([])
     .describe("The open tasks that need the app or the user. Do not tick them."),
+  // add-repo.md section 5.2. The name only fills the form of the user, so the app can cut it.
+  needsRepo: z
+    .object({ repo: z.string().min(1).max(200).describe("The repository as PROJECT/repo."), why: z.string().max(300) })
+    .nullable()
+    .default(null)
+    .describe("The repository that the task must change too and that ./context/repos.md does not list. Else null."),
   coverage,
 });
 // The result of a comment run. The schema for the CLI has no pushback, because the user chose Fix (task-comments.md section 3.6). The app
@@ -1536,8 +1569,11 @@ const commentPoints = <const V extends readonly [string, ...string[]]>(verdicts:
 };
 export const commentsResult = implementResult.extend({ points: commentPoints(["fixed", "cannot", "objection", "pushback"]) });
 export type ImplementResult = z.infer<typeof commentsResult>;
-export const implementJsonSchema = (comments = false): Record<string, unknown> =>
-  aiJsonSchema(comments ? implementResult.extend({ points: commentPoints(["fixed", "cannot", "objection"]) }) : implementResult);
+// askRepo: the run may ask for a repository (add-repo.md section 4.1). Other runs do not see needsRepo.
+export const implementJsonSchema = (comments = false, askRepo = false): Record<string, unknown> => {
+  const s = comments ? implementResult.extend({ points: commentPoints(["fixed", "cannot", "objection"]) }) : implementResult;
+  return aiJsonSchema(askRepo ? s : s.omit({ needsRepo: true }));
+};
 
 // find-commands.md sections 2.3 and 2.4a: one change of a "Find the commands" run. The app checks each one (proposals.ts checkFound),
 // so the kind rules are no schema caps. null timeoutSec keeps the stored limit, or takes the default of the kind.

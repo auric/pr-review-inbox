@@ -6,8 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { taskResumeInput } from "../../src/shared/dto";
-import { BLOCKED_CAUSES, BLOCKED_KINDS, REASON_EXITS, type ReasonExit, taskBlocked } from "../../src/shared/task";
+import { taskRepoAskInput, taskResumeInput } from "../../src/shared/dto";
+import { BLOCKED_CAUSES, BLOCKED_KINDS, REASON_EXITS, type ReasonExit, repoAskText, stepDetail, taskBlocked } from "../../src/shared/task";
 
 console.log(`reasons.test.ts imported from ${Bun.resolveSync("../../src/shared/task", import.meta.dir)}`);
 
@@ -19,7 +19,8 @@ const ROUTES = new Set(
   ),
 );
 // part-session.md section 9.3.6: the new routes, and the package that adds each. ps4-plan.md WP-4 built hold, skip, and restart.
-const NEW_ROUTES: Record<string, string> = {};
+// add-repo.md: WAR-2 adds repo-ask, and then removes this entry and both planned marks.
+const NEW_ROUTES: Record<string, string> = { "POST /tasks/:id/repo-ask": "WAR-2" };
 // The kinds that have a cause in the table of section 9.4.
 const CAUSED = ["question", "red", "denied_path", "error", "budget", "size", "stuck"];
 
@@ -68,9 +69,9 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     }
   });
 
-  test("AC-B354: no exit is planned; each option of an exit parses in taskResumeInput", () => {
+  test("AC-B354: no exit is planned but the exits of repo; each option of an exit parses in taskResumeInput", () => {
     const exits = entries.flatMap(([, x]) => [x.primary, ...x.other]);
-    expect(exits.filter((e) => "planned" in e && e.planned)).toEqual([]);
+    expect(exits.filter((e) => "planned" in e && e.planned)).toEqual([REASON_EXITS.repo.primary, ...REASON_EXITS.repo.other.slice(0, 1)]);
     const options = new Set(exits.flatMap((e) => ("option" in e && e.option ? [e.option] : [])));
     // fix-setup-checks.md section 5.3: repair is "Let Claude find a fix", built with WP-FS4, so it is no planned exit.
     // CHECK_STOPS: checks is "Run the checks again", which starts no fix run.
@@ -102,6 +103,31 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     const stops = entries.filter(([, x]) => [x.primary, ...x.other].some((e) => "route" in e && e.route === "POST /tasks/:id/stop"));
     expect(entries.map(([k]) => k).filter((k) => !stops.some(([s]) => s === k))).toEqual(["red/update", "update", "held"]);
     expect(entries.filter(([, x]) => "app" in x.primary).map(([k]) => k)).toEqual(["slot", "usage/armed"]);
+  });
+});
+
+describe("a repository request (add-repo.md section 5)", () => {
+  test("the route input: refuse, add with and without a base; a bad name, branch, or choice does not parse", () => {
+    const ok = (o: object) => taskRepoAskInput.safeParse({ version: 1, step: 4, ...o }).success;
+    const add = { choice: "add", project: "PROJ", repo: "lib" };
+    expect([ok({ choice: "refuse" }), ok(add), ok({ ...add, base: "release/2.1" })]).toEqual([true, true, true]);
+    for (const bad of [
+      {},
+      { choice: "skip" },
+      { choice: "add" },
+      { ...add, repo: "../lib" },
+      { ...add, project: "https://git.example" },
+      { ...add, base: "a..b" },
+      { ...add, base: "" },
+      { ...add, step: 0 },
+    ])
+      expect([bad, ok(bad)]).toEqual([bad, false]);
+  });
+
+  test("the texts of the reason, and an old step row without a request", () => {
+    expect(repoAskText("PROJ/lib")).toBe("Needs you: Claude needs another repository: PROJ/lib.");
+    expect(REASON_EXITS.repo.primary.label).toBe("Add the repository");
+    expect(stepDetail.parse({}).repoAsk).toBeNull();
   });
 });
 

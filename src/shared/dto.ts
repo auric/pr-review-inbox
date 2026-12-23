@@ -2147,6 +2147,20 @@ export const taskAllowInput = z.object({
   shellWarning: z.literal(true).optional(),
 });
 export type TaskAllowInput = z.infer<typeof taskAllowInput>;
+// POST /api/tasks/:id/repo-ask (docs/plans/review-v2/add-repo.md section 5.3): the answer to the repository request of the step. base: the
+// base branch in the added repository. Absent: the app picks it.
+export const taskRepoAskInput = z.discriminatedUnion("choice", [
+  z.object({ version, step: positiveInt, choice: z.literal("refuse") }),
+  z.object({
+    version,
+    step: positiveInt,
+    choice: z.literal("add"),
+    project: z.string().regex(REPO_NAME),
+    repo: z.string().regex(REPO_NAME),
+    base: branchName.optional(),
+  }),
+]);
+export type TaskRepoAskInput = z.infer<typeof taskRepoAskInput>;
 // POST /api/tasks/:id/commands/:step (fix-setup-checks.md section 8): Approve or Discard for each command change of the step. n: the
 // index of the change. The argv comes from the stored change, never from this input. find-commands.md section 2.5: a finder row has up
 // to FOUND_COMMANDS_MAX changes, and a repair row fewer.
@@ -2602,6 +2616,8 @@ export type TaskPlanDto = {
 export type TaskShellDto = { mode: ShellMode; allow: AllowEntry[]; bashTimeoutSec: number; warned: boolean; checks: number };
 // The request of the step that waits on blocked kind allow. warning: "Allow for this repository" needs the first-use warning.
 export type TaskAllowAskDto = { step: number; requests: AllowRequest[]; warning: boolean };
+// add-repo.md section 5.2: the open repository request of the step. repo, why: the words of Claude, so plain text only.
+export type TaskRepoAskDto = { step: number; repo: string; why: string };
 // fix-setup-checks.md section 7: the command changes of the repair row that the reason command names. n of a decision is the index in
 // proposals. stale: the approved command changed since the run, so Approve gives 409.
 export type TaskCommandAskDto = { step: number; proposals: (CommandProposal & { stale: boolean })[] };
@@ -2699,6 +2715,8 @@ export type TaskDto = TaskRowDto & {
   // spec.md section 6.21. allowAsk: null unless the task waits on blocked kind allow.
   shell: TaskShellDto;
   allowAsk: TaskAllowAskDto | null;
+  // add-repo.md section 5.2. null unless the task waits on blocked kind repo.
+  repoAsk: TaskRepoAskDto | null;
   // fix-setup-checks.md section 7. null unless the task waits on blocked kind command.
   commandAsk: TaskCommandAskDto | null;
   commandFind: TaskCommandFindDto;

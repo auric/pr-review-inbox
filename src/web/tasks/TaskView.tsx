@@ -94,6 +94,7 @@ import {
   prTarget,
   questionPart,
   questionSource,
+  REPO_ASK_FORM,
   readyNotes,
   replyPlace,
   replyPosts,
@@ -591,6 +592,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         return (document.getElementById(ALLOW_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "commands":
         return (document.getElementById(COMMAND_FORM) as HTMLFormElement | null)?.requestSubmit();
+      case "add-repo":
+        return (document.getElementById(REPO_ASK_FORM) as HTMLFormElement | null)?.requestSubmit();
+      // WAR-3 of add-repo.md sends the choice.
+      case "refuse-repo":
+        return;
       case "edit-plan": {
         const d = docList(t)[0] ?? null;
         setTab("spec");
@@ -831,6 +837,10 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       </Button>
     ) : a.kind === "allow" ? (
       <Button ref={primaryRef} data-primary type="submit" form={ALLOW_FORM} disabled={busy}>
+        {a.label}
+      </Button>
+    ) : a.kind === "add-repo" ? (
+      <Button ref={primaryRef} data-primary type="submit" form={REPO_ASK_FORM} disabled={busy}>
         {a.label}
       </Button>
     ) : a.kind === "commands" ? (
