@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. Nothing of wave WAR is built. Q11 to Q14 are open. The sections below assume Yes to each. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. Q11 to Q14 are open. The sections below assume Yes to each. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -168,7 +168,7 @@ The state comes from task_repo, task_pr, and the worktree. No new column stores 
 | The worktree folder is gone | same | O | C | P | F | R | M | D (note 4) |
 
 - "n/a": the event cannot occur in that state, because the thing it needs does not exist.
-- Note 1: the commit stays local. A merged or declined PR takes no push (`task-status.ts:115-116`).
+- Note 1: the commit stays local. After a decline, the push of the parent of a submodule is refused too, because its pin would name that commit. A merged or declined PR takes no push (`task-status.ts:115-116`).
 - Note 2: refused when any repository of the part is on the server (`loop.ts:5119`).
 - Note 3: the pre-flight blocks the task with the existing sentence. The row does not change.
 - Note 4: the next driver makes the folder again from the branch in the app copy. Uncommitted work in it is lost, as for the main repository.
@@ -271,7 +271,7 @@ z.discriminatedUnion("choice", [
 
 **Known limits**
 - When only PROJ/lib changed, the dialog still lists PROJ/app with 0 files (`repos.ts:399-423`). Only the PR of the main repository moves the part on (`pr.ts:525-543`). Bitbucket probably refuses a PR without commits. This can occur today with a planned repository. WAR-2 adds a test that shows the result.
-- After the first PR opened, a repository that changes for the first time gets no button for its PR. `partWait` counts only pushed rows (`task-status.ts:113-116`). This affects submodules today. WAR-4 fixes it, and only then may a run with an open PR ask.
+- Fixed by the first part of WAR-4: after the first PR opened, a repository that changes for the first time got no button for its PR, because `partWait` counted only pushed rows. A run with an open PR may ask only after the last step of WAR-4.
 
 ## 7. Work packages
 
@@ -321,6 +321,7 @@ z.discriminatedUnion("choice", [
 - Risk: a long first copy looks stuck. The text and a working Stop cover it.
 
 ### WAR-4. PR of a late repository
+- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). The "no PR yet" condition is not changed yet.
 - Files: `task-status.ts`, `web/tasks/model.ts`, `TaskView.tsx`, then the "no PR yet" condition in `loop.ts`.
 - Behavior: a changed repository without a PR beside an open PR gives "Push and open the PR for PROJ/lib…".
 - Tests: `row-waits.test.ts`, `tasks-model.test.ts`, `multi-pr.test.ts`, and the Close, Reopen, merge, and decline rows of section 4.1.
@@ -381,7 +382,7 @@ z.discriminatedUnion("choice", [
 - Whether Bitbucket answers 403 or 404 for a repository that the token cannot see. The design handles both.
 - What Bitbucket answers to a PR without commits, and what the part then does.
 - Whether a test expects the stored "no" of the write check (WAR-0).
-- The fault of "Add to plan" (WAR-5) and the missing button (WAR-4) are read in the code, not reproduced.
+- The fault of "Add to plan" (WAR-5) is read in the code, not reproduced. Tests reproduced the missing button (WAR-4).
 - How often Claude asks without need. Gate UAR shows it. The prompt line may need one change.
 
 ## 11. Next steps outside this wave

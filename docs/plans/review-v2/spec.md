@@ -1884,6 +1884,7 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 | h | built, no PR yet | "Needs you: push and open the PR" | Push and open the PR…, or Update from <base> after new base commits (then the push is in More) |
 | i | the server reports conflicts, and all commits are pushed | "Needs you: conflicts with the base branch" | Update from <base> |
 | j | Claude asked for the newest base, and the base has new commits | "Needs you: update from the base branch" | Update from <base> |
+| k1 | the main PR is open, and another repository of the part has commits and no PR (add-repo.md, WAR-4) | "Needs you: push and open 1 more PR", "Needs you: push and open 2 more PRs" | Push and open the PR for <repo>…, or Push and open 2 PRs… |
 | k | commits that are not on the server | "Needs you: push the new commits" | Push to <branch>, or Push and post N replies |
 | l | comment groups that take a choice (task-comments.md section 3.1) | "Needs you: 3 comment groups" | Send N groups to Claude, else Post N replies |
 | m | accepted replies that can post | "Needs you: 2 replies to post" | Post 2 replies |

@@ -12,6 +12,7 @@ import type { TaskDiffDto } from "../../shared/dto";
 import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
 import { MAX_PR_TITLE } from "../../shared/review";
 import { BUILT_PARTS, type PartKind, type PartState, TASK_STATE_TEXT } from "../../shared/task";
+import { childPushes } from "../../shared/task-status";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { writeProblem } from "../bitbucket/errors";
@@ -363,6 +364,12 @@ const createSentence = (e: unknown, at: { project: string; repo: string }) =>
 
 const nameOf = (r: Pick<PrRow, "project" | "repo">) => `${r.project}/${r.repo}`;
 
+// Why the push of a parent stops: its commit points at a commit of r.waits that is not on the server (repos.ts prRows).
+const waitsText = (r: PrRow, rows: readonly PrRow[]) =>
+  rows.some((x) => nameOf(x) === r.waits && x.state === "declined")
+    ? `${nameOf(r)} waits, because the PR of ${r.waits} is declined and its new commits are not on the server. Open that PR again, then try again.`
+    : `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`;
+
 // ps6-ps7-plan.md section 1 item 7: the most time that "Push to <branch>" waits for one sync cycle.
 export const SYNC_WAIT_MS = 60_000;
 
@@ -623,9 +630,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push.
       let out: { error: string | null; failed: boolean; notes?: string[] };
       try {
-        out = r.waits
-          ? { error: `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`, failed: false }
-          : await pushOne(db, t, part, r);
+        out = r.waits ? { error: waitsText(r, rows), failed: false } : await pushOne(db, t, part, r);
       } catch (e) {
         out = { ...thrown(r.branch, e), failed: true };
       }
@@ -651,7 +656,11 @@ export function createPrOpener(deps: OpenPrDeps) {
       .rows.filter((r) => want.includes(r.taskRepo))
       .map((r) => r.taskRepo);
     await matchBase(db, id, partId);
-    await pushRows(db, id, partId, want);
+    // A row with its PR cannot be in the list, but its new commits must not stop the push of its parent.
+    const { rows } = fresh(db, id, partId);
+    const listed = rows.filter((r) => want.includes(r.taskRepo));
+    const kids = childPushes(rows, listed).filter((r) => r.remotePr !== null);
+    await pushRows(db, id, partId, [...want, ...kids.map((r) => r.taskRepo)]);
     const provider = await deps.settings.provider().catch(() => null);
     const urls = new Map<number, string>();
     let opened = 0;
@@ -811,6 +820,10 @@ export function createPrOpener(deps: OpenPrDeps) {
     const sname = `${sub.project}/${sub.repo}`;
     if (row.pointer_state === "merged_commit") return { status: 200, task: taskDto(db, t) };
     if (row.state !== "merged") return conflict(db, id, `The ${sname} PR is not merged yet.`);
+    // The push of the parent would point at commits of a declined PR that nobody can fetch.
+    const rows = prRows(db, t, part);
+    const main = rows.find((r) => r.role === "main") as PrRow;
+    if (rows.some((r) => nameOf(r) === main.waits && r.state === "declined")) return conflict(db, id, waitsText(main, rows));
     const provider = await deps.settings.provider().catch(() => null);
     if (!provider) return conflict(db, id, "Configure the Bitbucket URL and token first.");
     let merge: string | null = null;
@@ -881,9 +894,20 @@ export function createPrOpener(deps: OpenPrDeps) {
       return fail(step, `The app could not move the pointer of ${path}: ${noUrl((e as Error).message)}`);
     }
     changed(id);
-    // The push of the parent with its lease.
+    // The push of the parent with its lease. Its commit can also move the pin of another submodule, which goes first.
     const f = fresh(db, id, partId);
     const main = f.rows.find((r) => r.role === "main") as PrRow;
+    const kids = childPushes(f.rows, [main]);
+    const kidFailed = await pushRows(
+      db,
+      id,
+      partId,
+      kids.map((r) => r.taskRepo),
+    );
+    if (kidFailed) {
+      db.query(Q.pointerError).run({ id: taskPr, error: kidFailed.error });
+      return;
+    }
     const push = insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(main) }, now());
     changed(id);
     let error: string | null;
@@ -918,7 +942,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     await matchBase(db, t.id, before.id);
     const part = db.query(Q.part).get({ part: before.id, task: t.id }) as PartRow;
     const rows = prRows(db, t, part);
-    const want = rows.filter((r) => r.head && r.pushed !== r.head).map((r) => r.taskRepo);
+    // A declined PR takes no push. Only the main row can be declined here: "Push and move" opens its PR again after the push.
+    const want = rows.filter((r) => r.head && r.pushed !== r.head && (r.role === "main" || r.state !== "declined")).map((r) => r.taskRepo);
     if (!want.length) return null;
     const pf = await preflight(db, preflightDeps, t, part.branch, new Map(rows.map((r) => [r.taskRepo, r.pushed])));
     if (pf) return conflict(db, t.id, pf.text);

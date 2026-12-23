@@ -177,6 +177,7 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 - "Push and open 2 PRs" pushes every branch first. Then it opens the pull requests, the submodules first.
 - Each description links the other pull requests.
 - Before the send, each row shows "Not pushed" or "Pushed, no PR yet". After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
+- When a repository changes for the first time after the main pull request opened, the button says "Push and open the PR for PROJ/lib…". The dialog then shows only that repository. Open its pull request first, then push the main repository. When a submodule with a declined pull request has new commits, the main repository waits. Open that pull request again first.
 - A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request.
 - To get the texts before you open the dialog, turn on "Write the PR texts when the build ends" in Settings, Task defaults.
 

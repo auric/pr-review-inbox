@@ -17,11 +17,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { TaskDto, TaskPartDto, TaskPrDto } from "../../shared/dto";
 import { MAX_TASK_REVIEWERS } from "../../shared/dto";
+import { plural } from "../../shared/outcome";
 import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
+import { BUILT_PARTS } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
 import { failText } from "../shell/model";
 import { type PrOwnText, usePrText, useStartPrText, useTaskDiff } from "./data";
-import { prName, prRowLook, prTarget, prTitle, type RowLook, rowSize } from "./model";
+import { childPushes, listText, prName, prRowLook, prTarget, prTitle, type RowLook, rowSize } from "./model";
 
 // spec.md section 6.12, the PR text: the open of the dialog starts the run once per head. Until its text comes, the fields hold the
 // template text. A field that the user changed keeps the change. text: what "Push and open" sends. undefined: the template, as for the
@@ -31,7 +33,7 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean, row?: TaskPrDt
   const own = part.kind !== "spec";
   const head = row ? row.head : part.head;
   // The server starts the run only for a row that waits for its PR (pr-text.ts startPrText).
-  const waits = own && part.state === "self_reviewed" && (row ?? part).remotePr === null;
+  const waits = own && (row ? BUILT_PARTS.has(part.state) : part.state === "self_reviewed") && (row ?? part).remotePr === null;
   const q = usePrText(t.id, part.id, head, open && own, row?.taskRepo);
   const start = useStartPrText(t.id, part.id, row?.taskRepo);
   const { mutate } = start;
@@ -359,6 +361,8 @@ export function OpenPrsDialog(props: {
   part: TaskPartDto;
   runner: string;
   rows: TaskPrDto[];
+  // Every row of the part. A submodule with its PR can have commits that go out with the push of its parent.
+  all: TaskPrDto[];
   open: boolean;
   busy: boolean;
   error: string | null;
@@ -387,10 +391,15 @@ export function OpenPrsDialog(props: {
   const failures = looks.filter((l) => l.state === "failed").length;
   const failed = failures > 0;
   const main = rows.find((r) => r.role === "main");
+  const what = plural(rows.length, "PR");
+  const also = childPushes(
+    props.all,
+    rows.filter((r) => r.remotePr === null),
+  ).filter((r) => r.remotePr !== null);
   const branch = main?.branch ?? rows[0]?.branch ?? "";
   const note = working
     ? "The app pushes the branches and opens the PRs. You can close this dialog. The work goes on."
-    : !unsent && failed
+    : !unsent && failed && rows.length > 1
       ? `${opened} of ${rows.length} PRs are open.`
       : "";
   return (
@@ -398,11 +407,12 @@ export function OpenPrsDialog(props: {
       <DialogContent className="flex flex-col sm:max-w-[720px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
         <DialogHeader>
           <DialogTitle>
-            Push <span translate="no">{branch}</span> and open {rows.length} PRs?
+            Push <span translate="no">{branch}</span> and open {what}?
           </DialogTitle>
           <DialogDescription>
             The app pushes only this branch, and only now. It never pushes to a base branch. Submodules go first, because their parent
             points at their commit.
+            {also.length > 0 && ` The app also pushes the new commits of ${listText(also.map(prName))}.`}
           </DialogDescription>
         </DialogHeader>
         {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}
@@ -492,7 +502,7 @@ export function OpenPrsDialog(props: {
                 Cancel
               </Button>
               <Button disabled={props.busy} onClick={() => props.onSend(rows.map(inputOf))}>
-                {props.busy ? "Pushing…" : `Push and open ${rows.length} PRs`}
+                {props.busy ? "Pushing…" : `Push and open ${what}`}
               </Button>
             </>
           ) : (

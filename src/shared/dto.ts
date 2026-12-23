@@ -2432,6 +2432,8 @@ export type TaskPrDto = {
   pointer: "task_branch" | "merged_commit" | null;
   // The changed submodule of this row that is not on the server yet, as "PROJ/lib". The push of this row waits for it (pr.ts pushRows).
   waits: string | null;
+  // The head is the base commit, so a PR of this row has no commit.
+  same?: true;
   reviewers: string[];
   build: BuildDto | null;
 };
@@ -2487,13 +2489,14 @@ export type PartWaitKind =
   | "open-pr"
   | "conflicts"
   | "asked"
+  | "late-pr"
   | "push"
   | "replies"
   | "sorted"
   | "comments"
   | "build"
   | "changes";
-// part: the task_part ID. n: the count of open-failed, replies, sorted, and comments. head: the commit of a failed build.
+// part: the task_part ID. n: the count of open-failed, late-pr, replies, sorted, and comments. head: the commit of a failed build.
 export type PartWait = { part: number; kind: PartWaitKind; n: number | null; head: string | null };
 
 // GET /api/tasks. A row of the Tasks view. progress: the facts of the status line (spec.md section 6.12, Inbox). part: the ordinal of

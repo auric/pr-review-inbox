@@ -5,7 +5,7 @@
 // merged. The merge commit comes from the MERGED activity (Gate G17), else from properties.mergeCommit, else the user confirms the newest
 // base commit. Temp bare remotes and the fake Bitbucket. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
@@ -13,6 +13,7 @@ import { createPrOpener } from "../../src/server/tasks/pr";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitlinkAt } from "../../src/server/tasks/update";
 import type { TaskDto } from "../../src/shared/dto";
+import { taskView } from "../../src/web/tasks/model";
 import { BRANCH, cleanup, KEY, multiTask, SLOW } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "bitbucket/provider"])
@@ -26,8 +27,8 @@ const dto = (s: S): TaskDto => taskDto(s.db, s.t());
 const rowOf = (t: TaskDto, repo: string) => t.prs.find((r) => r.repo === repo) as TaskDto["prs"][number];
 
 // Both PRs open, then Bitbucket merges the lib PR into main with a merge commit, and the sync marks the row merged.
-async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogus" } = {}) {
-  const s = await multiTask({ forge: true });
+async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogus"; other?: "late" } = {}) {
+  const s = await multiTask({ forge: true, ...(o.other && { other: o.other }) });
   const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
   const t = dto(s);
   const rows = t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] }));
@@ -191,6 +192,46 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect(existsSync(join(wt.repo, "out", "app.obj"))).toBe(true);
       // The submodule worktree moves to the merge commit with `git clean -ffd`, as it resets the tracked command-made paths there.
       expect(existsSync(join(wt.repo, "lib", "out", "lib.obj"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "add-repo.md WAR-4: the push of the parent sends the commits of another submodule first; a failed one stops it",
+    async () => {
+      const { s, op, lib, appHead } = await merged({ other: "late" });
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      const click = async () => {
+        expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      expect(taskView(dto(s), { runner: "Claude", forge: "Bitbucket", now: 1 }).status).toEndWith(
+        "The button pushes PROJ/other and PROJ/app.",
+      );
+      // A declined PR takes no push, so the parent does not move.
+      const other = rowOf(dto(s), "other").id as number;
+      s.db.query("UPDATE task_pr SET state = 'declined', remote_pr = 7 WHERE id = $other").run({ other });
+      const flow = s.flow();
+      const refused = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
+      expect([refused.status, "error" in refused && refused.error]).toEqual([
+        409,
+        "PROJ/app waits, because the PR of PROJ/other is declined and its new commits are not on the server. Open that PR again, then try again.",
+      ]);
+      expect(s.flow()).toEqual(flow);
+      s.db.query("UPDATE task_pr SET state = 'changed', remote_pr = NULL WHERE id = $other").run({ other });
+      const hooks = join(s.m.remotes.other as string, "hooks");
+      mkdirSync(hooks, { recursive: true });
+      writeFileSync(join(hooks, "pre-receive"), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(hooks, "pre-receive"), 0o755);
+      await click();
+      expect(s.flow().slice(-2)).toEqual(["commit:pointer:ok", "push:PROJ/other:failed"]);
+      expect((await appRemoteHead(s)).trim()).toBe(appHead);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "task_branch", error: rowOf(dto(s), "other").error });
+      rmSync(join(hooks, "pre-receive"));
+      await click();
+      expect(s.flow().slice(-2)).toEqual(["push:PROJ/other:ok", "push:PROJ/app:ok"]);
+      expect(rowOf(dto(s), "lib").pointer).toBe("merged_commit");
+      expect(rowOf(dto(s), "other")).toMatchObject({ state: "pushed", remotePr: null });
     },
     SLOW,
   );

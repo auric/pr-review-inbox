@@ -71,6 +71,7 @@ import {
   gitNote,
   goneBase,
   keepsFocus,
+  latePrs,
   NO_MERGE,
   noteEditable,
   offersPost,
@@ -250,6 +251,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // The PR rows of a part that changes several repositories. One row keeps the one-PR dialog and route.
   const rows = partRows(t, part);
   const several = rows.length > 1;
+  const lateRows = latePrs(rows);
   // The reviewers that the user picked per repository, and the newest step ID when each row went to the server (model.ts prRowLook).
   const [picks, setPicks] = useState<Record<number, string[]>>({});
   const [sent, setSent] = useState<Record<number, number>>({});
@@ -652,11 +654,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "open-pr": {
         setPrError(null);
         setErrorText(null);
+        setSent({});
         // spec.md section 6.18.5: the base check runs before the dialog. A base that moved now shows its row with "Open the PR as is".
         const moved = (x: TaskDto) => x.bases.some((b) => b.newCommits > 0);
         return act.mutate(
           { kind: "base-check" },
-          { onSuccess: (d) => (moved(t) || !moved(d) ? setPrOpen(true) : undefined), onError: () => setPrOpen(true) },
+          { onSuccess: (d) => (lateRows.length || moved(t) || !moved(d) ? setPrOpen(true) : undefined), onError: () => setPrOpen(true) },
         );
       }
       case "show-diff":
@@ -783,7 +786,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   }, [at, fresh]);
 
   // spec.md section 6.16.8: the dialog of several rows stays open while the server works, and closes when every row has its PR.
-  const allOpen = several && rows.every((r) => r.remotePr !== null);
+  // After the main PR opened, the dialog holds the late repositories and the rows that it sent.
+  const prList = rows.some((r) => r.role === "main" && r.remotePr !== null)
+    ? rows.filter((r) => lateRows.includes(r) || sent[r.taskRepo] !== undefined)
+    : rows;
+  const allOpen = several && prList.every((r) => r.remotePr !== null);
   useEffect(() => {
     if (allOpen) setPrOpen(false);
   }, [allOpen]);
@@ -1264,7 +1271,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           t={t}
           part={part}
           runner={runner}
-          rows={rows}
+          rows={prList}
+          all={rows}
           open={prOpen}
           busy={busy}
           error={prError}

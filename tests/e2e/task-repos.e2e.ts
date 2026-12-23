@@ -244,3 +244,69 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   // The pointer move opens no PR.
   expect(pointed.creates).toHaveLength(3);
 });
+
+test("a submodule that changes after the PR opened: its own button, a dialog with its row only, then the push of the pin", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  const claude = {
+    stream: "task" as const,
+    spec: { ...SPEC, repos: [] },
+    review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
+  };
+  const APP_TEST = 'import { expect, test } from "bun:test";\ntest("the app works", () => expect(1).toBe(1));\n';
+  const build = { writes: [{ path: "repo/tests/lib.test.ts", text: APP_TEST }], ticks: { path: "*", ids: ["*"] } };
+  await control("claude", { ...claude, seq: { "implement:build": [build] } });
+  await openApp(page);
+  await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
+  await page.getByLabel("Access token").fill(E2E_TOKEN);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Access token")).toBeHidden();
+  expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
+  await taskRepos({ clone: true });
+  const created = await api(page, "POST", "/api/tasks", { project: "PROJ1", repo: "app", key: JIRA_ISSUE });
+  await openApp(page, `/tasks/${(created.json as { id: number }).id}`);
+  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click({ timeout: 60_000 });
+  await expect(status(page)).toHaveText(/^The plan is ready/, { timeout: 60_000 });
+  await page.getByRole("checkbox", { name: "I understand" }).check();
+  await primary(page).click();
+
+  // 1. Only PROJ1/app changed, so the part has one PR.
+  await expect(primary(page)).toHaveText("Push and open the PR…", { timeout: 180_000 });
+  await primary(page).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Push and open PR" }).click();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  await expect(status(page)).toHaveText(/^Waiting for the review of your PR\./, { timeout: 60_000 });
+  const first = await taskRepos();
+  expect(first.creates).toEqual([createOf("app")]);
+
+  // 2. A message changes lib for the first time.
+  const change = { writes: [{ path: "repo/lib/lib.c", text: "int lib = 2;\n" }] };
+  await control("claude", { ...claude, seq: { "implement:build": [build], "implement:instruct": [change] } });
+  const tell = page.locator("[data-tell]");
+  await tell.getByRole("textbox").fill("Set the lib value to 2.");
+  await tell.getByRole("button", { name: /^Send to \S+$/ }).click();
+  await expect(primary(page)).toHaveText(`Push and open the PR for ${LIB}…`, { timeout: 180_000 });
+  await expect(status(page)).toHaveText(`${LIB} has commits and no PR yet. Open its PR first. Then push the other new commits.`);
+
+  // 3. The dialog holds only the lib row, with the text of its own run. A refused create keeps the dialog with Try again.
+  await taskRepos({ refuse: true });
+  await primary(page).click();
+  await expect(dialog.getByRole("heading")).toHaveText(`Push ${BRANCH} and open 1 PR?`);
+  await expect(dialog.locator("[data-pr-row]")).toHaveCount(1);
+  const row = dialog.locator(`[data-pr-row="${LIB}"]`);
+  await expect(row.locator('[data-pr-text="done"]')).toBeVisible({ timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Push and open 1 PR" }).click();
+  await row.getByRole("button", { name: `Try again for ${LIB}` }).click({ timeout: 60_000 });
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  const opened = await taskRepos();
+  expect(opened.creates).toEqual([createOf("app"), createOf("lib"), createOf("lib")]);
+  expect(opened.heads.app[BRANCH]).toBe(first.heads.app[BRANCH]);
+
+  // 4. Then the push of PROJ1/app moves the pin to a commit that is on the server.
+  await expect(primary(page)).toHaveText(`Push to ${BRANCH}`);
+  await primary(page).click();
+  await expect(status(page)).toHaveText(/^All 2 PRs are open\./, { timeout: 60_000 });
+  expect((await taskRepos({ branch: BRANCH })).gitlink).toBe(opened.heads.lib[BRANCH]);
+});

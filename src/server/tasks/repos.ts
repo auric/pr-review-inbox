@@ -378,6 +378,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       running: running([`${r.project}/${r.repo}`]),
       pointer: p.pointer_state,
       waits: null,
+      ...(p.head === p.base_commit && { same: true as const }),
       parent: r.parent,
       depth: r.depth,
       access: r.access,

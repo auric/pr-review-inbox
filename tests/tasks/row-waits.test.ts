@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { listPrs } from "../../src/server/inbox/queries";
 import { openDb } from "../../src/server/storage/db";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { partComments } from "../../src/server/tasks/task-pr";
@@ -377,6 +378,138 @@ describe("a task with several PRs (spec.md section 6.12, Several parts)", () => 
         .run({ id: h.id, key, i, category });
     }
     expect(h.look()).toEqual(["Needs you: the PR build failed", true, "fix-build"]);
+  });
+});
+
+// A repository that changes for the first time after the main PR opened (add-repo.md, WAR-4): commits and no PR.
+describe("a late repository without a PR", () => {
+  type Late = { role?: "submodule" | "added"; state?: string; pushed?: string | null; head?: string; part?: number };
+  const late = (h: ReturnType<typeof setup>, repo: string, o: Late = {}) => {
+    const added = o.role === "added";
+    const { id } = h.one(
+      `INSERT INTO task_repo (task, role, project, repo, parent, path, depth, access, base_branch, base_commit, created_at)
+        VALUES ($id, $role, 'PROJ', $repo, $parent, $path, $depth, 'edit', 'main', $b, 1) RETURNING id`,
+      {
+        id: h.id,
+        role: o.role ?? "submodule",
+        repo,
+        parent: added ? null : h.main,
+        path: added ? null : repo,
+        depth: added ? 0 : 1,
+        b: BASE,
+      },
+    );
+    h.db
+      .query(
+        `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state)
+          VALUES ($part, $repo, 'b', 'main', $b, $head, $pushed, $state)`,
+      )
+      .run({
+        part: h.ids[o.part ?? 0] as number,
+        repo: id,
+        b: BASE,
+        head: o.head ?? NEW,
+        pushed: o.pushed ?? null,
+        state: o.state ?? "changed",
+      });
+    return id;
+  };
+  const label = (h: ReturnType<typeof setup>) => {
+    const d = taskDto(h.db, h.row());
+    return (partsPlan(d) ? subtaskView(d, null, OPTS) : taskView(d, OPTS)).primary?.label;
+  };
+  const ONE = ["Needs you: push and open 1 more PR", true, "open-pr"];
+
+  test("a submodule and an added repository: the row and the button name the PR, before the push of the main repository", () => {
+    for (const role of ["submodule", "added"] as const)
+      for (const plan of ["one", "parts"] as const)
+        for (const unpushed of [false, true]) {
+          const h = setup("ready", plan, [open({ unpushed, comments: 1, accepted: 1 })]);
+          late(h, "lib", { role });
+          expect(h.look()).toEqual(ONE);
+          expect(label(h)).toBe("Push and open the PR for PROJ/lib…");
+        }
+  });
+
+  test("a branch that is on the server without its PR waits too; a branch without commits does not", () => {
+    const h = setup("ready", "one", [open({})]);
+    late(h, "lib", { state: "pushed", pushed: NEW });
+    expect(h.look()).toEqual(ONE);
+    const none = setup("ready", "one", [open({})]);
+    late(none, "lib", { head: BASE, pushed: BASE });
+    expect(none.look()).toEqual(["Waiting for review", false, "go-pr"]);
+  });
+
+  test("two late repositories: the count; a failed one comes first", () => {
+    const h = setup("ready", "one", [open({})]);
+    late(h, "lib");
+    const tools = late(h, "tools", { role: "added" });
+    expect(h.look()).toEqual(["Needs you: push and open 2 more PRs", true, "open-pr"]);
+    expect(label(h)).toBe("Push and open 2 PRs…");
+    h.db.query("UPDATE task_pr SET state = 'failed', error = 'No.' WHERE task_repo = $tools").run({ tools });
+    expect(h.look()).toEqual(["Needs you: a PR did not open", true, "retry-prs"]);
+    expect(label(h)).toBe("Try again for PROJ/tools");
+    h.db.query("UPDATE task_pr SET state = 'pr_open', remote_pr = 9 WHERE task_repo = $tools").run({ tools });
+    expect(h.look()).toEqual(ONE);
+  });
+
+  test("a pointer move comes first", () => {
+    const h = setup("ready", "one", [open({})]);
+    h.lib({});
+    late(h, "tools");
+    h.db.query("UPDATE task_pr SET state = 'merged', pointer_state = 'task_branch' WHERE pr IS NOT NULL").run();
+    expect(h.look()).toEqual(["Needs you: point at the merged submodule", true, "pointer"]);
+    h.db.query("UPDATE task_pr SET pointer_state = 'merged_commit' WHERE pr IS NOT NULL").run();
+    expect(h.look()).toEqual(ONE);
+  });
+
+  test("a merged or declined main PR takes no late PR", () => {
+    const m = setup("ready", "one", [{ state: "merged", pr: {} }]);
+    m.db.query("UPDATE pull_request SET state = 'MERGED'").run();
+    late(m, "lib");
+    expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+    expect(label(m)).not.toContain("PROJ/lib");
+    const d = setup("ready", "one", [{ state: "declined", pr: { declined: true } }]);
+    late(d, "lib");
+    expect(d.look()).toEqual(["Needs you: the PR was declined", true, "close"]);
+  });
+
+  test("a closed task waits for nothing, and Reopen brings the wait back", () => {
+    const h = setup("ready", "one", [open({})]);
+    late(h, "lib");
+    h.db.query("UPDATE task SET state = 'done', closed_at = 5, closed_from = 'ready' WHERE id = $id").run({ id: h.id });
+    expect(h.look().slice(0, 2)).toEqual(["Closed", false]);
+    h.db.query("UPDATE task SET state = 'ready', closed_at = NULL, closed_from = NULL WHERE id = $id").run({ id: h.id });
+    expect(h.look()).toEqual(ONE);
+  });
+
+  test("a part of several: the late repository of part 1 waits while part 2 builds", () => {
+    const h = setup("implementing", "parts", [open({}), { state: "implementing" }]);
+    late(h, "lib");
+    expect(h.look()).toEqual(ONE);
+    const step = setup("implementing", "parts", [open({ running: true }), { state: "implementing" }]);
+    late(step, "lib");
+    expect(step.look()[1]).toBe(false);
+  });
+
+  test("the notification: one event for the first late repository, none for the second, and none after the PR opened", () => {
+    const h = setup("ready", "one", [open({})]);
+    const note = (now: number) => noteTaskWaits(h.db, [h.id], now, { me: ME });
+    expect(note(10)).toBe(false);
+    late(h, "lib");
+    expect(note(11)).toBe(true);
+    expect(claimTaskEvents(h.db, 12, ME).map((e) => e.text)).toEqual(["Needs you: push and open 1 more PR"]);
+    late(h, "tools");
+    expect(note(13)).toBe(false);
+    h.db.query("UPDATE task_pr SET state = 'pr_open', remote_pr = 9").run();
+    expect(note(14)).toBe(false);
+  });
+
+  test("the line on the main PR in the list says the same", () => {
+    const h = setup("ready", "one", [open({})]);
+    late(h, "lib");
+    const row = listPrs(h.db, ME).find((p) => p.id === h.prs[0]);
+    expect(row?.taskLine).toMatchObject({ status: ONE[0], needsYou: true });
   });
 });
 

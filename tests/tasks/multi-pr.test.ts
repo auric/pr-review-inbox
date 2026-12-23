@@ -337,6 +337,136 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
   );
 });
 
+describe("a repository that changes for the first time after the main PR opened (add-repo.md, WAR-4)", () => {
+  const OPTS = { runner: "Claude", forge: "Bitbucket", now: 1 };
+  const openAll = async (s: S, op: ReturnType<typeof opener>["op"]) => {
+    const t = dto(s);
+    expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) })).status).toBe(202);
+    await op.idle(s.task);
+  };
+
+  test(
+    "the button opens its PR first, and the push of the main repository then moves the pin",
+    async () => {
+      const s = await multiTask({ forge: true, other: "late" });
+      const { op } = opener(s);
+      await openAll(s, op);
+      const opened = rowOf(dto(s), "app").head;
+      expect(taskView(dto(s), OPTS).primary?.kind).toBe("go-pr");
+
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      const t = dto(s);
+      const other = rowOf(t, "other");
+      expect([other.state, other.remotePr, rowOf(t, "app").waits]).toEqual(["changed", null, "PROJ/other"]);
+      const v = taskView(t, OPTS);
+      expect(v.primary).toEqual({ kind: "open-pr", label: "Push and open the PR for PROJ/other…" });
+      expect(v.status).toBe("PROJ/other has commits and no PR yet. Open its PR first. Then push the other new commits.");
+
+      const r = await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: [{ taskRepo: other.taskRepo, reviewers: [] }] });
+      expect(r.status).toBe(202);
+      await op.idle(s.task);
+      expect(s.flow().slice(-2)).toEqual(["push:PROJ/other:ok", "pr:PROJ/other:ok"]);
+      expect(await remoteHead(s.m.remotes.other as string, s.m.app.env)).toBe(other.head);
+      // The pin is not on the server before the PR of the submodule.
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(opened);
+      expect(s.m.forges.app?.prs.get(101)?.description).toContain("- [PROJ/other #101]");
+      const next = dto(s);
+      expect(taskView(next, OPTS).primary?.label).toBe(`Push to ${BRANCH}`);
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: next.version })).status).toBe(202);
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(rowOf(next, "app").head);
+      expect(taskView(dto(s), OPTS).primary?.kind).toBe("go-pr");
+    },
+    SLOW,
+  );
+
+  test(
+    "a refused create keeps Try again, and the retry opens the PR",
+    async () => {
+      const s = await multiTask({ forge: true, other: "late" });
+      const { op } = opener(s);
+      await openAll(s, op);
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/other/pull-requests");
+      const real = s.fake.routes[create];
+      s.fake.routes[create] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      const click = async () => {
+        const t = dto(s);
+        const rows = [{ taskRepo: rowOf(t, "other").taskRepo, reviewers: [] }];
+        expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).status).toBe(202);
+        await op.idle(s.task);
+        return taskView(dto(s), OPTS).primary?.label;
+      };
+      expect(await click()).toBe("Try again for PROJ/other");
+      s.fake.routes[create] = real as NonNullable<typeof real>;
+      expect(await click()).toBe(`Push to ${BRANCH}`);
+    },
+    SLOW,
+  );
+
+  test(
+    "a parent without its PR: the new commits of its submodule with an open PR go first",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/app/pull-requests");
+      const real = s.fake.routes[create];
+      s.fake.routes[create] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      await openAll(s, op);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      s.fake.routes[create] = real as NonNullable<typeof real>;
+      const t = dto(s);
+      expect(rowOf(t, "app").waits).toBe("PROJ/lib");
+      expect(taskView(t, OPTS).status).toEndWith("“Try again” also pushes the new commits of PROJ/lib.");
+      const rows = [{ taskRepo: rowOf(t, "app").taskRepo, reviewers: [] }];
+      expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).status).toBe(202);
+      await op.idle(s.task);
+      expect(s.flow().slice(-3)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:ok", "pr:PROJ/app:ok"]);
+    },
+    SLOW,
+  );
+});
+
+describe("a submodule with a declined PR and new commits (add-repo.md section 4.3, note 1)", () => {
+  const REFUSED =
+    "PROJ/app waits, because the PR of PROJ/lib is declined and its new commits are not on the server. Open that PR again, then try again.";
+  const decline = (s: S, state: string) => s.db.query("UPDATE task_pr SET state = $state WHERE remote_pr IS NOT NULL").run({ state });
+
+  test(
+    "no push of its branch and none of the parent, from the PR rows and from Push; after the PR opens again, both go out",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/app/pull-requests");
+      const real = s.fake.routes[create];
+      s.fake.routes[create] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      const click = async () => {
+        const t = dto(s);
+        const rows = t.prs.filter((r) => r.remotePr === null).map((r) => ({ taskRepo: r.taskRepo, reviewers: [] }));
+        expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      await click();
+      s.fake.routes[create] = real as NonNullable<typeof real>;
+      const heads = async () => [await remoteHead(s.m.lib.remote, s.m.lib.env), await remoteHead(s.m.app.remote, s.m.app.env)];
+      const before = await heads();
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      decline(s, "declined");
+      await click();
+      expect(rowOf(dto(s), "app").error).toBe(REFUSED);
+      expect(await heads()).toEqual(before);
+      const r = await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      expect([r.status, "error" in r && r.error]).toEqual([409, REFUSED]);
+      expect(await heads()).toEqual(before);
+      decline(s, "pr_open");
+      await click();
+      const t = dto(s);
+      expect(await heads()).toEqual([rowOf(t, "lib").head, rowOf(t, "app").head]);
+      expect(rowOf(t, "app").state).toBe("pr_open");
+    },
+    SLOW,
+  );
+});
+
 describe("withRelated (spec.md section 6.16.8, Links)", () => {
   test("appends the links, replaces an earlier link section, and keeps a PR without a link as text", () => {
     const one = withRelated("Goal.\r\n\r\nThe plan: specs/plan.md", [{ name: "PROJ/lib", id: 41, url: "https://h/pr/41" }]);

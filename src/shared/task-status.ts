@@ -65,7 +65,7 @@ export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "ado
   // The lower part merged, and a base check told how.
   lower: boolean;
   // The PR rows of the part (TaskDto.prs).
-  prs: readonly Pick<TaskPrDto, "id" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed">[];
+  prs: readonly Pick<TaskPrDto, "id" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same">[];
   // Claude asked for the newest base (TaskDto.needsBase).
   asked: boolean;
   comments: readonly SortFacts[] | null;
@@ -110,10 +110,29 @@ export const pointerRow = <T extends PartFacts["prs"][number]>(rows: readonly T[
     ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
+// The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4).
+export const latePrs = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T[] =>
+  rows.some((r) => r.role === "main" && r.remotePr !== null) ? rows.filter((r) => r.remotePr === null && r.head !== null && !r.same) : [];
+
 export const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
 // A commit of an added repository moves no head of the main repository, so each row with a live PR counts.
 const unpushed = (p: Pick<PartFacts, "head" | "pushed" | "prs">) =>
   ahead(p) || (p.prs.length > 1 && p.prs.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"));
+
+// The submodules below parents with new commits, which go to the server before the push of their parent. A merged or declined PR takes no
+// push. The server pushes these rows, and the Task view names them before the click.
+type PushRow = Pick<TaskPrDto, "role" | "path" | "state" | "head" | "pushed">;
+export const childPushes = <T extends PushRow>(rows: readonly T[], parents: readonly PushRow[]): T[] =>
+  rows.filter(
+    (r) =>
+      r.role === "submodule" &&
+      r.head !== null &&
+      r.head !== r.pushed &&
+      r.state !== "merged" &&
+      r.state !== "declined" &&
+      !parents.includes(r) &&
+      parents.some((p) => p.role === "main" || (p.path !== null && r.path?.startsWith(`${p.path}/`))),
+  );
 
 // The first match of the table. The Task view shows its main button from the same result, so the row never contradicts it.
 export function partWait(p: PartFacts): PartWait | null {
@@ -130,6 +149,9 @@ export function partWait(p: PartFacts): PartWait | null {
   // The server reports the old conflict until the push of the update, so the push comes first.
   if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait("conflicts");
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
+  // Before the push: the main commit can move the pin of a late submodule.
+  const late = latePrs(p.prs);
+  if (late.length) return wait("late-pr", late.length);
   if (unpushed(p)) return wait("push");
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);
@@ -165,6 +187,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   "open-pr": () => "push and open the PR",
   conflicts: () => "conflicts with the base branch",
   asked: () => "update from the base branch",
+  "late-pr": (n) => `push and open ${plural(n, "more PR")}`,
   push: () => "push the new commits",
   replies: (n) => `${plural(n, "reply", "replies")} to post`,
   sorted: (n) => plural(n, "comment group"),

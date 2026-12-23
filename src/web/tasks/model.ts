@@ -58,9 +58,11 @@ import {
 import {
   ahead,
   atWork,
+  childPushes,
   commentSums,
   failedPrs,
   hasPost,
+  latePrs,
   openGroups,
   type PartFacts,
   partWait,
@@ -1453,11 +1455,16 @@ export function taskView(
     const failed = failedPrs(rows);
     const opened = rows.filter((r) => r.remotePr !== null).length;
     const first = failed[0];
+    // A push goes out only on a click that names its repository (BRIEF 3.6).
+    const kids = (parents: TaskPrDto[]) => childPushes(rows, parents);
     if (first) {
       const one = failed.length === 1;
+      const also = kids(failed).filter((r) => r.remotePr !== null);
       return {
         ...base,
-        status: `${opened} of ${rows.length} PRs are open. The ${one ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.`,
+        status: `${opened} of ${rows.length} PRs are open. The ${one ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.${
+          also.length ? ` “Try again” also pushes the new commits of ${listText(also.map(prName))}.` : ""
+        }`,
         detail: first.error,
         primary: { kind: "retry-prs", label: one ? `Try again for ${prName(first)}` : `Try again for ${failed.length} PRs` },
         more: opened ? [goPr] : [{ kind: "show-diff", label: "Show the diff" }],
@@ -1468,9 +1475,12 @@ export function taskView(
     const sub = pointerRow(rows);
     if (sub) {
       const parent = `${t.project}/${t.repo}`;
+      const also = kids(rows.filter((r) => r.role === "main"));
       return {
         ...base,
-        status: `The ${prName(sub)} PR merged. ${parent} still points at the task branch commit.`,
+        status: `The ${prName(sub)} PR merged. ${parent} still points at the task branch commit.${
+          also.length ? ` The button pushes ${listText([...also.map(prName), parent])}.` : ""
+        }`,
         detail: sub.error,
         primary: {
           kind: "pointer",
@@ -1575,6 +1585,22 @@ export function taskView(
   const goPrs = many && cs.some((c) => c.groups.length || c.fresh.length) ? cs.map(goTo) : [goPr];
   const waits = (n: number) => `${plural(n, "reply", "replies")} ${n === 1 ? "waits" : "wait"}.`;
   const posts = replyPosts(cs, o.picks).length;
+  if (part && wants === "late-pr") {
+    const late = latePrs(rows);
+    const one = late.length === 1;
+    const names = listText(late.map(prName));
+    return wait(
+      `${o.name ? `${o.name}: ` : ""}${names} ${one ? "has" : "have"} commits and no PR yet.${
+        rows.some((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined" && ahead(r))
+          ? ` Open ${one ? "its PR" : "their PRs"} first. Then push the other new commits.`
+          : ""
+      }${posts ? ` ${waits(posts)}` : ""}`,
+      { kind: "open-pr", label: one ? `Push and open the PR for ${names}…` : `Push and open ${late.length} PRs…` },
+      [{ kind: "show-diff", label: "Show the diff" }, ...goPrs, ...(update ? [update] : []), CLOSE],
+      "pr",
+      true,
+    );
+  }
   if (part && wants === "push") {
     const who = o.name ? o.name : prs.length > 1 ? `Part ${part.ord}` : "Your change";
     return {
@@ -1858,7 +1884,7 @@ export function listText(names: string[]): string {
 export const partRows = (t: Pick<TaskDto, "prs">, part: Pick<TaskPartDto, "id"> | null): TaskPrDto[] =>
   part ? t.prs.filter((r) => r.part === part.id) : [];
 
-export { openGroups, pointerRow, unsorted };
+export { childPushes, latePrs, openGroups, pointerRow, unsorted };
 
 // The one reviewer who did not approve is the one who asks. With several, the DTO does not say who.
 const changesText = (p: Pick<TaskPartDto, "waiting">) => `${p.waiting.length === 1 ? p.waiting[0] : "A reviewer"} asks for changes.`;

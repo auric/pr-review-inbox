@@ -48,6 +48,7 @@ import {
   branchesError,
   branchNote,
   checkLine,
+  childPushes,
   choiceOf,
   closeConfirm,
   commentsLine,
@@ -1795,6 +1796,35 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     // After the move, the task waits for the review again.
     const pointed = view(multi([{ ...merged, pointer: "merged_commit" }, opened(MAIN, 101)], READY_OPEN));
     expect(shape(pointed)).toMatchObject({ status: "Waiting for Anna Lee's review. Nothing to do.", primary: "Go to the PR" });
+  });
+
+  test("add-repo.md WAR-4: a repository without a PR beside the open main PR: its button, the line of the comments, and Close", () => {
+    const main = opened(MAIN, 101);
+    const t = multi([LIB, main], READY_OPEN);
+    expect(shape(view(t))).toEqual({
+      status: "PROJ/lib has commits and no PR yet.",
+      primary: "Push and open the PR for PROJ/lib…",
+      more: ["Show the diff", "Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect(closeConfirm(t, { runner: R, forge: "Bitbucket" })?.text).toContain("is not on the server. It stays on this computer.");
+    const two = [LIB, prRow({ taskRepo: 6, repo: "other", role: "added" }), { ...main, head: "c".repeat(40) }];
+    expect(shape(view(multi(two, READY_OPEN)))).toMatchObject({
+      status: "PROJ/lib and PROJ/other have commits and no PR yet. Open their PRs first. Then push the other new commits.",
+      primary: "Push and open 2 PRs…",
+    });
+  });
+
+  test("childPushes: the open submodules below a pushed parent, without a merged or declined one", () => {
+    const lib = { ...LIB, path: "lib" };
+    const deep = { ...opened(prRow({ taskRepo: 7, repo: "deep" }), 9), path: "lib/deep", pushed: null };
+    const near = { ...deep, taskRepo: 8, path: "library" };
+    const rows = [deep, near, lib, MAIN];
+    const paths = (list: TaskPrDto[], parent: TaskPrDto) => childPushes(list, [parent]).map((r) => r.path);
+    expect(paths(rows, lib)).toEqual(["lib/deep"]);
+    expect(paths(rows, MAIN)).toEqual(["lib/deep", "library", "lib"]);
+    for (const state of ["merged", "declined"] as const) expect(paths([{ ...deep, state }, lib], lib)).toEqual([]);
+    expect(paths([{ ...deep, pushed: deep.head }, lib], lib)).toEqual([]);
   });
 
   test("ready, all PRs open: the count, then the review wait", () => {

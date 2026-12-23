@@ -309,8 +309,8 @@ export async function builtTask(o: Setup = {}) {
 // PROJ/app with the submodules of repos-fixture.ts: lib (edit), lib/deep (read), and vendor (another server). The base of app is
 // appBase; lib takes its default branch main. One commit changes src/feature.ts in app and lib.c in lib, with the parent gitlink.
 // forge: the fake Bitbucket is the configured server. other: a second editable submodule PROJ/other at other/, which the commit also
-// changes.
-export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string; forge?: boolean; other?: boolean } = {}) {
+// changes. "late": the commit leaves it as it is, and a later commitMore can change it.
+export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string; forge?: boolean; other?: boolean | "late" } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-tu1m-")));
   dirs.push(root);
   const fake = startFakeBitbucket();
@@ -354,24 +354,27 @@ export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string
     [`specs/${KEY}/plan.md`]: plan,
     "src/feature.ts": "export const feature = 'works';\n",
     "lib/lib.c": "int lib = 2;\n",
-    ...(other && { "other/other.c": "int other = 2;\n" }),
+    ...(o.other === true && { "other/other.c": "int other = 2;\n" }),
   };
-  await write(main, files);
-  const r = await commitTask({
-    db,
-    task,
-    part,
-    wt: main,
-    item: "T1.1",
-    message: `${KEY}: Add the plan`,
-    who: WHO,
-    allow: [],
-    // The fixture stands in for the steps that wrote these files.
-    own: Object.keys(files).map((p) => join(main.repo, ...p.split("/"))),
-    trees: await trees(),
-  });
-  if (r.status !== "committed") throw new Error(`The fixture commit failed: ${JSON.stringify(r)}`);
-  return { root, m, fake, other, ...a, base: m.app.base, task, wt, trees, tree, ...views(root, db, task, wt, m.app.base) };
+  const commitMore = async (files: Record<string, string>, message = `${KEY}: more`) => {
+    await write(main, files);
+    const r = await commitTask({
+      db,
+      task,
+      part,
+      wt: main,
+      item: "T1.1",
+      message,
+      who: WHO,
+      allow: [],
+      // The fixture stands in for the steps that wrote these files.
+      own: Object.keys(files).map((p) => join(main.repo, ...p.split("/"))),
+      trees: await trees(),
+    });
+    if (r.status !== "committed") throw new Error(`The fixture commit failed: ${JSON.stringify(r)}`);
+  };
+  await commitMore(files, `${KEY}: Add the plan`);
+  return { root, m, fake, other, commitMore, ...a, base: m.app.base, task, wt, trees, tree, ...views(root, db, task, wt, m.app.base) };
 }
 
 // PROJ/app with the added repository PROJ/lib (spec.md section 6.16.5, Proposals: the user clicked Add), and the fake Bitbucket as the
