@@ -1,6 +1,6 @@
 # Discuss a verdict with Claude (packages VT)
 
-Status: designed on 2026-12-22. VT-D and VT1 to VT4 are built. VT5 is not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
+Status: designed on 2026-12-22. VT-D and VT1 to VT5 are built. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
 
 ## 1. The flow
 
@@ -92,7 +92,7 @@ It almost answers the question. `basis.source = "plan"` means that the plan deci
 - The basis can be the plan, an earlier answer, or a point that the sort left to the user. The app found the quote. A claim about the code ("Already done"), a quote from the task text, and a missing quote store nothing.
 - On a spec part, a push-back that rests on the plan stores nothing, because the fix edits the plan itself.
 - `answers.md` starts with "Changes of the user": the source, the old text, and "What applies now". A replaced answer has the line "Replaced on <date>. This answer does not apply."
-- Until (b) ships, step.md also says: "Leave the plan files as they are." Otherwise the comment run could change the file and stop for a second approval.
+- step.md also says: "Leave the plan files as they are." Otherwise the comment run could change the file and stop for a second approval. The line stays with (b), because the app changes the file, not Claude.
 - The own review, the PR text run, and the second opinion get the same section before the plan text. Without a change, their files stay byte-equal.
 - With the short way, the new text is: "The PR comment wins over this text. After its fix, the code of part 2 shows what applies." The comment text never goes into this trusted file.
 
@@ -102,7 +102,7 @@ It almost answers the question. `basis.source = "plan"` means that the plan deci
 
 **PR description.** The chip "Description may be out of date" shows after the new commits, as for each fix. The change itself does not set it, because its text says that a reviewer asked.
 
-**(b) in detail.** At the start of the next comment run, the app replaces the quote in the plan file and commits "Change the plan". It does so only when the file holds the quote exactly once. It reuses the commit part of `specChange` (`loop.ts:5370-5386`).
+**(b) in detail.** At the start of the next comment run, the app replaces the quote in the plan file and commits "Change the plan". It does so only when the file holds the quote exactly once. It reuses the commit part of `specChange` (`loop.ts:5370-5386`). Section 4.3 has the states and the rules.
 
 ### The first sort
 
@@ -163,9 +163,11 @@ A row with a waiting proposal is in "Decide" of UC. It is not sent and not poste
 | Changed | You switch to Reply and post | Changed | "The plan change stays." with Undo |
 | Changed | Send | In work | "Claude works on the PR comments" |
 | In work | Fixed, green commit | In code | "Fixed in <hash>: …" |
-| In work | `cannot`, `objection`, no verdict, or no changed file, for each thread of the change | Withdrawn | The reason and no preset. The Questions tab does not show the change |
+| In work, plan file not changed | `cannot`, `objection`, no verdict, or no changed file, for each thread of the change | Withdrawn | The reason and no preset. The Questions tab does not show the change |
+| In work, plan file changed | The same | Changed, no Undo | The reason, no preset, and "The change stays, also without this fix." (section 4.3) |
 | In work | One thread fixed, another one not | In code | The change stays, because one fix follows it |
-| In work | Stop, failure, or reset | Withdrawn | The group is back at Fix |
+| In work, plan file not changed | Stop, failure, or reset | Withdrawn | The group is back at Fix |
+| In work, plan file changed | Stop, failure, or reset | Changed, no Undo | The group is back at Fix. The commit of the plan stays |
 | In work | Red checks | In work | The red-check row. Continue goes on with the change |
 | Withdrawn | Continue of the same send | In work | The same row counts again |
 | Withdrawn | Fix or Fix anyway, then Send | In work | A new row. A change of a talk keeps its row and its text |
@@ -179,7 +181,7 @@ A row with a waiting proposal is in "Decide" of UC. It is not sent and not poste
 
 **Withdrawn** is derived, not stored: the app reads the end of the newest step with the item of the send. So no end path can forget to write it, and Continue brings the change back.
 
-Undo deletes the row. Only a change of a talk has it, until a send takes the change or a run that can change files starts. The short way starts Claude at once. There, undo is another choice or Undo before the send, or Stop.
+Undo deletes the row. Only a change of a talk has it, until a send takes the change, a run that can change files starts, or the plan file has the change. The short way starts Claude at once. There, undo is another choice or Undo before the send, or Stop.
 
 **What VT4 decided**
 - `PartCommentsDto` has two new fields. `change` per thread: the plan change that this thread caused, with `undo` while the server takes it. `talks` per PR: the running talks, so a talk without its row keeps its log and its Stop.
@@ -188,6 +190,50 @@ Undo deletes the row. Only a change of a talk has it, until a send takes the cha
 - A 409 of a take, a keep, a change, or an Undo shows in the row. It goes to the status when the row left the list.
 - The talk of a comment has the PR in its name (`threadTalk`), because two PRs of a part can hold the same comment ID.
 - The task has no review brief, so a full talk offers only Close.
+
+### 4.3 The correction of the plan file (VT5)
+
+The outcome is stored in `payload_json.file` of the row of the change: `path` for a changed file, `why` for a kept one, and `lease`, the pushed head at that time. No `file` means "not tried". There is no migration. `correctPlan` in `loop.ts` runs at the start of a comment run of the part of the change, before the step row of the run takes its place in the log.
+
+| State | Event | Next | You see |
+|---|---|---|---|
+| None | The part is the spec part, or a small task with a card | None | Nothing, because no plan file exists |
+| Not tried, from a talk | Before a comment run starts | Not tried | "Before Claude starts, the app also changes this text in the plan file." |
+| Not tried | Undo | Gone, with its row | "The plan counts again." |
+| Not tried | A comment run of the part starts, one match, the format stays | Changed | "The app changed the plan file too." |
+| Not tried | The same, no match or two matches | Kept | "The plan file keeps the old text, because …" |
+| Not tried | The same, the text is in a code block, or the new text breaks the format | Kept | The same, with this reason |
+| Not tried, short way | The same | Kept | The same: "because Fix gives no new text for it" |
+| Not tried | The same, the worktree has work that waits for its commit | Not tried | A note in the Log. The run starts |
+| Not tried | The same, Git fails, for example on a locked index | Not tried | A note in the Log with the error. The app puts the old text back, and the run starts |
+| Not tried | The app stops after the write of the file, before the commit | Not tried | The next comment run finds exactly its own text on disk and commits it |
+| Not tried | The app stops after the commit, before the write of the row | Not tried | The next comment run finds its own change in the last commit of the file, and the row becomes Changed. No second commit |
+| Not tried | A message, a build fix, or another run that is no comment run | Not tried | Undo is gone, because Claude read the change |
+| Not tried | The part merges, is declined, or ends | Not tried | Nothing |
+| Changed | A second comment run | Changed | The same. One change gives at most one commit |
+| Changed | `cannot`, Stop, or a failure of the run | Changed | The change stays in force, because the branch holds its text. To take it back, tell Claude |
+| Changed | Undo | Changed | 409: "The plan file has this change already, so Undo is not possible." |
+| Changed | A push that you confirm | Changed | The confirm names the plan file until this push |
+| Changed | A newer change of the same text | Changed, hidden by the newer one | The newer change replaces the text that the older one wrote |
+| Kept | A second comment run | Kept | The same. The app does not try again |
+| Kept | `cannot`, Stop, or a failure of the run | Withdrawn | Table 4.2 |
+| Kept | Undo, while a change of a talk still takes it | Gone, with its row | "The plan counts again." |
+
+**The match**
+- It uses the `collapse` of the basis check: each run of white space counts as one space, also a CRLF and a wrapped line. A match never starts or ends inside a word.
+- The app counts the matches over all plan files of the part. It replaces only the characters of the match, so all other bytes stay, with their line ends.
+- A list marker at the start of the match stays, with its check box. The app drops a marker at the start of the new text.
+- A match that touches a fenced code block changes nothing, because the new text goes in as one line.
+- Each heading, each fence line, and the columns of each table row must stay. In the file with the tasks, the parse must pass, and only a goal, the text of an acceptance line, and a "Done when" line can differ. A `Files` line never changes, because it gives Claude its paths.
+
+**The new text**
+- A change of a talk has a text that you accepted. It goes in as one line.
+- The short way has none. "The PR comment wins over this text" says nothing in a file, and no fix exists at that time. The comment text never goes into the plan file. So the file keeps the old text, with the reason. Ask Claude about the comment to get a new text.
+
+**Other copies of the plan**
+- `answers.md` and each task.md get the line "The plan file on the branch of part 2 holds the new text already." The stored plan keeps the old text, and the section before it wins.
+- The commit has the item `spec`, so it starts no own review. It takes only the plan file, and Git hooks do not run for app commits.
+- The session of the part goes on after the commit when its heads were current before.
 
 ## 5. Files
 
@@ -235,7 +281,7 @@ Run them in this order. New criteria start after those of UC5.
 | **VT2** Talk, server | `implementer-high` | `src/server/review/*`, `src/shared/*`, `record.ts`, the fake CLI | `discuss` and `record` tests: an untouched draft changes only after a click; a new comment, an edit, or a send applies nothing; a plan quote only in the Jira text is refused; two talks run together; finding talks keep a byte-equal prompt | A draft changes without a click |
 | **VT3** Judge panel | `implementer` | `Discuss.tsx`, `discuss-model.ts`, `Verdicts.tsx` | `judge.test.tsx`; e2e: ask, Cancel, reload, Use this verdict sets Fix | An old stored pick hides the new preset |
 | **VT4** Task view, after UC3 | `implementer-high` | `CommentGroups.tsx`, `model.ts`, `TaskView.tsx`, guide, screenshots | `comment-groups` and `tasks-model` tests; e2e: plan question, change, Undo, Send, Push and post; two talks; a second tab | The Decide state of UC |
-| **VT5** Plan file | `implementer-high` | `loop.ts` | One match commits; zero or two matches change nothing; ticks stay; a small task has no commit | A replaced line breaks the task list format |
+| **VT5** Plan file | `implementer-high` | `plan-changes.ts`, `loop.ts`, `task-pr.ts`, `RowTalk.tsx`, `TaskView.tsx` | One match commits; zero or two matches change nothing; ticks stay; a small task has no commit | A replaced line breaks the task list format |
 
 **Before UC3:** VT1 can go right after UC2. VT2 can run beside UC2 and UC3 in its own worktree. VT3 can go before UC3, not beside it, because both export `Revision` from `ReplyDraft.tsx`. VT1 alone fixes the repeated push-back.
 

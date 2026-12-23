@@ -85,6 +85,7 @@ import {
   pickedPrefix,
   plannedBranch,
   plannedTasks,
+  planPush,
   planSentence,
   pointerRow,
   prBuild,
@@ -3900,6 +3901,21 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(fixThreads(c)).toHaveLength(1);
     expect(fixThreads(c, { "9:1": null })).toEqual([]);
     expect(replyPosts(c, { "9:1": null })).toEqual([]);
+  });
+
+  // verdict-talk.md section 4.3: the push confirm names the plan file.
+  test("the push confirm names each changed plan file once, and each reason to keep one, until a push came after it", () => {
+    const change = (id: number, file: object | null) => ({ id, file });
+    const of = (...changes: (object | null)[]) =>
+      [{ pr: 5, groups: [{ key: "9:1", n: 1, threads: changes.map((c) => ({ change: c })) }] }] as unknown as PartCommentsDto[];
+    const path = "specs/K-1/brief.md";
+    const done = change(3, { path, why: null, push: true });
+    expect(planPush(of(null, change(1, null), change(2, { path: null, why: null, push: false })))).toBe("");
+    expect(planPush(of(change(3, { path, why: null, push: false })))).toBe("");
+    expect(planPush(of(done, done, change(4, { path, why: null, push: true })))).toBe(` The push also changes ${path}, as you decided.`);
+    expect(planPush(of(change(5, { path: null, why: "no-text", push: true })))).toBe(
+      " The plan file keeps the old text, because Fix gives no new text for it.",
+    );
   });
 
   // The user decided it for Judge comments, and the review of BR3 for the groups: Push back needs a quote that the app found.

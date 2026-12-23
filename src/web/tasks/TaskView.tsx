@@ -85,6 +85,7 @@ import {
   partsPlan,
   patchText,
   plannedTasks,
+  planPush,
   pointerRow,
   prBuild,
   prName,
@@ -520,7 +521,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     setConfirm({
       title: push ? `Push to ${p.branch} and post ${n}?` : `Post ${n}?`,
       text: push
-        ? `The app pushes the new commits to ${p.branch} first. When the push fails, no reply posts.`
+        ? `The app pushes the new commits to ${p.branch} first. When the push fails, no reply posts.${planPush(p.comments ?? [])}`
         : "Each reply posts in its thread.",
       confirm: push ? "Push and post" : "Post",
       list: list.map((r) => ({

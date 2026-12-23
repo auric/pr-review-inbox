@@ -350,7 +350,7 @@ describe("the talk about a verdict in the task", () => {
   });
 
   test("a plan change says what it replaced in each state, with Undo until Claude has it", () => {
-    const change = { id: 3, source: "plan", ...PLAN, undo: true } as const;
+    const change = { id: 3, source: "plan", ...PLAN, undo: true, file: null } as const;
     const o: Partial<Thread> = { change, verdict: "valid", judgement: "valid", basis: null, plan: null };
     const h = page(o);
     expect(h).toContain("|You changed the plan here.|Undo|");
@@ -365,6 +365,19 @@ describe("the talk about a verdict in the task", () => {
     expect(answer).toContain("|You changed your earlier answer here.|Undo|Your answer was: “");
     const own = page({ ...o, change: { ...change, source: "decision", quote: "" } });
     expect(own).toContain("|You decided this point here.|Undo|What applies now: ");
+    // Section 4.3: the plan file of the branch.
+    expect(h).not.toContain("plan file");
+    const file = (f: Partial<NonNullable<NonNullable<Thread["change"]>["file"]>>, more: Partial<Thread> = {}, live = true) =>
+      page({ ...o, ...more, change: { ...change, file: { path: null, why: null, push: false, ...f } } }, { live });
+    const WAITS = "|Before Claude starts, the app also changes this text in the plan file.|";
+    expect(file({})).toContain(WAITS);
+    expect(file({}, {}, false)).not.toContain("plan file");
+    const path = "specs/K-1/brief.md";
+    expect(file({ path })).toContain("|The app changed the plan file too.|");
+    expect(file({ path }, { back: "cannot", backReason: "No." })).toContain(
+      "|The app changed the plan file too. The change stays, also without this fix. To take it back, tell Claude.|",
+    );
+    expect(file({ why: "many" })).toContain("|The plan file keeps the old text, because the plan holds this text more than once.|");
   });
 
   test("a refusal shows in its own row only", () => {

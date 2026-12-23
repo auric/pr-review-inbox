@@ -5,6 +5,7 @@
 // drafts, the comments route, TaskPartDto.comments, and the push that awaits one sync. The fake CLI writes real files in the part
 // worktree, a temp bare remote holds the repository, and the PR rows are stored rows. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { SHIPPED_PROFILES } from "../../src/server/review/catalog";
@@ -14,18 +15,20 @@ import {
   COMMENT_ORDER,
   COMMENT_PLAN,
   DESCRIPTION_ASK_LINE,
+  endStep,
   fixAnyway,
+  insertStep,
   ORDER_KEPT,
   planChanged,
   RECORD_LINES,
 } from "../../src/server/tasks/implement";
-import { planChanges } from "../../src/server/tasks/plan-changes";
+import { type PlanText, planChanges, replacePlan } from "../../src/server/tasks/plan-changes";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { taskPlanFile } from "../../src/server/tasks/pr-text";
 import { buildRecord, RECORD_FILE } from "../../src/server/tasks/record";
 import { groupsOf, NO_TASK_PR, partComments } from "../../src/server/tasks/task-pr";
 import { HELD_TELL, stepAnswers, taskDto, taskRow } from "../../src/server/tasks/tasks";
-import { commitStep } from "../../src/server/tasks/worktree";
+import { commitStep, headOf, wtGit } from "../../src/server/tasks/worktree";
 import { type ProfileInput, type TaskDto, taskCommentsInput, taskPlanChangeInput } from "../../src/shared/dto";
 import { shortHash } from "../../src/shared/outcome";
 import type { Basis, ReplyPayload } from "../../src/shared/review";
@@ -650,6 +653,7 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
         quote: ANSWER,
         now: "The PR comment wins over this text. After its fix, the code of part 1 shows what applies.",
         undo: false,
+        file: null,
       });
       expect(changeOf(h, 101)).toBeNull();
       const call = callsOf(h, "comments")[0] as Call;
@@ -798,7 +802,7 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
       expect(take(item).status).toBe(409);
       const [change] = planChanges(s.db, s.task);
       expect(change).toMatchObject({ source: "answers", quote: ANSWER, ask, now: NOW, item: null, talk: true });
-      expect(changeOf(h, 102)).toEqual({ id: change?.id as number, source: "answers", quote: ANSWER, now: NOW, undo: true });
+      expect(changeOf(h, 102)).toEqual({ id: change?.id as number, source: "answers", quote: ANSWER, now: NOW, undo: true, file: null });
       expect(stepAnswers(s.db, s.task)?.text).toContain(`- What applies now:\n\n`);
       expect(stepAnswers(s.db, s.task)?.text).toContain(NOW);
       expect((await call("DELETE", `/${change?.id}`, { version: s.t().version })).status).toBe(200);
@@ -866,6 +870,476 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
       expect([undo().status, take(waits).status]).toEqual([200, 200]);
     },
     SLOW,
+  );
+});
+
+// verdict-talk.md section 4.3: the text of the plan files with one change.
+describe("replacePlan (verdict-talk.md section 4.3)", () => {
+  const TASKS = [
+    ...["# Tasks: K-1 Add it", "", "Size: medium", "Estimate: 1 part, about 20 changed lines, 1 file, modules: app", "Flags: none"],
+    ...["Unknowns: none", "", "## Part 1: Feature (kind: part)", "", "Goal: Retry a failed read three times.", "", "Acceptance:"],
+    ...[
+      "- [x] A1 The read stops after the last retry.",
+      "",
+      "Tests:",
+      "- tests/a.test.ts: proves A1",
+      "",
+      "### [x] T1.1 Write the retry loop",
+    ],
+    ...["Files: src/retry-loop.ts", "Run: tests/a.test.ts", "Done when: The retry test passes.", ""],
+  ].join("\n");
+  const DESIGN = [
+    "# Design: K-1",
+    "",
+    "## Decision",
+    "",
+    "- Keep the old",
+    "  name of the flag, as today.",
+    "- Log each retry with its count.",
+    "",
+  ].join("\n");
+  const run = (
+    quote: string,
+    now: string,
+    files: PlanText[] = [
+      { doc: "design", text: DESIGN },
+      { doc: "tasks", text: TASKS },
+    ],
+  ) => replacePlan(files, quote, now, []);
+  const changed = (quote: string, now: string, text: string) => {
+    const r = run(quote, now, [{ doc: "design", text }]);
+    return "why" in r ? r.why : r.text;
+  };
+
+  test("one match over all files changes only its own characters, and no match or two matches change nothing", () => {
+    expect(run("Log each retry with its count.", "Log only the last retry.")).toEqual({
+      doc: "design",
+      text: DESIGN.replace("Log each retry with its count.", "Log only the last retry."),
+    });
+    expect(run("Log each retry with its size.", "x")).toEqual({ why: "missing" });
+    expect(run("", "x")).toEqual({ why: "missing" });
+    // One match in each of two files.
+    const twice = [
+      { doc: "design" as const, text: DESIGN },
+      { doc: "spec" as const, text: "# Spec: K-1\n\nLog each retry with its count.\n" },
+    ];
+    expect(run("Log each retry with its count.", "x", twice)).toEqual({ why: "many" });
+    expect(run("aa aa aa aa", "x", [{ doc: "design", text: "aa aa aa aa aa\n" }])).toEqual({ why: "many" });
+    // The basis check finds a part of a word. The app never cuts a word.
+    expect(run("Log each retry with its coun", "x")).toEqual({ why: "missing" });
+    expect(run("og each retry with its count.", "x")).toEqual({ why: "missing" });
+    // Characters with a meaning in a pattern or in a replacement.
+    expect(changed("Use a+b (or $&) now", "Use $1 and $& only", "Use a+b (or $&) now, please.\n")).toBe("Use $1 and $& only, please.\n");
+  });
+
+  test("a wrapped line and CRLF match as one space, and each other line end stays", () => {
+    const text = DESIGN.replaceAll("\n", "\r\n");
+    expect(changed("Keep the old name of the flag", "Use the\nnew name", text)).toBe(
+      text.replace("Keep the old\r\n  name of the flag", "Use the new name"),
+    );
+    expect(changed("Keep the old name of the flag, as today", "Use the new name.", DESIGN)).toContain("- Use the new name.\n- Log");
+  });
+
+  test("the marker of a list item stays, with and without a marker in the quote or in the new text", () => {
+    const want = DESIGN.replace("- Log each retry with its count.", "- Log nothing.");
+    expect(changed("- Log each retry with its count.", "Log nothing.", DESIGN)).toBe(want);
+    expect(changed("- Log each retry with its count.", "- Log nothing.", DESIGN)).toBe(want);
+    expect(changed("Log each retry with its count.", "* Log nothing.", DESIGN)).toBe(want);
+    expect(changed("2. [ ] Ask the owner", "Ask nobody", "1. Go\n2. [ ] Ask the owner\n")).toBe("1. Go\n2. [ ] Ask nobody\n");
+    // Inside a line, the same characters are text.
+    expect(changed("- five of the items", "to six", "Take 1 - five of the items.\n")).toBe("Take 1 to six.\n");
+  });
+
+  test("a match that touches a code block changes nothing", () => {
+    const code = "Set it:\n\n```sh\nretry --count three\n```\n\nThen stop the old service.\n";
+    expect(changed("retry --count three", "retry --count 5", code)).toBe("code");
+    expect(changed("retry --count three ``` Then stop", "x", code)).toBe("code");
+    expect(changed("Then stop the old service", "Then go on", code)).toBe(code.replace("Then stop the old service", "Then go on"));
+    // A shorter fence inside the block ends nothing.
+    const outer = "````md\n```\nretry --count three\n```\n````\n";
+    expect(changed("retry --count three", "x", outer)).toBe("code");
+  });
+
+  test("a heading, a fence, and the columns of a table row stay", () => {
+    expect(changed("## Decision - Keep the old", "x", DESIGN)).toBe("format");
+    expect(changed("Design: K-1", "Design: K-2 now", DESIGN)).toBe("format");
+    expect(changed("Some text of the plan", "# A new heading", "Intro.\n\nSome text of the plan\n")).toBe("format");
+    expect(changed("Some text of the plan", "~~~ code", "Intro.\n\nSome text of the plan\n")).toBe("format");
+    const table = "| Case | Result |\n|---|---|\n| Three failures | Stop |\n";
+    expect(changed("Three failures | Stop", "Stop at once", table)).toBe("format");
+    expect(changed("Three failures", "Five failures", table)).toBe(table.replace("Three", "Five"));
+  });
+
+  test("the file with the tasks keeps its tasks, ticks, files, and tests", () => {
+    const ok = (quote: string, now: string) => {
+      const r = run(quote, now);
+      return "why" in r ? r.why : r.text === TASKS.replace(quote, () => now);
+    };
+    expect(ok("Retry a failed read three times.", "Retry a failed read once.")).toBe(true);
+    expect(ok("The read stops after the last retry.", "The read stops at once.")).toBe(true);
+    expect(ok("The retry test passes.", "All tests pass.")).toBe(true);
+    // Each of these still parses, but it changes the work.
+    expect(ok("Files: src/retry-loop.ts", "Files: .github/workflows/x.yml")).toBe("format");
+    expect(ok("Write the retry loop", "Write no retry loop")).toBe("format");
+    expect(ok("- [x] A1 The read stops", "A2 The read stops")).toBe("format");
+    // These break the parse.
+    expect(ok("Goal: Retry a failed read", "Retry a failed read")).toBe("format");
+    expect(ok("Done when: The retry test", "The retry test")).toBe("format");
+    // A file that does not parse before the change stays as it is.
+    expect(run("Log each retry", "x", [{ doc: "tasks", text: `${TASKS}\nLog each retry\n` }])).toEqual({ why: "format" });
+  });
+});
+
+// verdict-talk.md section 4.3: the app corrects the plan file of the branch at the start of the next comment run.
+describe("the plan file of a changed plan (verdict-talk.md VT5)", () => {
+  const PLAN = `specs/${KEY}/plan.md`;
+  const OLD = "The test passes.";
+  const NEW = "The renamed test passes.";
+  const SUBJECT = `${KEY}: Change the plan`;
+  const FAILED = { implement: result([{ id: 102, verdict: "cannot", reason: "No." }]) };
+  const take = (h: Task, plan: { quote: string; now: string }, thread = 102) => {
+    const d = h.s.db.query("SELECT id, revision FROM review_item WHERE thread = $thread AND status = 'new'").get({ thread }) as {
+      id: number;
+      revision: number;
+    };
+    const item = proposal(h, d.id, plan);
+    expect(h.s.loop.takePlanChange(h.s.db, h.s.task, { version: h.s.t().version, item, revision: 0, draft: d.revision }).status).toBe(200);
+    return planChanges(h.s.db, h.s.task)[0]?.id as number;
+  };
+  const go = async (h: Task, threads: number[]) => {
+    expect(h.send(threads).status).toBe(202);
+    await h.s.loop.idle(h.s.task);
+  };
+  const show = async (h: Task, rev = "HEAD") => wtGit(await h.s.wt(), ["show", `${rev}:${PLAN}`]);
+  const subjects = async (h: Task) => (await h.s.log()).map((l) => l.split("|")[1]);
+  const disk = async (h: Task) => join((await h.s.wt()).repo, ...PLAN.split("/"));
+  const fileOf = (h: Task, thread = 102) => changeOf(h, thread)?.file;
+  const undo = (h: Task, id: number) => h.s.loop.undoPlanChange(h.s.db, h.s.task, id, { version: h.s.t().version });
+  const planTask = (seq: object[], o: Setup = {}) => prTask({ level: "plan", ...o, seq: { "implement:comments": seq as never, ...o.seq } });
+  const NEW_FILE = { path: "repo/src/extra.ts", text: "export const extra = 1;\n" };
+
+  test(
+    "one match commits before Claude starts, with the ticks. Claude reads the new text, and its new file still goes into its own commit",
+    async () => {
+      const h = await planTask([{ ...fixed(102), writes: [MORE, NEW_FILE] }], {
+        sessionGates: { resume: true, live: true, resolve: false },
+      });
+      const { s } = h;
+      const before = await show(h);
+      expect(before).toContain("### [x] T1.1 ");
+      take(h, { quote: OLD, now: NEW });
+      expect(fileOf(h)).toEqual({ path: null, why: null, push: false });
+      const log = await subjects(h);
+      await go(h, [102]);
+      expect(s.blocked()).toBeNull();
+      expect(await subjects(h)).toEqual([...log, SUBJECT, `${KEY}: Address the PR comments of part 1`]);
+      const w = await s.wt();
+      expect((await wtGit(w, ["diff", "--name-only", "HEAD~2", "HEAD~1"])).trim()).toBe(PLAN);
+      expect(await show(h)).toBe(before.replace(OLD, NEW));
+      expect(await wtGit(w, ["show", "--name-only", "--format=", "HEAD"])).toContain("src/extra.ts");
+      expect(s.part().head).toBe(await headOf(w));
+      const call = callsOf(h, "comments")[0] as Call;
+      expect(call.context["spec/plan.md"]).toContain(NEW);
+      expect(call.context["step.md"]).toContain(planChanged(false));
+      // The commit of the app ends no session.
+      expect(detail(s, instructRows(s)[0]?.id as number).session).toMatchObject({ purpose: "comments", resumed: true });
+      expect(call.stdin + call.context["step.md"]).not.toContain(OLD);
+      const LINE = "- The plan file on the branch of part 1 holds the new text already.";
+      expect(call.context["answers.md"]).toContain(LINE);
+      const own = callsOf(h, "review").at(-1)?.context["task.md"] ?? "";
+      expect(own).toContain(LINE);
+      expect(own).toContain(NEW);
+      expect(fileOf(h)).toEqual({ path: PLAN, why: null, push: true });
+      // After the push, the next confirm does not name the file again.
+      s.db.query("UPDATE task_part SET pushed = head").run();
+      expect(fileOf(h)).toEqual({ path: PLAN, why: null, push: false });
+      // A second comment run commits no plan again.
+      s.scenario({ seq: { "implement:comments": [{ implement: result([{ id: 101, verdict: "cannot", reason: "No." }]) }] } });
+      const head = await headOf(w);
+      await go(h, [101]);
+      expect(await headOf(w)).toBe(head);
+      expect(fileOf(h)).toEqual({ path: PLAN, why: null, push: false });
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "after the commit, cannot keeps the change in force, and Undo is refused. Without a commit, cannot withdraws it",
+    async () => {
+      const h = await planTask([FAILED]);
+      const { s } = h;
+      const id = take(h, { quote: OLD, now: NEW });
+      await go(h, [102]);
+      expect((await subjects(h)).at(-1)).toBe(SUBJECT);
+      expect(planChanges(s.db, s.task)).toMatchObject([{ id, now: NEW }]);
+      expect(changeOf(h, 102)).toMatchObject({ undo: false, file: { path: PLAN, push: true } });
+      expect([undo(h, id).status, planRows(h).length]).toEqual([409, 1]);
+
+      const k = await planTask([FAILED]);
+      take(k, { quote: "This text is not in the plan.", now: NEW });
+      await go(k, [102]);
+      expect(await subjects(k)).not.toContain(SUBJECT);
+      expect(planRows(k)).toHaveLength(1);
+      expect(planChanges(k.s.db, k.s.task)).toEqual([]);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "a change of a thread that waits goes into the plan file with the run for another thread, and Undo ends",
+    async () => {
+      const h = await planTask([{ implement: result([{ id: 101, verdict: "cannot", reason: "No." }]) }]);
+      const id = take(h, { quote: OLD, now: NEW });
+      expect(changeOf(h, 102)?.undo).toBe(true);
+      await go(h, [101]);
+      expect(await show(h)).toContain(NEW);
+      // No run counts for the guard here: the commit alone ends Undo.
+      h.s.db.query("UPDATE review_run SET started_at = 0").run();
+      expect(changeOf(h, 102)).toMatchObject({ undo: false, file: { path: PLAN } });
+      const r = undo(h, id);
+      expect([r.status, "error" in r && r.error]).toEqual([409, "The plan file has this change already, so Undo is not possible."]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a message to Claude leaves the plan file for the next comment run",
+    async () => {
+      const h = await planTask([], { seq: { "implement:instruct": [{ writes: [FIXED] }] as never } });
+      take(h, { quote: OLD, now: NEW });
+      expect(h.s.loop.instruct(h.s.db, h.s.task, { version: h.s.t().version, text: "Add the flag checked." }).status).toBe(202);
+      await h.s.loop.idle(h.s.task);
+      expect(callsOf(h, "instruct")).toHaveLength(1);
+      expect(await subjects(h)).not.toContain(SUBJECT);
+      expect(fileOf(h)).toEqual({ path: null, why: null, push: false });
+    },
+    SLOW,
+  );
+
+  test(
+    "no match, two matches, and the short way keep the file and show why, and the decision still counts",
+    async () => {
+      const h = await planTask([fixed(102), fixed(102), fixed(103)]);
+      const { s } = h;
+      const before = await show(h);
+      // Another commit replaced the text already, by other words.
+      const other = before.replace(OLD, "Other words.");
+      writeFileSync(await disk(h), other);
+      expect(await commitStep(await s.wt(), "Another commit", WHO, [])).toBeString();
+      take(h, { quote: OLD, now: NEW });
+      await go(h, [102]);
+      expect(fileOf(h)).toEqual({ path: null, why: "missing", push: true });
+      expect(stepAnswers(s.db, s.task)?.text).toContain(NEW);
+      expect(stepAnswers(s.db, s.task)?.text).not.toContain("holds the new text already");
+      // The goal and the acceptance line hold this text.
+      const k = await planTask([fixed(102)]);
+      take(k, { quote: "The feature works.", now: NEW });
+      await go(k, [102]);
+      expect(fileOf(k)).toEqual({ path: null, why: "many", push: true });
+      expect(await subjects(k)).not.toContain(SUBJECT);
+      const m = await planTask([fixed(103)]);
+      rest(m, 103, "plan", OLD);
+      await go(m, [103]);
+      expect(fileOf(m, 103)).toEqual({ path: null, why: "no-text", push: true });
+      expect([await show(h), await show(m)]).toEqual([other, before]);
+      expect(await subjects(m)).not.toContain(SUBJECT);
+    },
+    SLOW * 3,
+  );
+
+  test(
+    "a small task with a card, and a spec part, get no commit and no line",
+    async () => {
+      const h = await prTask({ seq: { "implement:comments": [fixed(102)] } });
+      take(h, { quote: OLD, now: NEW });
+      expect(fileOf(h)).toBeNull();
+      await go(h, [102]);
+      expect(await subjects(h)).not.toContain(SUBJECT);
+      expect(fileOf(h)).toBeNull();
+      expect(planRows(h)).toHaveLength(1);
+      const k = await planTask([FAILED]);
+      take(k, { quote: OLD, now: NEW });
+      k.s.db.query("UPDATE task_part SET kind = 'spec'").run();
+      await go(k, [102]);
+      expect(callsOf(k, "comments")).toHaveLength(1);
+      expect(await subjects(k)).not.toContain(SUBJECT);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "work that waits for its commit stays out: the run starts, the plan file stays, and the next comment run tries again",
+    async () => {
+      const h = await planTask([FAILED, FAILED]);
+      const { s } = h;
+      take(h, { quote: OLD, now: NEW });
+      const f = join((await s.wt()).repo, "src", "feature.ts");
+      const mine = "export const feature = 'works';\n// work\n";
+      writeFileSync(f, mine);
+      await go(h, [102]);
+      expect(callsOf(h, "comments")).toHaveLength(1);
+      expect(readFileSync(f, "utf8")).toBe(mine);
+      expect(await subjects(h)).not.toContain(SUBJECT);
+      expect(detail(s, instructRows(s).at(-1)?.id as number).notes).toContain(
+        "The app did not change the plan file: the worktree has work that waits for its commit. It tries again at the next run on the comments.",
+      );
+      await wtGit(await s.wt(), ["checkout", "-q", "HEAD", "--", "src/feature.ts"]);
+      take(h, { quote: OLD, now: NEW });
+      await go(h, [102]);
+      expect((await subjects(h)).at(-1)).toBe(SUBJECT);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "a locked index or a locked branch: the old text comes back, the run starts, the Log has the reason, and the next run commits",
+    async () => {
+      const h = await planTask([FAILED, FAILED, FAILED]);
+      const { s } = h;
+      const w = await s.wt();
+      const text = readFileSync(await disk(h));
+      const ref = (await wtGit(w, ["symbolic-ref", "HEAD"])).trim();
+      const branch = (await wtGit(w, ["rev-parse", "--path-format=absolute", "--git-path", ref])).trim();
+      // The locked branch fails after the file is in the index.
+      for (const [i, lock] of [join(w.admin, "index.lock"), `${branch}.lock`].entries()) {
+        take(h, { quote: OLD, now: NEW });
+        writeFileSync(lock, "");
+        await go(h, [102]);
+        rmSync(lock);
+        expect(callsOf(h, "comments")).toHaveLength(i + 1);
+        expect(readFileSync(await disk(h)).equals(text)).toBe(true);
+        expect(detail(s, instructRows(s).at(-1)?.id as number).notes.join(" ")).toMatch(/The app did not change the plan file: .*\.lock/s);
+        expect((await wtGit(w, ["status", "--porcelain", "--untracked-files=no"])).trim()).toBe("");
+      }
+      take(h, { quote: OLD, now: NEW });
+      await go(h, [102]);
+      expect(await show(h)).toContain(NEW);
+    },
+    SLOW * 3,
+  );
+
+  test(
+    "a new file of a failed run keeps its claim: the change waits, and the commit of the comments takes the file",
+    async () => {
+      const h = await planTask([FAILED]);
+      const { s } = h;
+      const empty = join(s.root, "empty.jsonl");
+      writeFileSync(empty, "");
+      s.scenario({ seq: { "implement:comments": [{ fixture: empty, exitCode: 1, writes: [NEW_FILE] }, fixed(102)] } });
+      take(h, { quote: OLD, now: NEW });
+      const lock = join((await s.wt()).admin, "index.lock");
+      writeFileSync(lock, "");
+      await go(h, [102]);
+      expect(s.blocked()).toMatchObject({ kind: "error", cause: "run" });
+      rmSync(lock);
+      const runs = callsOf(h, "comments").length;
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(callsOf(h, "comments")).toHaveLength(runs + 1);
+      expect(await subjects(h)).not.toContain(SUBJECT);
+      expect(await wtGit(await s.wt(), ["show", "--name-only", "--format=", "HEAD"])).toContain("src/extra.ts");
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "a file that only a command changed stays out of the commit, a change of the user in the plan file stays, and a moved branch starts a new session",
+    async () => {
+      const h = await planTask([FAILED], { sessionGates: { resume: true, live: true, resolve: false } });
+      const { s } = h;
+      take(h, { quote: OLD, now: NEW });
+      const w = await s.wt();
+      writeFileSync(join(w.repo, "src", "feature.ts"), "export const feature = 'works';\n// more\n");
+      expect(await commitStep(w, "Another commit", WHO, [])).toBeString();
+      const readme = join(w.repo, "README.md");
+      writeFileSync(readme, "// built 1\n");
+      writeFileSync(join(w.repo, "stamp.txt"), "1\n");
+      const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+      endStep(s.db, step, "ok", { made: ["README.md"] });
+      await go(h, [102]);
+      expect((await subjects(h)).at(-1)).toBe(SUBJECT);
+      expect((await wtGit(w, ["show", "--name-only", "--format=", "HEAD"])).trim()).toBe(PLAN);
+      expect(readFileSync(readme, "utf8")).toBe("// built 1\n");
+      expect(detail(s, instructRows(s)[0]?.id as number).session).toMatchObject({ resumed: false });
+
+      // Git does not show this change.
+      const k = await planTask([FAILED]);
+      take(k, { quote: OLD, now: NEW });
+      await wtGit(await k.s.wt(), ["update-index", "--assume-unchanged", PLAN]);
+      const mine = (await show(k)).replace("The feature works.", "The feature runs.");
+      writeFileSync(await disk(k), mine);
+      await go(k, [102]);
+      expect(readFileSync(await disk(k), "utf8")).toBe(mine);
+      expect(await subjects(k)).not.toContain(SUBJECT);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "an app stop between the write and the commit, or between the commit and the row, ends in one commit",
+    async () => {
+      const h = await planTask([FAILED]);
+      take(h, { quote: OLD, now: NEW });
+      writeFileSync(await disk(h), (await show(h)).replace(OLD, NEW));
+      await go(h, [102]);
+      expect((await subjects(h)).filter((x) => x === SUBJECT)).toHaveLength(1);
+      expect(fileOf(h)).toMatchObject({ path: PLAN });
+
+      const k = await planTask([FAILED]);
+      take(k, { quote: OLD, now: NEW });
+      const w = await k.s.wt();
+      writeFileSync(await disk(k), (await show(k)).replace(OLD, NEW));
+      const made = await commitStep(w, SUBJECT, WHO, []);
+      await go(k, [102]);
+      expect((await subjects(k)).filter((x) => x === SUBJECT)).toHaveLength(1);
+      expect(fileOf(k)).toMatchObject({ path: PLAN, push: true });
+      expect(k.s.part().head).toBe(made as string);
+      expect(planChanges(k.s.db, k.s.task)).toHaveLength(1);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "a newer change of the same text replaces the text that the older change wrote",
+    async () => {
+      const h = await planTask([FAILED, FAILED]);
+      take(h, { quote: OLD, now: NEW });
+      await go(h, [102]);
+      take(h, { quote: OLD, now: "Every test passes." }, 103);
+      expect(planChanges(h.s.db, h.s.task)).toHaveLength(1);
+      await go(h, [103]);
+      expect(await show(h)).toContain("Done when: Every test passes.");
+      expect(await show(h)).not.toContain(NEW);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "a hook of the clone never runs for the commit, and a missing plan file stops the part as before",
+    async () => {
+      const h = await planTask([FAILED]);
+      const { s } = h;
+      take(h, { quote: OLD, now: NEW });
+      const w = await s.wt();
+      const common = (await wtGit(w, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+      const ran = join(s.root, "hook-ran");
+      for (const dir of [join(common, "hooks"), join(s.clone, ".git", "hooks")]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "pre-commit"), `#!/bin/sh\necho x > "${ran.replaceAll("\\", "/")}"\nexit 1\n`);
+        chmodSync(join(dir, "pre-commit"), 0o755);
+      }
+      await go(h, [102]);
+      expect((await subjects(h)).at(-1)).toBe(SUBJECT);
+      expect(existsSync(ran)).toBe(false);
+
+      const k = await planTask([FAILED]);
+      take(k, { quote: OLD, now: NEW });
+      rmSync(await disk(k));
+      await go(k, [102]);
+      expect(k.s.blocked()?.text).toBe(`Needs you: The branch has no ${PLAN}.`);
+      expect(callsOf(k, "comments")).toHaveLength(0);
+    },
+    SLOW * 2,
   );
 });
 

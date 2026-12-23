@@ -16,6 +16,7 @@ import {
   listedKind,
   listedOnly,
   type PartCommentsDto,
+  type PlanKept,
   RUN_TEXT_BYTES,
   type SubtaskDto,
   type TaskDto,
@@ -1156,6 +1157,27 @@ export const replyPosts = (comments: readonly PartCommentsDto[], picks: CommentP
         .map((x) => ({ of, x }));
     }),
   );
+// docs/plans/review-v2/verdict-talk.md section 4.3: the plan file of the branch, for the row of the comment and for the push confirm.
+type PlanFile = NonNullable<NonNullable<CommentRow["change"]>["file"]>;
+const KEPT: Record<PlanKept, string> = {
+  "no-text": "Fix gives no new text for it",
+  missing: "it does not hold this text word for word",
+  many: "the plan holds this text more than once",
+  code: "the text is in a code block",
+  format: "the new text breaks the format of the file",
+};
+const keeps = (why: PlanKept) => `The plan file keeps the old text, because ${KEPT[why]}.`;
+export function planFileText(f: PlanFile, back: boolean, runner: string): string {
+  if (f.why) return keeps(f.why);
+  if (f.path === null) return `Before ${runner} starts, the app also changes this text in the plan file.`;
+  return `The app changed the plan file too.${back ? ` The change stays, also without this fix. To take it back, tell ${runner}.` : ""}`;
+}
+// "" or the sentences after the text of the confirm, each with a space before it.
+export function planPush(comments: readonly PartCommentsDto[]): string {
+  const files = comments.flatMap((c) => c.groups.flatMap((g) => g.threads.flatMap((x) => (x.change?.file?.push ? [x.change.file] : []))));
+  const lines = files.map((f) => (f.why ? keeps(f.why) : `The push also changes ${f.path}, as you decided.`));
+  return [...new Set(lines)].map((l) => ` ${l}`).join("");
+}
 export const replyPlace = ({ of, x }: ReplyPost, named: boolean) =>
   [...(named ? [commentPr(of)] : []), ...(x.comment ? [x.comment.author] : []), x.place].join(", ");
 // The text as it posts (publish/plan.ts buildPlan). A failed post keeps its stored text. "": the post only resolves the thread.

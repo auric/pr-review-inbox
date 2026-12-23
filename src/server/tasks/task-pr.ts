@@ -186,11 +186,23 @@ const sentRun = (k: InstructComments, pr: number) => (k.pr === pr ? k.run : (k.m
 
 // The plan changes in force and the answers of the task, for the push-backs of one part. kind: a Fix on the plan PR changes the plan
 // text itself, so it goes against no plan.
-type PlanOf = { kind: PartKind; changes: (PlanChangeRow & { undo: boolean })[]; answers: () => QuestionRow[] };
+type Change = NonNullable<PartCommentsDto["groups"][number]["threads"][number]["change"]>;
+type PlanOf = { kind: PartKind; changes: (PlanChangeRow & { undo: boolean; shown: Change["file"] })[]; answers: () => QuestionRow[] };
 function planOf(db: Database, part: number): PlanOf {
-  const p = db.query("SELECT task, kind FROM task_part WHERE id = $part").get({ part }) as { task: number; kind: PartKind };
+  const p = db.query("SELECT task, kind, pr, pushed FROM task_part WHERE id = $part").get({ part }) as {
+    task: number;
+    kind: PartKind;
+    pr: number | null;
+    pushed: string | null;
+  };
+  // verdict-talk.md section 4.3. An answer can stand in no plan file, so only a changed file counts for it.
+  const shown = ({ file: f, ...c }: PlanChangeRow): Change["file"] => {
+    if (f) return c.source === "plan" || f.path ? { path: f.path, why: f.why, push: f.lease === p.pushed } : null;
+    const waits = c.talk && c.source === "plan" && c.part === part && p.pr !== null;
+    return waits && liveTaskPart(db, p.pr as number)?.plan.length ? { path: null, why: null, push: false } : null;
+  };
   let rows: QuestionRow[] | null = null;
-  const changes = planChanges(db, p.task).map((c) => ({ ...c, undo: canUndo(db, p.task, c) }));
+  const changes = planChanges(db, p.task).map((c) => ({ ...c, undo: canUndo(db, p.task, c), shown: shown(c) }));
   return { kind: p.kind, changes, answers: () => (rows ??= shownAnswers(db, p.task)) };
 }
 function ofPlan(o: PlanOf, p: ReplyPayload): Rests | null {
@@ -405,7 +417,7 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
         at: p.proof?.found ? `${p.proof.path}:${p.proof.line}` : null,
         basis: p.basis ?? null,
         plan: rests && { source: rests.source, changedAt: replacedBy(plan.changes, rests)?.at ?? null },
-        change: c ? { id: c.id, source: c.source, quote: c.quote, now: c.now, undo: c.undo } : null,
+        change: c ? { id: c.id, source: c.source, quote: c.quote, now: c.now, undo: c.undo, file: c.shown } : null,
         draft: withRevision(d, revs),
       };
     }),

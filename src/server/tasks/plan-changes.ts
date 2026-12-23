@@ -5,11 +5,12 @@
 // 'plan' for each text that a PR comment replaced. The text of a comment never goes into a row, because answers.md is trusted.
 import type { Database } from "bun:sqlite";
 import { indentBlock, oneLine } from "../../shared/consult";
-import type { CommentBack, PlanSource } from "../../shared/dto";
+import type { CommentBack, PlanKept, PlanSource } from "../../shared/dto";
 import { replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
-import { type InstructComments, type InstructDetail, stepDetail } from "../../shared/task";
+import { type InstructComments, type InstructDetail, stepDetail, type TaskDoc } from "../../shared/task";
 import { collapse } from "../review/validate";
+import { type PlanPart, parseDoc } from "./plan";
 
 // ---------- The end of a sent thread ----------
 
@@ -48,18 +49,23 @@ export type Rests = { source: PlanSource; quote: string; ask: number | null };
 // at: the PR, the thread, and its place, from the app.
 export type ChangeThread = { pr: number; thread: number; replyTo: number; at: string };
 // item: the item of the send that carries the change (task_step.item). null: a change from a talk that no send took yet.
-type Payload = Rests & { threads: ChangeThread[]; item: string | null; talk: boolean };
+type Payload = Rests & { threads: ChangeThread[]; item: string | null; talk: boolean; file?: PlanFile };
+// Section 4.3: the try of the app to correct the plan file. path: the file that holds the new text, or why it keeps the old one. lease:
+// task_part.pushed at that time, so a later push shows that the server has the commit.
+export type PlanFile = { path: string | null; why: PlanKept | null; lease: string | null };
 // part: null when the part is gone.
-export type PlanChangeRow = Payload & { id: number; at: number; now: string; part: number | null };
+export type PlanChangeRow = Payload & { id: number; at: number; now: string; part: number | null; ord: number | null };
 
 const SQL = {
-  list: `SELECT id, part, answered_at AS at, answer_json, payload_json FROM task_question WHERE task = $task AND cause = 'plan'
+  list: `SELECT id, part, (SELECT ord FROM task_part p WHERE p.id = part) AS ord, answered_at AS at, answer_json, payload_json
+    FROM task_question WHERE task = $task AND cause = 'plan'
     AND state = 'answered' ORDER BY id DESC`,
   insert: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, answer_json, part, asked_at,
       answered_at, cause, state, payload_json)
     VALUES ($task, 'loop', (SELECT COALESCE(MAX(round), 0) + 1 FROM task_question WHERE task = $task), 0, $text, '', 'text', '[]', NULL,
       $answer, $part, $now, $now, 'plan', 'answered', $payload)`,
   send: "UPDATE task_question SET payload_json = json_set(payload_json, '$.item', $item) WHERE id = $id",
+  file: "UPDATE task_question SET payload_json = json_set(payload_json, '$.file', json($file)) WHERE id = $id",
   drop: "DELETE FROM task_question WHERE id = $id",
   // A requeued send keeps its item, so the newest row says how the send ended.
   sent: "SELECT id, state, detail_json FROM task_step WHERE task = $task AND kind = 'instruct' AND item = $item ORDER BY id DESC LIMIT 1",
@@ -79,20 +85,21 @@ export function restsOn(p: ReplyPayload): Omit<Rests, "ask"> | null {
 }
 
 const rowsOf = (db: Database, task: number): PlanChangeRow[] =>
-  (db.query(SQL.list).all({ task }) as { id: number; part: number | null; at: number; answer_json: string; payload_json: string }[]).map(
+  (db.query(SQL.list).all({ task }) as (Omit<PlanChangeRow, keyof Payload | "now"> & { answer_json: string; payload_json: string })[]).map(
     (r) => ({
       ...(JSON.parse(r.payload_json) as Payload),
       id: r.id,
       at: r.at,
       part: r.part,
+      ord: r.ord,
       now: (JSON.parse(r.answer_json) as { text: string }).text,
     }),
   );
 
 // Section 4.2: a send that fixes none of the threads withdraws its change. The step row holds the end of the send, so no end path writes
-// here, and Continue brings the change back.
+// here, and Continue brings the change back. Section 4.3: a change that the plan file holds stays, because the branch says so too.
 function inForce(db: Database, task: number, c: PlanChangeRow): boolean {
-  if (c.item === null) return true;
+  if (c.item === null || c.file?.path) return true;
   const row = db.query(SQL.sent).get({ task, item: c.item }) as SentRow | null;
   const run = row && sentOf(row);
   return !!run && c.threads.some((t) => worksOn(run, t.pr, t.thread) || backOf(run, t.pr, t.thread) === null);
@@ -155,15 +162,105 @@ export function storeSent(
 export const storeTalk = (db: Database, at: At, r: Omit<Rests, "source">, now: string, thread: ChangeThread) =>
   insert(db, at, { ...r, source: r.ask === null ? "plan" : "answers", threads: [thread], item: null, talk: true }, now);
 
-// Only a change from a talk takes Undo, until a send takes it or a run reads it.
-export const canUndo = (db: Database, task: number, c: PlanChangeRow) => c.item === null && !db.query(SQL.started).get({ task, at: c.at });
+// Only a change from a talk takes Undo, until a send takes it, a run reads it, or the plan file holds it.
+export const canUndo = (db: Database, task: number, c: PlanChangeRow) =>
+  c.item === null && !c.file?.path && !db.query(SQL.started).get({ task, at: c.at });
 
-// Undo of a change from a talk. false: no such change, a send took it, or a run read it.
+// Undo of a change from a talk. false: no such change, or canUndo refuses it.
 export function dropChange(db: Database, task: number, id: number): boolean {
   const c = planChanges(db, task).find((x) => x.id === id);
   if (!c || !canUndo(db, task, c)) return false;
   db.query(SQL.drop).run({ id });
   return true;
+}
+
+// ---------- The plan file of the branch (section 4.3) ----------
+
+// The changes in force of a part that the app did not try in the plan file yet, oldest first. old: the text to replace. A newer change
+// of the same text replaces what the older one wrote.
+export function untried(db: Database, task: number, part: number): (PlanChangeRow & { old: string })[] {
+  const rows = rowsOf(db, task);
+  return planChanges(db, task)
+    .filter((c) => c.part === part && c.quote !== "" && !c.file)
+    .reverse()
+    .map((c) => {
+      const prev = rows.find((o) => o.id < c.id && o.part === part && o.file?.path && collapse(o.quote) === collapse(c.quote));
+      return { ...c, old: prev ? asLine(prev.now) : c.quote };
+    });
+}
+export const setPlanFile = (db: Database, id: number, file: PlanFile) => db.query(SQL.file).run({ id, file: JSON.stringify(file) });
+
+const MARKER = /^(?:[-*+]|\d+[.)])\s+(?:\[[ x-]\]\s+)?/;
+const FENCE = /^[ \t>]*(`{3,}|~{3,})(.*)$/;
+
+// The new text as the plan file takes it: one line, without the marker of a list item.
+const asLine = (now: string) => collapse(now).replace(MARKER, "");
+
+// true: the characters from..to touch a fenced code block (CommonMark 0.31 section 4.5: the closing fence has the character of the
+// opening one, at least its length, and no text after it).
+function inCode(text: string, from: number, to: number): boolean {
+  let fence: string | null = null;
+  let at = 0;
+  for (const raw of text.split("\n")) {
+    if (at >= to) return false;
+    const [, mark, rest = ""] = FENCE.exec(raw.replace(/\r$/, "")) ?? [];
+    if ((fence !== null || mark) && at + raw.length > from) return true;
+    if (mark && fence === null) fence = mark;
+    else if (mark && fence !== null && mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) fence = null;
+    at += raw.length + 1;
+  }
+  return false;
+}
+
+// The lines that give a plan file its form: the headings, the fences, and the cell count of each table row.
+const frame = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .flatMap((l) => (/^ {0,3}#{1,6}(\s|$)/.test(l) || FENCE.test(l) ? [l] : /^\s*\|/.test(l) ? [`|${l.split("|").length}`] : []));
+
+// The parse of a file with the tasks grammar, without the texts that a change may replace. "": the file has no grammar. null: no parse.
+function work(doc: TaskDoc, text: string, parts: PlanPart[]): string | null {
+  const p = parseDoc(doc, text.replaceAll("\r\n", "\n"), parts);
+  if (p === null) return "";
+  if ("error" in p) return null;
+  const kept = p.parts.map((x) => ({
+    ...x,
+    goal: "",
+    acceptance: x.acceptance.map((a) => ({ ...a, text: "" })),
+    tasks: x.tasks.map((t) => ({ ...t, done: "" })),
+  }));
+  return JSON.stringify([kept, p.external]);
+}
+
+// One plan file with quote replaced by now, as one line. The match has the white space rule of the basis check (judge.ts citeHolds). It
+// counts over all files together, and it never cuts a word. Every other character stays. parts: the stored plan parts, for parseDoc.
+export type PlanText = { doc: TaskDoc; text: string };
+export function replacePlan(files: readonly PlanText[], quote: string, now: string, parts: PlanPart[]): PlanText | { why: PlanKept } {
+  const q = collapse(quote);
+  if (!q) return { why: "missing" };
+  const words = q.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(words.join("\\s+"), "g");
+  const inWord = (s: string, i: number) => /^[\p{L}\p{N}_]{2}$/u.test(s.slice(Math.max(0, i - 1), i + 1));
+  const found: { f: PlanText; from: number; to: number }[] = [];
+  for (const f of files)
+    for (let m = re.exec(f.text); m; m = re.exec(f.text)) {
+      const to = m.index + m[0].length;
+      if (!inWord(f.text, m.index) && !inWord(f.text, to)) found.push({ f, from: m.index, to });
+      // Two matches can overlap.
+      re.lastIndex = m.index + 1;
+    }
+  const [at, more] = found;
+  if (!at) return { why: "missing" };
+  if (more) return { why: "many" };
+  const { text, doc } = at.f;
+  if (inCode(text, at.from, at.to)) return { why: "code" };
+  const first = !text.slice(text.lastIndexOf("\n", at.from - 1) + 1, at.from).trim();
+  const from = at.from + (first ? (MARKER.exec(text.slice(at.from, at.to))?.[0].length ?? 0) : 0);
+  const line = asLine(now);
+  const next = text.slice(0, from) + line + text.slice(line.endsWith(".") && text[at.to] === "." ? at.to + 1 : at.to);
+  const was = work(doc, text, parts);
+  const same = was !== null && was === work(doc, next, parts) && frame(text).join("\n") === frame(next).join("\n");
+  return same ? { doc, text: next } : { why: "format" };
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -192,6 +289,8 @@ export function changesText(changes: readonly PlanChangeRow[]): string {
       "- What applies now:",
       "",
       indentBlock(c.now),
+      // A run can read an older copy, such as the stored plan or a pushed head.
+      ...(c.file?.path ? [`- The plan file on the branch of part ${c.ord} holds the new text already.`] : []),
     ]),
   ].join("\n");
 }

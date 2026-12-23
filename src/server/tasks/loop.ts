@@ -112,6 +112,7 @@ import {
   insertStep,
   MARK,
   madeSet,
+  mainPath,
   ORDER_KEPT,
   PATCH_LOST,
   type PathProblem,
@@ -140,7 +141,19 @@ import {
   partStepFile,
   tickDoc,
 } from "./plan";
-import { changesText, dropChange, RESET_COMMENTS, storeSent, storeTalk, planChanges as userChanges, verdictOf } from "./plan-changes";
+import {
+  changesText,
+  dropChange,
+  type PlanText,
+  RESET_COMMENTS,
+  replacePlan,
+  setPlanFile,
+  storeSent,
+  storeTalk,
+  untried,
+  planChanges as userChanges,
+  verdictOf,
+} from "./plan-changes";
 import { moveSpecPr } from "./pr";
 import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
@@ -407,6 +420,7 @@ export async function changedLines(wt: Worktree, base: string, head: string, exc
 const specPath = (specDir: string, name: string) => `${specDir.replace(/\/+$/, "")}/${name}.md`;
 // spec.md section 6.20.8: task_part.base_commit is the branch point of a part. NULL takes task.base_commit.
 const baseOf = (t: { base_commit: string | null }, p: { base_commit: string | null }) => p.base_commit ?? t.base_commit;
+const PLAN_LATER = (why: string) => `The app did not change the plan file: ${why} It tries again at the next run on the comments.`;
 const onDisk = (wt: Worktree, path: string) => join(wt.repo, ...path.split("/"));
 // spec-pr-path.md section 4.5 (Q5): the part numbers and titles and the Outside Claude list of a parsed plan file. An error never equals
 // a plan.
@@ -901,6 +915,7 @@ const Q = {
   repoPin: "UPDATE task_repo SET pinned = $pinned, base_commit = $base WHERE id = $id",
   prBase: "UPDATE task_pr SET base_commit = $base, head = $head WHERE part = $part AND task_repo = $repo",
   prHead: "UPDATE task_pr SET head = $head WHERE part = $part AND task_repo = $repo",
+  pushedHead: "SELECT pushed FROM task_part WHERE id = $id",
   partHead: "UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id",
   subLines: "UPDATE task_pr SET lines = $lines, files = $files WHERE part = $part AND task_repo = $repo",
   subBase: "UPDATE task_repo SET base_commit = $base WHERE id = $id",
@@ -3416,6 +3431,94 @@ export function createLoop(opts: LoopOptions) {
     }
   }
 
+  // docs/plans/review-v2/verdict-talk.md section 4.3: the plan files of the branch take the plan changes of the user, one commit for each
+  // change. A git fault never stops the run: the file gets its old text back, and the next comment run tries again. Returns the note for
+  // the run, or null.
+  async function correctPlan(c: Ctx): Promise<string | null> {
+    const names = c.part.kind === "spec" ? [] : levelDocs(docsLevel(c.docs)).filter((n) => n !== "card");
+    const list = names.length ? untried(c.db, c.id, c.part.id) : [];
+    const lease = (c.db.query(Q.pushedHead).get({ id: c.part.id }) as { pushed: string | null }).pushed;
+    const blob = (rev: string, n: TaskDoc) => wtGit(c.wt, ["show", `${rev}:${specPath(c.specDir, n)}`]).catch(() => null);
+    for (const x of list) {
+      if (!x.talk) {
+        setPlanFile(c.db, x.id, { path: null, why: "no-text", lease });
+        continue;
+      }
+      let back: (() => Promise<void>) | null = null;
+      try {
+        const head = await headOf(c.wt);
+        const files: PlanText[] = [];
+        for (const doc of names) {
+          const text = await blob(head, doc);
+          if (text !== null) files.push({ doc, text });
+        }
+        const r = replacePlan(files, x.old, x.now, c.docs.parsed.parts);
+        if ("why" in r) {
+          const done = r.why === "missing" ? await committedChange(c, names, blob, x) : null;
+          setPlanFile(c.db, x.id, { path: done, why: done === null ? r.why : null, lease });
+          continue;
+        }
+        const path = specPath(c.specDir, r.doc);
+        const p = onDisk(c.wt, path);
+        const old = files.find((f) => f.doc === r.doc)?.text as string;
+        const disk = lstatSync(p, { throwIfNoEntry: false })?.isFile() ? readFileSync(p) : null;
+        // An app stop after the write leaves exactly this text.
+        const mine = disk?.equals(Buffer.from(r.text)) === true;
+        const made = madeSet(c.db, c.part.id, c.wt);
+        const paths = await dirty(c.trees);
+        const fresh = new Set(await dirty(c.trees, true));
+        // A new file that a Claude step wrote. A new file of a shell command or of the setup never goes into a commit, so it holds nothing up.
+        const written = new Set(
+          workOf(c.db, c.part.id).all.flatMap((w) => w.detail.written.flatMap((f) => mainPath(c.wt, f)?.toLowerCase() ?? [])),
+        );
+        const waits = paths.some((f) => !(mine && f === path) && (fresh.has(f) ? written.has(f.toLowerCase()) : !made.has(f)));
+        if (waits || (!mine && !disk?.equals(Buffer.from(old)))) return PLAN_LATER("the worktree has work that waits for its commit.");
+        if (!c.who) return PLAN_LATER("set user.name and user.email in your git config.");
+        const s = partSession(c.db, c.part.id);
+        const current = !!s && JSON.stringify(s.heads) === JSON.stringify(await headsNow(c));
+        back = async () => {
+          if ((await headOf(c.wt)) !== head) return;
+          writeFileSync(p, old);
+          await wtGit(c.wt, ["reset", "-q", "--", path]);
+        };
+        writeFileSync(p, r.text);
+        const done = await commitTask({
+          ...{ db: c.db, task: c.id, part: c.part.id, wt: c.wt, item: "spec", message: `${c.label}: Change the plan`, who: c.who },
+          ...{ allow: allFiles(c), trees: c.trees, keepOut: paths.filter((f) => made.has(f)), now },
+        });
+        if (done.status !== "committed") throw new Error(done.status === "refused" ? deniedText(done.problems) : "Git made no commit.");
+        setPlanFile(c.db, x.id, { path, why: null, lease });
+        // part-session.md section 2.2: the session goes on, because step.md and answers.md name the change.
+        if (current) moveHeads(c.db, c.part.id, await headsNow(c), now());
+      } catch (e) {
+        await back?.().catch((err) => log(`Task ${c.id}: could not put the plan file back: ${noUrl((err as Error).message)}`));
+        return PLAN_LATER(noUrl((e as Error).message));
+      } finally {
+        changed(c.id);
+      }
+    }
+    return null;
+  }
+
+  // An app stop between the commit and its rows: the last commit of a plan file is exactly the change x. Returns the path of the file.
+  async function committedChange(
+    c: Ctx,
+    names: readonly TaskDoc[],
+    blob: (rev: string, n: TaskDoc) => Promise<string | null>,
+    x: { old: string; now: string },
+  ): Promise<string | null> {
+    for (const doc of names) {
+      const path = specPath(c.specDir, doc);
+      const last = (await wtGit(c.wt, ["log", "-1", "--format=%H", `${c.base}..HEAD`, "--", path])).trim();
+      const before = last && (await blob(`${last}^`, doc));
+      const r = before ? replacePlan([{ doc, text: before }], x.old, x.now, c.docs.parsed.parts) : null;
+      if (!r || "why" in r || r.text !== (await blob(last, doc))) continue;
+      c.db.query(Q.partHead).run({ id: c.part.id, head: await headOf(c.wt), now: now() });
+      return path;
+    }
+    return null;
+  }
+
   // ps4-plan.md WP-3, phase following: one follow-up run of the part session on the oldest waiting follow-up row. An instruct row runs
   // "Your instructions" (spec.md section 6.18.2). A fix row with item points runs "Fix these too" with the open points. A fix row with
   // item pushback runs "Fix it anyway" with the points in its findings (pushback.md section 6.23.6). A run that changes no file gives
@@ -3425,6 +3528,8 @@ export function createLoop(opts: LoopOptions) {
   // at the start and idle at the end.
   async function followRun(c: Ctx): Promise<boolean> {
     const q = c.db.query(Q.follow).get({ part: c.part.id }) as { id: number; kind: StepMode; item: string };
+    // Before Q.renew: a commit row after the row of the run would drop the claim of the new files of the run (implement.ts claimedFiles).
+    const planNote = stepDetailOf(c.db, q.id).instruct?.purpose === "comments" ? await correctPlan(c) : null;
     const moved = c.db.query(Q.renew).get({ id: q.id, part: c.part.id, task: c.id, now: now() }) as { id: number } | null;
     const f = moved ? { ...q, id: moved.id } : q;
     c.follow ??= f.id;
@@ -3463,6 +3568,7 @@ export function createLoop(opts: LoopOptions) {
             ? { allow, step, row: f.id, instructions: info.text, purpose: "message" }
             : { allow, step, row: f.id, failure: reviewFailure(points), purpose: forced ? "review" : "points", points: true },
     );
+    if (planNote) patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, planNote] });
     const back = info ? [] : judgePoints(c, r, points, forced);
     if (k) judgeComments(c, r, k);
     if (ci) judgeCi(c, r, ci);
@@ -5621,6 +5727,7 @@ export function createLoop(opts: LoopOptions) {
       if (drivers.has(id)) return conflict(db, id, WORKING);
       const c = userChanges(db, id).find((x) => x.id === change);
       if (c && partEnded(db, id, c.part)) return conflict(db, id, "The PR of this change merged or was declined, so Undo is not possible.");
+      if (c?.file?.path) return conflict(db, id, "The plan file has this change already, so Undo is not possible.");
       if (!dropChange(db, id, change)) return conflict(db, id, "Claude started with this change already, so Undo is not possible.");
       bump(db, id, t.version);
       changed(id);

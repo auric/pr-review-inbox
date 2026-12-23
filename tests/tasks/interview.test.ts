@@ -157,6 +157,7 @@ describe("answers (spec.md sections 6.11 and 6.12)", () => {
       threads: [thread],
       item: null,
       talk: true,
+      ord: null,
     };
     const marked = answersFile(rows, interview, { key: "ABC-1", rows: old, changes: [change] }, [])?.text ?? "";
     // The plan of the other task is not here, so its change only marks the answer.

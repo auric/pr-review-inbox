@@ -2281,6 +2281,9 @@ export type CommentBack = "stopped" | "cannot" | "objection" | "no-change" | "no
 export type Objection = { cite: string; quote: string; found: boolean };
 // docs/plans/review-v2/verdict-talk.md section 3: what a push-back rests on. decision: the sort left the point to the user.
 export type PlanSource = "plan" | "answers" | "decision";
+// Section 4.3 of the same plan: why the plan file keeps the old text. no-text: Fix without a talk gives no new text. missing, many: no
+// match, or more than one. code: a code block holds it. format: the new text breaks the format of the file.
+export type PlanKept = "no-text" | "missing" | "many" | "code" | "format";
 
 // TaskPartDto.comments: one PR of the part. sort: the newest reply run while it runs, or after it failed while a thread waits. sort.threads: the
 // count of its threads, which are also in fresh.
@@ -2288,7 +2291,8 @@ export type PlanSource = "plan" | "answers" | "decision";
 // objection. plan: the text that Fix goes against. changedAt: the user replaced this text already, else null. last: the newest message of the
 // thread. change: the plan change of the user that a comment of this thread caused, while it counts (verdict-talk.md section 4.2). quote: the
 // replaced text, "" for a decision. undo: DELETE /api/tasks/:id/plan-changes/:change takes it while the part and the task are open and no
-// run works. talks: the running turns of the talks about verdicts, also of a thread that groups does not list. post: the post of a posting, failed, late, or unresolved reply, with the text that it sends. unknown: it may be on the server. head: the synced source head of the PR. A thread with a failed post can be in fresh too.
+// run works. file: the plan file of the branch. path: it holds the new text. why: it keeps the old one. Both null: the next comment run tries it.
+// push: no push came after that. null: nothing to say. talks: the running turns of the talks about verdicts, also of a thread that groups does not list. post: the post of a posting, failed, late, or unresolved reply, with the text that it sends. unknown: it may be on the server. head: the synced source head of the PR. A thread with a failed post can be in fresh too.
 export type PartCommentsDto = {
   pr: number;
   project: string;
@@ -2316,7 +2320,14 @@ export type PartCommentsDto = {
       at: string | null;
       basis: Basis | null;
       plan: { source: PlanSource; changedAt: number | null } | null;
-      change: { id: number; source: PlanSource; quote: string; now: string; undo: boolean } | null;
+      change: {
+        id: number;
+        source: PlanSource;
+        quote: string;
+        now: string;
+        undo: boolean;
+        file: { path: string | null; why: PlanKept | null; push: boolean } | null;
+      } | null;
       draft: ReviewItemDto;
     }[];
   }[];

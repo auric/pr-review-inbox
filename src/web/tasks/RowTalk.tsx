@@ -19,7 +19,7 @@ import { FindingRevision, Talk, type TalkCtx, TalkLink, talkKeyDown, useTurns } 
 import { talkName } from "../review/discuss-model";
 import { type OnAct, rowId } from "./CommentGroups";
 import { actOnDraft } from "./data";
-import { type CommentRow, onPlan } from "./model";
+import { type CommentRow, onPlan, planFileText } from "./model";
 
 // live: the part and its task are open, so the server takes a talk, a plan change, and Undo. open: the row IDs with an open talk.
 // onPr: the PR of the comments. onChangePlan: takes the waiting verdict rev of draft it with its plan change.
@@ -196,6 +196,7 @@ export function PlanChangeLine(props: { pr: number; x: CommentRow; reply: boolea
         </span>
       )}
       <span>What applies now: {c.now}</span>
+      {c.file && (o.live || c.file.path || c.file.why) && <span>{planFileText(c.file, !!x.back, o.meta.runner.short)}</span>}
     </div>
   );
 }
