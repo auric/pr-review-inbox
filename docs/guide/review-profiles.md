@@ -40,7 +40,7 @@ When you edit Review or Explain, the app keeps only the fields you changed. The 
 | What the review reads | "Public documentation", the Jira parent and sub-tasks, "Wait for the Jira task", "Stacked PRs", "Submodule changes", the skills, and "MCP servers and claude.ai connectors". |
 | How the review runs | The model, the effort, the reviewer agents, and "Uses more of your Claude usage" with "Thorough review". The closed fold "Advanced" holds the advisor, the check step, and the turn cap. |
 
-The "Advanced" fold summary names their values, such as "Advisor off, Check step on, Turn cap 100", or a field problem. Each switch shows a short chip with its measured result, such as "Gain not proven yet. Usage 1.25 times." Point at a switch to read the full result.
+The "Advanced" fold summary names their values, such as "Advisor on except in PR reviews, Check step on, Turn cap 100", or a field problem. Each switch shows a short chip with its measured result, such as "Gain not proven yet. Usage 1.25 times." Point at a switch to read the full result.
 
 ## What to check
 
@@ -103,9 +103,13 @@ A run goes on without a picked connector that is gone or not connected. The run 
 
 ### Advisor
 
-"Advisor" is Off by default. With a model there, a stronger model gives Claude advice at hard points in every run of the profile, also in task steps.
+With a model in "Advisor", a stronger model gives Claude advice at hard points in the runs of the profile, also in task steps. The shipped Review profile has Fable there. Explain and a new profile have Off.
+
+"Also in PR reviews" says if the reviews of pull requests use the advisor too. It is off by default in the shipped Review profile. In our local test of 2026-12-22, reviews without the advisor used 58% less and took less than half the time. They found 45 instead of 49 of 87 known bugs, with 12 of 13 blocker and major bugs in both.
 
 - It uses more of your plan.
+- Reply drafts, Ask, talks, fixes, PR texts, and all steps of a Build task, also its own review, use the advisor whatever the box says.
+- An advisor that you chose yourself stays on in PR reviews after the update.
 - The advisor must not be a Haiku model.
 - It must rank at or above the model of the profile and of the check step.
 - The run log shows each advisor call, and the run details name the advisor model.

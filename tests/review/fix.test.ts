@@ -558,6 +558,8 @@ describe("injection guard and runner flags", () => {
       expect(a.status).toBe(202);
       expect(await waitFor(() => h.runCalls().length === 1)).toBe(true);
       const { argv, stdin } = h.runCalls()[0] as Call;
+      // advisor.md: advisorInReviews reaches the reviews of a PR only.
+      expect(flag(argv, "--advisor")).toBe("fable");
       const tools = (flag(argv, "--tools") as string).split(",");
       expect(tools).toEqual(["Read", "Grep", "Glob"]);
       expect(flag(argv, "--allowedTools")).toBe("Read,Grep,Glob,mcp__rl-git,mcp__learn,mcp__deepwiki");

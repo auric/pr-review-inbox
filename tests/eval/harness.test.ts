@@ -132,7 +132,9 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(v4?.advisor).toBeNull();
     // Versions 5 to 7 shipped the finder and rl-reviewer efforts high (FORMER[7]). Versions 1 to 8 shipped no advisor (FORMER[8]).
     // Versions 1 to 9 shipped jiraFamily off (FORMER[9]). Versions 1 to 10 shipped no variant (FORMER[10]).
-    const v10 = { ...(SHIPPED_PROFILES[0] as NonNullable<typeof v4>), variants: [] };
+    // Versions 1 to 11 gave reviews the advisor of the profile (FORMER[11]).
+    const v11 = { ...(SHIPPED_PROFILES[0] as NonNullable<typeof v4>), advisorInReviews: true };
+    const v10 = { ...v11, variants: [] };
     const v9 = { ...v10, jiraFamily: false };
     const v8 = { ...v9, advisor: null };
     const v7 = { ...v8, ...({ effort: "high", reviewer: { model: null, effort: "high", mode: "auto" } } as const) };
@@ -141,6 +143,7 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(shippedProfileAt("general", 8)).toEqual(v8);
     expect(shippedProfileAt("general", 9)).toEqual(v9);
     expect(shippedProfileAt("general", 10)).toEqual(v10);
+    expect(shippedProfileAt("general", 11)).toEqual(v11);
     expect(shippedProfileAt("general", PROFILES_VERSION)).toEqual(SHIPPED_PROFILES[0] as NonNullable<typeof v4>);
   });
 
@@ -211,7 +214,10 @@ describe("eval harness without --real (AC-M2)", () => {
     const off = evalProfile(parseOptions(["--advisor", "off"]) as Options);
     const check = evalProfile(parseOptions(["--verifier-advisor", "off"]) as Options);
     if ("error" in base || "error" in off || "error" in check) throw new Error("No profile.");
-    expect(base.profile.advisor).toBe("fable");
+    // The stored baselines ran reviews with the advisor, so a rebuilt version 10 profile does too.
+    expect([base.profile.advisor, base.profile.advisorInReviews]).toEqual(["fable", true]);
+    const shipped = evalProfile(parseOptions(["--profile-version", "12"]) as Options);
+    expect("error" in shipped ? shipped : shipped.profile).toMatchObject({ advisor: "fable", advisorInReviews: false });
     expect(off.profile).toEqual({ ...base.profile, advisor: null });
     expect(check.profile).toEqual(base.profile);
     for (const f of ["--advisor", "--verifier-advisor"])
@@ -283,7 +289,7 @@ describe("eval harness without --real (AC-M2)", () => {
   test("a recorded profile without a later field compares as the profileInput default of the field", () => {
     const p = evalProfile(parseOptions([]) as Options);
     if ("error" in p) throw new Error(p.error);
-    const { waitJira: _w, reviewer, ...rest } = p.profile;
+    const { waitJira: _w, advisorInReviews: _a, reviewer, ...rest } = p.profile;
     const { mode: _m, ...oldReviewer } = reviewer;
     const old = { ...rest, reviewer: oldReviewer, revision: "a" };
     expect(p.profile.waitJira).toBe(false);

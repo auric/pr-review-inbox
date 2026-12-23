@@ -39,7 +39,6 @@ import {
   RETIRED_MODULE,
   RETIRED_PROFILES,
   SHIPPED_PROFILES,
-  SPARSE_VERSION,
   sameValue,
   upgradeProfile,
 } from "./review/catalog";
@@ -75,10 +74,12 @@ const profilesOf = (c: Config | null): Profile[] => c?.profiles ?? SHIPPED_PROFI
 const upgradeConfig = (c: Config | null): Config | null => {
   if (!c?.profiles || c.profilesVersion === PROFILES_VERSION) return c;
   const version = c.profilesVersion ?? 1;
-  const upgraded = c.profiles.map((p) => upgradeProfile(p, version));
+  const upgraded = c.profiles.map((p) => upgradeProfile(p, version, c.profileEdits?.[p.id]));
   const profiles = version <= 4 ? retire(upgraded) : upgraded;
-  // From SPARSE_VERSION the file holds the edit hashes. An older file gets them from its own version (catalog.ts formerEdits).
-  return { ...c, profiles, profileEdits: version < SPARSE_VERSION ? formerEdits(profiles, version) : c.profileEdits };
+  // From SPARSE_VERSION the file holds the edit hashes. An older file, and an edit that the upgrade made, get them from the version of
+  // the file (catalog.ts formerEdits).
+  const former = Object.entries(formerEdits(profiles, version));
+  return { ...c, profiles, profileEdits: Object.fromEntries(former.map(([id, e]) => [id, { ...e, ...c.profileEdits?.[id] }])) };
 };
 
 // docs/plans/review-v2/spec.md section 1.2, retire rule: a Security or Over-engineering profile with every field at its version 4

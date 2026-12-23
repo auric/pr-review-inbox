@@ -3448,7 +3448,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         kind,
         key,
         db,
-        profile,
+        // docs/plans/review-v2/advisor.md: the one place of the rule. Each phase of the run reads the advisor from this profile.
+        profile: kind === "review" && !profile.advisorInReviews ? { ...profile, advisor: null } : profile,
         threads,
         picked,
         findings,

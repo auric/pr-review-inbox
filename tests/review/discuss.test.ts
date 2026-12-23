@@ -341,6 +341,8 @@ describe("discuss runs", () => {
       });
       expect(flag(call.argv, "--tools").split(",")).not.toContain("Agent");
       expect(flag(call.argv, "--max-turns")).toBe("40");
+      // advisor.md: advisorInReviews reaches the reviews of a PR only.
+      expect(flag(call.argv, "--advisor")).toBe("fable");
       expect(Object.keys(JSON.parse(flag(call.argv, "--json-schema")).properties)).toEqual(
         expect.arrayContaining(["answer", "verdict", "reason", "revision", "reply", "notes", "cites"]),
       );

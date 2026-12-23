@@ -1321,6 +1321,7 @@ describe("salvage after the finder turn cap", () => {
       const [find, salvage] = calls as [Rec, Rec, Rec];
       expect(salvage.cwd).toBe(find.cwd);
       expect(flag(salvage.argv, "--max-turns")).toBe("6");
+      expect(calls.filter((c) => c.argv.includes("--advisor"))).toEqual([]);
       expect(flag(salvage.argv, "--tools")).toBe("Read,Grep,Glob");
       expect(salvage.argv).not.toContain("--resume");
       expect(salvage.argv).toContain("--no-session-persistence");

@@ -664,6 +664,7 @@ function Toggle(props: {
   label: ReactNode;
   help: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (on: boolean) => void;
   reset?: ReactNode;
 }) {
@@ -677,6 +678,7 @@ function Toggle(props: {
             aria-describedby={`${props.id}-help`}
             className="size-4 shrink-0 accent-primary"
             checked={props.checked}
+            disabled={props.disabled}
             onChange={(e) => props.onChange(e.target.checked)}
           />
           <span>{props.label}</span>
@@ -1382,6 +1384,17 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
               onBlur={onBlur}
             />
             <p className={help}>A stronger model gives {meta?.short} advice at hard points. It uses more of your plan.</p>
+            {!d.explain && (
+              <Toggle
+                id={profileId(i, "advisor-reviews")}
+                label={<>Also in PR reviews{of}</>}
+                help="In our local test of 2026-12-22, reviews without the advisor used 58% less and took less than half the time. They found 45 instead of 49 of 87 known bugs, with 12 of 13 blocker and major bugs in both."
+                checked={d.advisorInReviews}
+                disabled={!d.advisor.trim()}
+                onChange={(advisorInReviews) => edit({ advisorInReviews })}
+                reset={<FieldReset p={props} fields={["advisorInReviews"]} focus={`#${profileId(i, "advisor-reviews")}`} />}
+              />
+            )}
           </div>
         </div>
         {!d.explain && (

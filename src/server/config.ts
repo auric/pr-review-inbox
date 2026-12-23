@@ -82,7 +82,9 @@ export type Config = Omit<z.infer<typeof config>, "profiles"> & { profiles?: Pro
 // Version 11: Review shows low-confidence findings, variant "show-unsure" (user decision of 2026-12-22, review-ledger.md). A stored
 // variants list is an edit as a whole, so catalog.ts upgradeProfile adds the switch to it. Files before version 11 do not record a
 // switch that the user turned off again.
-export const PROFILES_VERSION = 11;
+// Version 12: the reviews of a PR run without the advisor of Review (user decision of 2026-12-23, docs/plans/review-v2/advisor.md).
+// FORMER[11] marks true as unedited. A profile whose advisor the user chose keeps it in reviews (catalog.ts upgradeProfile).
+export const PROFILES_VERSION = 12;
 
 export function dataDir(): string {
   const env = process.env;

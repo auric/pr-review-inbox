@@ -762,6 +762,9 @@ describe("the re-check phase of a review run", () => {
       expect(d.run.status).toBe("completed");
       const mine = h.calls().slice(before);
       expect(mine.map(kindOf)).toEqual(["recheck", "review", "review"]);
+      // advisor.md: the finders, the check, and the re-check of the shipped profile get no advisor.
+      expect(h.calls().map(kindOf)).toContain("verify");
+      expect([general.advisor, h.calls().filter((c) => c.argv.includes("--advisor"))]).toEqual(["fable", []]);
       const [rc, ...finders] = mine as [Call, Call, Call];
       expect(basename(dirname(rc.cwd))).toBe(String(d.run.id));
       expect(finders.map((c) => basename(dirname(c.cwd))).sort()).toEqual([String(d.run.id), `${d.run.id}-2`]);

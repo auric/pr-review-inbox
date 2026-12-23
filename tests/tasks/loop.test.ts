@@ -126,6 +126,9 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(reviewCall.stdin).toContain(`- Pull request: none yet. The app builds this change for task ${KEY}`);
       expect(reviewCall.argv).toContain("--restricted");
       expect(reviewCall.argv[reviewCall.argv.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
+      // advisor.md: the build, the fix, and the own review keep the advisor of the profile. The critic profile has none.
+      const advisors = s.runCalls().map((c) => (c.argv.includes("--advisor") ? c.argv[c.argv.indexOf("--advisor") + 1] : null));
+      expect(advisors.slice(0, 4)).toEqual(["fable", "fable", null, "fable"]);
       expect(reviewCall.context["task.md"] ?? "").toContain("# The plan of the task");
       expect(reviewCall.context["pr.md"] ?? "").toContain(`# ${KEY}: Add the feature`);
       // The part lines: the test and the feature, against the budget.

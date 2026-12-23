@@ -33,6 +33,7 @@ Status: built (WP-ADV1, spec.md section 6.27, AC-B205 to AC-B211). Design of 202
 ## Design
 
 - Profile field "Advisor": Off or a model (`opus`, `fable`, or a full model ID). User decision of 2026-11-17: the shipped Review profile has `fable` (PROFILES_VERSION 9). Explain and a new profile have Off. Gate G-ADV run 4 (2026-11-17, CLI 2.1.326) passed with a `fable` advisor over an `opus` main model. The task profile has the same field for task steps.
+- Profile field "Also in PR reviews" (`advisorInReviews`): see "Decision of 2026-12-23".
 - Off: the run gets no `--advisor` (ADV2: then it has no advisor). The child env also gets `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` as a second guard, verified by GADV.4. The app never relies on the tool flags for the advisor.
 - On: the run gets `--advisor <model>`. The app refuses a profile save when the advisor ranks below the main model or is Haiku.
 - The init check needs no change: init.tools never lists the advisor (ADV3).
@@ -46,11 +47,42 @@ Status: built (WP-ADV1, spec.md section 6.27, AC-B205 to AC-B211). Design of 202
 2. WP-ADV1: built. The profile field, the flag and env, the parser, the help text, tests with the fake claude. No README image shows the Run setup part, so the screenshots stay as they are. The init allowlist needed no change. Gate fixes: GADV.2 ignores `slash_commands`, and GADV.2, GADV.4, GADV.5a, and GADV.5b judge by the advisor calls. GADV.4 and GADV.5a now send the advisor prompt. Runs `tools`, `envoff`, and `disallowed` add the advisor to `--tools` and `--allowedTools`. Run `tools` always runs and is the control of GADV.4, GADV.5a, GADV.5b, and GADV.6. The gate still makes 5 calls.
 3. Open: the profile save compares model families only. The docs accept some lower-family advisors of a newer version, for example Sonnet 5.5 for Opus 4.7, and Haiku 5.5 for some main models. The app refuses them. The wire form of "declined" is not documented: the parser reads `stop_reason` "refusal" as declined. No gate run has shown it.
 
-## Open question: is the advisor worth its cost?
+## Decision of 2026-12-23: no advisor in PR reviews by default
 
-The advisor of the shipped Review profile was never measured. In 63 stored reviews with Opus 5.6 (prompt 2.11, effort medium), it costs $237 of $502, which is 47%. The find step has $135 of it, and the check step has $102.
+User decision: the shipped Review profile keeps the advisor `fable`, but its PR reviews run without it (PROFILES_VERSION 12). Reason: the measurement of 2026-12-22 (docs/eval/results.md) found no clear loss without the advisor, at 0.42 times the usage. Only reviews were measured, so no other run changes.
 
-Two swap arms of `eval:measure` answer the question against the stored control. A swap is no review variant, so Settings does not show it, and the shipped profile stays as it is.
+- The profile has the boolean `advisorInReviews`. False: a review run of a PR gets no advisor in any phase. The field has no effect while the advisor is Off.
+- The rule is in one place: `launch` of src/server/review/jobs.ts sets the advisor of the job profile to null for the run kind `review`. A re-review has the same kind.
+- Without the advisor: the finder, the second arm of Thorough review, the finder salvage, the check, the check salvage, the second check, and the re-check of posted findings. `--advisor off` of eval:run covers the same calls.
+- With the advisor, as before: reply drafts and Judge comments with their salvage, Ask, finding and verdict talks, Explain, fixes, Write description, and each task step. The quick review (critic) of a part never had an advisor.
+- The own review of a task part is a task step, not a PR review. It keeps the advisor. The measurement did not cover it.
+- The run usage names an advisor model only after an advisor call, so a review without the advisor names none.
+- `advisorInReviews` is true for Explain, for a new profile, and for a stored profile without the field. Only the shipped Review profile has false.
+- Measurements keep profile version 10, which has the advisor in reviews. So the stored baselines stay comparable. `--advisor off` gives the shipped setup.
+
+The upgrade to PROFILES_VERSION 12 (catalog.ts `upgradeProfile`, tested in tests/settings.test.ts):
+
+| Profile before the upgrade | File version | Advisor after | In PR reviews after |
+|---|---|---|---|
+| Review, advisor never edited | 1 to 11 | fable | no (new default) |
+| Review, advisor edited to another model | 1 to 11 | the user's model | yes (kept) |
+| Review, advisor set to fable while Off was the shipped value | 7 or 8 | fable | yes (kept) |
+| Review, advisor set to Off | 9 to 11 | Off | no effect while Off |
+| Explain, any advisor | 1 to 11 | unchanged | no effect: it does no reviews |
+| The user's own profile with an advisor | 1 to 11 | unchanged | yes (kept) |
+| The user's own profile without an advisor | 1 to 11 | Off | yes, when the user picks an advisor |
+
+- Limit: a save at version 9, 10, or 11 drops an edit that equals the shipped value. So a fable that the user picked at version 7 or 8 then counts as never edited.
+- Versions 1 to 6 had no advisor field. In such a file, a missing advisor and Off are the same.
+- Off on the shipped Review profile keeps `advisorInReviews` false. If the user picks an advisor later, PR reviews stay without it until the user ticks the box.
+
+## Answered question: is the advisor worth its cost?
+
+Answer of 2026-12-22: not in PR reviews. With the advisor, 63 reviews found 49 of 87 counted bugs for $501.7. Without it, they found 45 for $210.7. Both found 12 of 13 blocker and major bugs. The arm with no advisor in the check only did not run.
+
+Before the measurement, the advisor of the shipped Review profile had no numbers. In 63 stored reviews with Opus 5.6 (prompt 2.11, effort medium), it costs $237 of $502, which is 47%. The find step has $135 of it, and the check step has $102.
+
+Two swap arms of `eval:measure` answer the question against the stored control. A swap is no review variant, so Settings does not show it.
 
 | Arm | Swap | What runs | Expected cost of 63 cases, without labels |
 |---|---|---|---|

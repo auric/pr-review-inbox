@@ -138,6 +138,7 @@ type SavedProfile = {
   id: string;
   name: string;
   note: string;
+  advisorInReviews?: boolean;
   prompt?: string;
   skills?: string[];
   alwaysSkills?: string[];
@@ -957,14 +958,17 @@ test("Language checks: on for Review and Security, saved at once, and a review r
 
 // The closed "Experimental" fold of each profile (src/web/settings/profiles.ts EXPERIMENTAL).
 // ux-review S6: Basics stay in view. The Advanced fold of each profile holds the rarely changed controls.
-test("Advanced: the fold starts closed with a summary, opens by keyboard, and names a field problem when closed", async ({ page }) => {
+test("Advanced: the fold starts closed with a summary, opens by keyboard, and names a field problem when closed", async ({
+  page,
+  request,
+}) => {
   await connect(page);
   await openSettings(page);
   const fold = page.locator("#profile-0-advanced");
   const summary = fold.locator("summary");
   await expect(fold).not.toHaveAttribute("open");
   // settings-redesign.md 3.2: the fold holds Advisor, Check step, and Turn cap, and its summary names their values.
-  await expect(summary).toHaveText("Advanced of profile 1: Advisor on, Check step on, Turn cap 100");
+  await expect(summary).toHaveText("Advanced of profile 1: Advisor on except in PR reviews, Check step on, Turn cap 100");
   await expect(field(page, "Turn cap", 1)).toBeHidden();
   await expect(page.getByRole("radiogroup", { name: "Check step of profile 1" })).toBeHidden();
   // Model, Effort, Reviewer agents, Skills, MCP servers, and the context and cost switches stay in view.
@@ -989,6 +993,23 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("open");
   await expect(field(page, "Turn cap", 1)).toBeVisible();
+  // docs/plans/review-v2/advisor.md: the shipped reviews run without the advisor. The box saves, resets, and needs an advisor.
+  const inReviews = field(page, "Also in PR reviews", 1);
+  await expect(inReviews).not.toBeChecked();
+  await expect(inReviews).toHaveAccessibleDescription(/used 58% less/);
+  await inReviews.check();
+  await saved(page);
+  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.advisorInReviews).toBe(true);
+  await expect(summary).toContainText("Advisor on, Check step on");
+  await page.getByRole("button", { name: "Reset advisor in PR reviews of profile 1 to the shipped value" }).click();
+  await expect(inReviews).not.toBeChecked();
+  await expect(inReviews).toBeFocused();
+  await page.locator("#profile-0-advisor").selectOption({ label: "Off" });
+  await expect(inReviews).toBeDisabled();
+  await expect(summary).toContainText("Advisor off, Check step on");
+  await page.getByRole("button", { name: "Reset advisor of profile 1 to the shipped value" }).click();
+  await expect(inReviews).toBeEnabled();
+  await saved(page);
   await field(page, "Turn cap", 1).fill("0");
   await summary.focus();
   await page.keyboard.press("Space");

@@ -76,6 +76,7 @@ describe("second opinion on push-backs (pushback.md section 6.23.12)", () => {
       expect(call.stdin).toContain("Judge each push-back in ./context/pushbacks.md");
       expect(JSON.stringify(call)).toContain(ADVICE_RULES[0] as string);
       expect(call.argv).toContain("--tools");
+      expect(call.argv[call.argv.indexOf("--advisor") + 1]).toBe("fable");
       const tools = call.argv[call.argv.indexOf("--tools") + 1] ?? "";
       for (const w of ["Write", "Edit", "Bash"]) expect(tools.split(",")).not.toContain(w);
 

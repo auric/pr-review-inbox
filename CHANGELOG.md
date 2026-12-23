@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Review profiles: reviews of pull requests with the shipped Review profile now run without the advisor, so they use much less of your plan and end sooner. In our local test, they found almost as many bugs. Reply drafts, Ask, fixes, and Build tasks keep the advisor. To get it back, tick "Also in PR reviews" below "Advisor". An advisor that you chose yourself stays on in reviews.
 - Review profiles: the Experimental switch "Blind-spot checks" now also names defects in changed tests and wrong or contradictory statements in changed documents. Most of them are minor. It no longer checks the functions behind a stated property. It stays off by default, and its gain is not measured.
 - Review profiles: "Show low-confidence findings" is now on by default. At the "Balanced" volume, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The shipped Review profile gets it also when you changed other fields, and each new profile has it. Your own profiles keep their setting. Older versions did not record that you turned it off again, so turn it off once more if you do not want it.
 - Inbox: a row says how many drafts wait for your decision, such as "36 drafts". The number is the one of "Check N drafts" in the pull request, and it goes away when you handled all drafts.

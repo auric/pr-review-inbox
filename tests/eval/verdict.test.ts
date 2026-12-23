@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { baseRevision as abBaseRevision } from "../../scripts/eval/ab";
 import type { EvalBug } from "../../scripts/eval/cases";
-import { baseRevision, compareText, onlyCases, refusal } from "../../scripts/eval/compare";
+import { advisorOf, baseRevision, compareText, onlyCases, refusal } from "../../scripts/eval/compare";
 import {
   type CaseRun,
   type EvalCaseInfo,
@@ -1078,6 +1078,17 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
     expect(() => estimate(fable, check, "arms", 0.9, [{ flag: "advisor", value: "off" }])).toThrow(": verifier.advisor (C2)");
     for (const x of [whole, check]) expect(estimate(fable, x, "arms").warnings).toContain("The arms ran different advisors.");
     expect(() => pool([fable, check])).toThrow("A and B ran different advisors.");
+    // A version 12 profile holds fable, but its reviews ran without it. A file from before the field ran reviews with the advisor.
+    const v12 = arm({ verifier: { mode: "on" }, advisor: "fable", advisorInReviews: false });
+    const v10 = arm({ verifier: { mode: "on" }, advisor: "fable", advisorInReviews: true });
+    expect([fable, v10, v12, whole, check, a].map((x) => advisorOf(x.r))).toEqual([
+      "fable",
+      "fable",
+      "off",
+      "off",
+      "fable (off in the check)",
+      "not recorded",
+    ]);
     // A model that ran apart needs a declared model swap; without it the warning stays.
     const other = arm({ verifier: { mode: "on" }, model: "sonnet" }, "claude-other", { model: "sonnet", effort: "medium" });
     expect(estimate(a, other, "arms", 0.9, [{ flag: "model", value: "sonnet" }]).warnings).toEqual([]);

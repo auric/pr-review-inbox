@@ -292,6 +292,7 @@ export const DEFAULT_VERIFIER: VerifierSetup = { mode: "on", model: null, effort
 // mcp: servers of the user's Claude config with the chosen tools. Absent in profiles saved before this field existed.
 // model, effort: --model and --effort of every run of the profile. reviewer: the rl-reviewer agent of review runs. Absent in older profiles.
 // advisor: --advisor of every run of the profile. null: off. Absent in older profiles.
+// advisorInReviews: false, the review runs of a PR get no advisor (docs/plans/review-v2/advisor.md). Absent before PROFILES_VERSION 12.
 // alwaysSkills: chosen skills that every run reads first. A run does not start without them. Absent in older profiles.
 // languageChecks: review runs get the checklists for the languages of the change. Absent in older profiles.
 // jiraFamily: runs of the profile add the parent and the sub-tasks of each fetched Jira issue to task.md. Absent in older profiles.
@@ -329,6 +330,7 @@ export const profileInput = z
     model: modelName.nullable().default(null),
     effort: z.enum(EFFORTS).nullable().default(null),
     advisor: modelName.nullable().default(null),
+    advisorInReviews: z.boolean().default(true),
     reviewer: reviewerSetup.default(() => ({ ...DEFAULT_REVIEWER })),
     modules: z
       .array(z.enum(MODULE_IDS).nullable().catch(null))

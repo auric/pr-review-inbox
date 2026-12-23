@@ -382,6 +382,8 @@ describe("R11 injection guard", () => {
       expect(a.status).toBe(202);
       expect(await waitFor(() => h.runCalls().length === 1)).toBe(true);
       const argv = h.runCalls()[0]?.argv ?? [];
+      // advisor.md: advisorInReviews reaches the reviews of a PR only.
+      expect(flag(argv, "--advisor")).toBe("fable");
       expect(flag(argv, "--tools")).toBe("Read,Grep,Glob");
       expect(flag(argv, "--allowedTools")).toBe("Read,Grep,Glob,mcp__rl-git,mcp__learn,mcp__deepwiki");
       expect(argv.some((x) => x.includes("Agent"))).toBe(false);

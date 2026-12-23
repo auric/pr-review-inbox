@@ -85,6 +85,7 @@ const p = (id: string, name: string, o: Partial<ProfileInput> = {}): ProfileInpu
   model: null,
   effort: null,
   advisor: null,
+  advisorInReviews: true,
   reviewer: { model: null, effort: null, mode: "auto" },
   modules: [],
   volume: "balanced",
@@ -366,6 +367,10 @@ describe("profile editor model", () => {
     expect(advancedSummary(rich)).toBe("Advisor on, Check step off, Turn cap 300");
     // Kind Explain hides the check step, so the line leaves it out.
     expect(advancedSummary({ ...rich, explain: true })).toBe("Advisor on, Turn cap 300");
+    // The advisor of a review profile can stay out of the reviews. Without an advisor, the box changes nothing.
+    expect(advancedSummary({ ...rich, advisorInReviews: false })).toBe("Advisor on except in PR reviews, Check step off, Turn cap 300");
+    expect(advancedSummary({ ...rich, advisorInReviews: false, explain: true })).toBe("Advisor on, Turn cap 300");
+    expect(advancedSummary({ ...plain, advisorInReviews: false })).toStartWith("Advisor off, ");
     const found = problems({ ...plain, maxTurns: "0", model: "bad model", advisor: "bad model" });
     // Model stays in view, so only the fields of the fold count.
     expect(ADVANCED_FIELDS.filter((f) => found[f])).toEqual(["advisor", "maxTurns"]);
@@ -995,6 +1000,21 @@ describe("advisor", () => {
     expect(out2[0]).toMatchObject({ advisor: null, verifier: { model: "opus" } });
     expect(profileList.safeParse(out2).success).toBe(true);
     expect(toPayload([{ ...s, model: "bad name", advisor: "fable" }], saved)[0]?.advisor).toBe("fable");
+  });
+
+  test("advisorInReviews is a shipped field: the diff, the shipped value, the save, and its reset", () => {
+    const shipped = p("perf", "Perf", { advisor: "fable", advisorInReviews: false });
+    const [draft] = toDrafts([shipped]) as [Draft];
+    const [on] = change([draft], { act: "edit", i: 0, patch: { advisorInReviews: true } }) as [Draft];
+    expect(editedOf(on, shipped)).toEqual(["advisorInReviews"]);
+    expect(sameProfiles(toPayload([on], [shipped]), [shipped])).toBe(false);
+    expect(toPayload([on], [shipped])[0]?.advisorInReviews).toBe(true);
+    expect(valueText("advisorInReviews", shipped, { module: String, volume: String })).toBe("Off");
+    expect(shippedStatus(["advisorInReviews"], [])).toContain("You changed: Advisor in PR reviews.");
+    const [back] = change([on], { act: "reset", i: 0, field: "advisorInReviews", shipped }) as [Draft];
+    expect(editedOf(back, shipped)).toEqual([]);
+    const { advisorInReviews: _, ...old } = shipped;
+    expect(profileInput.parse(old).advisorInReviews).toBe(true);
   });
 
   test("the advisor is a shipped field with its own reset", () => {

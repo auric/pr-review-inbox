@@ -123,7 +123,8 @@ const MAX_REPEAT = 10;
 const BASE_URL = "https://bitbucket.example.invalid";
 const PROMPT_VERSION = REVIEW_PROMPT_VERSION;
 
-// The PROFILES_VERSION that a measurement runs. Version 11 only turned on the display switch "show-unsure". Stored controls ran without
+// The PROFILES_VERSION that a measurement runs. Version 12 only turned the advisor off in reviews: stored controls ran with it, and
+// --advisor off gives the shipped setup. Version 11 only turned on the display switch "show-unsure". Stored controls ran without
 // it, and --variants replaces the variants of the profile, so version 11 would give the control the switch and its arms not. Raise this
 // number when a later version changes a value that reaches a prompt. eval:rescore --show-unsure gives the numbers of the shipped display.
 export const EVAL_PROFILE_VERSION = 10;

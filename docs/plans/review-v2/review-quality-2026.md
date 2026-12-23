@@ -325,6 +325,7 @@ Report other problems too.
 ### Advisor on by default (not an eval item)
 
 - Status: shipped 2026-11-17 as PROFILES_VERSION 9, by user decision. The Review profile runs with a Fable advisor (docs/plans/review-v2/advisor.md). No eval has measured it. The C1b baseline ran version 8 with no advisor. eval:ab refuses that stored baseline, so a new baseline run is needed. `--profile-version 8` reproduces the run without the advisor.
+- Update: the measurement of 2026-12-22 found no clear loss without the advisor. From PROFILES_VERSION 12, PR reviews run without it by default (advisor.md).
 
 ## 3. Waves and cost (estimates)
 

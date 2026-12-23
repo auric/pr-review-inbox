@@ -208,6 +208,8 @@ describe("describe runs", () => {
 
       const call = h.runCalls().at(-1) as Call;
       const schema = JSON.parse(flag(call.argv, "--json-schema")) as { properties: Record<string, unknown> };
+      // advisor.md: advisorInReviews reaches the reviews of a PR only.
+      expect(flag(call.argv, "--advisor")).toBe("fable");
       expect(Object.keys(schema.properties).sort()).toEqual(["coverage", "description", "title"]);
       expect(flag(call.argv, "--tools").split(",")).not.toContain("Agent");
       // line-history.md section 4.2: without the variant "line-history", a describe run has no git_line_history.

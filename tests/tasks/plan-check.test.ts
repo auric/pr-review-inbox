@@ -372,6 +372,7 @@ describe("the plan check run (spec.md section 6.22.5)", () => {
         `## Note from the user for this task\n\n${TASK_NOTE_TRUST}\n\nRead the ponytail skill first.\n\n# Your instructions`,
       );
       expect(c.argv[c.argv.indexOf("--max-turns") + 1]).toBe(String(PLAN_CHECK_TURNS));
+      expect(c.argv[c.argv.indexOf("--advisor") + 1]).toBe("fable");
       expect((c.argv[c.argv.indexOf("--tools") + 1] ?? "").split(",")).not.toContain("Agent");
       expect(Object.keys(c.agents ?? {})).toEqual(["rl-main"]);
       // line-history.md section 4.2: a plan check gets no git_line_history and no on-demand line.

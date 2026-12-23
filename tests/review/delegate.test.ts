@@ -356,6 +356,7 @@ describe("delegation in a run", () => {
       expect(reviewer).toHaveLength((plain.agents["rl-reviewer"]?.prompt ?? "").split("\n").length + added.length);
       expect({ ...on.agents["rl-reviewer"], prompt: "" }).toEqual({ ...plain.agents["rl-reviewer"], prompt: "" });
       const flags = (argv: string[]) => argv.filter((a) => a.startsWith("--"));
+      // No --advisor: the shipped Review profile has advisorInReviews false.
       expect(flags(plain.argv)).toEqual([
         "--output-format",
         "--verbose",
@@ -370,7 +371,6 @@ describe("delegation in a run", () => {
         "--json-schema",
         "--max-turns",
         "--effort",
-        "--advisor",
         "--no-session-persistence",
       ]);
       expect(flags(on.argv)).toEqual(flags(plain.argv));

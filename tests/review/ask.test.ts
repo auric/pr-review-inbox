@@ -144,6 +144,8 @@ describe("ask runs", () => {
       expect(flag(c.argv, "--tools").split(",")).not.toContain("Agent");
       expect(flag(c.argv, "--json-schema")).toBe(JSON.stringify(askJsonSchema()));
       expect(flag(c.argv, "--max-turns")).toBe("100");
+      // advisor.md: advisorInReviews reaches the reviews of a PR only.
+      expect(flag(c.argv, "--advisor")).toBe("fable");
       for (const canary of CANARIES) expect(c.stdin).not.toContain(canary);
       expect(c.stdin).not.toContain("history.md");
       const section = c.stdin.slice(c.stdin.indexOf("# Your instructions"), c.stdin.indexOf("# Metadata"));

@@ -143,6 +143,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     model: null,
     effort: "medium",
     advisor: "fable",
+    advisorInReviews: false,
     reviewer: { model: null, effort: "medium", mode: "auto" },
     modules: ["security", "concurrency", "api", "rules", "intent"],
     volume: "balanced",
@@ -163,6 +164,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     mcp: [],
     model: null,
     advisor: null,
+    advisorInReviews: true,
     reviewer: { ...DEFAULT_REVIEWER },
     modules: [],
     volume: "balanced",
@@ -199,6 +201,7 @@ const v4Profile = (p: Pick<Profile, "id" | "name" | "note" | "prompt" | "languag
   model: null,
   effort: null,
   advisor: null,
+  advisorInReviews: true,
   reviewer: { ...DEFAULT_REVIEWER },
   modules: [],
   volume: "balanced",
@@ -299,6 +302,7 @@ type Former = Partial<
     | "jiraFamily"
     | "effort"
     | "advisor"
+    | "advisorInReviews"
     | "reviewer"
     | "modules"
     | "volume"
@@ -331,6 +335,7 @@ const FORMER: Record<number, Record<string, Former>> = {
   8: { general: { advisor: null } },
   9: { general: { jiraFamily: false }, explain: { jiraFamily: false } },
   10: { general: { variants: [] } },
+  11: { general: { advisorInReviews: true } },
 };
 const FORMER_VERSIONS = Object.keys(FORMER)
   .map(Number)
@@ -345,8 +350,10 @@ export function shippedProfileAt(id: string, version: number): Profile | undefin
 // version: the PROFILES_VERSION of the saved config. A field equal to its shipped value of that version was never edited,
 // so it gets the current shipped value. A field equal to an older shipped value was set back on purpose, so it stays.
 // variants is a list of switches: an edited list keeps its own switches and gets each switch that a later version turned on.
+// advisorInReviews: an advisor that the user chose stays in reviews. edits: the edit hashes of the profile. The hash also marks a choice
+// that equals the current shipped advisor. No file from before SPARSE_VERSION has an advisor.
 // The version 3 upgrade replaced only whole unedited profiles. A version 3 profile with its version 2 prompt kept all its version 2 fields.
-export function upgradeProfile(p: Profile, version: number): Profile {
+export function upgradeProfile(p: Profile, version: number, edits?: ProfileEdits[string]): Profile {
   const shipped = SHIPPED_PROFILES.find((s) => s.id === p.id) ?? RETIRED_PROFILES[p.id];
   if (!shipped) return p;
   const from = version === 3 && p.prompt === FORMER[2]?.[p.id]?.prompt ? 2 : version;
@@ -354,7 +361,8 @@ export function upgradeProfile(p: Profile, version: number): Profile {
   const unedited = (Object.keys(former) as (keyof Former)[]).filter((k) => sameValue(p[k], former[k]));
   const added = former.variants ? shipped.variants.filter((v) => !former.variants?.includes(v)) : [];
   const variants = VARIANTS.filter((v) => p.variants.includes(v) || added.includes(v));
-  return { ...p, variants, ...Object.fromEntries(unedited.map((k) => [k, shipped[k]])) };
+  const chosen = former.advisorInReviews && p.advisor !== null && (p.advisor !== shipped.advisor || edits?.advisor !== undefined);
+  return { ...p, variants, ...Object.fromEntries(unedited.map((k) => [k, shipped[k]])), ...(chosen && { advisorInReviews: true }) };
 }
 
 // ---------- Stored profiles (PROFILES_VERSION 7) ----------

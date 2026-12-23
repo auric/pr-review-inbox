@@ -63,6 +63,7 @@ describe("improveBody", () => {
         model: "opus",
         effort: "high",
         advisor: null,
+        advisorInReviews: true,
         reviewer: { model: null, effort: null, mode: "auto" },
         modules: [],
         volume: "balanced",

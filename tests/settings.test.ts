@@ -507,6 +507,7 @@ describe("settings API", () => {
     model: null,
     effort: null,
     advisor: null,
+    advisorInReviews: true,
     reviewer: { model: null, effort: null, mode: "auto" },
     modules: [],
     volume: "balanced",
@@ -862,7 +863,7 @@ describe("settings API", () => {
   // ---------- PROFILES_VERSION 5 (docs/plans/review-v2/spec.md section 1.2) ----------
 
   test("AC-R11: a version 4 config with unedited Security and Over-engineering profiles upgrades to two profiles; an edited one stays", async () => {
-    expect(PROFILES_VERSION).toBe(11);
+    expect(PROFILES_VERSION).toBe(12);
     const { write, load } = await oldConfig();
     write(4, [v4.general, v4.over, v4.security, v4.explain]);
     const two = await load();
@@ -1014,7 +1015,7 @@ describe("settings API", () => {
     const got = await s.get();
     s.settings.close();
     expect(got.profiles[0]).toMatchObject({ advisor: "opus" });
-    expect(got.profileEdits.general).toEqual({ fields: ["advisor"], newer: ["advisor"] });
+    expect(got.profileEdits.general).toEqual({ fields: ["advisor", "advisorInReviews"], newer: ["advisor", "advisorInReviews"] });
   });
 
   test("a version 8 Review follows the new advisor; a stored advisor edit stays; Off saved at version 9 stays Off", async () => {
@@ -1033,7 +1034,7 @@ describe("settings API", () => {
     s = setup();
     got = await s.get();
     expect(got.profiles[0]).toMatchObject({ advisor: "opus" });
-    expect(got.profileEdits.general).toEqual({ fields: ["advisor"], newer: ["advisor"] });
+    expect(got.profileEdits.general).toEqual({ fields: ["advisor", "advisorInReviews"], newer: ["advisor", "advisorInReviews"] });
     s.settings.close();
     // Off is now an edit. The file keeps it, and a reload keeps it.
     s = setup();
@@ -1147,6 +1148,63 @@ describe("settings API", () => {
       s.settings.close();
       expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ profiles: [{ id: "general", variants }, { id: "explain" }] });
       expect((await load())[0]).toEqual({ ...general, variants });
+    }
+  });
+
+  // ---------- PROFILES_VERSION 12: PR reviews run without the advisor (user decision of 2026-12-23, advisor.md) ----------
+
+  test("version 12: the table of advisor.md, each row after the load and after a save and a reload", async () => {
+    expect([general.advisorInReviews, explain.advisorInReviews]).toEqual([false, true]);
+    const { file, write } = await oldConfig();
+    const strip = ({ advisorInReviews: _, ...p }: Profile) => p;
+    const [none, fable] = [shippedHash(null), shippedHash("fable")];
+    const off = { ...general, advisor: null };
+    const opus = { ...general, advisor: "opus", advisorInReviews: true };
+    const always = { ...general, advisorInReviews: true };
+    const explainOpus = { ...explain, advisor: "opus" };
+    const own = (advisor: string | null): Profile => ({ ...custom, advisor });
+    const sparse = (advisor: string | null, hash: string) => ({ id: "general", advisor, edited: { advisor: hash } });
+    const e = { id: "explain" };
+    for (const [version, old, want] of [
+      // Never edited.
+      [6, [strip(off), strip(explain)], [general, explain]],
+      ...[7, 8, 9, 10, 11].map((v) => [v, [{ id: "general" }, e], [general, explain]] as const),
+      // The user picked another model.
+      [6, [strip(opus), strip(explain)], [opus, explain]],
+      [8, [sparse("opus", none), e], [opus, explain]],
+      [11, [sparse("opus", fable), e], [opus, explain]],
+      // The user picked fable while Off was the shipped value.
+      [8, [sparse("fable", none), e], [always, explain]],
+      // Off stays Off.
+      [11, [sparse(null, fable), e], [off, explain]],
+      // Explain and the user's own profiles.
+      [11, [{ id: "general" }, { ...e, advisor: "opus", edited: { advisor: none } }], [general, explainOpus]],
+      [6, [strip(off), strip(explain), strip(own("fable"))], [general, explain, own("fable")]],
+      [11, [{ id: "general" }, e, strip(own("fable"))], [general, explain, own("fable")]],
+      [11, [{ id: "general" }, e, strip(own(null))], [general, explain, own(null)]],
+    ] as [number, unknown[], Profile[]][]) {
+      write(version, old);
+      const s = setup();
+      const got = await s.get();
+      expect(got.profiles).toEqual(want);
+      expect(got.profileEdits.general?.newer.includes("advisorInReviews")).toBe(want[0]?.advisorInReviews as boolean);
+      expect((await s.put({ baseUrl: fake.url, notifications: version % 2 === 0 })).status).toBe(200);
+      s.settings.close();
+      expect(JSON.parse(readFileSync(file, "utf8")).profilesVersion).toBe(PROFILES_VERSION);
+      expect(readConfig(dir)?.profiles).toEqual(want);
+    }
+  });
+
+  test("version 12: another advisor picked after the upgrade stays out of reviews until the user ticks the box", async () => {
+    const { load } = await oldConfig();
+    for (const p of [
+      { ...general, advisor: "opus" },
+      { ...general, advisorInReviews: true },
+    ]) {
+      const s = setup();
+      expect((await s.put({ baseUrl: fake.url, profiles: [p, explain] })).status).toBe(200);
+      s.settings.close();
+      expect((await load())[0]).toEqual(p);
     }
   });
 

@@ -72,6 +72,7 @@ export type Draft = {
   effort: Effort | "";
   // "" : off.
   advisor: string;
+  advisorInReviews: boolean;
   reviewer: { model: string; effort: Effort | ""; mode: ReviewerMode };
   // docs/plans/review-v2/spec.md section 1.2. verifier "" model: the profile model. "" effort: medium.
   modules: ProfileInput["modules"];
@@ -145,6 +146,7 @@ export function toProfiles(list: Draft[]): ProfileInput[] {
       model: d.model.trim() || null,
       effort: d.effort || null,
       advisor: d.advisor.trim() || null,
+      advisorInReviews: d.advisorInReviews,
       reviewer: { model: d.reviewer.model.trim() || null, effort: d.reviewer.effort || null, mode: d.reviewer.mode },
       modules: d.modules,
       volume: d.volume,
@@ -180,6 +182,7 @@ const KEYS = [
   "model",
   "effort",
   "advisor",
+  "advisorInReviews",
   "reviewer",
   "mode",
   "modules",
@@ -242,6 +245,7 @@ const newProfile = (id: string): ProfileInput => ({
   model: null,
   effort: null,
   advisor: null,
+  advisorInReviews: true,
   reviewer: { model: null, effort: null, mode: "auto" },
   modules: [],
   volume: "balanced",
@@ -293,6 +297,7 @@ export type Edit = Partial<
     | "model"
     | "effort"
     | "advisor"
+    | "advisorInReviews"
     | "reviewer"
     | "modules"
     | "volume"
@@ -404,6 +409,7 @@ export const SHIPPED_FIELDS = [
   ["effort", "Effort"],
   ["reviewer", "Reviewer agents"],
   ["advisor", "Advisor"],
+  ["advisorInReviews", "Advisor in PR reviews"],
   ["verifier", "Check step"],
   ["maxTurns", "Turn cap"],
 ] as const satisfies readonly (readonly [keyof Edit, string])[];
@@ -439,6 +445,7 @@ export function valueText(field: ShippedField, v: ProfileInput, names: { module:
     case "languageChecks":
     case "jiraFamily":
     case "waitJira":
+    case "advisorInReviews":
       return v[field] ? "On" : "Off";
     case "maxTurns":
       return String(v.maxTurns);
@@ -585,6 +592,7 @@ export type Part =
   | "effort"
   | "advisor"
   | "advisor-id"
+  | "advisor-reviews"
   | "reviewer"
   | "reviewer-model"
   | "reviewer-model-id"
@@ -735,7 +743,7 @@ export const missingText = (notFound: readonly string[], gaps: readonly string[]
 // check step.
 export const advancedSummary = (d: Draft) =>
   [
-    `Advisor ${d.advisor.trim() ? "on" : "off"}`,
+    `Advisor ${!d.advisor.trim() ? "off" : d.explain || d.advisorInReviews ? "on" : "on except in PR reviews"}`,
     d.explain ? "" : `Check step ${d.verifier.mode}`,
     `Turn cap ${d.maxTurns.trim() || "not set"}`,
   ]

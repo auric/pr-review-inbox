@@ -58,7 +58,7 @@ New fields of profileInput (dto.ts:118-150), each with a parse default:
 
 profileRevision (catalog.ts:145) adds each new field only when it differs from its default, as for the older fields.
 
-Shipped values (PROFILES_VERSION 5, with the general efforts of version 8, the general advisor of version 9, jiraFamily true in both profiles from version 10, and variants ["show-unsure"] in general from version 11):
+Shipped values (PROFILES_VERSION 5, with the general efforts of version 8, the general advisor of version 9, jiraFamily true in both profiles from version 10, variants ["show-unsure"] in general from version 11, and advisorInReviews false in general from version 12):
 
 | ID | name | note | effort | advisor | reviewer | modules | volume | verifier | languageChecks | maxTurns |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -3563,8 +3563,9 @@ Acceptance criteria (asks and talks side by side):
 ### 6.27 Advisor (docs/plans/review-v2/advisor.md)
 
 - Profile field `advisor`: null (Off) or a model name. The shipped Review profile has `fable` from PROFILES_VERSION 9 (user decision of 2026-11-17). Explain and a new profile have null. FORMER[8] holds the version 8 value null, so an unedited Off in a file from before version 7 upgrades to `fable`. The menu offers `fable` and `opus`. "Other model ID…" takes any other name, such as `sonnet` or a full model ID. A profile from before the field reads as Off. Each profile has the field, so task steps use the field of the task profile.
+- Profile field `advisorInReviews`: false, the PR reviews and re-reviews of the profile get no advisor in any phase. The other runs keep it. The shipped Review profile has false from PROFILES_VERSION 12 (user decision of 2026-12-23). Explain, a new profile, and a stored profile without the field have true. FORMER[11] holds true for general. An advisor that the user chose stays in PR reviews after the upgrade (table in advisor.md). The editor shows "Also in PR reviews" below the advisor. The box is disabled while the advisor is Off, and Explain has no box.
 - A save refuses a Haiku advisor, and an advisor whose model family (haiku, sonnet, opus, fable) ranks below the profile model or the check model. A null model is the user's default, and the app does not check it. A stored list always reads back.
-- On: each run of the profile gets `--advisor <model>`: review, salvage, check, Explain, Ask, Fix, reply, discuss, task steps, and the own review of a task part. The child env has no `DISABLE_TELEMETRY`. childEnv already drops `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` with all `CLAUDE_CODE_*` names.
+- On: each run of the profile gets `--advisor <model>`: review (only with `advisorInReviews`), salvage, check, Explain, Ask, Fix, reply, discuss, task steps, and the own review of a task part. The child env has no `DISABLE_TELEMETRY`. childEnv already drops `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` with all `CLAUDE_CODE_*` names.
 - Off: no `--advisor`, and the child env gets `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`. Session consult and Improve prompt are not profile runs, so they run Off.
 - The run log shows each advisor call as "Advisor" with "reviewed", "declined" (result `stop_reason` "refusal"), or "unavailable (<error_code>)" (`advisor_tool_result_error`). The init check and the refusal count never see an advisor call.
 - `RunUsage.advisor`: for a run with at least one advisor call, the modelUsage keys that an `advisor_message` iteration of the result usage names. When none does, the `--advisor` value. The run setup line adds "<model> advisor".
@@ -3572,7 +3573,7 @@ Acceptance criteria (asks and talks side by side):
 Acceptance criteria:
 1. AC-B205. The profile editor has "Advisor" under Effort, with Off, the advisor aliases, and "Other model ID…". Its help says "A stronger model gives <runner> advice at hard points. It uses more of your plan." A reset sets it back to the shipped value.
 2. AC-B206. PUT /api/settings refuses a Haiku advisor and an advisor that ranks below the profile model or the check model with 400 and a sentence that names the profile. A stored profile without the field reads as Off.
-3. AC-B207. A profile with an advisor passes `--advisor <model>` to each of its runs. A profile without one passes no `--advisor`.
+3. AC-B207. A profile with an advisor passes `--advisor <model>` to each of its runs. With `advisorInReviews` false, a PR review passes none in any phase. A profile without one passes no `--advisor`.
 4. AC-B208. With an advisor, the child env holds no `DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_FEATURE_FLAGS`, or `CLAUDE_CODE_DISABLE_ADVISOR_TOOL`. Without one, it holds `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`.
 5. AC-B209. A stream with advisor calls completes: no tool_check failure and no refused command. Each call is one "Advisor" event with its outcome.
 6. AC-B210. The run usage of a run with advisor calls names the advisor model from modelUsage, and the run setup line shows it.

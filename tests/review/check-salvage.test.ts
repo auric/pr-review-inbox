@@ -578,6 +578,8 @@ describe("the second check after a failed check", () => {
       expect(second.cwd).toBe(check.cwd);
       expect(JSON.parse(h.schemaOf(second))).toEqual(verifyJsonSchema());
       expect(flag(second.argv, "--max-turns")).toBe(String(verifyMaxTurns(general, 1)));
+      // advisor.md: the finder, the check, its salvage run, and the second check of the shipped profile get no advisor.
+      expect([general.advisor, h.calls().filter((c) => c.argv.includes("--advisor"))]).toEqual(["fable", []]);
       for (const name of ["--effort", "--model"]) expect(flag(second.argv, name)).toBe(flag(check.argv, name));
       expect(flag(second.argv, "--tools")).toBe("Read,Grep,Glob");
       expect(second.argv).not.toContain("--resume");

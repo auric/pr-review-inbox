@@ -1697,6 +1697,7 @@ describe("editable profiles (M4)", () => {
         model: "opus",
         effort: "high",
         advisor: "opus",
+        advisorInReviews: true,
         reviewer: { model: "haiku", effort: "low", mode: "always" },
       };
       expect((await putProfiles(h, [tuned, ...SHIPPED_PROFILES.slice(1)])).status).toBe(200);
@@ -1848,6 +1849,7 @@ describe("editable profiles (M4)", () => {
         model: null,
         effort: null,
         advisor: null,
+        advisorInReviews: true,
         reviewer: { model: null, effort: null, mode: "auto" as const },
         modules: [],
         volume: "balanced" as const,

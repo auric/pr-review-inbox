@@ -195,9 +195,10 @@ const verifierModelOf = (r: EvalResult) => {
   return m ? `, verifier model ${m}` : "";
 };
 
-// The advisor of the stored profile, and the check without it (run.ts --verifier-advisor). profileRevision does not cover the advisor.
+// The advisor that the reviews of the result ran with, and the check without it (run.ts --verifier-advisor). profileRevision does not
+// cover the advisor. A file made before the profile field advisorInReviews ran reviews with the advisor.
 export const advisorOf = (r: EvalResult) =>
-  `${r.profile.advisor === undefined ? "not recorded" : (r.profile.advisor ?? "off")}${r.requested?.verifierAdvisor ? " (off in the check)" : ""}`;
+  `${r.profile.advisor === undefined ? "not recorded" : r.profile.advisorInReviews === false ? "off" : (r.profile.advisor ?? "off")}${r.requested?.verifierAdvisor ? " (off in the check)" : ""}`;
 
 const header = (r: EvalResult) => {
   // A file made before "requested" existed does not record the flags. The models and efforts that ran still show.
