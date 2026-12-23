@@ -6,7 +6,7 @@
 // per repository, and the task_repo rows. The app never runs `git submodule` and never reads .gitmodules from disk.
 import type { Database } from "bun:sqlite";
 import type { TaskPrDto, TaskRepoDto } from "../../shared/dto";
-import { REPO_REASON, type RepoAccess, type RepoRole } from "../../shared/task";
+import { type PartState, REPO_REASON, type RepoAccess, type RepoRole } from "../../shared/task";
 import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider, RepoInfo } from "../bitbucket/provider";
 import { git } from "../review/git";
@@ -26,7 +26,7 @@ import {
 const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 // workspace.ts NAME: project keys and slugs become folder names of the cache.
 const NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]*$/;
-// spec.md section 6.16.7 step 1: the app keeps a write check for 10 minutes.
+// spec.md section 6.16.7 step 1: the app keeps a passed write check for 10 minutes.
 export const WRITE_TTL_MS = 10 * 60_000;
 
 export type RepoProvider = Pick<ForgeProvider, "origin" | "repository" | "writableRepos" | "readableRepos" | "defaultBranch">;
@@ -169,10 +169,11 @@ export async function mapRepoUrl(
 
 // ---------- Write permission (spec.md section 6.16.7 step 1, Gate G15) ----------
 
-const writes = new Map<string, { at: number; ok: boolean }>();
+const writes = new Map<string, number>();
 
 // true: GET /rest/api/1.0/repos?permission=REPO_WRITE with the project key lists the repository by its slug. name: the repository name
-// narrows the list when the caller knows it; without it, the slug match stays exact. The result stays WRITE_TTL_MS. A failed read throws.
+// narrows the list when the caller knows it; without it, the slug match stays exact. A true stays WRITE_TTL_MS. A false is not stored, so
+// "Try again" sees new access at once. A failed read throws.
 export async function canWrite(
   p: Pick<RepoProvider, "origin" | "writableRepos">,
   r: Pick<RepoInfo, "project" | "slug"> & { name?: string },
@@ -180,10 +181,10 @@ export async function canWrite(
 ): Promise<boolean> {
   const k = `${p.origin} ${r.project}/${r.slug}`;
   const hit = writes.get(k);
-  if (hit && now - hit.at < WRITE_TTL_MS) return hit.ok;
+  if (hit !== undefined && now - hit < WRITE_TTL_MS) return true;
   const list = await p.writableRepos({ project: r.project, ...(r.name !== undefined && { name: r.name }) });
   const ok = list.repos.some((x) => x.project === r.project && x.slug === r.slug);
-  writes.set(k, { at: now, ok });
+  if (ok) writes.set(k, now);
   return ok;
 }
 
@@ -224,6 +225,14 @@ const Q = {
   dropSubs: "DELETE FROM task_repo WHERE task = $task AND role = 'submodule'",
   // The base pick of each mapped submodule stays for the next resolve (spec.md section 6.16.3, Picker).
   subBases: "SELECT project, repo, base_branch FROM task_repo WHERE task = $task AND role = 'submodule' AND project IS NOT NULL",
+  subs: "SELECT * FROM task_repo WHERE task = $task AND role = 'submodule' ORDER BY id",
+  // A row with a PR keeps its repository, also when its pinned commit is on no branch now.
+  subUpdate: `UPDATE task_repo SET project = COALESCE($project, project), repo = COALESCE($repo, repo), url = $url, parent = $parent,
+    path = $path, depth = $depth, access = $access, reason = $reason, base_branch = $base, base_commit = $commit, pinned = $pinned,
+    source = $source WHERE id = $id`,
+  approved: "SELECT 1 FROM task_part WHERE task = $task",
+  // A started part that did not end. Its worktrees and diffs use the commits of the rows. A tracked PR has no worktree.
+  live: "SELECT 1 FROM task_part WHERE task = $task AND adopted = 0 AND state NOT IN ('planned', 'merged', 'abandoned')",
   added: "SELECT * FROM task_repo WHERE task = $task AND role = 'added' AND proposal = 'added' ORDER BY id",
   addedBase: "UPDATE task_repo SET base_commit = $commit WHERE id = $id",
   insert: `INSERT INTO task_repo (task, role, project, repo, url, parent, path, depth, access, reason, base_branch, base_commit, pinned,
@@ -278,6 +287,18 @@ export function fullPath(rows: readonly TaskRepoRow[], r: TaskRepoRow): string {
 export function sourceOf(rows: readonly TaskRepoRow[], r: TaskRepoRow): TaskRepoRow {
   return (r.source !== null && rows.find((x) => x.id === r.source)) || r;
 }
+
+// The repositories that get the task branch: access edit, mapped to Bitbucket. A submodule that left the main repository is one of them
+// only when keep holds its row, because a part that started before still has it.
+export const editRows = (rows: readonly TaskRepoRow[], keep: { has: (id: number) => boolean } | null = null) =>
+  rows.filter((r) => r.access === "edit" && r.project && r.repo && (r.reason !== REPO_REASON.left || !!keep?.has(r.id)));
+
+// A submodule row that left, while another repository sits at its path now.
+export const replaced = (rows: readonly TaskRepoRow[], r: TaskRepoRow) =>
+  r.reason === REPO_REASON.left && rows.some((x) => x.id !== r.id && x.parent === r.parent && x.path === r.path);
+
+// A started part that did not end: its worktrees and diffs use the start commits of the task_repo rows.
+export const liveState = (s: PartState) => s !== "planned" && s !== "merged" && s !== "abandoned";
 
 export function setAccess(db: Database, id: number, access: RepoAccess, reason: string | null) {
   db.query(Q.access).run({ id, access, reason });
@@ -539,7 +560,14 @@ export async function baseOf(p: RepoProvider, deps: RepoDeps, project: string, r
 
 // Fetches the branches that hold pinned: the base branch first, then all heads (spec.md section 6.16.5, Fetch). A fetch by commit ID
 // is not used. Returns the cache, or null when no branch holds pinned.
-async function fetchPinned(deps: RepoDeps, task: number, project: string, repo: string, base: string, pinned: string) {
+async function fetchPinned(
+  deps: Pick<RepoDeps, "dataDir" | "remote" | "long">,
+  task: number,
+  project: string,
+  repo: string,
+  base: string,
+  pinned: string,
+) {
   const remote = await deps.remote(project, repo);
   const ns = `refs/rl/task/${task}/sub`;
   const cache = await fetchInto(deps.dataDir, project, repo, remote, [`+refs/heads/${base}:${ns}/base`], deps.long);
@@ -554,8 +582,57 @@ async function fetchPinned(deps: RepoDeps, task: number, project: string, repo: 
   return cache;
 }
 
+const gitlink = async (cache: string, env: Record<string, string>, commit: string, path: string) =>
+  /^160000 commit ([0-9a-f]{40}(?:[0-9a-f]{24})?)\t/.exec(
+    await git([`--git-dir=${cache}`, "--literal-pathspecs", "ls-tree", "--full-tree", commit, "--", path], { env }),
+  )?.[1] ?? null;
+
+// The commit of each mapped submodule when the main repository is at commit, per row ID. heads: the commit of a submodule that
+// continues a branch, where its nested submodules take their gitlinks. A commit that differs from its row is fetched.
+export async function pinsAt(
+  deps: Pick<RepoDeps, "dataDir" | "remote" | "long">,
+  t: TaskRef,
+  rows: readonly TaskRepoRow[],
+  commit: string,
+  heads: ReadonlyMap<number, string> = new Map(),
+): Promise<Map<number, string>> {
+  const dataDir = longPath(deps.dataDir);
+  const { env } = gitSetup(dataDir);
+  const pins = new Map<number, string>();
+  // taskRepos lists each parent before its submodules.
+  for (const r of rows) {
+    const parent = rows.find((x) => x.id === r.parent);
+    if (r.role !== "submodule" || r.access === "none" || !parent || !r.path || replaced(rows, r)) continue;
+    const from = parent.role === "main" ? commit : (heads.get(parent.id) ?? pins.get(parent.id));
+    const up = sourceOf(rows, parent);
+    const src = sourceOf(rows, r);
+    if (!from || !up.project || !up.repo || !src.project || !src.repo) continue;
+    const pin = await gitlink(cachePath(dataDir, { project: up.project, repo: up.repo, id: t.id }), env, from, r.path);
+    if (!pin) continue;
+    if (pin !== r.pinned && !(await fetchPinned(deps, t.id, src.project, src.repo, src.base_branch ?? t.target_branch, pin)))
+      throw new WorkspaceError(
+        `${fullPath(rows, r)} points at commit ${pin.slice(0, 10)}, which is on no branch of ${src.project}/${src.repo}. Push it to a branch there, then resume.`,
+      );
+    pins.set(r.id, pin);
+  }
+  return pins;
+}
+
+// True when one of commits, the base and the head of a part, has the submodule of the row, or its first-level parent. An added
+// repository is in every part.
+export async function usesRow(dataDir: string, t: TaskRef, rows: readonly TaskRepoRow[], r: TaskRepoRow, commits: readonly string[]) {
+  if (r.role !== "submodule") return true;
+  const path = fullPath(rows, r);
+  const top = rows.find((x) => x.role === "submodule" && x.depth === 1 && (path === x.path || path.startsWith(`${x.path}/`)))?.path ?? path;
+  const { env } = gitSetup(longPath(dataDir));
+  const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id: t.id });
+  for (const c of commits) if (await gitlink(cache, env, c, top)) return true;
+  return false;
+}
+
 // Reads the gitlinks of the main repository at head, maps and fetches each submodule, writes the task_repo rows, and returns the
-// folders of the task snapshot. The main cache already holds head. Nothing goes to a URL of another server.
+// folders of the task snapshot. The main cache already holds head. Nothing goes to a URL of another server. After the first approval
+// ("Add to plan") the rows stay, because a delete takes their task_pr rows with it, and an added repository keeps its base commit.
 export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef, head: string): Promise<SnapshotRepo[]> {
   const now = deps.now ?? Date.now;
   const dataDir = longPath(deps.dataDir);
@@ -656,6 +733,7 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
   }
   // spec.md section 6.16.5, Fetch: an added repository fetches its base branch into its own cache. Its base head is the start of the
   // task branch there.
+  const approved = db.query(Q.approved).get({ task: t.id }) !== null;
   const added: { id: number; full: string; cache: string; head: string }[] = [];
   for (const r of db.query(Q.added).all({ task: t.id }) as TaskRepoRow[]) {
     if (!r.project || !r.repo || !r.base_branch) continue;
@@ -664,35 +742,49 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
     const cache = await fetchInto(deps.dataDir, r.project, r.repo, remote, [`+refs/heads/${r.base_branch}:${ref}`], deps.long);
     const at = (await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }).catch(() => "")).trim();
     if (!HASH.test(at)) throw new WorkspaceError(`${r.base_branch} has no commit in ${r.project}/${r.repo}.`);
-    added.push({ id: r.id, full: fullPath([], r), cache, head: at });
+    added.push({ id: r.id, full: fullPath([], r), cache, head: (approved && r.base_commit) || at });
   }
   db.transaction(() => {
     saveMainRepo(db, t, t.target_branch, head, now());
     for (const a of added) db.query(Q.addedBase).run({ id: a.id, commit: a.head });
-    db.query(Q.dropSubs).run({ task: t.id });
+    if (!approved) db.query(Q.dropSubs).run({ task: t.id });
     const mainId = (db.query(Q.main).get({ task: t.id }) as { id: number }).id;
+    const live = db.query(Q.live).get({ task: t.id }) !== null;
+    const rest = db.query(Q.subs).all({ task: t.id }) as TaskRepoRow[];
+    const take = (same: (r: TaskRepoRow) => boolean) => {
+      const i = rest.findIndex(same);
+      return i < 0 ? undefined : rest.splice(i, 1)[0];
+    };
+    // The repository names a row. Without one, the place does.
+    const byRepo = found.map((f) => (f.repo === null ? undefined : take((r) => r.project === f.project && r.repo === f.repo)));
     const ids: number[] = [];
-    for (const f of found) {
-      const id = (
-        db.query(Q.insert).get({
-          task: t.id,
-          project: f.project,
-          repo: f.repo,
-          url: f.url,
-          parent: f.parent < 0 ? mainId : (ids[f.parent] as number),
-          path: f.path,
-          depth: f.depth,
-          access: f.access,
-          reason: f.reason,
-          base: f.base,
-          commit: f.access === "none" ? null : f.pinned,
-          pinned: f.pinned,
-          source: f.source === null ? null : f.source < 0 ? mainId : (ids[f.source] as number),
-          now: now(),
-        }) as { id: number }
-      ).id;
-      ids.push(id);
+    for (const [k, f] of found.entries()) {
+      const parent = f.parent < 0 ? mainId : (ids[f.parent] as number);
+      const old =
+        byRepo[k] ?? take((r) => r.parent === parent && r.path === f.path && (r.project === null || f.reason === REPO_REASON.noBranch));
+      if (old && live) {
+        if (old.reason === REPO_REASON.left) setAccess(db, old.id, old.access, f.reason);
+        ids.push(old.id);
+        continue;
+      }
+      const row = {
+        project: f.project,
+        repo: f.repo,
+        url: f.url,
+        parent,
+        path: f.path,
+        depth: f.depth,
+        access: f.access,
+        reason: f.reason,
+        base: f.base,
+        commit: f.access === "none" ? null : f.pinned,
+        pinned: f.pinned,
+        source: f.source === null ? null : f.source < 0 ? mainId : (ids[f.source] as number),
+      };
+      if (old) db.query(Q.subUpdate).run({ ...row, id: old.id });
+      ids.push(old?.id ?? (db.query(Q.insert).get({ ...row, task: t.id, now: now() }) as { id: number }).id);
     }
+    for (const r of rest) setAccess(db, r.id, r.access, REPO_REASON.left);
   })();
   return [
     ...found.flatMap((f, i) => {

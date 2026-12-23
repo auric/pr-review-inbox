@@ -2017,11 +2017,16 @@ export function branchApproval(
   const prefix = pickedPrefix(p);
   const problem = prefixProblem(prefix);
   if (problem) return { problem };
-  const blocked = check.checked === prefix && check.data?.blockedBy ? blockedBranch(check.data.name, check.data.blockedBy) : null;
+  const d = check.checked === prefix ? check.data : undefined;
+  const blocked = d?.blockedBy ? blockedBranch(d.name, d.blockedBy, d.blockedRepo) : null;
   if (blocked) return { problem: blocked };
   const found = check.checked === prefix && !!check.data?.exists.length;
   return found ? { prefix, existing: p.existing } : { prefix };
 }
+
+// "<branch> already exists …": the main repository alone is "the server".
+export const existsIn = (l: BranchCheckDto["exists"]) =>
+  l.every((x) => x.taskRepo === null) ? "on the server" : `in ${listText(l.map((x) => `${x.project}/${x.repo}`))}`;
 
 // spec.md section 6.16.3: the line under the branch list. text: the filter of that page.
 export function branchNote(d: Pick<BranchSearchDto, "branches" | "more">, text: string): string | null {

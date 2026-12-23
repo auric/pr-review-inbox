@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 71;
+const LATEST = 72;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1868,10 +1868,10 @@ test("AC-B303: migration from a version-49 database keeps the task and part rows
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     // Migration 053 adds task_step.cut_json, and migration 063 adds task.closed_from.
     const after = ["task", "task_part", "task_step"].map((n) => db.query(`SELECT * FROM ${n} ORDER BY id`).all());
-    const [task, part, steps] = before as [object[], unknown[], object[]];
+    const [task, part, steps] = before as [object[], object[], object[]];
     expect(after).toEqual([
       task.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null, commands_json: null })),
-      part,
+      part.map((r) => ({ ...r, pin_wait: null })),
       steps.map((r) => ({ ...r, cut_json: null })),
     ]);
     expect(db.query("SELECT COUNT(*) AS n FROM task_part_session").get()).toEqual({ n: 0 });

@@ -17,12 +17,15 @@ import { largeRepoProblem } from "../../src/server/tasks/plan";
 import {
   candidate,
   cloneMatch,
+  editRows,
   hostOf,
   normalizeUrl,
+  prRows,
   readGitlinks,
   relativeUrl,
   repoDtos,
   resolveTaskRepos,
+  type TaskRepoRow,
   taskRepos,
 } from "../../src/server/tasks/repos";
 import {
@@ -39,8 +42,8 @@ import {
   wtGit,
 } from "../../src/server/tasks/worktree";
 import { LARGE_REPOS_TEXT, REPO_REASON } from "../../src/shared/task";
-import { type FakeBitbucket, startFakeBitbucket } from "../support/fake-bitbucket";
-import { depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
+import { type FakeBitbucket, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
+import { bareRepo, depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
 
 for (const m of ["tasks/repos", "tasks/worktree", "tasks/implement", "review/workspace"])
   console.log(`repos.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -250,6 +253,185 @@ describe("the snapshot of the interview and spec runs (spec.md section 6.16.5, S
     } finally {
       await ws.remove();
     }
+  });
+});
+
+// add-repo.md WAR-5: "Add to plan" resolves the repositories again while parts of the approved plan have branches and PRs.
+describe("a resolve after the first approval (spec.md section 6.16.5, Resolve after the approval)", () => {
+  type S = Awaited<ReturnType<typeof setup>>;
+  const addPart = (s: S, ord: number, state: string) =>
+    s.db
+      .query(
+        `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+        VALUES ($task, $ord, 'part', 'Part', $branch, 'main', $state, 1, 1) RETURNING *`,
+      )
+      .get({ task: s.id, ord, branch: `feature/K-1-${ord}`, state }) as Parameters<typeof prRows>[2] & { id: number };
+  // The open PR of a part in PROJ/lib, and its row in the PR dialog.
+  const libPr = (s: S, part: number) =>
+    s.db
+      .query(
+        `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, remote_pr, state)
+        VALUES ($part, $repo, 'feature/K-1-1', 'main', $base, $base, $base, 41, 'pr_open')`,
+      )
+      .run({ part, repo: row(s, "lib").id, base: s.m.lib.base });
+  const row = (s: S, path: string) => taskRepos(s.db, s.t()).find((r) => r.path === path) as TaskRepoRow;
+  const shown = (s: S, part: Parameters<typeof prRows>[2]) =>
+    prRows(s.db, s.t(), part).flatMap((r) => (r.repo === "lib" ? [[r.path, r.remotePr, r.state]] : []));
+  // The next main of PROJ/app, resolved as "Add to plan" does.
+  const next = async (s: S, modules: Record<string, string>, links: Record<string, string>) => {
+    const files = { "README.md": "next\n", ...(Object.keys(modules).length && { ".gitmodules": gitmodules(modules) }) };
+    const head = await s.m.app.commit(files, links, s.m.app.base);
+    await s.m.app.g(["update-ref", "refs/heads/main", head]);
+    await mainCache(s.dataDir, s.m);
+    return { head, snap: await resolveTaskRepos(s.db, depsOf(s.m, s.dataDir), s.t(), head) };
+  };
+  const open = async (s: S, ord: number, base: string) => {
+    const i = { dataDir: s.dataDir, db: s.db, task: s.id, ord, branch: `feature/K-1-${ord}` };
+    const main = await openWorktree({ ...i, project: "PROJ", repo: "app", base });
+    return { main, trees: await openRepoTrees({ ...i, main, rows: taskRepos(s.db, s.t()) }) };
+  };
+
+  test("the base commit of an added repository stays when its base branch moves, and the plan run reads that commit", async () => {
+    const s = await setup();
+    const tools = await bareRepo(s.root, "tools", { "tool.c": "int tool;\n" });
+    s.m.remotes.tools = tools.remote;
+    s.db
+      .query(
+        `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, proposal, created_at)
+        VALUES ($t, 'added', 'PROJ', 'tools', 0, 'edit', 'main', 'added', 1)`,
+      )
+      .run({ t: s.id });
+    const added = () => taskRepos(s.db, s.t()).find((r) => r.role === "added") as TaskRepoRow;
+    const move = async (text: string) => {
+      const head = await tools.commit({ "tool.c": text }, {}, tools.base);
+      await tools.g(["update-ref", "refs/heads/main", head]);
+      return head;
+    };
+    await s.resolve();
+    expect(added().base_commit).toBe(tools.base);
+    // Before the approval the plan is written on the newest base head.
+    const second = await move("int second;\n");
+    await s.resolve();
+    expect(added().base_commit).toBe(second);
+    addPart(s, 1, "planned");
+    await move("int third;\n");
+    const snap = await s.resolve();
+    expect(added().base_commit).toBe(second);
+    expect(snap.find((x) => x.path === "../repos/PROJ/tools")?.commit).toBe(second);
+  });
+
+  test("a submodule row keeps its ID and its PR; its pinned commit moves only while no part works on it", async () => {
+    const s = await setup();
+    await s.resolve();
+    const part = addPart(s, 1, "pr_open");
+    libPr(s, part.id);
+    const before = row(s, "lib");
+    const lib2 = await s.m.lib.commit({ "lib.c": "int lib2;\n" }, {}, s.m.lib.base);
+    await s.m.lib.g(["update-ref", "refs/heads/main", lib2]);
+    await next(s, { lib: "../lib.git" }, { lib: lib2 });
+    expect(row(s, "lib")).toEqual(before);
+    expect(shown(s, part)).toEqual([["lib", 41, "pr_open"]]);
+    // The part merged: the next part starts at the new pinned commit, and the merged PR stays in the list.
+    s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: part.id });
+    await next(s, { lib: "../lib.git" }, { lib: lib2 });
+    expect(row(s, "lib")).toEqual({ ...before, pinned: lib2, base_commit: lib2 });
+    expect(shown(s, part)).toEqual([["lib", 41, "pr_open"]]);
+  });
+
+  test("a submodule that left the main repository keeps its row and its PR; a new part gets no branch, push, or PR for it", async () => {
+    const s = await setup();
+    await s.resolve();
+    const part = addPart(s, 1, "pr_open");
+    libPr(s, part.id);
+    const old = await open(s, 1, s.m.app.base);
+    writeFileSync(join(old.main.repo, "lib", "lib.c"), "int work;\n");
+    const before = row(s, "lib");
+    const { head } = await next(s, {}, {});
+    expect(row(s, "lib")).toEqual({ ...before, reason: REPO_REASON.left });
+    expect(shown(s, part)).toEqual([["lib", 41, "pr_open"]]);
+    // The branch check, the pre-flight without a lease, and the first free name leave it out. The push of its own PR checks it.
+    const names = (keep?: Set<number>) => editRows(taskRepos(s.db, s.t()), keep).map((r) => r.repo);
+    expect(names()).toEqual(["app"]);
+    expect(names(new Set([before.id]))).toEqual(["app", "lib"]);
+    // A part on the new base has no folder for it.
+    addPart(s, 2, "implementing");
+    const fresh = await open(s, 2, head);
+    expect(fresh.trees.map((x) => x.full)).toEqual([""]);
+    expect(await status(fresh.main)).toEqual([]);
+    // The older part keeps its worktree with the uncommitted work.
+    const again = await open(s, 1, s.m.app.base);
+    expect(again.trees.map((x) => x.full)).toEqual(["", "lib", "vendor", "lib/deep"]);
+    expect(readFileSync(join(again.main.repo, "lib", "lib.c"), "utf8")).toBe("int work;\n");
+    // An update of that part can take the gitlink away. The worktree that exists stays.
+    await wtGit(old.main, ["update-index", "--force-remove", "lib"]);
+    await wtGit(old.main, ["-c", `user.name=${WHO.name}`, "-c", `user.email=${WHO.email}`, "commit", "-q", "-m", "drop lib"]);
+    expect((await open(s, 1, s.m.app.base)).trees.map((x) => x.full)).toContain("lib");
+    // The submodule comes back: the same row, with no reason.
+    await next(s, { lib: "../lib.git" }, { lib: s.m.lib.base });
+    expect(row(s, "lib")).toEqual(before);
+  });
+
+  test("a submodule that is new in the main repository gets a row; an older part gets no folder for it", async () => {
+    const s = await setup();
+    const { head: plain } = await next(s, {}, {});
+    addPart(s, 1, "pr_open");
+    const { head } = await next(s, { lib: "../lib.git" }, { lib: s.m.lib.base });
+    expect(row(s, "lib")).toMatchObject({ access: "edit", pinned: s.m.lib.base });
+    const old = await open(s, 1, plain);
+    expect(old.trees.map((x) => x.full)).toEqual([""]);
+    expect(existsSync(join(old.main.repo, "lib"))).toBe(false);
+    expect((await open(s, 2, head)).trees.map((x) => x.full)).toEqual(["", "lib", "lib/deep"]);
+  });
+
+  test("a pinned commit on no branch keeps the repository of the row, so its PR stays", async () => {
+    const s = await setup();
+    await s.resolve();
+    const part = addPart(s, 1, "merged");
+    libPr(s, part.id);
+    const before = row(s, "lib");
+    await next(s, { lib: "../lib.git" }, { lib: "5".repeat(40) });
+    expect(row(s, "lib")).toMatchObject({ id: before.id, repo: "lib", access: "none", reason: REPO_REASON.noBranch });
+    expect(shown(s, part)).toEqual([["lib", 41, "pr_open"]]);
+  });
+
+  test("another repository at the path of a submodule leaves the worktree of an open part alone", async () => {
+    const s = await setup();
+    await s.resolve();
+    addPart(s, 1, "pr_open");
+    const old = await open(s, 1, s.m.app.base);
+    writeFileSync(join(old.main.repo, "lib", "lib.c"), "int work;\n");
+    const tools = await bareRepo(s.root, "tools", { "tool.c": "int tool;\n" });
+    s.m.remotes.tools = tools.remote;
+    repoWrites(s.fake, "PROJ", "tools");
+    await next(s, { lib: "../tools.git" }, { lib: tools.base });
+    expect(
+      taskRepos(s.db, s.t())
+        .filter((r) => r.path === "lib")
+        .map((r) => r.repo),
+    ).toEqual(["lib", "tools"]);
+    const again = await open(s, 1, s.m.app.base);
+    expect(again.trees.filter((x) => x.full === "lib").map((x) => x.row.repo)).toEqual(["lib"]);
+    expect(readFileSync(join(again.main.repo, "lib", "lib.c"), "utf8")).toBe("int work;\n");
+  });
+
+  test("another repository at the path of a submodule gets its own row, and the merged PR stays with the old one", async () => {
+    const s = await setup();
+    await s.resolve();
+    const part = addPart(s, 1, "merged");
+    libPr(s, part.id);
+    const before = row(s, "lib");
+    const { head } = await next(s, { lib: "../deep.git" }, { lib: s.m.deep.base });
+    const rows = taskRepos(s.db, s.t()).filter((r) => r.path === "lib");
+    expect(rows.map((r) => [r.id === before.id, r.repo, r.reason])).toEqual([
+      [true, "lib", REPO_REASON.left],
+      [false, "deep", null],
+    ]);
+    expect(shown(s, part)).toEqual([["lib", 41, "pr_open"]]);
+    const fresh = await open(s, 2, head);
+    expect(fresh.trees.map((x) => [x.full, x.row.repo])).toEqual([
+      ["", "app"],
+      ["lib", "deep"],
+    ]);
   });
 });
 

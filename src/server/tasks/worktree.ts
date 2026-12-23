@@ -31,7 +31,7 @@ import { log } from "../log";
 import { removePath, removePathSync } from "../remove";
 import { GitError, git, gitEnv, worktreeConfig } from "../review/git";
 import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
-import { ADDED_ROOT, fullPath, sourceOf, type TaskRepoRow } from "./repos";
+import { ADDED_ROOT, fullPath, replaced, sourceOf, type TaskRepoRow } from "./repos";
 
 // spec.md section 6.8: the sparse patterns of a task worktree, in this order. The matching paths are absent on disk, and a commit keeps
 // them unchanged.
@@ -693,7 +693,8 @@ export type RepoTree = { row: TaskRepoRow; full: string; wt: Worktree | null };
 // The worktrees of the submodules inside the main worktree, parents first: `git worktree add` from the cache of each repository at its
 // pinned commit, on the task branch for access edit, detached for access read. The gitlink folder that the parent checkout made takes
 // the worktree. An added repository gets its worktree at repos/<project>/<slug> of the part folder, on the task branch from its base
-// commit.
+// commit. A submodule row gets no tree when the commit of the part has no gitlink for it: the main repository gained it after the part
+// started, or lost it before. A worktree that exists stays.
 export async function openRepoTrees(i: {
   dataDir: string;
   db: Database;
@@ -733,12 +734,17 @@ export async function openRepoTrees(i: {
     if (row.role !== "submodule") continue;
     const full = fullPath(i.rows, row);
     const parent = out.find((x) => x.row.id === row.parent);
+    if (!parent || out.some((x) => x.full === full)) continue;
     const src = sourceOf(i.rows, row);
-    if (row.access === "none" || !parent?.wt || !row.pinned || !src.project || !src.repo) {
+    const at = join(i.main.repo, ...full.split("/"));
+    const cache = src.project && src.repo && cachePath(longPath(i.dataDir), { project: src.project, repo: src.repo, id: i.task });
+    if (parent.wt && !(cache && existsSync(at) && adminOf(cache, at))) {
+      if (replaced(i.rows, row) || !(await wtGit(parent.wt, ["ls-tree", "HEAD", "--", row.path as string])).startsWith("160000 ")) continue;
+    }
+    if (row.access === "none" || !parent.wt || !row.pinned || !src.project || !src.repo) {
       out.push({ row, full, wt: null });
       continue;
     }
-    const at = join(i.main.repo, ...full.split("/"));
     const wt = await openWorktree({
       dataDir: i.dataDir,
       db: i.db,

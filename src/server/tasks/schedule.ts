@@ -7,7 +7,8 @@ import { BUILT_PARTS, type PartState, type StartMode } from "../../shared/task";
 
 // One part. label: its name in a sentence. spec: the spec part (spec-pr-path.md section 3.5). after: the task_part ID of the lower part.
 // gate: the part passed the part gate (spec.md section 6.10). override: the user started it before colleagues approved its lower part.
-// done: Jira says that each sub-task of the part is done.
+// done: Jira says that each sub-task of the part is done. pins: why the part cannot start on the lower part on (null: the task base),
+// because another part works on other start commits (tasks.ts pinWaitOf).
 export type SchedulePart = {
   id: number;
   ord: number;
@@ -19,6 +20,7 @@ export type SchedulePart = {
   gate: boolean;
   override: boolean;
   done: boolean;
+  pins?: { on: number | null; text: string } | null;
 };
 
 // starts: the parts to start, by ord. on: the lower part that a part builds on, null for a start from the task base. waits: the reason of
@@ -53,6 +55,7 @@ export function nextPart(parts: readonly SchedulePart[], maxOpen: number, atOnce
     const s = startOf(p, parts);
     const first = busy[0]?.label ?? parts.find((x) => x.id === starts[0]?.id)?.label;
     if ("wait" in s) waits.set(p.id, s.wait);
+    else if (p.pins?.on === s.on) waits.set(p.id, p.pins.text);
     else if (open >= maxOpen)
       waits.set(p.id, `Waits: ${open} ${open === 1 ? "PR of this task is" : "PRs of this task are"} open, your limit.`);
     else if (busy.length + starts.length >= atOnce || open + busy.length + starts.length >= maxOpen)

@@ -159,7 +159,19 @@ import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { buildRecord } from "./record";
-import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
+import {
+  editRows,
+  fullPath,
+  liveState,
+  pinsAt,
+  saveMainRepo,
+  sourceOf,
+  type TaskRepoRow,
+  taskRepos,
+  type UpdateRepo,
+  updateRepos,
+  usesRow,
+} from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
 import { groupsOf, liveTaskPart, NO_TASK_PR, type PartPr, partPrs, placeOf, sendable, sentRuns } from "./task-pr";
 import {
@@ -185,6 +197,7 @@ import {
   openPoints,
   PAUSED,
   type PartSession,
+  type PinWait,
   partDocsOf,
   partNames,
   partOf,
@@ -804,6 +817,7 @@ type PartRow = {
   override: number;
   blocked_json: string | null;
   remote_pr: number | null;
+  pin_wait: string | null;
 };
 
 type Ctx = {
@@ -858,13 +872,14 @@ type Reset = boolean;
 
 const Q = {
   parts: `SELECT id, ord, kind, title, branch, base_branch, state, head, pushed, keys_json, start_mode, after_part, base_commit, spec_dir,
-    adopted, override, blocked_json, remote_pr FROM task_part WHERE task = $task ORDER BY ord`,
+    adopted, override, blocked_json, remote_pr, pin_wait FROM task_part WHERE task = $task ORDER BY ord`,
   // spec.md section 6.20.6, Start of a part: its branch, its base branch and commit, and the lease of Continue.
   partStart: `UPDATE task_part SET branch = $branch, base_branch = $base, base_commit = $commit, pushed = $pushed, updated_at = $now
     WHERE id = $id AND state = 'planned'`,
   // The first other repository that a part changed (spec.md section 6.16.9, task_pr).
   otherRepo: `SELECT r.project, r.repo FROM task_pr p JOIN task_repo r ON r.id = p.task_repo WHERE p.part = $part AND r.project IS NOT NULL
     ORDER BY p.id LIMIT 1`,
+  pinWait: "UPDATE task_part SET pin_wait = $wait WHERE id = $id",
   waitMerge: "UPDATE task_part SET start_mode = 'merge', updated_at = $now WHERE id = $id AND state = 'planned'",
   found: "SELECT found_json FROM task_subtask WHERE task = $task AND key = $key",
   // pushed: the lease of the first push, the fetched remote head for Continue (spec.md section 6.16.4).
@@ -918,7 +933,6 @@ const Q = {
   pushedHead: "SELECT pushed FROM task_part WHERE id = $id",
   partHead: "UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id",
   subLines: "UPDATE task_pr SET lines = $lines, files = $files WHERE part = $part AND task_repo = $repo",
-  subBase: "UPDATE task_repo SET base_commit = $base WHERE id = $id",
   subLease: `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state)
     VALUES ($part, $repo, $branch, $base, $commit, $lease, $lease, 'changed') ON CONFLICT (part, task_repo) DO NOTHING`,
   // spec.md section 6.16.7, "Pick a base branch": a push, a Continue lease, or a PR of the repository refuses it.
@@ -3071,12 +3085,16 @@ export function createLoop(opts: LoopOptions) {
     let lease: string | null = null;
     let base = from;
     // spec.md section 6.16.4 with several repositories: Continue takes the remote branch where it exists; New takes the first suffix that
-    // is free in every repository with access edit. A submodule starts at its pinned commit, an added repository at its base commit.
-    const startOf = (r: TaskRepoRow) => r.pinned ?? r.base_commit;
-    const subs = taskRepos(db, t).filter((r) => r.role !== "main" && r.access === "edit" && r.project && r.repo && startOf(r));
+    // is free in every repository with access edit. A submodule starts at its gitlink in the base commit of the part, an added repository
+    // at its base commit.
+    const rows = taskRepos(db, t);
+    const deps = { dataDir, remote: review.taskRemote };
+    let pins: ReadonlyMap<number, string> = new Map();
+    const startOf = (r: TaskRepoRow) => pins.get(r.id) ?? r.pinned ?? r.base_commit;
+    const subs = editRows(rows).filter((r) => r.role !== "main" && startOf(r));
     const subRemotes = await Promise.all(subs.map((r) => review.taskRemote(r.project as string, r.repo as string)));
     const subHeads = await Promise.all(subRemotes.map((r) => remoteBranches(dataDir, r, name)));
-    const subLeases: { row: TaskRepoRow; lease: string; base: string }[] = [];
+    const subLeases: { row: TaskRepoRow; lease: string; base: string; pinned: string | null }[] = [];
     const mainHeads = await remoteBranches(dataDir, remote, name);
     if ((mainHeads.has(name) || subHeads.some((h) => h.has(name))) && existing !== "new") {
       if (mainHeads.has(name)) {
@@ -3085,13 +3103,14 @@ export function createLoop(opts: LoopOptions) {
         if (!mb) throw new Error(`${name} on the server shares no commit with ${label}. Start a new branch.`);
         base = mb;
       }
+      pins = await pinsAt(deps, t, rows, base);
       for (const [k, row] of subs.entries()) {
         if (!subHeads[k]?.has(name)) continue;
         const subCache = cachePath(longPath(dataDir), { project: row.project as string, repo: row.repo as string, id });
         const l = await takeRemoteBranch(dataDir, subCache, subRemotes[k] as BranchRemote, id, name);
         const mb = await mergeBase(dataDir, subCache, startOf(row) as string, l);
         if (!mb) throw new Error(`${name} in ${row.project}/${row.repo} shares no commit with its start commit. Start a new branch.`);
-        subLeases.push({ row, lease: l, base: mb });
+        subLeases.push({ row, lease: l, base: mb, pinned: pins.get(row.id) ?? row.pinned });
       }
     } else if (!subs.length) branch = await freeBranch(dataDir, cache, remote, name);
     else {
@@ -3102,13 +3121,25 @@ export function createLoop(opts: LoopOptions) {
       }
       branch = firstFree(name, taken);
     }
-    return { branch, lease, base, subLeases };
+    // add-repo.md WAR-5, Start commits: `git add -u` in the main repository takes the commit of each submodule worktree. So a submodule
+    // without a branch of its own starts at the gitlink of the commit that the main worktree opens.
+    const heads = new Map(subLeases.map((x) => [x.row.id, x.lease]));
+    const starts = new Map<number, { pinned: string | null; base: string }>();
+    pins = await pinsAt(deps, t, rows, lease ?? base, heads);
+    for (const [r, pin] of pins) starts.set(r, { pinned: pin, base: pin });
+    for (const x of subLeases) starts.set(x.row.id, { pinned: x.pinned, base: x.base });
+    const moved = rows.flatMap((row) => {
+      const to = starts.get(row.id);
+      return to && (to.pinned !== row.pinned || to.base !== row.base_commit) ? [{ row, ...to }] : [];
+    });
+    return { branch, lease, base, subLeases, rows, moved };
   }
 
-  // A submodule that continues a remote branch: its base and its lease (spec.md section 6.16.4). In the transaction of the part start.
-  function saveSubLeases(db: Database, part: number, b: Awaited<ReturnType<typeof branchOf>>) {
+  // The new start commits of the task_repo rows, and the lease of each repository that continues a remote branch (spec.md section 6.16.4).
+  // In the transaction of the part start.
+  function saveStarts(db: Database, part: number, b: Awaited<ReturnType<typeof branchOf>>) {
+    for (const x of b.moved) db.query(Q.repoPin).run({ id: x.row.id, pinned: x.pinned, base: x.base });
     for (const x of b.subLeases) {
-      db.query(Q.subBase).run({ id: x.row.id, base: x.base });
       db.query(Q.subLease).run({ part, repo: x.row.id, branch: b.branch, base: x.row.base_branch ?? "", commit: x.base, lease: x.lease });
     }
   }
@@ -3141,7 +3172,7 @@ export function createLoop(opts: LoopOptions) {
         state: String(initialTransition(partMachine)[0].value),
         now: at,
       }) as { id: number };
-      saveSubLeases(db, row.id, b);
+      saveStarts(db, row.id, b);
       const r = advancePart(db, { task: id, version: cur.version, part: row.id }, { type: "START" }, {}, at);
       if (r.status !== 200) throw new Error(r.error);
     })();
@@ -3185,6 +3216,36 @@ export function createLoop(opts: LoopOptions) {
     const found = db.query(Q.found).get({ task: id, key: keysOf(part)[0] ?? t.key }) as { found_json: string } | null;
     const picked = !!found && foundOf(found.found_json).some((f) => f.kind === "branch" && f.error === null && f.name === part.branch);
     const b = await branchOf(db, t, part.branch, picked ? "continue" : "new", from, baseBranch);
+    // add-repo.md WAR-5, Start commits: a part that works on the old commits keeps them, so this part waits in the scheduler. A reason of
+    // the task would stop that part too. The next call skips this part, so the calls end.
+    const live = all.filter((p) => p.adopted === 0 && liveState(p.state));
+    for (const { row } of live.length ? b.moved : []) {
+      const users: number[] = [];
+      for (const p of live)
+        if (
+          await usesRow(
+            dataDir,
+            t,
+            b.rows,
+            row,
+            [baseOf(t, p), p.head].filter((c) => c !== null),
+          )
+        )
+          users.push(p.id);
+      if (!users.length) continue;
+      const wait: PinWait = {
+        repo: row.id,
+        path: fullPath(b.rows, row),
+        pinned: row.pinned,
+        base: row.base_commit,
+        parts: users,
+        on: lower?.id ?? null,
+        head: lower?.pushed ?? null,
+      };
+      db.query(Q.pinWait).run({ id: part.id, wait: JSON.stringify(wait) });
+      changed(id);
+      return startPart(db, id);
+    }
     // spec.md section 6.16.7: the pre-flight passes before any Claude step of the part.
     const pf = await preflight(db, preflightDeps, t, b.branch, null);
     if (pf) {
@@ -3199,7 +3260,7 @@ export function createLoop(opts: LoopOptions) {
       const at = now();
       const row = { id: part.id, branch: b.branch, base: baseBranch, commit: b.base, pushed: b.lease, now: at };
       if (db.query(Q.partStart).run(row).changes !== 1) return false;
-      saveSubLeases(db, part.id, b);
+      saveStarts(db, part.id, b);
       const r = advancePart(db, { task: id, version: cur.version, part: part.id }, { type: "START" }, {}, at);
       if (r.status !== 200) throw new Error(r.error);
       return true;

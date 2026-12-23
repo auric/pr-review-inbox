@@ -53,6 +53,14 @@ describe("nextPart (spec.md section 6.20.6, AC-B78)", () => {
     expect(waits(parts)).toEqual({ 1: "Waits for the build of ABC-13.", 2: "Waits for the build of ABC-13." });
   });
 
+  test("start commits: a stored check holds a part only for the lower part that it checked, and the next part starts", () => {
+    const lower = p(1, { state: "approved", gate: true });
+    const pins = (on: number | null) => ({ start: "stack" as const, after: 1, pins: { on, text: "Waits: ABC-11." } });
+    expect(waits([lower, p(2, pins(1)), p(3)], 5)).toEqual({ 2: "Waits: ABC-11." });
+    expect(starts([lower, p(2, pins(1)), p(3)], 5, 1)).toEqual([{ id: 3, on: null }]);
+    expect(starts([lower, p(2, pins(null))], 5, 1)).toEqual([{ id: 2, on: 1 }]);
+  });
+
   test("one build at a time: no start while a part is implementing", () => {
     const parts = [p(1, { state: "implementing" }), p(2)];
     expect(start(parts)).toBeNull();

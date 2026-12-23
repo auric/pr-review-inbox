@@ -56,6 +56,7 @@ import {
   defaultFocus,
   defaultTask,
   elapsed,
+  existsIn,
   type FileChoice,
   fileChoiceState,
   fileChoices,
@@ -1363,6 +1364,7 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
     openPr: null,
     nextFree: "task/ABC-12-trim-spaces-in-user-names-2",
     blockedBy: null,
+    blockedRepo: null,
     ...o,
   });
 
@@ -1397,6 +1399,18 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
       problem: "The server has the branch feature, so git cannot create feature/ABC-12-trim. Pick another branch type.",
     });
     expect(branchApproval({ ...pick, chip: "task/" }, { checked: "feature/", data })).toEqual({ prefix: "task/" });
+    // add-repo.md WAR-0: the sentence names another repository than the main one, also when the user continues a branch.
+    const found = check({ blockedBy: "task", blockedRepo: "PROJ/lib" });
+    expect(branchApproval({ ...pick, chip: "task/" }, { checked: "task/", data: found })).toEqual({
+      problem: "PROJ/lib has the branch task, so git cannot create task/ABC-12-trim-spaces-in-user-names. Pick another branch type.",
+    });
+  });
+
+  test("the found name says which repositories have it, unless only the main one does", () => {
+    const at = (taskRepo: number | null, repo: string) => ({ taskRepo, project: "PROJ", repo, head: "c".repeat(40) });
+    expect(existsIn([at(null, "app")])).toBe("on the server");
+    expect(existsIn([at(2, "lib")])).toBe("in PROJ/lib");
+    expect(existsIn([at(null, "app"), at(2, "lib")])).toBe("in PROJ/app and PROJ/lib");
   });
 
   test("an invalid Other prefix holds the approval back with the prefix sentence", () => {

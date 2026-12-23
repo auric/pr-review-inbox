@@ -18,12 +18,13 @@ import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { createTaskService } from "../../src/server/tasks/tasks";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
-import { JIRA_STATUS_AGE_MS } from "../../src/shared/task";
+import { JIRA_STATUS_AGE_MS, REPO_REASON } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, readRecords } from "../support/fake-claude";
 import { JIRA_TOKEN, logOf, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
-import { taskRemote } from "./fixture";
+import { commitOnMain, taskRemote } from "./fixture";
+import { bareRepo } from "./repos-fixture";
 
 for (const m of ["tasks/tasks", "tasks/subtasks"])
   console.log(`subtasks-add.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -74,13 +75,19 @@ async function setup() {
   const secrets = createSecrets(null);
   await secrets.set(FAKE_TOKEN);
   const settings = createSettings({ dir: dataDir, secrets, jiraSecrets: createSecrets(null, "jira-token") });
+  // The remotes of the repositories other than PROJ/repo.
+  const others = new Map<string, string>();
+  const asked: string[] = [];
   const live = createLive();
   const review = createReviewJobs({
     settings,
     live,
     dataDir,
     runnerCommand: runner.command,
-    repoRemote: async () => ({ url: r.remote, config: [] }),
+    repoRemote: async (_project, repo) => {
+      asked.push(repo);
+      return { url: others.get(repo) ?? r.remote, config: [] };
+    },
     listTools: stubListTools,
     claudeConfigDir: join(root, "no-claude-config"),
   });
@@ -136,7 +143,7 @@ async function setup() {
   // The requests that change a fake server: every method but GET.
   const writes = () => [...fake.requests, ...jira.requests].filter((x) => !x.startsWith("GET ")).length;
   const fixed = () => db.query("SELECT * FROM task_part WHERE task = $id ORDER BY id").all({ id: t.id });
-  return { r, db, jira, runner, fixture, json, get, settle, sync, calls, writes, fixed, id: t.id };
+  return { r, others, asked, db, jira, runner, fixture, json, get, settle, sync, calls, writes, fixed, id: t.id };
 }
 
 test(
@@ -247,6 +254,71 @@ test(
       body: { version: done.version, size: "small", commands: [], subtasks: { parts: [], track: [], maxOpen: 3 } },
     });
     expect([twice.status, twice.body.error]).toEqual([409, "No changed plan waits for the approval."]);
+  },
+  SLOW,
+);
+
+test(
+  "add-repo.md WAR-5: Add to plan keeps the base commit of an added repository and the PR of a submodule that left",
+  async () => {
+    const h = await setup();
+    const row = (o: Record<string, string | number | null>) =>
+      (
+        h.db
+          .query(
+            `INSERT INTO task_repo (task, role, project, repo, path, depth, access, base_branch, base_commit, pinned, proposal, created_at)
+            VALUES ($task, $role, 'PROJ', $repo, $path, $depth, 'edit', 'main', $base, $pinned, $proposal, 1) RETURNING id`,
+          )
+          .get({ task: h.id, base: h.r.base, path: null, pinned: null, proposal: null, ...o }) as { id: number }
+      ).id;
+    const tools = row({ role: "added", repo: "tools", depth: 0, proposal: "added" });
+    const lib = row({ role: "submodule", repo: "lib", depth: 1, path: "lib", pinned: h.r.base });
+    const first = (await h.get(h.id)).parts[0];
+    h.db
+      .query(
+        `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, remote_pr, state)
+        VALUES ($part, $repo, 'feature/ABC-12-x', 'main', $base, $base, $base, 41, 'pr_open')`,
+      )
+      .run({ part: first?.id as number, repo: lib, base: h.r.base });
+    h.db.query("UPDATE task_part SET head = $base WHERE id = $id").run({ base: h.r.base, id: first?.id as number });
+    // The base branch of both repositories moves, and the main one has no submodule.
+    const next = await commitOnMain(h.r.remote, join(h.r.remote, ".."), { "next.txt": "next\n" });
+    h.jira.addSubtasks(SUBTASK_PARENT, [...SET, NEW], [["ABC-13", "ABC-12"]]);
+    await h.sync();
+    let t = await h.get(h.id);
+    h.runner.write({ fixture: h.fixture, interview: NO_QUESTIONS, spec: { ...echoSpec(), parts: [part(1, { keys: ["ABC-17"] })] } });
+    expect((await h.json(`/api/tasks/${h.id}/plan-again`, { body: { version: t.version, text: "Add.", add: true } })).status).toBe(202);
+    t = await h.settle(h.id);
+    expect(t.plan?.adding).toBe(true);
+    const base = (id: number) =>
+      (h.db.query("SELECT base_commit FROM task_repo WHERE id = $id").get({ id }) as { base_commit: string } | null)?.base_commit;
+    expect(next).not.toBe(h.r.base);
+    expect([base(tools), base(lib)]).toEqual([h.r.base, h.r.base]);
+    expect(t.repos.find((r) => r.id === lib)?.reason).toBe(REPO_REASON.left);
+    expect(t.prs.filter((p) => p.repo === "lib").map((p) => [p.path, p.remotePr, p.state])).toEqual([["lib", 41, "pr_open"]]);
+
+    // The approval of the changed plan reads PROJ/tools, and not the submodule that left. The branch type is fixed.
+    const bare = await bareRepo(join(h.r.remote, ".."), "blocked", { "a.txt": "a\n" });
+    await bare.g(["update-ref", "refs/heads/feature", bare.base]);
+    const approve = () =>
+      h.json<TaskDto & ApiError>(`/api/tasks/${h.id}/plan`, {
+        body: { version: t.version, size: "small", commands: [], subtasks: { parts: [], track: [], maxOpen: 5 } },
+      });
+    h.others.set("tools", bare.remote);
+    expect((await approve()).body.error).toMatch(
+      /^PROJ\/tools has the branch feature, so git cannot create feature\/ABC-17-\S+\. Rename or delete feature on the server, then try again\.$/,
+    );
+    h.others.delete("tools");
+    expect((await approve()).status).toBe(200);
+    // The part starts: its branch name and its pre-flight read PROJ/tools too, and never the submodule that left.
+    const end = Date.now() + 60_000;
+    do {
+      await Bun.sleep(50);
+      t = await h.get(h.id);
+    } while (t.blocked === null && Date.now() < end);
+    expect(t.blocked?.text).toContain("the token cannot push to PROJ/tools");
+    expect(h.asked).toContain("tools");
+    expect(h.asked).not.toContain("lib");
   },
   SLOW,
 );

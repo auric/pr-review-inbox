@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-1, WAR-2, and WAR-3 are approved and not built. WAR-D is done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-1, WAR-2, and WAR-3 are approved and not built. WAR-D, WAR-0, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -34,7 +34,7 @@ The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also
 - Q1 (at most 10 added repositories) holds.
 - Q2, Q4, Q5, and Q8 are about Read repositories. They hold and wait with them.
 - Q3 (requests of the interview) and Q7 (submodules of an added repository) hold and wait.
-- Q6 ("Add to plan" keeps the stored rows) holds and is still not built. It is package WAR-5.
+- Q6 ("Add to plan" keeps the stored rows) holds and is built as package WAR-5.
 - Q9 and Q10 now belong to linked-repos.md stage 3.
 
 The user answered Q11 to Q14 on 2026-12-23, all as recommended:
@@ -270,7 +270,7 @@ z.discriminatedUnion("choice", [
 | Spec PR of a medium task | The spec part cannot ask. Its code part can. |
 | Stacked large tasks | Cannot ask. The rule "large changes one repository" stays (BRIEF.md:93). |
 | Sub-task parts | Cannot ask before WAR-6, because the base commit of an added repository is stored per task, not per part. |
-| "Add to plan" | It moves the base commit of added rows and deletes submodule rows (`repos.ts:670-671`). WAR-5 fixes this. |
+| "Add to plan" | It keeps the rows and the base commits of added rows (WAR-5). |
 | "Change the plan" (verdict-talk.md) | Its rows need a PR thread and a quote from the plan, so the request does not reuse them. The add changes no plan file. |
 | Comments of a PR | The PR of PROJ/lib gets the same comment sort and replies as the others. |
 | Linked repositories | They share the repository lists, the access checks, and the app copies with their lock. The folders differ: `work/repos/` for PR runs, `part-<n>/repos/` for tasks. If stage 3 gives task runs read copies, the two could claim the same folder. The added repository must win. |
@@ -306,6 +306,13 @@ z.discriminatedUnion("choice", [
 - Tests: a branch `feature` in PROJ/lib refuses the approval; an unreadable PROJ/lib does not; access given after a "no" passes at once.
 - Risk: more reads at the approval. They share the existing time limit.
 
+Decisions of the build:
+- "Continue on <branch>" makes the branch in each repository that does not have it (`loop.ts`, `branchOf`). So a blocked name in PROJ/lib refuses the approval also with Continue. A name that exists in a repository is never blocked there.
+- The form lists each repository that has the name, and the suffix is free in all of them. Before, Continue took a branch of a submodule that the form did not name.
+- A repository that does not answer blocks no approval. The form shows its error only when no other repository has a result to show. An error of the main repository always shows, as before.
+- The pre-flight stops at the first "no" of the main or an added repository, and the reason ends the driver. A submodule with a "no" gets access read and is not asked again. So a "no" that is not stored makes no loop of reads.
+- Known limit: with "Start a new branch", a branch below the name in another repository still refuses the approval, although the suffix is free. Another branch type is the way out.
+
 ### WAR-1. Contracts
 - Files: `shared/task.ts`, `shared/dto.ts`, `shared/task-status.ts`, `machine.ts`, the `repoAsk` line of `taskDto` in `tasks.ts`, the reason row in `web/tasks/model.ts` with its action case in `TaskView.tsx`, `tests/support/task-samples.ts`.
 - Tests: `reasons.test.ts`, `caps.test.ts`, `tasks-model.test.ts`, and a new block in `machine.test.ts` with every state and event of the request.
@@ -337,7 +344,42 @@ z.discriminatedUnion("choice", [
 ### WAR-5. "Add to plan" keeps the rows
 - Files: `repos.ts` (`resolveTaskRepos`), `subtasks-add.test.ts`, `repos.test.ts`.
 - Behavior: after the first approval, the resolve updates and adds rows. It deletes no submodule row and moves no base commit of an added row.
-- Risk: a submodule that left the main repository keeps an old row.
+- The fault was real: the delete of a submodule row also deleted its task_pr rows (ON DELETE CASCADE), so the PR left the Task view.
+
+Decisions of the build:
+- **A submodule that left the main repository** keeps its row, its access, and its PR. The row gets the reason "The main repository no longer has this submodule." The access stays edit, because access read would replace the worktree of an open part and lose its uncommitted work.
+- **No push or PR by accident.** A part gets a worktree for a submodule only when its own commit has the gitlink, or when the worktree exists already (`worktree.ts`, `openRepoTrees`). So a new part gets no folder, no commit, no push, and no PR for a submodule that left. An older part gets no folder for a submodule that is new.
+- The branch check, the start of a part, and the pre-flight without a lease leave the row out. The pre-flight of a part that has a PR row for it still checks it.
+- When the submodule comes back, the same row loses the reason.
+- **A started part that did not end** (not planned, merged, or dropped) keeps the pinned and base commits of every submodule row, because its diffs count from them. Without such a part, the resolve moves the pinned commit, as before the approval.
+- The repository names a row. Another repository at the same path gets a new row, and the PR stays with the old one.
+- The plan run reads an added repository at the base commit of its row, because a new part starts there until WAR-6.
+- **Start commits.** A part starts each submodule at the gitlink of its own base commit, never at an older stored commit. `git add -u` in the main repository takes the commit of each submodule worktree, so an old start commit would move the pin back without a word.
+
+Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt and usesRow; `tasks.ts` pinWaitOf). At its start, a part reads the gitlink of each mapped submodule at its base commit, nested ones too. The app fetches a commit that no app copy has. Then it compares the commits with the row:
+
+| The row | Another started part that has the submodule | Transition |
+|---|---|---|
+| equal | any | planned to implementing |
+| different | none | The row moves to the commits of the new part in the transaction of START: planned to implementing. |
+| different | one or more | The part stays planned. task_part.pin_wait keeps the check. |
+| the commit is on no branch | any | The build stops with "lib points at commit <hash>, which is on no branch of PROJ/lib. Push it to a branch there, then resume." |
+
+- The wait is a wait of the scheduler, no reason of the task. A reason would stop the older part too, and the wait could never end. The part shows "Waits: ABC-11 builds on another commit of lib than this part needs." and then the way out.
+- The scheduler does not start the part again while the wait holds, so there is no retry and no server read. A restart keeps the wait.
+- The wait ends by itself when no part of the check still works, when the commits of the row move, or when the lower part of a stack has another pushed head. The next start reads the gitlinks again.
+
+| State of the older part | Way out | Then |
+|---|---|---|
+| Builds, or built without a PR | "Skip this part", or finish it and merge its PR | Skip starts the next part by itself. |
+| PR open, changes requested, approved | Merge the PR. Or "Update" the older part, when it did not change the submodule. | The sync or the end of the update starts the next part. |
+| Declined | Reopen the PR, or "Drop" | Drop starts the next part by itself. |
+| Merged, dropped, or skipped | None needed | The part does not hold the row. |
+| Task closed or stopped | Reopen or Resume the task | The same check runs. |
+
+- **"Continue on <branch>"** follows the rule with the commit that the worktree opens, so the gitlink of the branch counts and not the one of the target. A submodule with the same branch starts at that branch. Its base is the fork point from the gitlink of the base, and a different base waits too.
+- **Finished parts** need no old commit in the row: their diff reads the gitlinks of their own commits, and task_pr keeps their base commit. The ref `refs/rl/task/<id>/pin/<commit>` keeps the old commit in the app copy.
+- **Limits.** Parts that started before this version keep their start commits. "Update" of one part still moves the row while a third part works on the old commit, as before; WAR-6 must give each part its own start commits.
 
 ### WAR-6. Sub-task tasks
 - Status: later (Q13).
@@ -389,8 +431,6 @@ z.discriminatedUnion("choice", [
 - No test or build ran for this design. Every fact comes from reading the code.
 - Whether Bitbucket answers 403 or 404 for a repository that the token cannot see. The design handles both.
 - What Bitbucket answers to a PR without commits, and what the part then does.
-- Whether a test expects the stored "no" of the write check (WAR-0).
-- The fault of "Add to plan" (WAR-5) is read in the code, not reproduced. Tests reproduced the missing button (WAR-4).
 - How often Claude asks without need. Gate UAR shows it. The prompt line may need one change.
 
 ## 11. Next steps outside this wave

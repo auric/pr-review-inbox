@@ -19,7 +19,7 @@ import { blockedBranch, PREFIX_MAX, type TaskSize } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
 import { usePrs } from "../shell/data";
 import { useBranches } from "./data";
-import { type BranchPick, branchesError, branchNote, pickedPrefix, plannedBranch, prefixProblem } from "./model";
+import { type BranchPick, branchesError, branchNote, existsIn, pickedPrefix, plannedBranch, prefixProblem } from "./model";
 
 // The selected chip shows by its fill and its weight, not by color alone.
 const chip =
@@ -142,13 +142,13 @@ export function BranchSection(props: {
               later, so the line names it too. */}
           <p role="status" className="sr-only">
             {check.checked !== null && prefixProblem(check.checked) === null
-              ? `${lead} ${plannedBranch(check.checked, t, size)}.${found ? " It already exists on the server." : ""}`
+              ? `${lead} ${plannedBranch(check.checked, t, size)}.${found ? ` It already exists ${existsIn(found.exists)}.` : ""}`
               : ""}
           </p>
           {current && check.data?.blockedBy && (
             <p role="alert" data-branch-blocked className="m-0 flex items-start gap-1.5 text-sm text-destructive">
               <CircleAlert aria-hidden className="mt-0.5 size-[15px] shrink-0" />
-              {blockedBranch(check.data.name, check.data.blockedBy)}
+              {blockedBranch(check.data.name, check.data.blockedBy, check.data.blockedRepo)}
             </p>
           )}
           {current && check.error && (
@@ -167,7 +167,7 @@ export function BranchSection(props: {
             <code translate="no" className="font-mono text-[13px] [overflow-wrap:anywhere]">
               {found.name}
             </code>{" "}
-            already exists on the server.
+            already exists {existsIn(found.exists)}.
           </p>
           {/* The label holds the radio and its text, so the row has no dead zone. The hint stays out of the radio name. */}
           <div className="-mx-1.5 grid gap-0.5 rounded-[5px] px-1.5 py-1 hover:bg-hover">

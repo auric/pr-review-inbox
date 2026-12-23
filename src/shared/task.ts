@@ -194,6 +194,7 @@ export const REPO_REASON = {
   noMatch: "Its URL matches no repository on your Bitbucket server.",
   twice: (path: string) => `The same repository is already in the task at ${path}.`,
   noBranch: "Its pinned commit is on no branch of the server.",
+  left: "The main repository no longer has this submodule.",
 } as const;
 // spec.md section 6.16.5, Size.
 export const LARGE_REPOS_TEXT = "Needs you: large tasks change one repository for now. Make it medium, or split the task.";
@@ -413,9 +414,9 @@ export function branchName(
 }
 
 // A server branch whose path blocks the planned name (worktree.ts pathBlock). The plan form and the plan approval say the same sentence.
-// It names the same cause as the push error (push.ts blockedPush).
-export const blockedBranch = (name: string, by: string) =>
-  `The server has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
+// It names the same cause as the push error (push.ts blockedPush). repo: "PROJ/lib" for another repository than the main one, else null.
+export const blockedBranch = (name: string, by: string, repo: string | null) =>
+  `${repo ?? "The server"} has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
 
 // spec.md section 6.20.13: the one count base of a task with sub-tasks, for the header, the step strip, and the part labels "(k of n)".
 // build: the code parts, one PR each. done: the code parts that merged or were dropped. tracker: the sub-tasks done in the tracker that

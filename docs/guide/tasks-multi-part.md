@@ -104,6 +104,7 @@ The task view lists every sub-task with one sentence, who acts, and its Jira sta
 
 - The status, the main button, and the Tell Claude box belong to the sub-task that the view shows. A click on a row shows that sub-task.
 - A part that waits for a review of the part below has "Start now", after one confirm.
+- A part waits while an earlier part works on another commit of the same submodule. The part says which one, and what ends the wait. Then it starts by itself.
 - New commits after the push go to the server with "Push to <branch>".
 
 ![The task view of a task with sub-tasks: the shown sub-task is ready, and the list gives each sub-task with its sentence, who acts, and its Jira status](../screenshots/task-subtasks.webp)

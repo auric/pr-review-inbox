@@ -73,6 +73,7 @@ import m071_attachment_excluded from "./migrations/071_attachment_excluded.sql" 
 import m072_run_judge from "./migrations/072_run_judge.sql" with { type: "text" };
 import m073_fix_input from "./migrations/073_fix_input.sql" with { type: "text" };
 import m074_fix_base from "./migrations/074_fix_base.sql" with { type: "text" };
+import m075_part_pin_wait from "./migrations/075_part_pin_wait.sql" with { type: "text" };
 
 // Index i holds the SQL that raises user_version from i to i + 1. The list order, not the file number, sets the version.
 const MIGRATIONS = [
@@ -150,6 +151,7 @@ const MIGRATIONS = [
   m072_run_judge,
   m073_fix_input,
   m074_fix_base,
+  m075_part_pin_wait,
 ];
 
 const tables = (db: Database) =>

@@ -66,6 +66,7 @@ import { attachmentPath, ISSUE_KEY, JIRA_TOKEN, pngOf, startFakeJira } from "../
 import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 import { commitOnMain } from "./fixture";
+import { bareRepo } from "./repos-fixture";
 
 for (const m of ["tasks/tasks", "tasks/files", "tasks/plan", "tasks/interview", "tasks/routes", "review/jobs", "review/workspace"])
   console.log(`tasks.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -145,6 +146,8 @@ async function setup(o: { config?: string; profiles?: ProfileInput[]; runLimits?
     };
     return { entered: entered.promise, release: () => release.resolve() };
   };
+  // The remotes of the repositories other than PROJ/repo.
+  const others = new Map<string, () => Promise<string>>();
   const live = createLive();
   const events: { event: string; data: unknown }[] = [];
   const broadcast = live.broadcast;
@@ -158,9 +161,9 @@ async function setup(o: { config?: string; profiles?: ProfileInput[]; runLimits?
     dataDir: dir,
     runnerCommand: runner.command,
     gitRemote: remote.gitRemote,
-    repoRemote: async () => {
+    repoRemote: async (project, repo) => {
       await held?.();
-      return { url: remote.remote, config: [] };
+      return { url: (await others.get(`${project}/${repo}`)?.()) ?? remote.remote, config: [] };
     },
     listTools: stubListTools,
     claudeConfigDir: o.config ?? join(root, "no-claude-config"),
@@ -253,6 +256,8 @@ async function setup(o: { config?: string; profiles?: ProfileInput[]; runLimits?
     fake,
     branchAt,
     hold,
+    others,
+    root,
   };
 }
 
@@ -1802,7 +1807,10 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       const t = await h.toPlan();
       const name = `task/${ISSUE_KEY}-flush-the-cache-before-the-write-lock`;
       const none = await h.json<BranchCheckDto>(`/api/tasks/${t.id}/branch?prefix=task/`);
-      expect(none).toEqual({ status: 200, body: { name, exists: [], openPr: null, nextFree: `${name}-2`, blockedBy: null } });
+      expect(none).toEqual({
+        status: 200,
+        body: { name, exists: [], openPr: null, nextFree: `${name}-2`, blockedBy: null, blockedRepo: null },
+      });
       await h.branchAt(name);
       await h.branchAt(`${name}-2`);
       const { id: open } = h.db
@@ -1818,6 +1826,7 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
         openPr: open,
         nextFree: `${name}-3`,
         blockedBy: null,
+        blockedRepo: null,
       });
       // Without a prefix: the first prefix of Settings > Tasks.
       expect((await h.json<BranchCheckDto>(`/api/tasks/${t.id}/branch`)).body.name).toStartWith(`feature/${ISSUE_KEY}-`);
@@ -1898,6 +1907,114 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       rmSync(h.remote.remote, { recursive: true, force: true });
       const r = await approval(h, t);
       expect([r.status, r.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  // A second repository of the task with its own remote.
+  const second = async (h: Awaited<ReturnType<typeof setup>>, task: number, repo: string, role: string, access = "edit") => {
+    const r = await bareRepo(h.root, repo, { "a.txt": "a\n" });
+    h.others.set(`PROJ/${repo}`, async () => r.remote);
+    const { id } = h.db
+      .query(
+        `INSERT INTO task_repo (task, role, project, repo, path, depth, access, base_branch, pinned, proposal, created_at)
+        VALUES ($task, $role, 'PROJ', $repo, $path, $depth, $access, 'main', $pinned, $proposal, 1) RETURNING id`,
+      )
+      .get({
+        task,
+        role,
+        repo,
+        access,
+        path: role === "submodule" ? repo : null,
+        depth: role === "submodule" ? 1 : 0,
+        pinned: role === "submodule" ? r.base : null,
+        proposal: role === "added" ? "added" : null,
+      }) as { id: number };
+    const ref = (...args: string[]) => r.g(["update-ref", ...args]);
+    return {
+      ...r,
+      id,
+      branch: (name: string) => ref(`refs/heads/${name}`, r.base),
+      drop: (name: string) => ref("-d", `refs/heads/${name}`),
+    };
+  };
+
+  test(
+    "add-repo.md WAR-0: the form and the approval read each repository with access edit, and the sentence names the repository",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const name = `task/${ISSUE_KEY}-flush-the-cache-before-the-write-lock`;
+      const form = () => h.json<BranchCheckDto & ApiError>(`/api/tasks/${t.id}/branch?prefix=task/`);
+      const approve = (existing?: string) => approval(h, t, { prefix: "task/", ...(existing && { existing }) });
+      const sentence = (repo: string) => `${repo} has the branch task, so git cannot create ${name}. Pick another branch type.`;
+      for (const [repo, role] of [
+        ["lib", "submodule"],
+        ["tools", "added"],
+      ] as const) {
+        const o = await second(h, t.id, repo, role);
+        await o.branch("task");
+        expect((await form()).body).toMatchObject({ blockedBy: "task", blockedRepo: `PROJ/${repo}`, exists: [] });
+        const r = await approve();
+        expect([r.status, r.body.error, r.body.field]).toEqual([409, sentence(`PROJ/${repo}`), "branch"]);
+        await o.drop("task");
+      }
+      // A repository with access read gets no branch.
+      await (await second(h, t.id, "docs", "submodule", "read")).branch("task");
+      expect((await form()).body).toMatchObject({ blockedBy: null, blockedRepo: null });
+
+      // "Continue on <branch>" makes the branch in each repository that does not have it, so the block of another repository holds.
+      const cont = await second(h, t.id, "core", "added");
+      await cont.branch("task");
+      await h.branchAt(name);
+      expect((await form()).body).toMatchObject({ exists: [{ taskRepo: null, repo: "repo" }], blockedRepo: "PROJ/core" });
+      expect((await approve("continue")).body.error).toBe(sentence("PROJ/core"));
+      await cont.drop("task");
+      // The form offers the choice for a name in any repository, and the suffix is free in all of them.
+      await cont.branch(name);
+      await cont.branch(`${name}-2`);
+      expect((await form()).body).toMatchObject({
+        exists: [
+          { taskRepo: null, repo: "repo" },
+          { taskRepo: cont.id, project: "PROJ", repo: "core", head: cont.base },
+        ],
+        nextFree: `${name}-3`,
+      });
+      const after = await h.get(t.id);
+      expect([after.state, after.version]).toEqual(["spec_draft", t.version]);
+      const ok = await approve("continue");
+      expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "add-repo.md WAR-0: a repository that does not answer blocks no approval and hides no answer of another one",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const lib = await second(h, t.id, "lib", "submodule");
+      const tools = await second(h, t.id, "tools", "added");
+      const form = () => h.json<BranchCheckDto & ApiError>(`/api/tasks/${t.id}/branch?prefix=task/`);
+      rmSync(lib.remote, { recursive: true, force: true });
+      const bad = await form();
+      expect([bad.status, bad.body.error]).toEqual([502, expect.stringMatching(/^Cannot read the branches of PROJ\/lib\. /)]);
+      await tools.branch("task");
+      expect((await form()).body).toMatchObject({ blockedBy: "task", blockedRepo: "PROJ/tools" });
+      // Two repositories hang: the approval waits one time limit for both, and the answer of the third one counts.
+      const hang = () => new Promise<string>(() => {});
+      h.others.set("PROJ/lib", hang);
+      await second(h, t.id, "core", "added");
+      h.others.set("PROJ/core", hang);
+      const at = performance.now();
+      const r = await approval(h, t, { prefix: "task/" });
+      expect(performance.now() - at).toBeLessThan(25_000);
+      expect([r.status, r.body.error]).toEqual([409, expect.stringMatching(/^PROJ\/tools has the branch task, /)]);
+      await tools.drop("task");
+      h.others.set("PROJ/core", async () => lib.remote);
+      h.others.set("PROJ/lib", async () => lib.remote);
+      const ok = await approval(h, t, { prefix: "task/" });
+      expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
     },
     SLOW,
   );

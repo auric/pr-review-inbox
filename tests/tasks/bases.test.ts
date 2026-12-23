@@ -19,6 +19,8 @@ describe("the base pick of a submodule (spec.md section 6.16.3)", () => {
     "a resolve keeps the picked base of a submodule; a pick that is gone falls back to the default branch",
     async () => {
       const s = await multiTask();
+      // The base pick comes before the plan approval, so the task has no part.
+      s.db.query("DELETE FROM task_part WHERE task = $t").run({ t: s.task });
       const base = () =>
         (s.db.query("SELECT base_branch FROM task_repo WHERE task = $t AND path = 'lib'").get({ t: s.task }) as { base_branch: string })
           .base_branch;

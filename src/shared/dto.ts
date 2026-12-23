@@ -2003,15 +2003,17 @@ export const branchSearchInput = z.object({ filter: z.string().max(255).default(
 export type BranchSearchDto = { defaultBranch: string | null; branches: { name: string; isDefault: boolean }[]; more: boolean };
 // GET /api/tasks/:id/branch (spec.md section 6.16.4). Absent prefix: the stored pick, else the first prefix of Settings > Tasks.
 export const branchCheckInput = z.object({ prefix: branchPrefix.optional() });
-// exists: the repositories of the task where name exists, with the remote head. openPr: the synced open PR from name to the base.
-// nextFree: the first name with a suffix that no repository has. taskRepo stays null until a task has several repositories (WP-MR1).
-// blockedBy: a server branch whose path blocks name, so git cannot create it (worktree.ts pathBlock). null: none.
+// exists: the repositories with access edit where name exists, with the remote head. taskRepo: null for the main repository. openPr: the
+// synced open PR of the main repository from name to the base. nextFree: the first name with a suffix that no repository has.
+// blockedBy: a server branch whose path blocks name, so git cannot create it (worktree.ts pathBlock). null: none. blockedRepo:
+// "PROJ/lib" when that branch is not in the main repository, else null.
 export type BranchCheckDto = {
   name: string;
   exists: { taskRepo: number | null; project: string; repo: string; head: string }[];
   openPr: number | null;
   nextFree: string;
   blockedBy: string | null;
+  blockedRepo: string | null;
 };
 // PUT /api/tasks/:id/base (spec.md section 6.16.3): 200, or 202 when the plan runs again on the new base. taskRepo: the repository of
 // the pick (task_repo.id). Absent: the main repository.

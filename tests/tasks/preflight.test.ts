@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
 import { baseGoneText, existsText, noWriteText, type PreflightDeps, preflight, ruleText } from "../../src/server/tasks/preflight";
 import { staleText } from "../../src/server/tasks/push";
-import { repoDtos, resolveTaskRepos, taskRepos } from "../../src/server/tasks/repos";
+import { repoDtos, resolveTaskRepos, setAccess, type TaskRepoRow, taskRepos } from "../../src/server/tasks/repos";
 import { REPO_REASON } from "../../src/shared/task";
 import { type FakeBitbucket, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { bareRepo, depsOf, mainCache, multiRepo } from "./repos-fixture";
@@ -95,6 +95,19 @@ describe("pre-flight (spec.md section 6.16.7)", () => {
     expect(await preflight(s.db, depsFor(s), s.t(), BRANCH)).toEqual({ kind: "preflight", step: null, text: noWriteText("PROJ/solo") });
   });
 
+  test("access that the user gives after a refusal passes at once; a passed check is not read again for 10 minutes", async () => {
+    const s = await setup({ writable: false });
+    s.writes();
+    const run = () => preflight(s.db, depsFor(s), s.t(), BRANCH);
+    const reads = () => s.fake.requests.filter((r) => r.includes("permission=REPO_WRITE")).length;
+    expect((await run())?.text).toBe(noWriteText("PROJ/solo"));
+    repoWrites(s.fake, "PROJ", "solo");
+    expect(await run()).toBeNull();
+    expect(reads()).toBe(2);
+    expect(await run()).toBeNull();
+    expect(reads()).toBe(2);
+  });
+
   test("a base branch that is gone blocks with Pick another base branch", async () => {
     const s = await setup({ target: "develop" });
     s.writes();
@@ -152,11 +165,10 @@ test("a first-level submodule without REPO_WRITE gets access read with its reaso
   await mainCache(dataDir, m);
   await resolveTaskRepos(db, depsOf(m, dataDir), t(), m.app.base);
   expect(repoDtos(db, t()).find((r) => r.path === "lib")?.access).toBe("edit");
-  // The write permission changes after the plan. The cache of 10 minutes holds per origin, so a new fake origin reads it again.
+  // The cache of 10 minutes holds per origin, so a new fake origin reads the write permission again.
   const fake2 = startFakeBitbucket();
   fakes.push(fake2);
   repoWrites(fake2, "PROJ", "app");
-  repoWrites(fake2, "PROJ", "lib", { writable: false });
   const { createBitbucketProvider } = await import("../../src/server/bitbucket/provider");
   const { FAKE_TOKEN } = await import("../support/fake-bitbucket");
   const deps: PreflightDeps = {
@@ -164,6 +176,21 @@ test("a first-level submodule without REPO_WRITE gets access read with its reaso
     provider: async () => createBitbucketProvider({ baseUrl: fake2.url, token: FAKE_TOKEN }),
     remote: m.remote,
   };
+  // add-repo.md WAR-5: a submodule that left the main repository is checked only for a part that has a PR row for it.
+  const lib = taskRepos(db, t()).find((r) => r.path === "lib") as TaskRepoRow;
+  setAccess(db, lib.id, "edit", REPO_REASON.left);
+  m.remoteCalls.length = 0;
+  repoWrites(fake2, "PROJ", "lib");
+  expect(await preflight(db, deps, t(), BRANCH)).toBeNull();
+  expect(m.remoteCalls).toEqual(["PROJ/app"]);
+  expect(await preflight(db, deps, t(), BRANCH, new Map([[lib.id, null]]))).toBeNull();
+  expect(m.remoteCalls).toEqual(["PROJ/app", "PROJ/app", "PROJ/lib"]);
+  setAccess(db, lib.id, "edit", null);
+  const fake3 = startFakeBitbucket();
+  fakes.push(fake3);
+  repoWrites(fake3, "PROJ", "app");
+  repoWrites(fake3, "PROJ", "lib", { writable: false });
+  deps.provider = async () => createBitbucketProvider({ baseUrl: fake3.url, token: FAKE_TOKEN });
   expect(await preflight(db, deps, t(), BRANCH)).toBeNull();
   expect(repoDtos(db, t()).find((r) => r.path === "lib")).toMatchObject({ access: "read", reason: REPO_REASON.noWrite });
 });

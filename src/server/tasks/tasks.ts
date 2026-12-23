@@ -194,7 +194,18 @@ import {
 import { dropProposals, staleProposal } from "./proposals";
 import { blockedPush } from "./push";
 import { relatedWorkFile } from "./related";
-import { prRows, type RepoDeps, repoDtos, resolveTaskRepos, saveMainRepo, taskRepos, updateRepos } from "./repos";
+import {
+  editRows,
+  liveState,
+  prRows,
+  type RepoDeps,
+  repoDtos,
+  resolveTaskRepos,
+  saveMainRepo,
+  type TaskRepoRow,
+  taskRepos,
+  updateRepos,
+} from "./repos";
 import { nextPart, type Schedule } from "./schedule";
 import { checkRules, hostsOf, mergeAllow, originsOf } from "./shell";
 import {
@@ -1011,14 +1022,17 @@ function patch(db: Database, id: number, version: number, p: Patch, now: number)
   return version + 1;
 }
 
-// The remote read of the plan approval waits at most this long.
+// The remote reads of the plan approval wait at most this long, all together.
 const APPROVE_CHECK_MS = 15_000;
-// The first name that a branch of heads blocks, with that branch.
-const firstBlock = (names: readonly string[], heads: readonly string[]): [name: string, by: string] | null => {
-  for (const name of names) {
-    const by = pathBlock(name, heads);
-    if (by !== null) return [name, by];
-  }
+// The server branches of one repository of the branch check. repo: "PROJ/lib", null for the main repository.
+type RepoHeads = { repo: string | null; heads: readonly string[] };
+// The first name that a branch of a repository blocks, with that branch and its repository.
+const firstBlock = (names: readonly string[], read: readonly RepoHeads[]): [name: string, by: string, repo: string | null] | null => {
+  for (const r of read)
+    for (const name of names) {
+      const by = pathBlock(name, r.heads);
+      if (by !== null) return [name, by, r.repo];
+    }
   return null;
 };
 
@@ -1195,6 +1209,7 @@ export type PartRow = {
   adopted: number;
   override: number;
   blocked_json: string | null;
+  pin_wait: string | null;
 };
 type StepRow = {
   id: number;
@@ -1723,7 +1738,44 @@ type ScheduleRow = {
   start_mode: StartMode | null;
   after_part: number | null;
   override: number;
+  pin_wait: string | null;
 };
+
+// add-repo.md WAR-5, Start commits: a submodule (path) that a planned part needs at other start commits than its row holds (pinned,
+// base), while parts work on those of the row. on, head: the lower part of the check and its pushed head, null for the task base.
+export type PinWait = {
+  repo: number;
+  path: string;
+  pinned: string | null;
+  base: string | null;
+  parts: number[];
+  on: number | null;
+  head: string | null;
+};
+
+// The stored check of p while it holds, with every way out, else null: then the next start checks again.
+function pinWaitOf(db: Database, t: TaskRow, p: ScheduleRow): { on: number | null; text: string } | null {
+  if (p.state !== "planned" || p.pin_wait === null) return null;
+  const w = JSON.parse(p.pin_wait) as PinWait;
+  const row = db.query("SELECT pinned, base_commit FROM task_repo WHERE id = $id").get({ id: w.repo }) as {
+    pinned: string | null;
+    base_commit: string | null;
+  } | null;
+  if (row?.pinned !== w.pinned || row.base_commit !== w.base) return null;
+  // Every part: "Start now" asks the scheduler without the parts that build.
+  const all = db.query(Q.parts).all({ id: t.id }) as PartRow[];
+  if (w.on !== null && all.find((x) => x.id === w.on)?.pushed !== w.head) return null;
+  const names = partNames(t.key, all);
+  const users = all.filter((x) => w.parts.includes(x.id) && liveState(x.state));
+  if (!users.length) return null;
+  const name = (x: PartRow) => names.get(x.id)?.text ?? t.key;
+  const out = users.map((x) => {
+    if (x.state === "declined") return `Reopen the PR of ${name(x)}, or drop ${name(x)}.`;
+    return `Merge the PR of ${name(x)}${BUILT_PARTS.has(x.state) && x.state !== "self_reviewed" ? "" : `, or skip ${name(x)}`}.`;
+  });
+  const who = `${users.map(name).join(" and ")} ${users.length === 1 ? "builds" : "build"}`;
+  return { on: w.on, text: `Waits: ${who} on another commit of ${w.path} than this part needs. ${out.join(" ")}` };
+}
 
 // spec.md section 6.20.6: the scheduler over the part rows of a parts plan. null for every other task. The sync sends GATE_PASSED when
 // the part gate passes and GATE_FAILED when it fails later (section 6.20.7), so the state approved holds the gate result. A part without
@@ -1749,6 +1801,7 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
       gate: p.state === "approved",
       override: p.override === 1,
       done: keys.length > 0 && keys.every((k) => done.has(k)),
+      pins: pinWaitOf(db, t, p),
     };
   });
   return nextPart(parts, Math.min(settingsOf(t).maxOpen ?? MAX_OPEN_DEFAULT, MAX_OPEN_CAP), buildsAtOnceOf(t));
@@ -3169,26 +3222,31 @@ export function createTaskService(opts: TaskServiceOptions) {
   async function plan(db: Database, id: number, input: TaskPlanInput): Promise<TaskResult> {
     const first = approve(db, id, input, null);
     if (!("names" in first)) return first;
-    const { project, repo } = first.t;
-    const read = async () => [...(await remoteBranches(review.dataDir, await review.taskRemote(project, repo), first.names, true)).keys()];
-    const heads = first.names.length
-      ? await Promise.race([
-          read().catch((e: Error) => {
-            log(`The branch check at the approval of task ${id} failed: ${noUrl(e.message)}`);
-            return [];
-          }),
-          Bun.sleep(APPROVE_CHECK_MS).then(() => []),
-        ])
-      : [];
+    if (!first.names.length) return approve(db, id, input, []) as TaskResult;
+    const limit = Bun.sleep(APPROVE_CHECK_MS).then(() => []);
+    const heads = await Promise.all(
+      editRows(taskRepos(db, first.t)).map(async (r): Promise<RepoHeads> => {
+        const read = branchesOf(r, first.names).catch((e: Error) => {
+          log(`The branch check of ${r.project}/${r.repo} at the approval of task ${id} failed: ${noUrl(e.message)}`);
+          return new Map<string, string>();
+        });
+        return { repo: otherRepo(r), heads: await Promise.race([read.then((m) => [...m.keys()]), limit]) };
+      }),
+    );
     return approve(db, id, input, heads) as TaskResult;
   }
+
+  // The server branches of one repository that names can meet, for the branch check of the plan form and of the plan approval.
+  const branchesOf = async (r: TaskRepoRow, names: string | readonly string[]) =>
+    remoteBranches(review.dataDir, await review.taskRemote(r.project as string, r.repo as string), names, true);
+  const otherRepo = (r: TaskRepoRow) => (r.role === "main" ? null : `${r.project}/${r.repo}`);
 
   // The new branches of an approval, for the remote read. t: the task of that pass.
   type Planned = { t: TaskRow; names: string[] };
 
   // The size and the picked commands of the plan approval. The first plan of a repository needs the warning. heads: the server branches
-  // of the branch check. null: write nothing and return the names to check.
-  function approve(db: Database, id: number, input: TaskPlanInput, heads: string[] | null): TaskResult | Planned {
+  // of the branch check per repository. null: write nothing and return the names to check.
+  function approve(db: Database, id: number, input: TaskPlanInput, heads: RepoHeads[] | null): TaskResult | Planned {
     const t0 = taskRow(db, id);
     // spec-pr-path.md section 2: only a medium or large plan of a task without sub-tasks takes a plan review choice.
     if (input.review && t0?.subtasks === 1)
@@ -3359,7 +3417,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   // POST /api/tasks/:id/plan while the task builds (spec.md section 6.20.14): the approval of the changed plan of "Add to plan". It adds
   // parts for the new keys only. Every part of the approved plan stays as it is, so a start for one of them is refused with 409. An
   // approval with no part ends the changed plan. The size, the commands, and the branch prefix stay those of the first approval.
-  function approveAdded(db: Database, t: TaskRow, input: TaskPlanInput, heads: string[] | null): TaskResult | Planned {
+  function approveAdded(db: Database, t: TaskRow, input: TaskPlanInput, heads: RepoHeads[] | null): TaskResult | Planned {
     const id = t.id;
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
     const docs = docsOf(t) as SubDocs | null;
@@ -3543,7 +3601,8 @@ export function createTaskService(opts: TaskServiceOptions) {
   }
 
   // GET /api/tasks/:id/branch (spec.md section 6.16.4): the planned name, where it exists on the server, the open PR from it to the
-  // base, and the first free suffix. A small or medium task names its one branch. A large one names its spec branch.
+  // base, and the first free suffix, over every repository that gets the task branch. A small or medium task names its one branch. A
+  // large one names its spec branch.
   async function branch(db: Database, id: number, input: { prefix?: string; base?: string }): Promise<BranchCheckDto | TaskResult> {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
@@ -3554,20 +3613,35 @@ export function createTaskService(opts: TaskServiceOptions) {
     const pr = db.query(Q.openPr).get({ project: t.project, repo: t.repo, branch: name, base: input.base ?? t.target_branch }) as {
       id: number;
     } | null;
-    let heads: Map<string, string>;
-    try {
-      heads = await remoteBranches(review.dataDir, await review.taskRemote(t.project, t.repo), name, true);
-    } catch (e) {
-      if (e instanceof NoCloneLink) return { status: 409, error: e.message };
-      return { status: 502, error: `Cannot read the branches of ${t.project}/${t.repo}. ${noUrl((e as Error).message)}` };
+    const rows = editRows(taskRepos(db, t));
+    const read = await Promise.all(rows.map((r) => branchesOf(r, name).catch((e: Error) => e)));
+    const exists: BranchCheckDto["exists"] = [];
+    const heads: RepoHeads[] = [];
+    let failed: { r: TaskRepoRow; e: Error } | null = null;
+    for (const [k, r] of rows.entries()) {
+      const got = read[k] as Map<string, string> | Error;
+      if (got instanceof Error) {
+        failed ??= { r, e: got };
+        continue;
+      }
+      const head = got.get(name);
+      if (head) exists.push({ taskRepo: r.role === "main" ? null : r.id, project: r.project as string, repo: r.repo as string, head });
+      heads.push({ repo: otherRepo(r), heads: [...got.keys()] });
     }
-    const head = heads.get(name);
+    const block = firstBlock([name], heads);
+    // The answer of another repository shows also when one repository does not answer. The main row comes first.
+    if (failed && (failed.r.role === "main" || (!block && !exists.length))) {
+      const { r, e } = failed;
+      if (e instanceof NoCloneLink) return { status: 409, error: e.message };
+      return { status: 502, error: `Cannot read the branches of ${r.project}/${r.repo}. ${noUrl(e.message)}` };
+    }
     return {
       name,
-      exists: head ? [{ taskRepo: null, project: t.project, repo: t.repo, head }] : [],
+      exists,
       openPr: pr?.id ?? null,
-      nextFree: firstFree(name, new Set(heads.keys()), 2),
-      blockedBy: pathBlock(name, heads.keys()),
+      nextFree: firstFree(name, new Set(heads.flatMap((h) => h.heads)), 2),
+      blockedBy: block?.[1] ?? null,
+      blockedRepo: block?.[2] ?? null,
     };
   }
 

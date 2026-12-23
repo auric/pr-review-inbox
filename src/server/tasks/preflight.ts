@@ -12,7 +12,7 @@ import { log } from "../log";
 import { git, gitEnv } from "../review/git";
 import { type BranchRemote, gitSetup, longPath, noUrl } from "../review/workspace";
 import { staleText } from "./push";
-import { canWrite, setAccess, type TaskRepoRow, taskRepos } from "./repos";
+import { canWrite, editRows, setAccess, type TaskRepoRow, taskRepos } from "./repos";
 
 // Data Center 9.6 REST, branch permissions: the restriction types that stop a push of the task branch.
 const BLOCKING = new Set(["read-only", "pull-request-only", "no-creates"]);
@@ -58,9 +58,6 @@ async function heads(dataDir: string, remote: BranchRemote, names: string[]): Pr
 const reason = (e: unknown, config: [string, string][] = []) =>
   config.reduce((s, [, v]) => (v ? s.replaceAll(v, "[redacted]") : s), noUrl((e as Error).message));
 
-// The repositories that get the task branch: access edit, mapped to Bitbucket.
-const editable = (rows: TaskRepoRow[]) => rows.filter((r) => r.access === "edit" && r.project && r.repo);
-
 // Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. A first-level
 // submodule without write gets access read with its reason.
@@ -73,7 +70,7 @@ export async function preflight(
 ): Promise<TaskBlocked | null> {
   const now = deps.now ?? Date.now;
   const p = await deps.provider();
-  let rows = editable(taskRepos(db, t));
+  let rows = editRows(taskRepos(db, t), leases);
   // Step 1: write permission (Gate G15). The REPO_WRITE filter is the only write check.
   if (p) {
     const keep: TaskRepoRow[] = [];
