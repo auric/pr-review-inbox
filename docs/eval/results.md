@@ -821,3 +821,12 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-22: blind-spots not measured (eval:measure record)
 
 - blind-spots: not-measured (2026-12-22). No run has measured the gain of the new checks.
+
+### 2026-12-22: review without the advisor (`--advisor off`)
+
+- Setup: claude-opus-5-6 at medium effort, prompt 2.11, one repeat, each arm against the same cases with the advisor. The arm without the advisor ran later than its control.
+- Step 1, 40 small local cases with 47 counted bugs: 43 found with the advisor and 43 without it.
+- Step 2, 63 local cases with 87 counted bugs: 49 found with the advisor and 45 without it. d is -4.6 points, with a 90% interval of -9.2 to +0.0. Blocker and major bugs: 12 of 13 in both arms.
+- Judge false positives per run in step 2: 0.429 with the advisor and 0.381 without it.
+- Usage in step 2: $501.7 with the advisor and $210.7 without it (0.42 times). Mean time per review: 10.4 minutes and 4.3 minutes.
+- Verdict: no gain from the removal, and a small loss of minor bugs is possible. The advisor stays on until the user decides.

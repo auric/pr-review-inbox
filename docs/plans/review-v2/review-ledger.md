@@ -53,7 +53,7 @@ Decision values: "user decided" means that the source records a user answer. "re
 | Item 2: finder effort medium | review-quality-2026.md item 2 | user decided | Shipped default, PROFILES_VERSION 8 | 4a6dc27 | None. |
 | Item 5: fold refuted findings | review-quality-2026.md item 5 | recommended | Shipped default | 2dd89d6 | None. |
 | Item 9: subagent model and effort from the definition, prompt 2.8 | review-quality-2026.md item 9 | user decided (2026-11-13) | Shipped default | 15cdec3, 187916f | The workflow builder must add the same rules when it exists. |
-| Fable advisor in the Review profile, PROFILES_VERSION 9 | advisor.md; review-quality-2026.md "Advisor on by default" | not recorded | Shipped default | 301e82b, 73e5595 | No eval measured it. No advisor-off eval flag. Gate U95 (subagent advisor use) is open. |
+| Fable advisor in the Review profile, PROFILES_VERSION 9 | advisor.md; review-quality-2026.md "Advisor on by default" | not recorded | Shipped default | 301e82b, 73e5595 | Measured on 2026-12-22 on Opus 5.6 with `--advisor off`: no clear loss without it (d -4.6 points, 90% interval -9.2 to +0.0), at about 42% of the usage (docs/eval/results.md). The default waits for the user. Gate U95 (subagent advisor use) is open. |
 | Prompt 2.7: investigate before asking | review-questions.md | recommended | Shipped default | bfcf638, a1e42f2 | None. |
 | Stale accepted drafts F1 and F2 | stale-drafts.md | recommended | Built | ff0d795 | F3 (a full review re-anchors drafts) is "not now". |
 | Delegation fixes 2, 5, and 6 | delegation-gaps.md section 3 | recommended | Built | 6ebd49f, a789260 | None. |
@@ -174,5 +174,5 @@ Decision values: "user decided" means that the source records a user answer. "re
 | 6 | Repository facts profile | the comparison of 2026-11-17 | None. |
 | 7 | Senior reviewer framing line | the comparison of 2026-11-17 | None. |
 | 8 | One "what else?" turn | research T7 | Cost: one more turn. |
-| 9 | Advisor-off eval flag and one run before WP-RC3 | the auditor's own suggestion | The advisor default was never measured. |
+| 9 | Advisor-off eval flag and one run before WP-RC3 | the auditor's own suggestion | Done on 2026-12-22 (row "Fable advisor in the Review profile"). |
 | 10 | Thread probe as a counted bug, and a seeded older-code contract probe | the auditor's own suggestion | About $3 by estimate. |
