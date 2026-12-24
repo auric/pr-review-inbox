@@ -263,6 +263,7 @@ const SQL = {
       OR (t.state = 'implementing' AND t.blocked_json IS NULL AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id
         AND p.state = 'implementing' AND json_extract(p.blocked_json, '$.kind') IS NOT 'held'))
     ORDER BY t.id`,
+  noReason: "SELECT * FROM task WHERE state = 'implementing' AND blocked_json IS NULL ORDER BY id",
   // The cut query reads cut_json first. loop.ts Q.criticRan counts no cancelled critic row.
   failSteps: `UPDATE task_step SET state = iif(kind = 'review' AND item = 'critic', 'cancelled', 'failed'), ended_at = $now,
       cut_json = NULL
@@ -410,8 +411,10 @@ export function advancePart(
 // so Resume runs its run again. Each task that stops gets one needs_you event (spec.md section 6.13). A task that builds or follows up
 // keeps its state: each part with an open step row gets the reason error/restart, or the reason update for an update. A part that
 // built between two steps gets error/restart with no step. Held and waiting part rows stay, and so does a waiting message (ps4-plan.md
-// WP-7). Call it before the run recovery (run-rows.ts SQL.recover), which ends the runs themselves with kind restart. dataDir: the
-// data folder. With it, a cut run whose snapshot passes the checks keeps its work (implement.ts keepCut).
+// WP-7). A task with no part yet, or with a part that the scheduler starts, gets error/restart with no part: no driver starts by itself
+// after a restart. A task whose planned parts all wait gets no reason. Call it before the run recovery (run-rows.ts SQL.recover), which
+// ends the runs themselves with kind restart. dataDir: the data folder. With it, a cut run whose snapshot passes the checks keeps its
+// work (implement.ts keepCut).
 // spec.md section 6.22.5: the only writer of task.docs_json.check other than a new plan. It acts only when the check and the stored plan
 // both have version (the version guard), and the machine takes the event. fields: the other fields of the check. true: it wrote.
 export function moveCheck(
@@ -500,6 +503,11 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
           const b: TaskBlocked = { kind: "error", cause: "restart", step: null, part: p.id, text: RESTART_TEXT(p.spec ?? p.ord) };
           holdBlocked(db, taskRow(db, id) as TaskRow, b, now);
         }
+    }
+    for (const t of db.query(SQL.noReason).all() as TaskRow[]) {
+      const rows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
+      if (rows.length && !scheduleOf(db, t, rows)?.starts.length) continue;
+      setBlocked(db, { task: t.id, version: t.version }, { kind: "error", cause: "restart", step: null, text: RESTART_TEXT(null) }, now);
     }
   })();
 }

@@ -218,7 +218,7 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
       );
       try {
         const { tools } = await client.listTools();
-        expect(tools.map((t) => t.name).sort()).toEqual(names ?? []);
+        expect(tools.map((t) => t.name).sort()).toEqual([...(names ?? [])].sort());
       } finally {
         await client.close();
       }
@@ -227,7 +227,7 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
 
   // docs/plans/review-v2/spec.md section 6.14 through the bundled xstate machine (src/server/tasks/machine.ts): the Bun support proof.
   test(
-    "a restart stops a task whose Claude step was running, with the bundled xstate machine",
+    "a restart stops a task whose interview was running, with the bundled xstate machine",
     async () => {
       const url = fake?.url as string;
       expect((await call("PUT", "/api/settings", { baseUrl: url, token: FAKE_TOKEN, notifications: false })).status).toBe(200);
@@ -242,16 +242,16 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
         task = (
           db
             .query(`INSERT INTO task (project, repo, key, title, state, size, target_branch, spec_dir, version, created_at, updated_at)
-            VALUES ('PROJ', 'repo', 'ABC-7', 'Task', 'implementing', 'small', 'main', 'specs/ABC-7/', 2, 1, 1) RETURNING id`)
+            VALUES ('PROJ', 'repo', 'ABC-7', 'Task', 'interview', 'small', 'main', 'specs/ABC-7/', 2, 1, 1) RETURNING id`)
             .get() as { id: number }
         ).id;
         run = (
           db
             .query(`INSERT INTO review_run (pr, task, kind, profile, note, idem_key, source_head, target_head, status, started_at)
-            VALUES (NULL, ?, 'implement', 'general', '', 'bin-task-run', 'a', 'b', 'running', 1) RETURNING id`)
+            VALUES (NULL, ?, 'interview', 'general', '', 'bin-task-run', 'a', 'b', 'running', 1) RETURNING id`)
             .get(task) as { id: number }
         ).id;
-        db.query("INSERT INTO task_step (task, ord, kind, run, state, started_at) VALUES (?, 1, 'implement', ?, 'running', 1)").run(
+        db.query("INSERT INTO task_step (task, ord, kind, run, state, started_at) VALUES (?, 1, 'interview', ?, 'running', 1)").run(
           task,
           run,
         );
@@ -282,7 +282,7 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
           got = read();
         }
         expect(got).toEqual({
-          task: { state: "stopped", stopped_from: "implementing", version: 3 },
+          task: { state: "stopped", stopped_from: "interview", version: 3 },
           run: { status: "failed", error_kind: "restart" },
           step: { state: "failed" },
         });

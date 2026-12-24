@@ -187,9 +187,69 @@ describe("restart per state (part-session.md section 9.5)", () => {
     expect(setUsageArmed(db, { task: t, version: v + 1 }, false, 100)).toBe(v + 2);
     expect([blockedOf(t), rowOf(p2)]).toEqual([red, { ...usage(2), armed: false }]);
   });
+
+  test("a task that builds with no part, or with a part that can start, gets the reason with no part; a part that waits gives none", () => {
+    const none: TaskBlocked = { kind: "error", cause: "restart", step: null, text: RESTART_TEXT(null) };
+    // A task that builds its parts one after the other: part 2 builds on part 1.
+    const stack = (one: string, start: "stack" | "merge" = "stack") => {
+      const t = task("implementing");
+      db.query("UPDATE task SET size = 'large', settings_json = $s WHERE id = $id").run({
+        id: t,
+        s: JSON.stringify({ planReview: "self" }),
+      });
+      const lower = part(t, 1, one);
+      const upper = part(t, 2, "planned");
+      db.query("UPDATE task_part SET start_mode = $m, after_part = $a WHERE id = $id").run({ id: upper, m: start, a: lower });
+      return t;
+    };
+    // The app stopped before the first part existed, before the first of two parts started, and between two parts.
+    const stuck = [task("implementing"), stack("planned"), stack("approved"), stack("merged", "merge"), stack("abandoned")];
+    // Part 2 waits: for the PR click of the user, for a review, for the merge, and for a declined part.
+    const waits = [stack("self_reviewed"), stack("pr_open"), stack("changes_requested"), stack("approved", "merge"), stack("declined")];
+    // One PR that waits for its click, a held part, and the states that build nothing.
+    const single = task("implementing");
+    part(single, 1, "self_reviewed");
+    const heldBack = stack("implementing");
+    db.query("UPDATE task_part SET blocked_json = $b WHERE task = $t AND ord = 1").run({
+      t: heldBack,
+      b: JSON.stringify({ kind: "held", step: null, text: "Needs you: part 1 is on hold." }),
+    });
+    waits.push(single, heldBack, task("ready"), task("stopped"), task("done"));
+    const red: TaskBlocked = { kind: "preflight", step: null, text: "Needs you: the clone is missing." };
+    const reasoned = task("implementing", red);
+    const version = (t: number) => taskRow(db, t)?.version as number;
+    const before = [...waits, reasoned].map((t) => [t, version(t)]);
+    const first = stuck.map(version);
+
+    recoverTasks(db, 110);
+
+    expect(stuck.map((t) => [taskRow(db, t)?.state, blockedOf(t)])).toEqual(stuck.map(() => ["implementing", none]));
+    expect(waits.map(blockedOf)).toEqual(waits.map(() => null));
+    expect(blockedOf(reasoned)).toEqual(red);
+    // A second restart changes nothing.
+    recoverTasks(db, 120);
+    expect(stuck.map(version)).toEqual(first.map((v) => v + 1));
+    expect([...waits, reasoned].map((t) => [t, version(t)])).toEqual(before);
+  });
 });
 
 describe("Continue after a restart (part-session.md section 9.5)", () => {
+  test(
+    "a restart before the first part exists gives the reason; Continue builds the part",
+    async () => {
+      const s = await setup();
+      recoverTasks(s.db, Date.now(), s.dataDir);
+      expect([s.t().state, s.blocked()]).toEqual([
+        "implementing",
+        { kind: "error", cause: "restart", step: null, text: RESTART_TEXT(null) },
+      ]);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+    },
+    SLOW,
+  );
+
   test(
     "AC-B297: a restart during the gate gives error/restart; Continue runs GO, which picks the checks of the kept work",
     async () => {

@@ -24,7 +24,7 @@ import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { stackParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
-import { advancePart, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, RESTART_TEXT, recoverTasks, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { branchName, LARGE_REPOS_TEXT, specResult, type TaskBlocked } from "../../src/shared/task";
@@ -374,6 +374,32 @@ describe("the stack build (self-approved-plans.md sections 5.2 to 5.6)", () => {
       expect(pr2?.description).toContain(`Please keep this branch until ${KEY} (3 of 3) moves to the new target.`);
       expect(pr2?.description).not.toContain("Parent:");
       expect(s.w.writes).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "a restart between two parts gives a reason only when part 2 can start; Continue builds part 2",
+    async () => {
+      const s = await planned();
+      await s.approve({ size: "large", review: "self" });
+      const built = await s.settle();
+      const one = partOf(built, 1);
+      const opened = await s.json<TaskDto>(`/api/tasks/${s.task}/parts/${one.id}/pr`, { version: built.version, reviewers: [] });
+      expect(opened.status).toBe(200);
+      const quiet = await s.settle();
+      // Part 2 waits for the review of part 1.
+      recoverTasks(s.db);
+      expect([(await s.get()).blocked, (await s.get()).version]).toEqual([null, quiet.version]);
+      // The sync wrote the passed gate, and the app stopped before part 2 started.
+      const gate = { task: s.task, version: quiet.version, part: one.id };
+      expect(advancePart(s.db, gate, { type: "GATE_PASSED" }, { gate: true }).status).toBe(200);
+      recoverTasks(s.db);
+      const cut = await s.get();
+      expect([cut.working, cut.blocked]).toMatchObject([false, { kind: "error", cause: "restart", step: null, text: RESTART_TEXT(null) }]);
+      expect((await s.json(`/api/tasks/${s.task}/resume`, { version: cut.version })).status).toBeLessThan(300);
+      const two = await s.settle();
+      expect([two.blocked, two.parts.map((p) => p.state)]).toEqual([null, ["approved", "self_reviewed", "planned"]]);
     },
     SLOW,
   );
