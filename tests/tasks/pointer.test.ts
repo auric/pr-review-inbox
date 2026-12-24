@@ -533,12 +533,15 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
         lib.head,
       ]);
 
-      // The base of the parent points at the merge commit already. The row, the worktree, and the pointer still agree after the update.
+      // The base of the parent points at the merge commit already, so the update stops and resets every repository.
       const pre = s.part().head;
       await remoteCommit(s.m.app, "develop", { lib: { gitlink: merge } });
       expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
       await s.loop.idle(s.task);
-      console.log("SECOND", s.blocked()?.text, pre === s.part().head);
+      expect(s.blocked()?.text).toBe(
+        "The update from develop stopped: The new develop of PROJ/app points lib at a commit that the PROJ/lib task branch does not contain. The branch is as it was.",
+      );
+      expect([s.part().head, await headOf(await s.wt())]).toEqual([pre, pre]);
       expect([rowOf(dto(s), "lib").head, await libHead(), await gitlinkAt(await s.wt(), "HEAD", "lib")]).toEqual([
         lib.head,
         lib.head,
