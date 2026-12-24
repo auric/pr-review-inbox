@@ -6,7 +6,7 @@
 // ['task-settings', project, repo],
 // ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos', access], ['task-repos', access, q].
 // live.ts refetches ['tasks'] and ['task', id] with the keys under it when SSE `changed` names the task.
-import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
   BlockedDraft,
@@ -552,9 +552,10 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
 }
 
 // Every task mutation. A success and a 409 with the current task both refresh the cached task.
-export function useTaskAction(t: TaskDto | undefined) {
+export function useTaskAction(t: TaskDto | undefined, kept?: { mutationKey: readonly unknown[]; gcTime: number }) {
   const qc = useQueryClient();
   return useMutation({
+    ...kept,
     mutationFn: async (a: TaskAction) => {
       if (!t) throw new ApiError(409, "The task is not loaded yet.");
       return send(t, a);
@@ -567,6 +568,28 @@ export function useTaskAction(t: TaskDto | undefined) {
       if (t) qc.invalidateQueries({ queryKey: ["task", t.id] });
     },
   });
+}
+
+// add-repo.md section 5.3: the answer to a repository request. An add can take minutes, and the user can open another task meanwhile. So
+// the running send and its error live in the mutation cache and not in the view, until the next send or an edit of the form.
+export function useRepoAnswer(t: TaskDto) {
+  const cache = useQueryClient().getMutationCache();
+  const mutationKey = ["repo-ask", t.id];
+  const { mutate } = useTaskAction(t, { mutationKey, gcTime: Number.POSITIVE_INFINITY });
+  const last = useMutationState({ filters: { mutationKey, exact: true } }).at(-1);
+  const clear = () => {
+    for (const m of cache.findAll({ mutationKey, exact: true })) cache.remove(m);
+  };
+  return {
+    pending: last?.status === "pending",
+    sent: last?.variables as TaskAction | undefined,
+    error: last?.error ?? null,
+    clear,
+    send: (...a: Parameters<typeof mutate>) => {
+      clear();
+      mutate(...a);
+    },
+  };
 }
 
 // spec.md section 6.35: Undo of Close in the toast. t: the task from the cache at click time, because the toast outlives the view.

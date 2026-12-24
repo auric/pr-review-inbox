@@ -166,6 +166,8 @@ The plan can also need another repository that your token can push to. Then the 
 
 Claude can find during the build that the change also needs another repository. Then the task waits and says "Needs you: Claude needs another repository: PROJ/lib." The form below it shows the reason. The changes of the run stay in the copy of the app.
 
+![The form of a task that waits: the reason, the repository and its base branch, and the buttons Add the repository and Go on without it](../screenshots/task-repo-ask.webp)
+
 1. Check "Repository" and "Base branch". The app fills them when exactly one repository that you can push to has the name that Claude gave. Otherwise, pick the repository yourself.
 2. Click "Add the repository". The app copies it and creates the task branch in its own copy. The first copy can take some minutes, and "Stop" stops it. Then Claude goes on and can change both repositories.
 3. Or click "Go on without it". Claude then finishes the change without that repository.

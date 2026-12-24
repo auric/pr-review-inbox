@@ -450,7 +450,7 @@ export function buildStatuses(fake: FakeBitbucket) {
 
 type ListedRepo = { slug: string; name: string; project: { key: string }; writable: boolean } & Record<string, unknown>;
 const listedRepos = new WeakMap<FakeBitbucket, ListedRepo[]>();
-const reposOf = (fake: FakeBitbucket) => {
+export const reposOf = (fake: FakeBitbucket) => {
   const l = listedRepos.get(fake) ?? [];
   listedRepos.set(fake, l);
   return l;

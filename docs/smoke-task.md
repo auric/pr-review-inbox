@@ -328,16 +328,16 @@ Run this part after part S. It checks "Find the commands" of docs/plans/review-v
 
 ## AR. Add a repository to a running task (Gate UAR)
 
-Run this part after part S, when WAR-1 to WAR-3 of docs/plans/review-v2/add-repo.md are built. The texts below come from the design, so check them against the app first. `<LIB>` is another personal test repository that your token can push to. It is no submodule of `<REPO>`. `<KEY24>` is a small Jira task for `<REPO>` that also needs one changed line in `<LIB>`. `<KEY25>` is a second task of the same kind. Do not name `<LIB>` as a repository to change in the Jira text. Say only what the code must do.
+Run this part after part S. `<LIB>` is another personal test repository that your token can push to. It is no submodule of `<REPO>`. `<KEY24>` is a small Jira task for `<REPO>` that also needs one changed line in `<LIB>`. `<KEY25>` is a second task of the same kind. Do not name `<LIB>` as a repository to change in the Jira text. Say only what the code must do.
 
 1. Start `<KEY24>` on `<REPO>` as in S1. Answer the questions. When the plan says "Claude proposes another repository: `<LIB>`.", click "Skip". Approve the plan. Expect the build to start.
 2. Wait for the request. Expect the row and one notification "Needs you: Claude asks for another repository". When Claude does not ask, record it and stop part AR.
 3. Open the task. Expect "Needs you: Claude needs another repository: `<LIB>`." and "Claude's reason: …". Expect the repository and the base branch of `<LIB>` in the form. An empty repository field means that no single name matched. Record it and pick `<LIB>`.
-4. Read the notes of the form. Expect "Nothing goes to the server until you push." and "The checks run in `<REPO>` only."
+4. Read the notes of the form. Expect "Nothing goes to the server until you push." and "No checks run in this repository, only in `<REPO>`."
 5. Stop the app with Ctrl+C and start it again with the same data folder. Expect the same request and no second run.
 6. Click "Add the repository". Expect "Adding `<LIB>`. The first copy of a repository can take some minutes." Then expect the build to go on without a new plan approval. Record the time of the add.
 7. Check Bitbucket. Expect no task branch in `<REPO>` or `<LIB>`.
-8. Wait for the end of the build. Expect "Your change in 2 repositories is ready and checked by Claude." Open the Diff tab. Expect the changes of both repositories, with the work from before the request.
+8. Wait for the end of the build. Expect "Your change in 2 repositories is ready", with the count of tasks and "checks green". Open the Diff tab. Expect the changes of both repositories, with the work from before the request.
 9. Open the Log tab. Expect "Claude asked for `<LIB>`. You added it." Expect no command that ran in `<LIB>` by itself.
 10. Click "Push and open 2 PRs…". Expect one row per repository. Expect "No checks ran in this repository." only on the row of `<LIB>`.
 11. Click "Push and open 2 PRs". Check Bitbucket. Expect one new pull request in each repository, from the task branch into its base branch. Expect a link to the other pull request in each description.

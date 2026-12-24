@@ -325,6 +325,7 @@ export async function taskBase(change: TaskBaseChange) {
 // spec.md section 6.16.8 (WP-MR3): the task of PROJ1/app with its submodule PROJ1/lib (serve.ts). clone: the user's clone of PROJ1/app.
 // refuse: the next PR create of lib gets HTTP 403. merge: the open PR of lib merges, then one sync. branch: the app branch whose gitlink
 // of lib the answer names. denyPush: the remote of this repository refuses each push; null takes that back.
+// client: the token can push to PROJ1/client, which "Add the repository" of a task takes (docs/plans/review-v2/add-repo.md).
 export type TaskRepos = {
   heads: { app: Record<string, string>; lib: Record<string, string> };
   gitlink: string | null;
@@ -332,7 +333,14 @@ export type TaskRepos = {
   creates: string[];
   prs: Record<"app" | "lib", { id: number; state: string; description: string }[]>;
 };
-type TaskReposChange = { clone?: boolean; refuse?: boolean; merge?: boolean; branch?: string; denyPush?: "app" | "lib" | null };
+type TaskReposChange = {
+  clone?: boolean;
+  refuse?: boolean;
+  merge?: boolean;
+  branch?: string;
+  denyPush?: "app" | "lib" | null;
+  client?: boolean;
+};
 export async function taskRepos(change: TaskReposChange = {}): Promise<TaskRepos> {
   const res = await fetch(`${FAKE_URL}/__control/task-repos`, { method: "POST", headers: auth, body: JSON.stringify(change) });
   if (!res.ok) throw new Error(`control task-repos: ${res.status}`);

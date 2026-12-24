@@ -25,6 +25,8 @@ export function RepoAskForm(props: {
   main: string;
   branch: string | null;
   busy: boolean;
+  // The last sent pick. A new mount of the form starts with it, so the error stands beside its repository.
+  first: RepoPick | null;
   // The answer that the server works on. add null: "Go on without it".
   sending: { add: RepoPick | null } | null;
   error: string | null;
@@ -40,8 +42,8 @@ export function RepoAskForm(props: {
   const search = useRepoSearch(cut);
   // Past the cap of the list, the server searches the name of the runner once.
   const named = useRepoSearch(cut, "write", ask.repo);
-  const [picked, setPicked] = useState<RepoChoice | null>(null);
-  const [base, setBase] = useState<string | null>(null);
+  const [picked, setPicked] = useState<RepoChoice | null>(props.first && (repoChoices([], [props.first])[0] ?? null));
+  const [base, setBase] = useState<string | null>(props.first?.base ?? null);
   const [tried, setTried] = useState(false);
   const known = [...(listed.data?.repos ?? []), ...named.repos];
   const chosen = picked ?? askedRepo(ask.repo, repoChoices([], known), cut ? named.complete : listed.isSuccess);

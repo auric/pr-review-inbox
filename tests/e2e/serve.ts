@@ -27,6 +27,7 @@ import {
   key,
   prLists,
   type Reply,
+  reposOf,
   repoWrites,
   reviewWrites,
   startFakeBitbucket,
@@ -36,6 +37,7 @@ import { JIRA_EMAIL, startFakeJira } from "../support/fake-jira";
 import { CONNECTOR_STATUS, claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../support/review-fixture";
 import * as S from "../support/scenarios";
 import { taskRepoSet } from "../support/task-repos";
+import { bareRepo } from "../tasks/repos-fixture";
 import {
   APP_PORT,
   type ClaudeScenario,
@@ -599,6 +601,24 @@ fake.routes[key("GET", APP_PR.path)] = { status: 200, body: APP_PR.pr };
 // the Build form does not list it.
 const retired = repoWrites(fake, "PROJ1", "retired", { writable: false });
 delete fake.routes[key("GET", retired.path)];
+// add-repo.md: PROJ1/client passes every check of "Add the repository". The lists hold it only after /__control/task-repos with client.
+const client = await bareRepo(claudeDir, "client", { "client.txt": "app = 1\n" });
+const clientForge = repoWrites(fake, "PROJ1", "client");
+const clientEntry = reposOf(fake).pop() as ReturnType<typeof reposOf>[number];
+multi.remotes["PROJ1/client"] = client.remote;
+const listClient = (on: boolean) => {
+  const listed = reposOf(fake);
+  const at = listed.indexOf(clientEntry);
+  if (at >= 0) listed.splice(at, 1);
+  if (on) listed.push(clientEntry);
+};
+// A created PR gets an empty activity page, so its sync is complete.
+const createClientPr = r[key("POST", `${clientForge.path}/pull-requests`)];
+r[key("POST", `${clientForge.path}/pull-requests`)] = async (req) => {
+  const res = typeof createClientPr === "function" ? await createClientPr(req) : NOT_FOUND;
+  for (const id of clientForge.prs.keys()) r[key("GET", `${clientForge.path}/pull-requests/${id}/activities`)] = ok(S.onePage([]));
+  return res;
+};
 // Eight more readable repositories fill a list to the cap of 10 together with PROJ1/app and PROJ1/lib.
 for (let i = 1; i <= 8; i++) repoWrites(fake, "PROJ9", `docs-${i}`, { writable: false });
 // Each repoWrites call above replaces the list route, so the scenario wraps the last one.
@@ -812,8 +832,8 @@ function boot() {
     listTools: stubListTools,
     // A task PR fetches its own branches. Every other PR keeps the fixture refs.
     gitRemote: async (ref: PrRef) => {
-      const own =
-        ref.project === "PROJ1" && (ref.repo === "app" || ref.repo === "lib") ? multi.forges[ref.repo].prs.get(ref.id) : undefined;
+      const forge = { ...multi.forges, client: clientForge }[ref.repo];
+      const own = ref.project === "PROJ1" ? forge?.prs.get(ref.id) : undefined;
       if (own) {
         const { url } = await repoRemote(ref.project, ref.repo);
         return { url, sourceUrl: url, sourceRef: own.fromRef.id, targetRef: own.toRef.id, fetchConfig: [] };
@@ -886,6 +906,10 @@ r[key("POST", "/__control/reset")] = async () => {
     await remoteGit(["update-ref", "-d", ref]);
   await releaseBase();
   await multi.reset();
+  listClient(false);
+  clientForge.prs.clear();
+  for (const ref of (await client.g(["for-each-ref", "--format=%(refname)", "refs/heads/"])).split("\n").filter(Boolean))
+    if (ref !== "refs/heads/main") await client.g(["update-ref", "-d", ref]);
   builds.clear();
   fake.requests.length = 0;
   jira.requests.length = 0;
@@ -1178,7 +1202,7 @@ r[key("POST", "/__control/task-pr-comments")] = async (req) => {
 // spec.md section 6.16.8 (WP-MR3): the task of PROJ1/app and PROJ1/lib. clone: the user's clone of PROJ1/app, so the task commits carry
 // its identity, never the identity of the user's git config. refuse: the next PR create of lib gets HTTP 403. merge: the open PR of lib
 // merges, and one sync reads it. Answers the branches of both remotes, the gitlink of lib on branch, the merge commit, the PR creates of
-// both in request order, and the PRs of the fake.
+// each in request order, and the PRs of the fake. client: the lists hold PROJ1/client too.
 r[key("POST", "/__control/task-repos")] = async (req) => {
   const c = (await req.json()) as {
     clone?: boolean;
@@ -1186,7 +1210,9 @@ r[key("POST", "/__control/task-repos")] = async (req) => {
     merge?: boolean;
     branch?: string;
     denyPush?: "app" | "lib" | null;
+    client?: boolean;
   };
+  if (c.client !== undefined) listClient(c.client);
   if (c.denyPush !== undefined) await multi.denyPush(c.denyPush);
   if (c.clone) {
     mkdirSync(clonesDir, { recursive: true });
@@ -1204,7 +1230,7 @@ r[key("POST", "/__control/task-repos")] = async (req) => {
   if (c.refuse !== undefined) multi.flags.refuse = c.refuse;
   const merged = c.merge ? await multi.mergeLib() : null;
   if (merged) await app.sync.syncNow();
-  const creates = fake.requests.filter((x) => /^POST \/rest\/api\/1\.0\/projects\/PROJ1\/repos\/(app|lib)\/pull-requests$/.test(x));
+  const creates = fake.requests.filter((x) => /^POST \/rest\/api\/1\.0\/projects\/PROJ1\/repos\/(app|lib|client)\/pull-requests$/.test(x));
   const prs = Object.fromEntries(
     Object.entries(multi.forges).map(([n, f]) => [
       n,

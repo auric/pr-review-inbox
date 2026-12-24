@@ -49,6 +49,7 @@ import {
   takePlanChange,
   undoPlanChange,
   useAdvice,
+  useRepoAnswer,
   useTask,
   useTaskAction,
   useTaskRun,
@@ -213,9 +214,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const profileId = taskProfileId(meta.profiles, t.profile);
   const profileName = meta.profiles.find((p) => p.id === profileId)?.name;
   const act = useTaskAction(t);
-  // add-repo.md section 5.3: the answer to a repository request. The first copy of a repository can take minutes, so it is a mutation of
-  // its own, and Stop can go out beside it.
-  const repoAct = useTaskAction(t);
+  // A send of its own, so Stop can go out beside a long add.
+  const repoAct = useRepoAnswer(t);
   const [errorText, setErrorText] = useState<string | null>(null);
   // spec.md section 6.16.8: the task_pr ID whose merge commit the forge did not name. The pointer button then sends newest.
   const [newest, setNewest] = useState<number | null>(null);
@@ -334,7 +334,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const answerRepo = (add: RepoPick | null) => {
     if (!t.repoAsk) return;
     setErrorText(null);
-    repoAct.mutate(
+    repoAct.send(
       { kind: "repo-ask", step: t.repoAsk.step, add },
       {
         onError: () =>
@@ -820,7 +820,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const openPrAction = [view.primary, ...view.more].some((a) => a?.kind === "open-pr");
 
   // After Stop, the request is gone and its add still ends on the server. The new main button takes the focus, so it is on.
-  const busy = act.isPending || (repoAct.isPending && t.repoAsk !== null) || posting;
+  const busy = act.isPending || (repoAct.pending && t.repoAsk !== null) || posting;
   const primary = view.primary;
   const gone = goneBase(t);
   // An action with a part acts on that part, else on the part that the view shows.
@@ -1225,7 +1225,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         problem={planProblem}
         onProblem={setPlanProblem}
         onRunLog={openLog}
-        repoAct={{ pending: repoAct.isPending, sent: repoAct.variables, error: repoAct.error, reset: repoAct.reset }}
+        repoAct={repoAct}
         stopping={act.isPending}
         onRepo={answerRepo}
       />
@@ -1401,7 +1401,7 @@ export function Content(props: {
   onProblem: (p: FormProblem | null) => void;
   onRunLog: (run: number) => void;
   // The answer to a repository request that runs or that the server refused. stopping: another action of the task runs, such as Stop.
-  repoAct?: { pending: boolean; sent: TaskAction | undefined; error: Error | null; reset: () => void };
+  repoAct?: { pending: boolean; sent: TaskAction | undefined; error: Error | null; clear: () => void };
   stopping?: boolean;
   onRepo?: (add: RepoPick) => void;
 }) {
@@ -1599,11 +1599,12 @@ export function Content(props: {
         main={`${t.project}/${t.repo}`}
         branch={part?.branch ?? null}
         busy={busy}
+        first={sent?.add ?? null}
         sending={sent && repoAct?.pending ? { add: sent.add } : null}
         error={sent ? (repoAct?.error?.message ?? null) : null}
         stopping={props.stopping ?? false}
         onAdd={(add) => props.onRepo?.(add)}
-        onEdit={() => repoAct?.reset()}
+        onEdit={() => repoAct?.clear()}
         onStop={() => props.onSend({ kind: "stop" })}
       />
     );

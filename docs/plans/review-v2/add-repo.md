@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-3 is approved and not built. WAR-D, WAR-0, WAR-1, WAR-2, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -251,7 +251,7 @@ z.discriminatedUnion("choice", [
 | Task view | Needs you: Claude needs another repository: PROJ/lib. |
 | Reason line in the form | Claude's reason: <why> |
 | Form note | The app copies this repository and creates the branch <branch> in its own copy. Nothing goes to the server until you push. |
-| Form note | Claude follows the instructions and skills of this repository. The checks run in PROJ/app only. |
+| Form note | Claude follows the instructions and skills of this repository. No checks run in this repository, only in PROJ/app. |
 | Buttons | Add the repository, Go on without it |
 | During the add | Adding PROJ/lib. The first copy of a repository can take some minutes. |
 | PR dialog, row of an added repository | No checks ran in this repository. |

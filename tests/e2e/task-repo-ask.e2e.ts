@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// RUNS ONLY WITH THE SERVER PART of docs/plans/review-v2/add-repo.md (POST /api/tasks/:id/repo-ask and the needsRepo result). With the stub
-// route, no build asks for a repository, so both tests fail at "Needs you".
-// add-repo.md section 2 in the UI: the build of a PROJ1/app task asks for PROJ1/sample-repo-2. "Add the repository" lets the next run change
-// both, and the PR dialog says that no checks ran in the added one. "Go on without it" finishes the task without it. Runs against serve.ts
-// only: the fake Bitbucket, the fake Jira, the fake CLI, and temp git remotes.
+// docs/plans/review-v2/add-repo.md section 2 in the UI: the build of a PROJ1/app task asks for PROJ1/client. A refused add keeps the
+// sentence of the server at the form. "Add the repository" lets the next run change both, and one click opens both PRs. "Go on without it"
+// finishes the task without it. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and temp git remotes.
 import { test as base, expect, type Page } from "@playwright/test";
 import { APP_PORT, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, JIRA_URL, openApp, taskRepos } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
 const MAIN = "PROJ1/app";
-const ASKED = "PROJ1/sample-repo-2";
+const ASKED = "PROJ1/client";
+// serve.ts gives no repository GET for it, so the server refuses the add.
+const GONE = "PROJ1/sample-repo-2";
 const WHY = "The <b>client</b> of the app reads the value.";
 
 const SPEC = {
@@ -106,7 +106,7 @@ async function toRequest(page: Page, second: Record<string, unknown>) {
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByLabel("Access token")).toBeHidden();
   expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
-  await taskRepos({ clone: true });
+  await taskRepos({ clone: true, client: true });
   const created = await api(page, "POST", "/api/tasks", { project: "PROJ1", repo: "app", key: JIRA_ISSUE });
   expect(created.status).toBe(201);
   await openApp(page, `/tasks/${(created.json as { id: number }).id}`);
@@ -118,7 +118,7 @@ async function toRequest(page: Page, second: Record<string, unknown>) {
   await expect(status(page)).toHaveText(new RegExp(`^Needs you: .+ needs another repository: ${ASKED}\\.$`), { timeout: 120_000 });
 }
 
-test("Add the repository: the filled form, a narrow window, the add, and the PR row without checks", async ({ page }) => {
+test("Add the repository: the filled form, a refused add, the add, and both PRs", async ({ page }) => {
   test.setTimeout(300_000);
   await toRequest(page, { writes: [...WRITES, { path: `repos/${ASKED}/client.txt`, text: "app = 2\n" }] });
   const f = form(page);
@@ -131,7 +131,24 @@ test("Add the repository: the filled form, a narrow window, the add, and the PR 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.setViewportSize({ width: 1280, height: 900 });
 
+  // A refused add: the error stays after a look at another list, and an edit of the form clears it.
   const add = page.getByRole("button", { name: "Add the repository" });
+  const pick = async (name: string) => {
+    await f.getByRole("combobox", { name: "Repository" }).fill(name);
+    await page.getByRole("option", { name }).click();
+  };
+  const refused = f.getByRole("alert").filter({ hasText: `Bitbucket has no repository ${GONE}, or your token cannot see it.` });
+  await pick(GONE);
+  await add.click();
+  await expect(refused).toBeVisible();
+  await page.getByRole("button", { name: /^Reviewing: / }).click();
+  await expect(f).toBeHidden();
+  await page.goBack();
+  await expect(refused).toBeVisible();
+  await expect(f.getByRole("combobox", { name: "Repository" })).toHaveValue(GONE);
+  await pick(ASKED);
+  await expect(refused).toHaveCount(0);
+
   await add.focus();
   await page.keyboard.press("Enter");
   await expect(f).toHaveCount(0, { timeout: 60_000 });
@@ -139,11 +156,16 @@ test("Add the repository: the filled form, a narrow window, the add, and the PR 
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator('[data-repo-ask="added"]')).toContainText(`asked for ${ASKED}. You added it.`);
   await page.getByRole("button", { name: "Push and open 2 PRs…" }).click();
-  const row = (name: string) => page.getByRole("dialog").locator(`[data-pr-row="${name}"]`);
+  const dialog = page.getByRole("dialog");
+  const row = (name: string) => dialog.locator(`[data-pr-row="${name}"]`);
   await expect(row(ASKED)).toContainText("No checks ran in this repository.");
   await expect(row(MAIN)).not.toContainText("No checks ran in this repository.");
   // Nothing goes to the server before the push.
   expect((await taskRepos()).creates).toEqual([]);
+  for (const name of [ASKED, MAIN]) await expect(row(name).locator('[data-pr-text="done"]')).toBeVisible({ timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Push and open 2 PRs", exact: true }).click();
+  await expect.poll(async () => (await taskRepos()).creates.length, { timeout: 60_000 }).toBe(2);
+  await expect(status(page)).not.toHaveText(/ is ready/, { timeout: 60_000 });
 });
 
 test("Go on without it: one click, and the task ends with the main repository only", async ({ page }) => {

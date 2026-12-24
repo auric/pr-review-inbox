@@ -63,8 +63,7 @@ const task = (o: Partial<TaskDto> = {}) =>
     ...o,
   });
 
-function html(o: Partial<TaskDto> = {}) {
-  const client = new QueryClient();
+function html(o: Partial<TaskDto> = {}, client = new QueryClient()) {
   client.setQueryData(["task", 1], task(o));
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -75,6 +74,43 @@ function html(o: Partial<TaskDto> = {}) {
 const header = (h: string) => h.slice(0, h.indexOf("</header>"));
 const fold = (h: string) => header(h).slice(header(h).indexOf("<details data-task-setup"));
 const summary = (h: string) => fold(h).slice(0, fold(h).indexOf("</summary>"));
+
+describe("the answer to a repository request (add-repo.md section 5.3)", () => {
+  // The user opens another task during the add and comes back: the view mounts again.
+  const asks = {
+    parts: [{ ...part, state: "implementing" as const }],
+    blocked: { kind: "repo" as const, step: 9, text: "Needs you: Claude needs another repository: PROJ/lib." },
+    repoAsk: { step: 9, repo: "PROJ/lib", why: "x" },
+  };
+  const sent = (step: number, mutationFn: () => Promise<unknown>) => {
+    const client = new QueryClient();
+    const m = client.getMutationCache().build(client, { mutationKey: ["repo-ask", 1], mutationFn });
+    return {
+      client,
+      done: m.execute({ kind: "repo-ask", step, add: { project: "PROJ", repo: "tools", base: "dev" } } as never).catch(() => {}),
+    };
+  };
+  const refuse = () => Promise.reject(new ApiError(409, "The token cannot push to PROJ/tools."));
+
+  test("a new mount keeps the error of the server, beside the repository and the base that the user sent", async () => {
+    const { client, done } = sent(9, refuse);
+    await done;
+    const h = html(asks, client);
+    expect(h).toMatch(/<p role="alert"[^>]*>.*The token cannot push to PROJ\/tools\./);
+    expect(h).toMatch(/<input(?=[^>]* id="task-repo-ask-repo")[^>]* value="PROJ\/tools"/);
+    expect(h).toMatch(/<input(?=[^>]* id="task-repo-ask-base")[^>]* value="dev"/);
+  });
+  test("a new mount shows the running add, with its buttons off", () => {
+    const h = html(asks, sent(9, () => new Promise(() => {})).client);
+    expect(h).toContain("Adding PROJ/tools.");
+    expect(h).toMatch(/<button[^>]* disabled=""[^>]*>Add the repository</);
+  });
+  test("the error of an earlier request does not show", async () => {
+    const { client, done } = sent(4, refuse);
+    await done;
+    expect(html(asks, client)).not.toContain("cannot push");
+  });
+});
 
 describe("the Task view shows the status first", () => {
   // build-record.md section 15.8.
