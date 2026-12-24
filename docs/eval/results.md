@@ -830,3 +830,13 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - Judge false positives per run in step 2: 0.429 with the advisor and 0.381 without it.
 - Usage in step 2: $501.7 with the advisor and $210.7 without it (0.42 times). Mean time per review: 10.4 minutes and 4.3 minutes.
 - Verdict: no gain from the removal, and a small loss of minor bugs is possible. User decision of 2026-12-23: the advisor is off by default in PR reviews from PROFILES_VERSION 12 (docs/plans/review-v2/advisor.md).
+
+### 2026-12-24: finder effort high against medium (Opus 5.6)
+
+- Setup: claude-opus-5-6, prompt 2.11, CLI 2.1.354, no advisor, one repeat per arm. Both arms ran on the same day from the same commit. The check step stayed at medium in both arms.
+- Cases: 55 local cases in 51 PR groups with 67 counted bugs. No earlier measurement used them.
+- Found: 57 at medium and 55 at high. d is -3.0 points, with a 90% interval of -6.8 to +0.0.
+- By severity: blocker 5 of 5 in both arms, major 25 of 26 in both arms, minor 27 of 36 at medium and 25 of 36 at high.
+- Judge false positives per run: 0.418 at medium and 0.564 at high.
+- Usage: $184.0 at medium and $215.9 at high. The ratio per case is 1.18, with a 90% interval of 1.11 to 1.25. Median time per review: 4.6 minutes and 5.6 minutes.
+- Verdict: no-gain. The upper bound of d is below +3 points, so the finder stays at effort medium.
