@@ -14,14 +14,14 @@ Update (2026-11-03): the user queued plan quality (spec.md section 6.22). It add
 
 Update (2026-11-20): review packages outside this file. review-ledger.md holds the full list.
 
-- risk-check.md: WP-RC1 (4eaa7e0) and WP-RC2 (bef39aa) are built. WP-RC3 ships the check as the default in prompt 2.9, with all asked risk questions dropped. WP-RC4 is not started. WP-RC5 is optional and not started.
-- obligations.md: WP-OB1 (07c4d80) and WP-OB2 (dce9f3d) are built as the opt-in variant "obligations". WP-OB3 and WP-OB4 are not started; they wait for Joint Gate A.
-- jira-context.md: WP-JC-D, WP-JC0, and Gate JC-G are done (4311cdb, 8e53029). WP-JC1 to WP-JC4 are built (cd0ab6c, 71dbfbc, a77e30a, 5e78593). WP-JC5 and WP-JC-E are in progress on a branch, not on main. Gates JC-A and JC-B and WP-JC6 are open.
-- review-v3.md: the variants "preexisting" (WP-V6) and "callers" (the D2 caller rule) are built opt-in (81d86d4). Prompt 2.9 ships "preexisting" as the default after Gate A (2026-11-21). "callers" stays opt-in.
+- risk-check.md: WP-RC1 (4eaa7e0) and WP-RC2 (bef39aa) are built. WP-RC3 ships the check as the default in prompt 2.9, with all asked risk questions dropped. WP-RC4 is built (0c021a15, 2026-11-22). WP-RC5 is optional and not started.
+- obligations.md: WP-OB1 (07c4d80) and WP-OB2 (dce9f3d) are built as the opt-in variant "obligations". WP-OB3 and WP-OB4 are not started. Joint Gate A ran on 2026-11-20, and "obligations" stays opt-in.
+- jira-context.md: WP-JC-D, WP-JC0, and Gate JC-G are done (4311cdb, 8e53029). WP-JC1 to WP-JC4 are built (cd0ab6c, 71dbfbc, a77e30a, 5e78593). WP-JC5 and WP-JC-E are built (4678aa1d). Gate JC-A ran on 2026-12-11, and WP-JC6 is built (656a66fc). Gate JC-B is open.
+- review-v3.md: the variants "preexisting" (WP-V6) and "callers" (the D2 caller rule) are built opt-in (81d86d4). Prompt 2.9 ships "preexisting" as the default after Gate A (2026-11-21). "callers" was removed on 2026-11-28 (fee2c1e8).
 
 Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md. Later on 2026-12-10, the user moved stage 2 into the first release, so WP-LR4 runs before WP-LR3.
 
-Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1, WAR-2, and WAR-3 are approved. The last step of WAR-4 and WAR-6 come later.
+Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1, WAR-2, and WAR-3 are built. The last step of WAR-4 and WAR-6 come later.
 
 ## 0. Rules for every work package
 
@@ -257,7 +257,7 @@ Shared-file ownership (merge order):
 - Gates: screenshots (Explain page, light and dark), README section "Explain this PR", `bun run notices`, tests/build/compiled.test.ts still green.
 - Risk: mermaid text measuring under the CSP. Record the console. The fallback keeps the page readable.
 
-### WP-D2. Discuss server (implementer-xhigh, W5; in progress)
+### WP-D2. Discuss server (implementer-xhigh, W5; done, 7c6983ae)
 
 - Files: src/server/review/catalog.ts (discussAgent); src/server/review/prompt.ts (buildDiscussPrompt); src/server/review/context-files.ts (findingFile, discussionFile); src/server/review/jobs.ts (kind discuss, item, key, apply at the end); src/server/review/items.ts (use-revision and keep-mine for findings, withdrawn Restore); src/server/review/drafts.ts (origin discuss writer rank); src/server/review/routes.ts (POST and GET /api/items/:id/discuss); src/server/publish/outbox.ts and the history and count queries (skip finding revisions); tests/review/discuss.test.ts (new), items.test.ts.
 - Behavior: spec.md sections 2.2 to 2.5. AC-D1 to AC-D8. The discuss parts of sections 2.7 to 2.9 (WP-PN hand-off): pr-context.md and notes.md, the focus thread of a posted finding, NOTES_RULES in discussAgent, and the apply of cites and note proposals with the WP-PN validation.
@@ -290,7 +290,7 @@ Shared-file ownership (merge order):
 - Gate: tests/build/compiled.test.ts stays green with xstate in the compiled binary (the Bun support proof). The report quotes the pinned version and the notices diff.
 - Control mutations: drop the `pr IS NOT NULL` filter of the run list (its test must fail); remove the size guard of APPROVE (the small and medium rows of the machine table must fail).
 
-### WP-B1. Bitbucket write calls and push (implementer-xhigh, W8, ports 7567/7568/7569; provider and push done, c2eaea9; routes and UI left)
+### WP-B1. Bitbucket write calls and push (implementer-xhigh, W8, ports 7567/7568/7569; done: provider and push c2eaea9, UI c09cc45d)
 
 - Files: src/server/bitbucket/{provider.ts (createPullRequest, updatePullRequest, repoRemote; buildStats comes from WP-PN), schemas, errors}; src/server/tasks/push.ts (new: refspec guard, lease rules, GIT_CONFIG env token); src/server/review/git.ts (push env helper, if needed); tests/support/fake-bitbucket.ts (the four endpoints, a git smart-HTTP push target or a local bare repo stand-in); tests/bitbucket/write.test.ts (new); tests/tasks/push.test.ts (new).
 - Behavior: spec.md sections 6.8 (push), 6.9. AC-B16, AC-B17, AC-B22 (push part), AC-B23.
@@ -332,7 +332,7 @@ Shared-file ownership (merge order):
 
 - docs/smoke-task.md part S on the designated test repository: a one-file Jira task, the questions, the plan, the build, the PR on click. Record the time, the usage, the number of fix tries, and any denied-path stop.
 
-### WP-GB. Gate checks G13 to G17 for branches and several repositories (implementer, WG; done 2026-10-23, not committed yet)
+### WP-GB. Gate checks G13 to G17 for branches and several repositories (implementer, WG; done 2026-10-23)
 
 - Files: scripts/gate/bitbucket-write.ts (adds G13 to G17, read only, with the dry-run fake routes), tests/gate/gate-v2.test.ts, docs/gate-v2.md (part G13 to G17), integration-check.md (rows G13 to G17, "not run").
 - G13: GET .../default-branch and the deprecated .../branches/default. G14: GET .../branches without a filter, with the default branch as filterText and boostMatches, and with a filter that matches nothing. G15: GET /rest/api/1.0/repos with permission REPO_READ, REPO_WRITE, and REPO_ADMIN, filtered by projectkey and name, and GET /rest/branch-permissions/latest/.../restrictions. G16: GET /rest/api/1.0/repos?permission=REPO_WRITE, at most 10 pages of 100. G17: the newest merged PR, its properties.mergeCommit, and its MERGED activity.
@@ -573,12 +573,12 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - Gate U2 (user): docs/smoke-task.md part V2. Open.
 - TB-8 and TB-8W. Replaced by SP-1 to SP-3 (wave WSP, user answers of 2026-12-11). The spec PR opens on a second click, not on the approval click (Q2; AC-SP6 replaces AC-TB20).
 - TB-9. PR grant, D1 (implementer): AC-TB23. Open.
-- PS7a and PS7b: as ps6-ps7-plan.md, after TB-9.
+- PS7a and PS7b: as ps6-ps7-plan.md. PS7a is built (feadba85, 2b84d1fb, 2026-12-11). PS7b is not started. TB-9 blocks neither of them.
 - TB-10. Rebuild, D3 (implementer-xhigh): AC-TB24. Deferred with no date (user answer of 2026-11-19). A rebuild stays a user step.
 - TB-11. Build hosts (implementer): Settings > Tasks hosts, "Test the host", manifest hosts. AC-TB25. After TB-9. Open.
 - TB-12. Remote checks, D4 (implementer-xhigh): AC-TB26. Open.
 - TB-D1. Final docs (implementer): BRIEF section 13 wording, spec.md 6.1 to 6.28, smoke files, CHANGELOG. Takes over PS8. Open.
-- WP-PQ3 to WP-PQ5 and Gate UP wait for Gate U2 (D12). WP-PQ3 and WP-PQ4 were built on 2026-11-22, before Gate U2.
+- WP-PQ3 to WP-PQ5 are built, before Gate U2 (D12). Gate UP is open.
 
 ### Linked repositories (wave WLR, spec.md section 6.34, linked-repos.md)
 
@@ -608,14 +608,14 @@ Claude can ask for another repository during a build, and the user adds it with 
 - WAR-6. Sub-task tasks (implementer-high). Later. Needs WAR-2, WAR-4, and WAR-5.
 - Gate UAR (user): docs/smoke-task.md part AR. Open.
 
-### WP-B6. Spec PR flow (implementer-xhigh, W10)
+### WP-B6. Spec PR flow (implementer-xhigh, W10; done by SP-1 and SP-2, 0445f38d and 76d60c3f)
 
 - Status (2026-12-11): replaced by SP-1 and SP-2 (spec-pr-path.md). Build stats of task PR heads: built (ci-builds.md Layer A). Fix on task branches: dropped (task-builder-v2.md section 12). specpr.ts and the spec-pr route are not built. The scope below is history.
 - Files: src/server/tasks/{specpr.ts (branch, commit of the plan files, push, create PR, link task_part to the PR row, follow), gates.ts (spec gate from the synced reviewers_json, tasks, and builds)} (new); src/server/sync/* (read build stats for task PR heads during the normal PR sync); src/server/review/fix-routes.ts and clone.ts (Apply mode "task": commit into the part worktree; push stays a click); tests/tasks/specpr.test.ts (new); tests/review/fix-task.test.ts (new).
 - Behavior: spec.md sections 6.2 (spec states), 6.10 (spec gate), 6.11 (spec-pr, build, push). AC-B6, AC-B7. The spec PR stays in the main repository. The medium code PRs use the rows of WP-MR2: the main code PR stacks on the spec branch, and the other repositories target their base branches (spec.md section 6.16.8).
 - Control mutation: count a NEEDS_WORK reviewer as approval. The spec gate test must fail.
 
-### WP-B7. Medium task UI (frontend-implementer, W10, ports 7587/7588/7589)
+### WP-B7. Medium task UI (frontend-implementer, W10, ports 7587/7588/7589; done by SP-3, 8afa8b07)
 
 - Status (2026-12-11): replaced by SP-3. No Spec PR tab (Q10) and no Apply task mode. The scope below is history.
 - Files: src/web/tasks/{SpecPrTab.tsx (new), TaskView.tsx, model.ts}; src/web/fix/ApplyDialog.tsx (task mode and "Push to <branch>"); tests/e2e/task-medium.e2e.ts (new).
@@ -626,7 +626,7 @@ Claude can ask for another repository during a build, and the user adds it with 
 
 - Replaced by Gate US-P (docs/smoke-task.md part SP, 2026-12-11).
 
-### WP-B8. Large-task wiring of the part engine (implementer-xhigh, W11)
+### WP-B8. Large-task wiring of the part engine (implementer-xhigh, W11; done by SA-2 and SP-1, 61c91b1d and 0445f38d)
 
 - Status (2026-12-11): the engine is built (WP-ST3 to WP-ST5, WP-SA-2). Replan after merges: dropped (task-builder-v2.md section 8). The spec branch of a large plan goes to SP-1: a spec part, not a task state. OPEN_SPEC_PR gets no sender, and SP-1 removes it. The scope below is history.
 
@@ -637,14 +637,14 @@ Claude can ask for another repository during a build, and the user adds it with 
 - Depends: Gates G4, G5, G6 recorded.
 - Gate G5 (2026-10-22, integration-check.md "Review v2"): a deleted target branch declines the stacked PR, and its toRef stays on the deleted branch. Retarget the upper PR before the lower branch goes away. Never delete a lower branch that an upper PR targets. Detect a declined upper PR and offer to open it again (spec.md section 6.8).
 
-### WP-B9. Large task UI (frontend-implementer, W11 after WP-B8, ports 7597/7598/7599)
+### WP-B9. Large task UI (frontend-implementer, W11 after WP-B8, ports 7597/7598/7599; done by SA-3, 33d2c5d0)
 
 - Status (2026-12-11): built by WP-SA-3. The spec part row goes to SP-3.
 - Files: src/web/tasks/{PlanTab.tsx (parts list with plain states and lines), TaskView.tsx, model.ts (large rows), ForceDialog.tsx (new)}; tests/e2e/task-large.e2e.ts (new).
 - Behavior: spec.md section 6.12 (large rows), the large walkthrough of section 7.2.
 - Gates: screenshots, README update.
 
-### WP-B10. Task notifications and inbox rows (frontend-implementer, W11, ports 7607/7608/7609)
+### WP-B10. Task notifications and inbox rows (frontend-implementer, W11, ports 7607/7608/7609; done, 7593d966 and dd25ef5c)
 
 - Files: src/server/tasks/events.ts (new: task_event writes and claims); src/server/live.ts (task events on the shared stream); src/web/notify.ts; src/web/shell (Tasks view rows); src/web/inbox PrRow (task meta line); tests/tasks/events.test.ts (new); tests/e2e/task-notify.e2e.ts (new).
 - Behavior: spec.md sections 6.12 (inbox), 6.13. AC-B21, AC-UX8, AC-UX9.

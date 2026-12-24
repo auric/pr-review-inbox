@@ -28,7 +28,7 @@ This test checks the compiled binary, the check interval, the profile editor, an
 
 ## B. Edit a profile and run Explain
 
-1. In Settings, find the Explain profile. Change its name, for example to "Explain v2". Add one sentence to its prompt. Click "Save profiles". Expect "Saved. New reviews use these profiles."
+1. In Settings, find the Explain profile. Change its name, for example to "Explain v2". Add one sentence to its prompt. Each change saves by itself. Expect "Saved. New runs use these profiles."
 2. Close Settings. Open the test pull request. Press Shift+R. Select "Explain v2". Press Ctrl+Enter.
 3. Wait for the end of the run. Expect the Review row of the run list to show "Explained the change" and the question count. Expect questions and a summary, and no findings.
 4. Press 3. Expect "Explain v2 profile" in the run log. Press Esc.

@@ -26,7 +26,7 @@ This test checks M1 against a real Bitbucket Server. The user runs it. The autom
 6. In Bitbucket, add a comment on the test pull request. Click "Check now". Expect the comment in the Activity tab.
 7. In Bitbucket, edit that comment. Click "Check now". Expect the new text.
 8. In Bitbucket, delete that comment. Click "Check now". Expect "Deleted on Bitbucket" in place of the text. If the text stays for one check, click "Check now" again.
-9. If possible, ask a colleague to reply to your comment on the test pull request. Expect one unread message, one notification, and the "Reply to you" badge. Click the notification. Expect the test pull request to open.
+9. If possible, ask a colleague to reply to your comment on the test pull request. Expect one unread message, one notification, and the "Your turn" mark on the row. Click the notification. Expect the test pull request to open.
 10. Push one commit to the branch of the test pull request. Record the RESCOPED activity shape for decision D3 and assumption U1. Remove all company data before you save the record.
 11. Disconnect the VPN or the network. Wait for two checks, or click "Check now" two times. Expect "Offline. Last checked HH:MM." and expect no message to show as deleted.
 12. Connect the VPN again. Click "Check now". Expect "Checked HH:MM" and the same messages as before.

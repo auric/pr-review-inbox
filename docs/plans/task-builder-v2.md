@@ -260,7 +260,7 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
 
 - Built: Layer A reads build status from Bitbucket. The Jenkins client sends GET only (BRIEF 3.6:172). CI12 passed. CI13 and CI14 are not run. Layer B is on hold.
 - Manifest line: "Claude has no CI access. The app reads build results and logs and gives a failed log to Claude in a fix run."
-- PS7a ("Let Claude fix the build" from a pasted log) and PS7b (the log read from Jenkins, and red-build fixes as a tick with a budget N per part, ciMachine) stay as ps6-ps7-plan.md designs them. They run in wave 3, after TB-6, because both change loop.ts.
+- PS7a ("Let Claude fix the build" from a pasted log) and PS7b (the log read from Jenkins, and red-build fixes as a tick with a budget N per part, ciMachine) stay as ps6-ps7-plan.md designs them. PS7a is built (2026-12-11). PS7b is not started and runs after TB-6, because both change loop.ts.
 - Rebuild (D3): the app reads the parameters of a failed build (`<build>/api/json`) and starts the same job with them (POST `buildWithParameters` with the crumb). It does this on a click, or inside the PS7b budget for cause `infra`.
 - Rebuild prerequisites: token rights Job/Build (reopen ci-builds.md Q11), the job path facts CI7 to CI9, CI13, CI14, and a new probe CI15 (the rebuild POST returns 201 and a queue item).
 - External kinds: ci_rebuild is owned by the app with D3, else by the user. ci_job is always the user's.
@@ -478,8 +478,8 @@ One implementer at a time. The packages share loop.ts, tasks.ts, and shared/task
 | Gate U2 | user | docs/smoke-task.md part V2 | asks by cause; reuse of an earlier answer | all pass | TB-7W | none |
 | TB-8 Spec part | implementer-xhigh | tasks.ts (spec part at the approval); pr.ts (plan commit, push, PR on the click); loop.ts (plan-edit run from comments); schedule.ts (after the spec part) | tests/tasks/spec-part.test.ts (one push and one PR on the click; code parts wait; Start now; comment edit run touches only specs/; merge moves the stack); control mutation: count NEEDS_WORK as approval | AC-TB20, AC-TB21. Replaced by SP-1 and SP-2 (section 8 note) | Gate U2 | WP-B6 |
 | TB-8W Spec part web | implementer | PlanTab review choice for medium and large; spec part row; e2e | e2e spec PR flow | AC-TB22. Replaced by SP-3 (section 8 note) | TB-8 | WP-B7 |
-| TB-9 PR grant (D1) | implementer | tasks.ts (grant in settings); loop.ts (after REVIEWED, call the pr open path); PlanTab tick; notify.ts | push argv has the lease and no `+`; no push without the grant; control mutation: ignore the grant flag | AC-TB23 | TB-8W | none |
-| PS7a-A, PS7a-B | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B400 to AC-B405 | TB-9 | kept |
+| TB-9 PR grant (D1) | implementer | tasks.ts (grant in settings); loop.ts (after REVIEWED, call the pr open path); PlanTab tick; notify.ts | push argv has the lease and no `+`; no push without the grant; control mutation: ignore the grant flag | AC-TB23 | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none |
+| PS7a-A, PS7a-B | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B400 to AC-B405 | nothing | kept; built 2026-12-11 |
 | PS7b-0, P, A, B, C | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B406 to AC-B416 | PS7a-B | kept |
 | TB-10 Rebuild (D3) | implementer-xhigh | src/server/ci/jenkins.ts (rebuild POST, crumb); loop.ts (infra cause inside the budget); scripts/gate/ci.ts (CI15); BRIEF and CLAUDE.md wording | tests/ci with the fake Jenkins: same parameters, one POST per click, budget cap, no other origin | AC-TB24 | PS7b-C and gates | Layer B (redesigned) |
 | TB-11 Build hosts | implementer | config and Settings > Tasks hosts; "Test the host"; capabilities.ts hosts; plan `where` check | settings and manifest tests | AC-TB25 | TB-10 or after TB-9 | none |
@@ -490,7 +490,7 @@ Other packages:
 - SA-3: kept, running now.
 - WP-PQ3 to PQ5 and Gate UP: deferred (D12).
 - WP-JC5: kept and independent. It edits task-file.ts, which no TB package touches.
-- WP-B8: done by SA-2. WP-B9: done by SA-3. WP-B10 inbox rows: kept, after TB-7W.
+- WP-B8: done by SA-2. WP-B9: done by SA-3. WP-B10 inbox rows: built (dd25ef5c, 2026-12-11).
 - PS6-C: built (b1ba3b4).
 
 ### Acceptance criteria

@@ -1,6 +1,6 @@
 # Minor fold: polish points in the "More" fold
 
-Status: design of 2026-11-21, main at 93ff232. WP-MF1 and WP-MF2 are built as the opt-in variant "minor-fold". The Gate MF-A probe failed rule 1 on 2026-11-21 (section 6.7). The user paused the package on 2026-11-21. The variant stays opt-in. No local-set run follows. WP-MF3 is not started. Prompt 2.9 ships the pre-existing lines, so the polish lines now follow them.
+Status: design of 2026-11-21, main at 93ff232. WP-MF1 and WP-MF2 are built as the opt-in variant "minor-fold". The Gate MF-A probe failed rule 1 on 2026-11-21 (section 6.7). The user paused the package on 2026-11-21. The variant was removed on 2026-11-28 (fee2c1e8). No local-set run follows. WP-MF3 is not started. Prompt 2.9 ships the pre-existing lines, so the polish lines now follow them.
 
 ## 1. Why
 

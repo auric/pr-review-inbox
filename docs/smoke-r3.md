@@ -50,7 +50,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 10. Expect a "Fixed in <short>." reply draft on T1 in place of its earlier draft. Expect "Waiting for <short> on the PR branch. Push it. The next sync finds it."
 11. Click Undo on the fix card. Expect "You undid the fix commit <short>." In the clone, expect HEAD at the old commit and a clean status. Expect the "Fixed in" draft to be gone and the reply draft from before the commit back under the thread.
 12. Click Apply and commit again with the same edit. Expect a new commit and a second line in the marker file.
-13. Accept the "Fixed in" draft. Expect "1 draft cannot post now" in the bottom bar. Press p. Expect the draft under "Cannot post now" with "Commit <short> is not on the PR source branch yet. Push it. The next sync finds it." Expect Post off. Press Esc. Expect no new comment in Bitbucket.
+13. Accept the "Fixed in" draft. Expect "1 draft cannot post now" in the bottom bar. Press p. Expect the draft under "Cannot post now" with "Fix commit not pushed" and "Push the fix commit first." The draft in the thread says "Waiting for <short> on the PR branch. Push it. The next sync finds it." Expect Post off. Press Esc. Expect no new comment in Bitbucket.
 14. Run `git -C <CLONE> push`. Click "Check now". Expect the waiting text to go. Press p and confirm. Expect exactly one reply "Fixed in <short>." under T1 in Bitbucket.
 15. Delete `<CLONE>/.git/hooks/pre-commit` and `$HOME/rl-smoke-hook.txt`.
 
@@ -101,7 +101,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 3. Expect the downloaded image inline in the description.
 4. Click "Save <name>" on the log. Expect a browser download with that file name.
 5. Click "Open folder". Expect the file manager to open the task folder, not a file. Without a file manager, expect the path with "Copy the folder path".
-6. Turn on "Include <name> in runs" for the image. Expect a dialog that names the company AI policy. Expect "Include in runs" disabled until you tick "My company AI policy allows sending this file to an AI service." Press Esc. Expect the switch to stay off. Turn it on again, tick the box, and click "Include in runs". Expect "Included in runs." Include the log the same way.
+6. Turn on "Include <name> in runs" for the image. Expect a dialog that names the company AI policy. Expect "Include in runs" disabled until you tick "My company AI policy allows sending task attachments to an AI service." Press Esc. Expect the switch to stay off. Turn it on again, tick the box, and click "Include in runs". Expect "Included in runs." The app asks this only once. Include the log the same way.
 7. Expect no include switch for the binary file and "Downloaded. Runs list it by name only."
 8. Press Shift+R and start a review with the Review profile. Wait for the end. Press 3. Expect a Read of `context/task.md`, a Read of `context/attachments/<id>.png` or `.jpg` without an error (U23, U24), and a Read of `context/attachments/<id>.txt`. Expect no file for the binary file in `context/attachments/`. Press Esc.
 9. Open the AI summary. Expect the Context row to name `<KEY>` with the fetch time of this run.
@@ -296,7 +296,7 @@ Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part 
 
 1. Open Settings, Clones. Turn the session switch off. Open the test pull request and press F. Expect the sheet "Judge comments" with no "Your session" option under "Judge with". Close the sheet. [ ] pass [ ] fail
 2. Ask the second user to write five comments. T10 claims a bug that the code does not have. T11 and T14 each ask for one small, correct change. T12 asks for a change that the code already has. T13 asks a question. Click "Check now". [ ] pass [ ] fail
-3. Expect the header button "Judge comments · N" with N at least 5, and no "Fix · N". Expect it filled when no draft waits and nothing is ready to post. Expect the thread button "Fix" and "Draft replies N" still there. Press F. Expect the groups "Reviewer comments" (ticked), "Your own threads", and "Findings" (both unticked). [ ] pass [ ] fail
+3. Expect the header button "Judge comments" with a count of at least 5, and no "Fix · N". Expect it filled when no draft waits and nothing is ready to post. Expect the thread button "Fix" and "Draft replies N" still there. Press F. Expect the groups "Reviewer comments" (ticked), "Your own threads", and "Findings" (both unticked). [ ] pass [ ] fail
 4. Keep "Then propose fixes for the valid comments" ticked. Click "Judge K comments". Run `git -C <CLONE> status` meanwhile. Expect no change. Wait for the end of both steps. Expect one verdict row per comment. Expect Fix preselected on T11 and T14, Reply only on T13, and no Push back preselected anywhere. (real CLI) [ ] pass [ ] fail
 5. Click Log on the judge step and on the fix step. Expect no Edit, Write, or Agent tool in either init line. [ ] pass [ ] fail
 6. Pick Fix on T12 and on any other refused row. Click "Propose fixes for K". Expect one "Fix anyway" run for all of them, not one run per row. (real CLI) [ ] pass [ ] fail

@@ -1,6 +1,6 @@
 # Test files in a tests step
 
-Status: analysis of 2026-11-09 against main ce60355. User decision: fix with the highest priority. Not built.
+Status: analysis of 2026-11-09 against main ce60355. User decision: fix with the highest priority. Built on 2026-11-09. Part sessions removed the separate tests step later, so the globs now decide only the note "Claude added or changed no test file."
 
 ## Problem
 

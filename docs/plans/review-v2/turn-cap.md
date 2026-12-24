@@ -1,6 +1,6 @@
 # Keep the work of a step that reaches its turn cap: analysis and design draft
 
-Status: draft of 2026-11-03, written by the investigator against main 49784fa. The user asked on 2026-11-03 that a step at its turn cap must not lose its work. The questions at the end wait for the user. Related: pushback.md (fix steps get 60 turns).
+Status: draft of 2026-11-03, written by the investigator against main 49784fa. The user asked on 2026-11-03 that a step at its turn cap must not lose its work. Built later in another form: the next run continues a cut run with its kept work (src/server/tasks/loop.ts, cutLine). Related: pushback.md (fix steps get 60 turns).
 
 Short answer: today, yes. When a step hits its turn cap, the files Claude changed stay on disk until the user clicks Resume. Resume then puts the part back to its last commit, saves the changes as a patch file, and runs the step again from the start. The patch is the only thing kept, and no step reads it back. A fix step that hits its cap also loses the implement step's changes, because the app commits only after the checks pass (loop.ts:878 to 885).
 
@@ -80,6 +80,6 @@ Test: in `tests/tasks/loop.test.ts`, a fake CLI first returns `error_max_turns` 
 3. **After Stop or a restart, should Resume offer "Resume with the changes"?** I recommend yes, but as a later step. The path check would run again first.
 4. **Should the continuation get the full turn cap or half?** I recommend the full cap, so it can finish the work.
 
-Not checked: the app-restart recovery for runs that were in flight, and how the UI shows the patch line. The design is not built or tested yet.
+Not checked: the app-restart recovery for runs that were in flight, and how the UI shows the patch line. This design was not built as written; see the status line.
 
 CodeGraph: used 1 time

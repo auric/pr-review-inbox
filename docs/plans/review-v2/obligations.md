@@ -1,6 +1,6 @@
 # Obligations
 
-Status: design of 2026-11-18. WP-OB1 (07c4d80) and WP-OB2 (dce9f3d) are built as the opt-in variant "obligations". Joint Gate A ran on 2026-11-20. WP-OB3 and WP-OB4 are open. The variant is not measured on current code. Commit ed9fc03 (keep doc-line anchors) is not in the Gate A run commit. Not re-measured before 2.9 (decided by the user on 2026-11-21). Measure it soon as an early candidate on the seeded set against the SG-A baseline (prompt 2.9), where the seed kind omission tests it. The variant stays opt-in. It builds on risk-check.md. Prompt 2.9 ships the risk check (WP-RC3), so the variant stacks on that default. WP-OB3 needs a version step after "2.9". The criteria AC-R48 to AC-R55 go into spec.md section 1 in WP-OB3.
+Status: design of 2026-11-18. WP-OB1 (07c4d80) and WP-OB2 (dce9f3d) are built as the opt-in variant "obligations". Joint Gate A ran on 2026-11-20. WP-OB3 and WP-OB4 are open. The variant was measured on 2026-12-04, and the recorded verdict is inconclusive (src/shared/verdicts.json). Commit ed9fc03 (keep doc-line anchors) is not in the Gate A run commit. The variant stays opt-in. It builds on risk-check.md. Prompt 2.9 ships the risk check (WP-RC3), so the variant stacks on that default. WP-OB3 needs a version step after "2.9". The criteria AC-R48 to AC-R55 go into spec.md section 1 in WP-OB3.
 
 ## 1. Request and verdict
 

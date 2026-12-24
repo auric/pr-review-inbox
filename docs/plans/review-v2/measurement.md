@@ -1,6 +1,6 @@
 # Measurement system for review variants: plan (2026-12-01)
 
-Status: plan by the Fable planner, 2026-12-01. Build approved by the user on 2026-12-01 (tools only). Paid runs (wave 1) still wait for the user's start. This plan replaces docs/plans/review-v2/remeasure.md, which was never approved.
+Status: plan by the Fable planner, 2026-12-01. Build approved by the user on 2026-12-01 (tools only). The paid runs of wave 1 ran, and their verdicts were recorded from 2026-12-04 (docs/eval/results.md). This plan replaces docs/plans/review-v2/remeasure.md, which was never approved.
 
 All paths are relative to the repository root.
 

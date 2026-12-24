@@ -1,6 +1,6 @@
 # UI polish, December 2026
 
-Status: approved by the user on 2026-12-22. The build starts when the UX audit fixes (ux-audit-2026-12-22.md, findings 1 to 7, 9, 12, 13, 19) are on main, because both change the same files.
+Status: approved by the user on 2026-12-22. All seven changes are built (2026-12-22).
 
 The design with the state table, the texts, and the work packages is in ui-polish-design.md.
 

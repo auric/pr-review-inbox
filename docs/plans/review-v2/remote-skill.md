@@ -1,6 +1,6 @@
 # User skills that build on a remote machine
 
-Status: analysis of 2026-11-09 against main 5c9c851. Proposed fix items 1 to 3 are built (2026-11-10). Item 4 is a later design. Gate B34 (integration-check.md SU21) is planned and checks the two open facts below.
+Status: analysis of 2026-11-09 against main 5c9c851. Proposed fix items 1 to 3 are built (2026-11-10). Item 4 is a later design. Gate B34 (integration-check.md SU21) ran on 2026-11-10 and checked the two open facts below.
 
 ## Problem
 

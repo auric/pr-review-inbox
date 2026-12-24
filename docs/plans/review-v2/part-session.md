@@ -1,6 +1,6 @@
 # Build a Jira task: one Claude session per part
 
-Status: design of 2026-11-12 against main 31f8205 plus the uncommitted package WP-R1b. PS0 is code complete: the Gate B37 script (`scripts/gate/claude-checks.ts`, `scripts/gate/session.ts`) and CI12 (`scripts/gate/ci.ts`). Gate B37 passed in full in run 2 on CLI 2.1.323 (2026-11-13), and CI12 passed on 2026-11-13 (integration-check.md). PS-M, PS1 to PS5 (with PS4 WP-1 to WP-8), the fixes after PS5, and PS6-A (ps6-ps7-plan.md) are built. PS6-B, PS6-C, PS7a, PS7b, PS9, and PS8 are not started. All user requirements of 2026-11-12 are decided. User answers of 2026-11-12: Q1 to Q9 take the recommended answers. Section 3 is approved, items 1 to 15, with the red-build fixes as a tick per part. RUN_TIME_MAX_MS (240 min) stays. This design replaces WP-R2 to WP-R5 and WP-R7 of build-redesign.md. It also replaces the per-step lead of agent-workflow.md option C. It folds in items 1 to 7 and 11 of build-redesign.md section 7.
+Status: design of 2026-11-12 against main 31f8205 plus the uncommitted package WP-R1b. PS0 is code complete: the Gate B37 script (`scripts/gate/claude-checks.ts`, `scripts/gate/session.ts`) and CI12 (`scripts/gate/ci.ts`). Gate B37 passed in full in run 2 on CLI 2.1.323 (2026-11-13), and CI12 passed on 2026-11-13 (integration-check.md). PS-M, PS1 to PS5 (with PS4 WP-1 to WP-8), the fixes after PS5, PS6-A to PS6-C, PS7a (ps6-ps7-plan.md), and PS9 are built. PS7b and PS8 are not started. All user requirements of 2026-11-12 are decided. User answers of 2026-11-12: Q1 to Q9 take the recommended answers. Section 3 is approved, items 1 to 15, with the red-build fixes as a tick per part. RUN_TIME_MAX_MS (240 min) stays. This design replaces WP-R2 to WP-R5 and WP-R7 of build-redesign.md. It also replaces the per-step lead of agent-workflow.md option C. It folds in items 1 to 7 and 11 of build-redesign.md section 7.
 
 Line numbers of loop.ts, implement.ts, stream.ts, context-files.ts, tasks.ts, and shared/task.ts are those of the WP-R1b tree. The other files are equal on main.
 
@@ -89,7 +89,7 @@ Line numbers of loop.ts, implement.ts, stream.ts, context-files.ts, tasks.ts, an
 
 - The task loop does not take PR comments as an instruct step. src/server/tasks holds no "comment" or "thread" code (search of 2026-11-12).
 - Tell Claude sends only typed text, as one instruct step (spec.md sections 6.18.1 and 6.18.2; loop.ts:2035-2071).
-- pushback.md:149 queues "PR threads into Tell Claude". spec.md:2949 only reserves section 6.23. pushback.md is not built.
+- pushback.md:149 queues "PR threads into Tell Claude". spec.md:2949 only reserves section 6.23. pushback.md is built in part (2026-11-14): the push-back questions, the judged review points, and the second opinion.
 - The PR Fix works on every own PR (jobs.ts:2329). It applies its edits in the user's clone (BRIEF.md:149-150, :174).
 - The review code has no task PR check. So today a second writer on a task branch is possible.
 - The reply run gives each thread a judgement: valid, partly, invalid, question, settled, unsettled, or followup (shared/review.ts:311-338). It has no group field.

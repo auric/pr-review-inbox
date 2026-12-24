@@ -1,6 +1,6 @@
 # Judge review points (push-back): design draft
 
-Status: draft of 2026-11-03, written by the Plan agent against main 8d1242a. The user asked for it on 2026-11-03. The open questions at the end wait for the user. It becomes spec.md section 6.23 and tasks.md wave WPB.
+Status: draft of 2026-11-03, written by the Plan agent against main 8d1242a. The user asked for it on 2026-11-03. It became spec.md section 6.23. The push-back questions, the judged review points, and the second opinion are built (46f2b25e, 2026-11-14).
 
 I've drafted the push-back design below, ready to become spec.md section 6.23 and a tasks.md wave. It adds no new Claude run and posts nothing. Most of the context the user asked for already reaches the fix step. What is missing is the permission to disagree, a per-point verdict in the result, and a way for the next review to remember the user's decisions. The app's own review findings come first. Colleague PR comments come second, in a smaller package.
 

@@ -1,6 +1,6 @@
 # Fix UX plan: Fix on every open thread of my own PR
 
-Status: code complete, 2026-10-15. All work packages are done (section 4). The user runs docs/smoke-r3.md part J. Line references point to the code at HEAD efd8f8c. Judge comments (docs/plans/judge-comments.md, designed 2026-12-18, not built) replaces the header button "Fix · N" on own PRs and judges all reviewer comments before it proposes fixes.
+Status: code complete, 2026-10-15. All work packages are done (section 4). The user runs docs/smoke-r3.md part J. Line references point to the code at HEAD efd8f8c. Judge comments (docs/plans/judge-comments.md, code complete 2026-12-19) replaces the header button "Fix · N" on own PRs and judges all reviewer comments before it proposes fixes.
 
 ## 1. Root cause
 
