@@ -262,6 +262,8 @@ import {
   followGitlinks,
   headsOf,
   holds,
+  inMerge,
+  inRebase,
   lowerMerge,
   markerLeft,
   mergeInto,
@@ -276,14 +278,17 @@ import {
   adminOf,
   branchName,
   cardPath,
+  copyFailed,
+  copyNotes,
   deepestFirst,
   dropSetupMark,
   firstFree,
   freeBranch,
   headOf,
+  keepHead,
   matchEol,
   mergeBase,
-  noneChanges,
+  noneDirty,
   openRepoTrees,
   openWorktree,
   partDir,
@@ -295,12 +300,15 @@ import {
   resetTrees,
   resetWorktree,
   savePatch,
+  saveWork,
   setupHash,
   status,
   takenBranches,
   takeRemoteBranch,
   taskDir,
+  treePatch,
   type Worktree,
+  workEntries,
   writeSetupMark,
   wtGit,
 } from "./worktree";
@@ -1113,9 +1121,6 @@ async function dirty(trees: readonly RepoTree[], untracked = false): Promise<str
   return out;
 }
 
-// The patch file of one repository: file for main, <name>-<task_repo id>.patch for the others (spec.md section 6.16.6).
-const treePatch = (file: string, t: RepoTree) => (t.row.role === "main" ? file : file.replace(/\.patch$/, `-${t.row.id}.patch`));
-
 // The repositories of a part that the task changes.
 const editTrees = (trees: readonly RepoTree[]) =>
   trees.filter((t): t is RepoTree & { wt: Worktree } => !!t.wt && (t.row.role === "main" || t.row.access === "edit"));
@@ -1152,6 +1157,17 @@ export async function resetToStart(trees: readonly RepoTree[], base: string) {
   await resetToPre(trees, heads);
 }
 
+// The app could not put an update back to its preHeads. step: the update step.
+class UpdateStuck extends UpdateAbort {
+  constructor(
+    readonly step: number,
+    why: string,
+  ) {
+    super(`The app could not put back the update that stopped. ${why}`);
+  }
+}
+const STUCK_GO = "Continue tries again.";
+
 type StepRow = { id: number; part: number | null; kind: string; item: string | null; state: string; detail_json: string };
 
 // A Claude step of a part that ran a process, with the end of its run.
@@ -1183,10 +1199,6 @@ function workOf(db: Database, part: number) {
   );
   return { marks, reset, all, kept: all.filter((w) => !reset || w.id > reset.id) };
 }
-
-// true: the folder of a repository with access none holds something.
-const noneDirty = (trees: readonly RepoTree[], t: RepoTree) =>
-  t.row.access === "none" && !!trees.find((x) => x.row.id === t.row.parent)?.wt && noneChanges(trees, t).length > 0;
 
 // A changed submodule or added repository with access edit: its task branch head differs from its base and the diff is not empty
 // (spec.md section 6.16.6, Changed repositories).
@@ -1947,6 +1959,8 @@ export function createLoop(opts: LoopOptions) {
       // No outcome: restart recovery ended the run first.
       if (!r) throw new Halt();
       if (!r.result) {
+        // A broken instruct step stops no task (implement.ts, soft), so it needs its own reason. Its changes wait for the Continue rule.
+        if (r.broken && mode === "instruct") block(c, runReason(c, { ...r, cut: null, kind: null }));
         // implement.ts set the denied path, or it stopped the task for a worktree that it could not check.
         if (r.problems.length || r.moved.length) {
           c.waited = true;
@@ -2782,29 +2796,16 @@ export function createLoop(opts: LoopOptions) {
   // patch, or PATCH_LOST: it marks the reset for the Continue rule (workOf). A second reset with the same step never replaces a patch, and
   // it keeps a mark that names a saved patch, because continue.md reads the work of the step from it. fix-setup-checks.md section 4.2: the
   // patch leaves out the app files (appFileSet), so no later step gets those paths back as work. When only those paths changed, the reset
-  // still runs, because an update and a plan change need the last commit, but the step gets no mark.
+  // still runs, because an update and a plan change need the last commit, but the step gets no mark. A patch that fails throws, and
+  // nothing changes (spec.md section 6.8, Copy). PATCH_LOST then marks only a reset with no file to save, such as a link.
   async function undo(trees: RepoTree[], db: Database, id: number, step: number): Promise<string | null> {
     const main = trees[0]?.wt as Worktree;
     if (!(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
     const part = (db.query(Q.stepPart).get({ id: step }) as { part: number | null } | null)?.part ?? null;
     const made = part === null ? new Set<string>() : appFileSet(db, part, main);
-    const first = patchFile(dataDir, db, id, step);
-    let file = first;
-    for (let n = 1; trees.some((t) => existsSync(treePatch(file, t))); n++) file = first.replace(/\.patch$/, `.${n}.patch`);
-    let saved: string | null = null;
-    let work = trees.some((t) => !t.wt && noneDirty(trees, t));
-    for (const t of trees) {
-      if (!t.wt) continue;
-      const paths = (await status(t.wt)).map((e) => e.path).filter((p) => !made.has(t.full ? `${t.full}/${p}` : p));
-      if (!paths.length) continue;
-      work = true;
-      const s = await savePatch(t.wt, treePatch(file, t), paths).catch((e) => {
-        log(`Task ${id}: could not save the patch of step ${step}: ${noUrl((e as Error).message)}`);
-        return null;
-      });
-      saved ??= s;
-    }
+    const { patch: saved, moved, work } = await saveWork(trees, patchFile(dataDir, db, id, step), made);
     if (work && !saved) log(`Task ${id}: the reset of step ${step} saved no patch.`);
+    if (moved.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...moved] });
     if (trees.length === 1) await resetWorktree(main, await headOf(main));
     else await resetTrees(trees, await headOf(main));
     if (!work) return null;
@@ -4218,8 +4219,40 @@ export function createLoop(opts: LoopOptions) {
     return p;
   };
 
-  // spec.md section 6.18.4, Restart: an update that ran at the last stop (recoverTasks marked it). In each repository its rebase or merge
-  // is aborted, and the repository goes back to its head before the update.
+  // spec.md section 6.18.4, Copy: before an update goes back to its preHeads, the uncommitted work goes to a patch of its step, and each
+  // head that the reset drops gets a ref. The notes of the step name them. It throws when a copy fails, and the caller then resets nothing.
+  // whole false: a paused merge or rebase staged files itself, so only the other changes count.
+  async function keepWork(
+    db: Database,
+    id: number,
+    part: number,
+    trees: RepoTree[],
+    step: number,
+    pre: UpdateDetail["preHeads"],
+    whole: boolean,
+  ) {
+    const entries = async (wt: Worktree) => {
+      const all = await workEntries(wt);
+      return !whole && ((await inRebase(wt)) || (await inMerge(wt))) ? all.filter((e) => e.xy[1] !== " ") : all;
+    };
+    const c = await saveWork(trees, patchFile(dataDir, db, id, step), appFileSet(db, part, trees[0]?.wt as Worktree), entries);
+    const refs: string[] = [];
+    for (const { wt, row } of trees) {
+      const h = wt && pre.find((x) => x.taskRepo === row.id);
+      if (wt && h)
+        refs.push(
+          ...(await locked(wt.cache, () => keepHead(wt, id, h.head)).catch((e) => {
+            throw copyFailed(e, wt.repo);
+          })),
+        );
+    }
+    const notes = copyNotes(c, refs);
+    if (notes.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...notes] });
+  }
+
+  // spec.md section 6.18.4, Restart: an update that ran at the last stop (recoverTasks marked it), or whose abort failed (endUpdate). In
+  // each repository its rebase or merge is aborted, and the repository goes back to its head before the update. A failure throws
+  // UpdateStuck. The row stays open, so the next driver of the task tries again.
   async function recoverUpdates(db: Database, id: number) {
     const t = taskRow(db, id);
     for (const s of db.query(Q.restarts).all({ task: id }) as { id: number; part: number | null; detail_json: string }[]) {
@@ -4227,17 +4260,26 @@ export function createLoop(opts: LoopOptions) {
       const part = parts(db, id).find((p) => p.id === s.part);
       const base = t && part ? baseOf(t, part) : null;
       if (d && t && part && base) {
-        const wt = await openWorktree({
-          dataDir,
-          db,
-          project: t.project,
-          repo: t.repo,
-          task: id,
-          ord: part.ord,
-          branch: part.branch,
-          base,
-        });
-        await resetToPre(await trees(db, t, part, wt), d.preHeads);
+        try {
+          const wt = await openWorktree({
+            dataDir,
+            db,
+            project: t.project,
+            repo: t.repo,
+            task: id,
+            ord: part.ord,
+            branch: part.branch,
+            base,
+            step: s.id,
+          });
+          const all = await trees(db, t, part, wt);
+          await keepWork(db, id, part.id, all, s.id, d.preHeads, true);
+          // The rows moved to the new base only when the update reached its checks.
+          if (d.postHeads.length) await restoreUpdate(db, { id, part, trees: all }, d.preHeads);
+          else await resetToPre(all, d.preHeads);
+        } catch (e) {
+          throw new UpdateStuck(s.id, noUrl((e as Error).message));
+        }
         log(`Task ${id}: the update of step ${s.id} stopped at a restart. The repositories are back at their heads before it.`);
       }
       if (d) patchStep(db, s.id, { update: { ...d, recovered: true } });
@@ -4611,7 +4653,7 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // Resets every repository to its head before the update and restores the base, head, and pinned commits of the rows.
-  async function restoreUpdate(db: Database, c: Ctx, pre: UpdateDetail["preHeads"]) {
+  async function restoreUpdate(db: Database, c: Pick<Ctx, "id" | "part" | "trees">, pre: UpdateDetail["preHeads"]) {
     await resetToPre(c.trees, pre);
     db.transaction(() => {
       for (const h of pre) {
@@ -4638,7 +4680,9 @@ export function createLoop(opts: LoopOptions) {
   // repository goes back to its head before the update, and the reason "update" says why. A reason of the own review after a resolve
   // step stays (part-session.md section 9.3.4, Q-SM1). The phase ends before the reason write: WAIT, or STOPPED for a Stop. forked: a
   // resolve run forked the session, so the kept transcript holds a resolve that the abort undoes. A merge stop leaves HEAD as it was, so
-  // the guard cannot see it. The transcript goes, as after a git state change (part-session.md section 2.2, guard rule 4).
+  // the guard cannot see it. The transcript goes, as after a git state change (part-session.md section 2.2, guard rule 4). An abort that
+  // fails, also because the copy of the work failed, resets nothing more: the step gets the result restart, so recoverUpdates tries it
+  // again when the next driver starts.
   async function endUpdate(
     db: Database,
     id: number,
@@ -4658,7 +4702,9 @@ export function createLoop(opts: LoopOptions) {
       changed(id);
       return;
     }
-    const why = (
+    const end = (x: string) => (/[?!]$/.test(x) ? "" : ".");
+    let stuck = e instanceof UpdateStuck;
+    let why = (
       e instanceof UpdateAbort
         ? e.message
         : stopped
@@ -4671,21 +4717,22 @@ export function createLoop(opts: LoopOptions) {
     ).replace(/\.$/, "");
     try {
       if (c && pre) {
+        await keepWork(db, id, c.part.id, c.trees, row, pre, false);
         if (phase === "checks") await restoreUpdate(db, c, pre);
         else await resetToPre(c.trees, pre);
       }
     } catch (err) {
-      if (isOpen(db, row)) endStep(db, row, "failed", { notes: [why] }, now());
-      failed(db, id, err);
-      return;
+      stuck = true;
+      why = `${why}${end(why)} ${noUrl((err as Error).message)}`.replace(/\.$/, "");
+      log(`Task ${id}: could not abort the update of step ${row}: ${why}`);
     }
     db.transaction(() => {
-      if (isOpen(db, row)) endStep(db, row, "failed", { notes: [why] }, now());
+      if (isOpen(db, row)) endStep(db, row, "failed", { notes: [...stepDetailOf(db, row).notes, why] }, now());
       if (forked && c) dropSessions(db, { part: c.part.id });
       const d = stepDetailOf(db, row).update;
-      if (d) patchStep(db, row, { update: { ...d, result: "aborted", reason: why } });
-      const end = /[?!]$/.test(why) ? "" : ".";
-      setReason(db, id, { kind: "update", step: row, text: `The update from ${label} stopped: ${why}${end} The branch is as it was.` });
+      if (d) patchStep(db, row, { update: { ...d, result: stuck && pre ? "restart" : "aborted", reason: why } });
+      const then = stuck ? STUCK_GO : "The branch is as it was.";
+      setReason(db, id, { kind: "update", step: row, text: `The update from ${label} stopped: ${why}${end(why)} ${then}` });
     })();
     const t = taskRow(db, id);
     const part = c && parts(db, id).find((p) => p.id === c.part.id);
@@ -6070,6 +6117,7 @@ export function createLoop(opts: LoopOptions) {
           const tree = c.trees.find((x) => x.row.id === h.taskRepo);
           if (tree?.wt && (await headOf(tree.wt)) !== h.head) return "The branch changed after the update.";
         }
+        await keepWork(db, id, part.id, c.trees, u.step, u.detail.preHeads, true);
         await restoreUpdate(db, c, u.detail.preHeads);
         db.transaction(() => {
           patchStep(db, u.step, { update: { ...u.detail, undone: true } });
@@ -6123,7 +6171,9 @@ export function createLoop(opts: LoopOptions) {
           try {
             await recoverUpdates(db, task);
           } catch (e) {
-            log(`Task ${task}: could not reset the update that a restart stopped: ${noUrl((e as Error).message)}`);
+            const why = noUrl((e as Error).message);
+            log(`Task ${task}: could not reset the update that a restart stopped: ${why}`);
+            if (e instanceof UpdateStuck) setReason(db, task, { kind: "update", step: e.step, text: `${why} ${STUCK_GO}` });
           }
         });
       for (const { id } of db.query(Q.armed).all() as { id: number }[]) rearm(db, id);

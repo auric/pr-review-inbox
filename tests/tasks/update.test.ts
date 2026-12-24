@@ -4,7 +4,7 @@
 // docs/plans/review-v2/spec.md sections 6.18.3 to 6.18.5 (WP-TU1, AC-B58 to AC-B65): "Update from <base>" of a built small task part.
 // Temp bare remotes, the fake CLI, and a bun script as the test command. The update pushes nothing.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
@@ -13,7 +13,7 @@ import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { pushTaskBranch } from "../../src/server/tasks/push";
 import { recoverTasks, taskDto, UPDATE_RESTART } from "../../src/server/tasks/tasks";
 import { gitlinkAt, inMerge, inRebase, markerLeft } from "../../src/server/tasks/update";
-import { readSetupMark, setupHash, status, type Worktree, writeSetupMark, wtGit } from "../../src/server/tasks/worktree";
+import { commitStep, readSetupMark, setupHash, status, type Worktree, writeSetupMark, wtGit } from "../../src/server/tasks/worktree";
 import { MERGE_CONFLICTED, RESOLVE_STOPS } from "../../src/shared/task";
 import { readRecords } from "../support/fake-claude";
 import {
@@ -473,6 +473,233 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
       expect(row?.state).toBe("failed");
       expect(row?.detail.update).toMatchObject({ result: "restart", recovered: true });
       expect(row?.detail.notes).toContain("The app stopped during the update.");
+    },
+    SLOW,
+  );
+});
+
+// spec.md section 6.18.4, Copy: the app saves what a reset of an update drops, or it does not reset.
+describe("Resets of an update keep the work (spec.md section 6.18.4, Copy)", () => {
+  const patches = (w: Worktree) => join(w.dir, "..", "patches");
+  const headRef = async (s: S, commit: string) => {
+    const ref = `refs/rl/task/${s.task}/backup/head-${commit.slice(0, 12)}`;
+    const w = await s.wt();
+    return [
+      ref,
+      (await git([`--git-dir=${w.cache}`, "rev-parse", "--verify", "--quiet", ref], { env: w.env }).catch(() => "")).trim(),
+    ] as const;
+  };
+
+  test(
+    "Undo the update saves the uncommitted files and the head of the update, and names both; with no copy it changes nothing",
+    async () => {
+      const s = await builtTask();
+      const head = s.part().head;
+      const base = s.t().base_commit;
+      const n = await remoteCommit(s.r, "main", { "README.md": "new readme\n" });
+      s.mode("red");
+      expect((await update(s)).status).toBe(202);
+      const w = await s.wt();
+      const updated = await headOf(w);
+      // The user repairs the red checks by hand, then clicks Undo.
+      await write(w, { "src/feature.ts": "export const feature = 'by hand';\n", "src/mine.ts": "export const mine = 1;\n" });
+      const dir = patches(w);
+      writeFileSync(dir, "not a folder\n");
+      const undo = () => s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version });
+      const no = await undo();
+      expect(no.status).toBe(409);
+      expect((no as { error: string }).error).toStartWith(
+        "The app could not undo the update: The app could not save a copy of the work that is not committed, so it did not reset the files.",
+      );
+      expect((await status(w)).map((e) => e.path)).toEqual(["src/feature.ts", "src/mine.ts"]);
+      expect([await headOf(w), s.t().base_commit, taskDto(s.db, s.t()).canUndoUpdate]).toEqual([updated, n, true]);
+      rmSync(dir);
+      expect((await undo()).status).toBe(200);
+      expect([await headOf(w), s.t().base_commit, await status(w)]).toEqual([head, base, []]);
+      const row = s.steps()[0];
+      const patch = readFileSync(join(dir, `${row?.id}.patch`), "utf8");
+      expect(patch).toContain("+export const feature = 'by hand';");
+      expect(patch).toContain("+export const mine = 1;");
+      const [ref, kept] = await headRef(s, updated);
+      expect(kept).toBe(updated);
+      expect(row?.detail.notes).toEqual([
+        `The work that was not committed is in the patch ${row?.id}.patch.`,
+        `The old head is at ${ref}.`,
+      ]);
+    },
+    SLOW,
+  );
+
+  // An update row that the last stop cut in its git phase.
+  const cutUpdate = (s: S, head: string) =>
+    (
+      s.db
+        .query(`INSERT INTO task_step (task, part, kind, state, ord, item, detail_json, started_at)
+          VALUES ($t, $p, 'update', 'running', 1, 'U1', $d, 1) RETURNING id`)
+        .get({
+          t: s.task,
+          p: s.part().id,
+          d: JSON.stringify({ update: { repos: [], preHeads: [{ taskRepo: 0, head, baseCommit: s.base, pinned: null }] } }),
+        }) as { id: number }
+    ).id;
+
+  test(
+    "the recovery after a restart saves the files and the commits first; with no copy it resets nothing, says so, and Continue tries again",
+    async () => {
+      const s = await builtTask();
+      const head = s.part().head;
+      const w = await s.wt();
+      await write(w, { "src/more.ts": "export const more = 1;\n" });
+      const late = (await commitStep(w, "by hand", WHO, ["src/more.ts"])) as string;
+      await write(w, { "README.md": "by hand\n" });
+      const step = cutUpdate(s, head);
+      const dir = patches(w);
+      writeFileSync(dir, "not a folder\n");
+      recoverTasks(s.db, Date.now());
+      s.loop.recover(s.db);
+      await s.loop.idle(s.task);
+      const row = () => s.steps().find((x) => x.id === step);
+      expect([await headOf(w), (await status(w)).map((e) => e.path)]).toEqual([late, ["README.md"]]);
+      expect(row()?.detail.update).toMatchObject({ result: "restart", recovered: false });
+      const b = s.blocked();
+      expect([b?.kind, b?.step]).toEqual(["update", step]);
+      expect(b?.text).toContain("The app could not save a copy of the work that is not committed, so it did not reset the files.");
+      expect(b?.text).toEndWith("Continue tries again.");
+      // Continue while the fault stays: the same reason, no loop, and no lost file.
+      const go = async () => {
+        expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+        await s.loop.idle(s.task);
+      };
+      await go();
+      expect(s.blocked()?.text).toEndWith("Continue tries again.");
+      expect([await headOf(w), (await status(w)).map((e) => e.path)]).toEqual([late, ["README.md"]]);
+      rmSync(dir);
+      await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+      await go();
+      expect(row()?.detail.update).toMatchObject({ recovered: true });
+      expect(readFileSync(join(dir, `${step}.patch`), "utf8")).toContain("+by hand");
+      const [ref, kept] = await headRef(s, late);
+      expect(kept).toBe(late);
+      expect(row()?.detail.notes).toEqual(
+        expect.arrayContaining([`The work that was not committed is in the patch ${step}.patch.`, `The old head is at ${ref}.`]),
+      );
+      // The update of that Continue ran on the old heads.
+      expect(s.blocked()).toBeNull();
+      expect(s.steps().at(-1)?.kind).toBe("check");
+      expect(await status(w)).toEqual([]);
+      expect(await wtGit(w, ["log", "--format=%s"])).not.toContain("by hand");
+    },
+    SLOW,
+  );
+
+  test(
+    "an abort that cannot save its copy keeps the paused rebase and the edits; Continue then saves them and updates again",
+    async () => {
+      const half = { path: "repo/src/feature.ts", text: "export const feature = 'half resolved';\n" };
+      const q = { text: "Which side wins?", why: "Both change the line.", options: [], recommended: null };
+      const s = await builtTask({
+        seq: { "implement:resolve": [{ writes: [half], implement: implement({ question: q }) }, { writes: [RESOLVED] }] },
+      });
+      await remoteCommit(s.r, "main", BASE_FEATURE);
+      const w = await s.wt();
+      const dir = patches(w);
+      writeFileSync(dir, "not a folder\n");
+      expect((await update(s)).status).toBe(202);
+      const text = s.blocked()?.text ?? "";
+      expect(text).toStartWith(
+        "The update from main stopped: Claude could not resolve src/feature.ts: Which side wins? The app could not save a copy",
+      );
+      expect(text).toEndWith("Continue tries again.");
+      expect([await inRebase(w), readFileSync(join(w.repo, "src", "feature.ts"), "utf8")]).toEqual([true, half.text]);
+      const first = s.steps().find((x) => x.kind === "update");
+      expect(first?.detail.update).toMatchObject({ result: "restart", recovered: false });
+      rmSync(dir);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      const row = s.steps().find((x) => x.id === first?.id);
+      expect(row?.detail.update).toMatchObject({ recovered: true });
+      const named = row?.detail.notes.join("\n").match(/is in the patch (\S+)\.$/m)?.[1] as string;
+      expect(readFileSync(join(dir, named), "utf8")).toContain("half resolved");
+      expect([await inRebase(w), await status(w)]).toEqual([false, []]);
+      expect(readFileSync(join(w.repo, "src", "feature.ts"), "utf8")).toBe(RESOLVED.text);
+    },
+    SLOW,
+  );
+
+  test(
+    "a restart during the checks of an update restores the old base with the old head",
+    async () => {
+      const s = await builtTask();
+      const before = [s.part().head, s.t().base_commit];
+      await remoteCommit(s.r, "main", { "README.md": "new readme\n" });
+      s.mode("red");
+      expect((await update(s)).status).toBe(202);
+      const u = s.steps().find((x) => x.kind === "update");
+      expect(u?.detail.update?.postHeads).toHaveLength(1);
+      expect(s.t().base_commit).not.toBe(before[1] as string);
+      // The app stopped before the checks ended.
+      s.db
+        .query(
+          "UPDATE task_step SET state = 'running', ended_at = NULL, detail_json = json_set(detail_json, '$.update.result', NULL) WHERE id = $id",
+        )
+        .run({ id: u?.id as number });
+      s.db.query("UPDATE task SET blocked_json = NULL").run();
+      recoverTasks(s.db, Date.now());
+      s.loop.recover(s.db);
+      await s.loop.idle(s.task);
+      const w = await s.wt();
+      expect([s.part().head, s.t().base_commit, await headOf(w)]).toEqual([...before, before[0] as string]);
+      expect(s.blocked()?.text).toBe(UPDATE_RESTART);
+    },
+    SLOW,
+  );
+
+  test(
+    "the recovery of a cut rebase keeps the resolved text; files that only the app wrote give no copy, and a second recovery does nothing",
+    async () => {
+      const s = await builtTask();
+      const head = s.part().head;
+      const n = await remoteCommit(s.r, "main", BASE_FEATURE);
+      const w = await s.wt();
+      await git([`--git-dir=${w.cache}`, "fetch", "-q", s.r.remote, "+refs/heads/main:refs/rl/test/main"], { env: w.env });
+      const ids = { GIT_COMMITTER_NAME: WHO.name, GIT_COMMITTER_EMAIL: WHO.email, GIT_EDITOR: "true" };
+      await wtGit(w, ["rebase", "--onto", n, s.base, BRANCH], { extra: ids }).catch(() => "");
+      expect(await inRebase(w)).toBe(true);
+      await write(w, { "src/feature.ts": "export const feature = 'half resolved';\n" });
+      const step = cutUpdate(s, head);
+      const dir = patches(w);
+      const recover = async () => {
+        s.loop.recover(s.db);
+        await s.loop.idle(s.task);
+      };
+      recoverTasks(s.db, Date.now());
+      await recover();
+      const after = await s.wt();
+      expect([await inRebase(after), await headOf(after), await status(after)]).toEqual([false, head, []]);
+      expect((await wtGit(after, ["symbolic-ref", "HEAD"])).trim()).toBe(`refs/heads/${BRANCH}`);
+      const files = readdirSync(dir);
+      expect(files).toHaveLength(1);
+      expect(readFileSync(join(dir, files[0] as string), "utf8")).toContain("half resolved");
+      expect(
+        s
+          .steps()
+          .find((x) => x.id === step)
+          ?.detail.notes.join("\n"),
+      ).toContain(`is in the patch ${files[0]}.`);
+      await recover();
+      expect(readdirSync(dir)).toEqual(files);
+      // A second cut update with setup files and check files only.
+      writeSetupMark(after, { hash: "h", files: [".venv/site.py"] });
+      const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "base", state: "ok" });
+      endStep(s.db, check, "ok", { madeNew: ["out/stamp.txt"] });
+      await write(after, { ".venv/site.py": "# venv\n", "out/stamp.txt": "1\n" });
+      const second = cutUpdate(s, head);
+      recoverTasks(s.db, Date.now());
+      await recover();
+      expect(s.steps().find((x) => x.id === second)?.detail.update).toMatchObject({ recovered: true });
+      expect(readdirSync(dir)).toEqual(files);
+      expect(await status(after)).toEqual([]);
     },
     SLOW,
   );

@@ -21,6 +21,7 @@
 - Notifications: the end of Draft replies, Fix, Ask, a talk about a finding, and Write description now notifies you too. You get none for a run that you cancel, or while you look at its pull request.
 - Notifications: on your first run that takes over a minute, the list offers to turn notifications on. "No thanks" ends the offer for good.
 - Threads: a thread with a reply that you did not post yet says "Reply drafted" and not "Answered".
+- Build a Jira task: the app now saves your uncommitted files and commits before each reset of the task folder, also for "Undo the update" and after a restart. The step names the saved copy. When the app cannot save the copy, it keeps your files, gives the reason, and lets you try again.
 - Build a Jira task: when Claude finds during the build that the change needs another repository, it now asks you. "Add the repository" lets Claude change it too, and "Go on without it" finishes the task without it.
 - Build a Jira task: when a submodule or another repository changes for the first time after the main pull request opened, the task now offers "Push and open the PR for PROJ/lib…". Before, that change got no pull request.
 - Build a Jira task: when the main pull request merged first, the task still offers "Push and open the PR for PROJ/lib…" for an added repository that has commits and no pull request. Before, the task ended without it.

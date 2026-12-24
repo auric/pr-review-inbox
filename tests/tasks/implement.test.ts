@@ -643,6 +643,49 @@ describe("implement run", () => {
     SLOW,
   );
 
+  test(
+    "an undo that cannot save its patch leaves every file, for the problem paths and for the full reset; the step stops with the reason",
+    async () => {
+      const s = await setup();
+      writeFileSync(join(s.wt.repo, "src", "app.ts"), "changed\n");
+      writeFileSync(join(s.wt.repo, "AGENTS.md"), "planted\n");
+      const o = { allow: [], ignored: await ignoredSnapshot(s.wt) };
+      const check = await pathCheck(s.wt, o);
+      const dir = join(s.root, "patches");
+      const file = join(dir, "5.patch");
+      const text = "The app could not save a copy of the work that is not committed, so it did not reset the files.";
+      const undo = async () => (await undoStep(s.wt, s.base, check, file, o).catch((e) => e as Error)) as Error;
+      writeFileSync(dir, "not a folder\n");
+      expect((await undo()).message).toStartWith(text);
+      expect((await status(s.wt)).map((e) => e.path).sort()).toEqual(["AGENTS.md", "src/app.ts"]);
+      rmSync(dir);
+      // Only the second patch fails, the one of the full reset. The error names the first one.
+      mkdirSync(join(s.wt.repo, "docs"));
+      writeFileSync(join(s.wt.repo, "docs", "CLAUDE.md"), "planted\n");
+      const spawn = Bun.spawn;
+      let diffs = 0;
+      (Bun as { spawn: unknown }).spawn = (cmd: string[], opts: unknown) =>
+        (spawn as (a: unknown, b: unknown) => unknown)(cmd.includes("--binary") && ++diffs === 2 ? ["git", "no-such-command"] : cmd, opts);
+      const second = await undo().finally(() => ((Bun as { spawn: unknown }).spawn = spawn));
+      expect(second.message).toStartWith(text);
+      expect(second.message).toEndWith("5.patch holds the undone paths.");
+      expect((await status(s.wt)).map((e) => e.path).sort()).toEqual(["docs/CLAUDE.md", "src/app.ts"]);
+      // A step run: the row fails, the task stops with the text, and the files wait for Continue.
+      rmSync(join(s.wt.repo, "docs"), { recursive: true });
+      writeFileSync(join(s.wt.dir, "..", "patches"), "not a folder\n");
+      s.scenario({ writes: [{ path: "repo/docs/AGENTS.md", text: "planted\n" }] });
+      const { outcome } = await s.step();
+      expect(outcome).toMatchObject({ status: "failed", broken: true });
+      expect(existsSync(join(s.wt.repo, "docs", "AGENTS.md"))).toBe(true);
+      expect(readFileSync(join(s.wt.repo, "src", "app.ts"), "utf8")).toBe("changed\n");
+      const detail = JSON.parse(s.stepRow(outcome?.step as number).detail_json);
+      expect([detail.checked, detail.patch]).toEqual([false, null]);
+      expect(detail.notes[0]).toStartWith(text);
+      expect(taskRow(s.db, s.task)?.state).toBe("stopped");
+    },
+    SLOW,
+  );
+
   // fix-setup-checks.md section 4.2: the new untracked files of a check (StepDetail.madeNew) and the setup files are app files.
   const appSetup = async () => {
     const s = await setup();
@@ -741,8 +784,13 @@ describe("implement run", () => {
         s.db.query("UPDATE task SET blocked_json = NULL").run();
         s.scenario({ writes: [...c.writes, kept] });
         const { outcome } = await s.step();
-        await expectUndone(s, s.wt, outcome, c.path, ["src/app.ts"]);
+        const detail = await expectUndone(s, s.wt, outcome, c.path, ["src/app.ts"]);
         expect(readFileSync(join(s.wt.repo, "src", "app.ts"), "utf8")).toBe("kept\n");
+        // No patch can hold a nested repository, so it moves whole.
+        const nested = `${outcome?.step}.files`;
+        const note = `The app moved vendor/ to ${nested} in the patches folder, because it is a git repository of its own.`;
+        expect(detail.notes.includes(note)).toBe(c.path === "vendor/");
+        if (c.path === "vendor/") expect(readFileSync(join(s.wt.dir, "..", "patches", nested, "vendor", "x.ts"), "utf8")).toBe("x\n");
       }
       // git-deny.md fix F: the git link is git state. The app writes it back before any git call, and the reason says so. The files that
       // pass the path check stay (part-session.md section 3 item 3).
@@ -809,14 +857,15 @@ describe("implement run", () => {
       await expectUndone(s, s.wt, outcome, "ignored/build.log", ["src/app.ts"]);
       expect(JSON.parse(s.stepRow(outcome?.step as number).detail_json).deniedPaths).toEqual(["ignored/build.log", "ignored/evil.js"]);
       // A changed ignored file has no copy to restore, so both files go, and setup runs before the next step. The tracked edit and the
-      // ignored file that the step did not touch stay. git status lists no problem path, so no patch is saved.
+      // ignored file that the step did not touch stay. The patch holds the two files as the step left them.
       expect(existsSync(join(s.wt.repo, "ignored", "evil.js"))).toBe(false);
       expect(existsSync(join(s.wt.repo, "ignored", "build.log"))).toBe(false);
       expect(readFileSync(join(s.wt.repo, "ignored", "keep.log"), "utf8")).toBe("older output\n");
       expect(readFileSync(join(s.wt.repo, "src", "app.ts"), "utf8")).toBe("changed\n");
       expect(readSetupMark(s.wt)).toBeNull();
-      expect(outcome?.patch).toBeNull();
-      expect(existsSync(join(s.wt.dir, "..", "patches", `${outcome?.step}.patch`))).toBe(false);
+      const saved = readFileSync(outcome?.patch as string, "utf8");
+      expect(saved).toContain("+planted");
+      expect(saved).toContain("+changed by the step");
     },
     SLOW,
   );

@@ -294,6 +294,77 @@ describe("task worktree", () => {
   );
 });
 
+// spec.md section 6.8, Copy: an open that puts a folder back on its branch drops no file and no commit without a copy.
+describe("an open of a folder that is not on its branch", () => {
+  const list = (s: Awaited<ReturnType<typeof setup>>) => join(partDir(s.dataDir, s.db, 1, 1), "..", "patches");
+
+  test(
+    "the uncommitted files go to a patch and the head to a ref; ignored files stay; with no copy the open refuses and changes nothing",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "README.md"), "v2\n");
+      const head = await commitStep(wt, "K-1: v2", WHO, []);
+      await wtGit(wt, ["checkout", "-q", "-b", "mine"]);
+      writeFileSync(join(wt.repo, "src", "app.ts"), "on my branch\n");
+      const mine = (await commitStep(wt, "mine", WHO, [])) as string;
+      writeFileSync(join(wt.repo, "README.md"), "not committed\n");
+      writeFileSync(join(wt.repo, "notes.txt"), "work in progress\n");
+      mkdirSync(join(wt.repo, "ignored"));
+      writeFileSync(join(wt.repo, "ignored", "local.env"), "A=1\n");
+      writeFileSync(list(s), "not a folder\n");
+      const failed = await s.open().catch((e) => e as Error);
+      expect((failed as Error).message).toStartWith("The app could not save a copy of the work that is not committed");
+      expect((failed as Error).message).toContain(wt.repo);
+      expect((await status(wt)).map((e) => e.path)).toEqual(["README.md", "notes.txt"]);
+      expect(await headOf(wt)).toBe(mine);
+      rmSync(list(s));
+      const again = await s.open();
+      expect([await headOf(again), await status(again)]).toEqual([head as string, []]);
+      expect((await wtGit(again, ["symbolic-ref", "HEAD"])).trim()).toBe("refs/heads/feature/K-1-thing");
+      const patch = readFileSync(join(list(s), "part-1.patch"), "utf8");
+      expect(patch).toContain("+not committed");
+      expect(patch).toContain("+work in progress");
+      expect((await wtGit(again, ["rev-parse", `refs/rl/task/1/backup/head-${mine.slice(0, 12)}`])).trim()).toBe(mine);
+      expect(readFileSync(join(again.repo, "ignored", "local.env"), "utf8")).toBe("A=1\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a paused rebase with a staged delete ends, and a folder whose git data is gone moves aside as a whole",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "src", "app.ts"), "task\n");
+      const head = await commitStep(wt, "K-1: task", WHO, []);
+      await wtGit(wt, ["checkout", "-q", "--detach", s.base]);
+      writeFileSync(join(wt.repo, "src", "app.ts"), "base\n");
+      rmSync(join(wt.repo, "README.md"));
+      const onto = await commitStep(wt, "base", WHO, []);
+      await wtGit(wt, ["checkout", "-q", "feature/K-1-thing"]);
+      const extra = { GIT_COMMITTER_NAME: WHO.name, GIT_COMMITTER_EMAIL: WHO.email, GIT_EDITOR: "true" };
+      await wtGit(wt, ["rebase", "--onto", onto as string, s.base], { extra }).catch(() => "");
+      await wtGit(wt, ["rm", "-q", "sub/code.ts"]);
+      expect(existsSync(join(wt.admin, "rebase-merge"))).toBe(true);
+      const again = await s.open();
+      expect(existsSync(join(again.admin, "rebase-merge"))).toBe(false);
+      expect([await headOf(again), await status(again)]).toEqual([head as string, []]);
+      const patch = readFileSync(join(list(s), "part-1.patch"), "utf8");
+      expect(patch).toContain("diff --git a/src/app.ts b/src/app.ts");
+      expect(patch).toContain("diff --git a/sub/code.ts b/sub/code.ts");
+      // The user moved the data folder, so no entry of the cache names this folder.
+      writeFileSync(join(again.repo, "notes.txt"), "work in progress\n");
+      rmSync(join(again.repo, ".git"));
+      rmSync(again.admin, { recursive: true, force: true });
+      const made = await s.open();
+      expect([await headOf(made), await status(made)]).toEqual([head as string, []]);
+      expect(readFileSync(join(list(s), "part-1.1.files", "notes.txt"), "utf8")).toBe("work in progress\n");
+    },
+    SLOW,
+  );
+});
+
 describe("commit and setup mark (spec.md section 6.7)", () => {
   test(
     "commitStep stages tracked edits, deletes, and only the listed new files; newFiles shows a folder that is new as a whole once",

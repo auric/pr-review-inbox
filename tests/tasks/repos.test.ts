@@ -603,6 +603,10 @@ describe("the path check per repository (AC-B35)", () => {
     expect(tc.locked).toEqual({ path: "vendor/new.txt", reason: REPO_REASON.otherServer });
     const u = await undoTrees(p.trees, tc, await headOf(p.main), join(s.root, "patches", "8.patch"), { allow: [] });
     expect(u.full).toBe(false);
+    // No git call lists the file, so it moves beside the patches.
+    const files = `8-${p.tree("vendor").row.id}.files`;
+    expect(u.moved).toEqual([`The app moved the files of vendor to ${files} in the patches folder.`]);
+    expect(readFileSync(join(s.root, "patches", files, "new.txt"), "utf8")).toBe("x");
     expect(readdirSync(p.at("vendor"))).toEqual([]);
     expect(readFileSync(p.at("src/app.ts"), "utf8")).toBe("export const app = 2;\n");
   });

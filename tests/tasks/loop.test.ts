@@ -25,7 +25,7 @@ import { git, gitEnv } from "../../src/server/review/git";
 import { TASK_NOTE_FILE, TASK_NOTE_POINTER, TASK_NOTE_TRUST } from "../../src/server/review/instructions";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
-import { cutJson, madeSet, mainPath, PATCH_LOST, type StepOutcome, startStep } from "../../src/server/tasks/implement";
+import { cutJson, madeSet, mainPath, type StepOutcome, startStep } from "../../src/server/tasks/implement";
 import {
   changedLines,
   createLoop,
@@ -1279,7 +1279,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
   );
 
   test(
-    "AC-B215: a reset whose patch cannot be saved still marks the step, so the next run reads that the app reset the work",
+    "AC-B215: a reset whose patch cannot be saved does not run: the task stops with the reason, the work stays, and Continue tries again",
     async () => {
       // As in the AC-B216 test: the build run halts before its question row exists, so the Continue rule resets its work.
       const s = await setup({
@@ -1298,12 +1298,54 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       const impl = s.steps().find((x) => x.kind === "implement") as Step;
       expect([impl.state, JSON.parse(impl.detail_json).checked]).toEqual(["ok", false]);
       // A file in place of the patches folder makes each patch save fail.
-      writeFileSync(join((await s.wt()).dir, "..", "patches"), "not a folder\n");
+      const w = await s.wt();
+      const patches = join(w.dir, "..", "patches");
+      writeFileSync(patches, "not a folder\n");
+      const resume = async () => {
+        expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+        await s.loop.idle(s.task);
+      };
+      const mark = () => JSON.parse((s.steps().find((x) => x.id === impl.id) as Step).detail_json).patch;
+      const work = readFileSync(join(w.repo, "src", "feature.ts"), "utf8");
+      for (let k = 0; k < 2; k++) {
+        await resume();
+        expect(s.t().state).toBe("stopped");
+        expect(s.blocked()?.text).toContain(
+          "The app could not save a copy of the work that is not committed, so it did not reset the files.",
+        );
+        expect([readFileSync(join(w.repo, "src", "feature.ts"), "utf8"), mark()]).toEqual([work, null]);
+        expect(s.runCalls().filter((c) => s.modeOf(c) === "build")).toHaveLength(1);
+      }
+      rmSync(patches);
+      await resume();
+      expect(mark()).toBe(`${impl.id}.patch`);
+      const again = s.runCalls().filter((c) => s.modeOf(c) === "build")[1] as Call;
+      expect(again.context["continue-diff.md"]).toContain("+export const feature = 'todo';");
+    },
+    SLOW,
+  );
+
+  test(
+    "a Tell Claude run whose undo cannot save its patch gives a reason, keeps every file, and Continue goes on after the fault is gone",
+    async () => {
+      const s = await setup({ mode: "late-red", runLimits: { testFixTries: 1 } });
+      await s.build();
+      const w = await s.wt();
+      const patches = join(w.dir, "..", "patches");
+      writeFileSync(patches, "not a folder\n");
+      s.scenario({ seq: { "implement:instruct": [{ writes: [{ path: "repo/docs/AGENTS.md", text: "planted\n" }] }, { writes: [] }] } });
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change the docs." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toMatchObject({ kind: "error", cause: "run" });
+      expect(s.blocked()?.text).toContain("so it did not reset the files.");
+      expect((await status(w)).map((e) => e.path).sort()).toEqual(["docs/AGENTS.md", "src/feature.ts", "tests/feature.test.ts"]);
+      rmSync(patches);
       expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
       await s.loop.idle(s.task);
-      expect(JSON.parse((s.steps().find((x) => x.id === impl.id) as Step).detail_json).patch).toBe(PATCH_LOST);
-      const again = s.runCalls().filter((c) => s.modeOf(c) === "build")[1] as Call;
-      expect(again.context["step.md"]).toContain("The app reset the work of the last run to the last commit.");
+      expect(existsSync(join(w.repo, "docs", "AGENTS.md"))).toBe(false);
+      const saved = readdirSync(patches).map((f) => readFileSync(join(patches, f), "utf8"));
+      expect(saved[0]).toContain("diff --git a/docs/AGENTS.md b/docs/AGENTS.md");
+      expect(saved[0]).toContain("diff --git a/src/feature.ts b/src/feature.ts");
     },
     SLOW,
   );
