@@ -84,4 +84,15 @@ test("AC-M5: a reason chip after a discard stores the reason, and Review quality
   await expect(cells.nth(4)).toHaveText("1Not a bug 1");
   expect(await cells.nth(5).evaluate((e) => e.firstChild?.textContent)).toBe("2");
   await expect(cells.nth(5).locator("span")).toHaveText(["0 resolved or fixed (0%)", "0 outdated (0%)"]);
+
+  // Your decisions: 2 posted, and the nit of the fold counts apart. Fewer than 10 findings show no percent.
+  const own = section.locator("[data-decisions]");
+  await own.getByRole("button", { name: "Severity" }).click();
+  const at = (key: string) => own.locator(`[data-decision-row="${key}"]`).locator("th, td");
+  await expect(at("blocker")).toHaveText(["Blocker", "1", "1", "0", "0"]);
+  await expect(at("nit")).toHaveText(["Nit", "0", "0", "01 more from a fold", "0"]);
+  await own.getByRole("button", { name: "File kind" }).click();
+  await own.getByRole("button", { name: "All time" }).click();
+  await expect(at("product")).toHaveText(["Product code", "2", "2", "0", "0"]);
+  await expect(at("document")).toHaveText(["Documents", "0", "0", "01 more from a fold", "0"]);
 });

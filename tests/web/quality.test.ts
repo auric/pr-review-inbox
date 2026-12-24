@@ -3,8 +3,17 @@
 
 // Addressed rate of posted findings (docs/plans/review-v2/spec.md AC-R30): the rows and texts of Settings, Review quality.
 import { describe, expect, test } from "bun:test";
-import type { PostOutcomes, ReviewStatsDto } from "../../src/shared/dto";
-import { addressedRows, addressedText, pendingText, severityText, withdrawnText } from "../../src/web/settings/quality";
+import { DECISION_KEYS, DECISION_SPLITS, type PostOutcomes, type ReviewStatsDto } from "../../src/shared/dto";
+import {
+  addressedRows,
+  addressedText,
+  keyLabel,
+  pendingText,
+  severityText,
+  shareText,
+  undecided,
+  withdrawnText,
+} from "../../src/web/settings/quality";
 
 const ZERO: PostOutcomes = { addressed: 0, open: 0, pending: 0, withdrawn: 0 };
 const stats = (profile: string, promptVersion: string, outcomes: Partial<ReviewStatsDto["outcomes"]>) =>
@@ -51,5 +60,18 @@ describe("addressed rate model (AC-R30)", () => {
     const all = rows[0]?.all as PostOutcomes;
     expect([addressedText(all), withdrawnText(all)]).toEqual(["Addressed: 1 of 2 posted findings (50%)", "3 withdrawn"]);
     expect([severityText({ ...ZERO, withdrawn: 1 }), withdrawnText(ZERO)]).toEqual(["–", ""]);
+  });
+});
+
+describe("the decisions table", () => {
+  test("a share shows no percent below 10 findings", () => {
+    expect(shareText(3, 9)).toBe("3");
+    expect(shareText(3, 10)).toBe("3 (30%)");
+    expect(shareText(0, 0)).toBe("0");
+  });
+
+  test("each key has plain words, and the undecided ones are the rest of the shown ones", () => {
+    for (const split of DECISION_SPLITS) for (const key of DECISION_KEYS[split]) expect(keyLabel(split, key)).not.toBe(key);
+    expect(undecided({ key: "major", shown: 12, posted: 5, discarded: 4, more: { posted: 2, discarded: 0 } })).toBe(3);
   });
 });

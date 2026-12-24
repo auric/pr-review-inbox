@@ -1858,6 +1858,25 @@ export type ReviewStatsDto = {
 // neither addressed nor open.
 export type PostOutcomes = { addressed: number; open: number; pending: number; withdrawn: number };
 
+export type FileKind = "product" | "test" | "document";
+// GET /api/stats/decisions?days=30: what you did with the findings of the review runs that started in the last `days` days.
+// 0: all time.
+export const decisionStatsInput = z.object({ days: z.coerce.number().int().min(0).max(365).default(30) });
+export const DECISION_SPLITS = ["outcome", "severity", "file", "check"] as const;
+export type DecisionSplit = (typeof DECISION_SPLITS)[number];
+// The keys of the splits. outcome: the verdict of the check step. check: the check section that found it. core: no section.
+export const DECISION_KEYS = {
+  outcome: ["confirmed", "unsure", "refuted", "unchecked"],
+  severity: severities,
+  file: ["product", "test", "document"],
+  check: ["core", ...MODULE_IDS],
+} as const;
+// A finding counts once, as in ReviewStatsDto. shown: in the main list of the run volume. posted: shown, on the forge, and not withdrawn.
+// discarded: shown, and discarded or withdrawn by you. The other shown ones are not decided. more: the ones from a fold, which are not in
+// shown. A split has only the rows with a count.
+export type DecisionRow = { key: string; shown: number; posted: number; discarded: number; more: { posted: number; discarded: number } };
+export type DecisionStatsDto = Record<DecisionSplit, DecisionRow[]>;
+
 // ---------- Build a Jira task (docs/plans/review-v2/spec.md sections 6.3 and 6.11) ----------
 
 // spec.md section 6.11. JIRA_KEY above is the rule of a Jira fetch.

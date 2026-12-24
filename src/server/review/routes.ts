@@ -16,6 +16,7 @@ import {
   askInput,
   briefInput,
   type DescriptionConflict,
+  decisionStatsInput,
   describeUpdateInput,
   discussInput,
   fixRunInput,
@@ -37,7 +38,7 @@ import { riskDraft } from "./explain-draft";
 import { threadHistory } from "./history";
 import { triage } from "./items";
 import type { ReviewJobs } from "./jobs";
-import { reviewStats } from "./stats";
+import { decisionStats, reviewStats } from "./stats";
 
 const positiveId = (what: string) =>
   validator("param", (v: Record<string, string>, c) => {
@@ -444,6 +445,17 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       (c) => {
         const db = review.open();
         return c.json(db ? reviewStats(db, c.req.valid("query").days) : [], 200);
+      },
+    )
+    .get(
+      "/stats/decisions",
+      validator("query", (v, c) => {
+        const r = decisionStatsInput.safeParse(v);
+        return r.success ? r.data : c.json<ApiError>({ error: "Invalid number of days. Use 0 to 365." }, 400);
+      }),
+      (c) => {
+        const db = review.open();
+        return db ? c.json(decisionStats(db, c.req.valid("query").days), 200) : c.json(unconfigured, 409);
       },
     )
     .post("/runs/:id/cancel", runParam, (c) => {

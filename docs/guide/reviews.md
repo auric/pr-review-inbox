@@ -210,6 +210,15 @@ The table "Addressed by a later change" shows, per prompt version and severity, 
 - It stays pending, and out of Y, until the pull request gets new commits, is merged, or is declined.
 - A finding that you withdrew in its thread is not addressed. It is out of Y and shows as "N withdrawn".
 
+The table "What you did with the findings" counts your own decisions. Pick how to split it: by the check result, the severity, the file kind (product code, tests, documents), or the topic (what the review looked for). Pick the last 30 days or all time.
+
+- Shown: the findings of the Drafts list, not those of a fold. A finding from a fold that you posted or discarded shows as "N more from a fold".
+- Posted: you posted it and did not withdraw it.
+- Discarded or withdrawn: you discarded it, or you withdrew it in its thread.
+- Not decided: all other shown findings. They include the ones that you accepted and did not post, and the ones that a later commit or review closed.
+- A refuted finding is hidden, so it counts only after you restored it.
+- Percentages show from 10 findings.
+
 These counts never hide or change a finding.
 
 ![Settings, Review quality](../screenshots/settings-quality.webp)

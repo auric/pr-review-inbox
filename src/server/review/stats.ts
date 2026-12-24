@@ -5,6 +5,10 @@
 // from the existing rows. No table of its own.
 import type { Database } from "bun:sqlite";
 import {
+  DECISION_KEYS,
+  type DecisionRow,
+  type DecisionSplit,
+  type DecisionStatsDto,
   DISCARD_REASONS,
   type PostOutcomes,
   type ReviewStatsDto,
@@ -14,6 +18,7 @@ import {
   type Volume,
 } from "../../shared/dto";
 import { type Carried, displayGroup, type FindingPayload, type SessionMark, severities } from "../../shared/review";
+import { fileKind } from "./file-kind";
 import { NOT_REVISION } from "./run-rows";
 
 const DAY_MS = 86_400_000;
@@ -64,6 +69,18 @@ const SQL = {
     WHERE i.kind = 'question' AND json_extract(i.payload_json, '$.fromRisk') IS NOT NULL AND ${NOT_REVISION}
       AND r.pr IS NOT NULL AND r.kind = 'review' AND r.status IN ('completed', 'incomplete') AND r.started_at >= $since
     ORDER BY i.id`,
+  // The findings of the runs of SQL.items, for all time too, so it has no subquery per row.
+  decided: `SELECT i.id, i.status, i.path, i.payload_json, json_extract(r.summary_json, '$.volume') AS volume
+    FROM review_item i JOIN review_run r ON r.id = i.run
+    WHERE i.kind = 'finding' AND r.pr IS NOT NULL AND r.kind = 'review' AND r.status IN ('completed', 'incomplete') AND r.started_at >= $since
+    ORDER BY i.id`,
+  copied: `SELECT DISTINCT json_extract(payload_json, '$.carried.from') AS id FROM review_item
+    WHERE kind = 'finding' AND json_extract(payload_json, '$.carried.from') IS NOT NULL`,
+  // The rule of withdrawn in SQL.items.
+  withdrawn: `SELECT DISTINCT json_extract(p.items_json, '$[0].id') AS id FROM post p
+      JOIN post w ON w.pr = p.pr AND w.resolve_root = p.remote_id AND w.resolve_state = 'done' AND w.state = 'confirmed'
+      JOIN review_item r ON r.id = json_extract(w.items_json, '$[0].id') AND r.kind = 'reply'
+    WHERE p.kind = 'inline' AND p.state = 'confirmed' AND ${WITHDRAWAL}`,
 };
 
 type RunRow = {
@@ -279,4 +296,51 @@ export function reviewStats(db: Database, days: number, now = Date.now()): Revie
   return [...groups.values()]
     .map((g) => ({ ...g.dto, medianMinutes: median(g.minutes) }))
     .sort((a, b) => a.profile.localeCompare(b.profile) || b.promptVersion.localeCompare(a.promptVersion, undefined, { numeric: true }));
+}
+
+type DecidedRow = { id: number; status: string; path: string | null; payload_json: string; volume: Volume | null };
+const VERDICT: Partial<Record<string, string>> = { confirmed: "confirmed", unsure: "unsure", question: "unsure", refuted: "refuted" };
+
+// The decisions of the user per check outcome, severity, file kind, and check. days 0: all time.
+export function decisionStats(db: Database, days: number, now = Date.now()): DecisionStatsDto {
+  const since = days === 0 ? 0 : now - days * DAY_MS;
+  const items = (db.query(SQL.decided).all({ since }) as DecidedRow[]).map((r) => ({
+    ...r,
+    p: JSON.parse(r.payload_json) as StatsPayload,
+  }));
+  const ids = (sql: string) => new Set((db.query(sql).all() as { id: number }[]).map((r) => r.id));
+  const copied = ids(SQL.copied);
+  const withdrawn = ids(SQL.withdrawn);
+  const last = lastCopy(items);
+  const splits = Object.keys(DECISION_KEYS) as DecisionSplit[];
+  const out = Object.fromEntries(
+    splits.map((s) => [
+      s,
+      DECISION_KEYS[s].map((key): DecisionRow => ({ key, shown: 0, posted: 0, discarded: 0, more: { posted: 0, discarded: 0 } })),
+    ]),
+  ) as DecisionStatsDto;
+  for (const i of items) {
+    if (i.p.carried || i.p.revises !== undefined) continue;
+    const end = last(i);
+    const drop = end.status === "posted" ? withdrawn.has(end.id) : end.status === "discarded" && userDiscard(end.p, copied.has(end.id));
+    const did = drop ? "discarded" : end.status === "posted" ? "posted" : null;
+    const shown = displayGroup(i.p, i.volume ?? undefined) === "main";
+    if (!shown && !did) continue;
+    // The finder writes module, so it can hold any text.
+    const module = i.p.module ?? "core";
+    const keys: Record<DecisionSplit, string> = {
+      outcome: VERDICT[i.p.verify?.verdict ?? ""] ?? "unchecked",
+      severity: i.p.severity,
+      file: fileKind(i.path ?? ""),
+      check: (DECISION_KEYS.check as readonly string[]).includes(module) ? module : "core",
+    };
+    for (const s of splits) {
+      const row = out[s].find((r) => r.key === keys[s]);
+      if (!row) continue;
+      if (shown) row.shown++;
+      if (did) (shown ? row : row.more)[did]++;
+    }
+  }
+  for (const s of splits) out[s] = out[s].filter((r) => r.shown + r.more.posted + r.more.discarded > 0);
+  return out;
 }

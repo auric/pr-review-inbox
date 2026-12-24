@@ -15,6 +15,7 @@ import { z } from "zod";
 import { removePathSync } from "../../src/server/remove";
 import { REVIEWER_MIN_FILES, REVIEWER_MIN_LINES } from "../../src/server/review/catalog";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
+import { fileKind } from "../../src/server/review/file-kind";
 import { GitError, git, gitEnv } from "../../src/server/review/git";
 import { diffArgs } from "../../src/server/review/workspace";
 import type { Severity } from "../../src/shared/review";
@@ -42,7 +43,7 @@ import {
   readFrozen,
   writeBundle,
 } from "./local";
-import { fileKind, LOCAL_TOLERANCE, overlaps } from "./score";
+import { LOCAL_TOLERANCE, overlaps } from "./score";
 
 const REPO = resolve(import.meta.dir, "../..");
 const USAGE = [

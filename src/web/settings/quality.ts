@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Addressed rate of posted findings (docs/plans/review-v2/spec.md AC-R30): one row per prompt version over all profiles.
-import { type PostOutcomes, type ReviewStatsDto, riskOutcomes } from "../../shared/dto";
+import { type DecisionRow, type DecisionSplit, type PostOutcomes, type ReviewStatsDto, riskOutcomes } from "../../shared/dto";
 import { type Severity, severities } from "../../shared/review";
-import { RISK_WORD } from "../review/model";
+import { MODULE_LABEL, RISK_WORD, SEVERITY } from "../review/model";
 
 export type AddressedRow = { promptVersion: string; all: PostOutcomes; bySeverity: Record<Severity, PostOutcomes> };
 
@@ -74,3 +74,24 @@ export const severityText = (o: PostOutcomes) => (o.addressed + o.open + o.pendi
 export const pendingText = (o: PostOutcomes) => (o.pending ? `${o.pending} pending` : "");
 // docs/plans/review-v2/recheck-findings.md section 6.12: the findings that you withdrew in their threads.
 export const withdrawnText = (o: PostOutcomes) => (o.withdrawn ? `${o.withdrawn} withdrawn` : "");
+
+// ---------- What you did with the findings ----------
+
+export const SPLIT_LABEL: Record<DecisionSplit, string> = {
+  outcome: "Check result",
+  severity: "Severity",
+  file: "File kind",
+  check: "Topic",
+};
+const KEY_LABEL: Record<DecisionSplit, Partial<Record<string, string>>> = {
+  outcome: { confirmed: "Confirmed", unsure: "Low confidence", refuted: "Refuted", unchecked: "Not checked" },
+  severity: SEVERITY,
+  file: { product: "Product code", test: "Tests", document: "Documents" },
+  check: { core: "Bugs in general", ...MODULE_LABEL },
+};
+export const keyLabel = (split: DecisionSplit, key: string) => KEY_LABEL[split][key] ?? key;
+
+// A share of fewer findings says nothing, so it shows no percent.
+export const MIN_SHARE = 10;
+export const shareText = (n: number, shown: number) => (shown < MIN_SHARE ? String(n) : `${n} (${Math.round((n / shown) * 100)}%)`);
+export const undecided = (r: DecisionRow) => r.shown - r.posted - r.discarded;

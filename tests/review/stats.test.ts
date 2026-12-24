@@ -8,9 +8,9 @@ import { createLive } from "../../src/server/live";
 import { triage } from "../../src/server/review/items";
 import type { ReviewJobs } from "../../src/server/review/jobs";
 import { createReviewRoutes } from "../../src/server/review/routes";
-import { postOutcome, reviewStats } from "../../src/server/review/stats";
+import { decisionStats, postOutcome, reviewStats } from "../../src/server/review/stats";
 import { openDb } from "../../src/server/storage/db";
-import type { ReviewStatsDto } from "../../src/shared/dto";
+import type { DecisionStatsDto, ReviewStatsDto } from "../../src/shared/dto";
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -464,5 +464,101 @@ describe("GET /api/stats/review", () => {
     for (const bad of ["0", "366", "1.5", "x"]) expect((await app(s.db).request(`/stats/review?days=${bad}`)).status).toBe(400);
     const none = await app(null).request("/stats/review");
     expect(await none.json()).toEqual([]);
+  });
+});
+
+describe("decisionStats", () => {
+  const none = { posted: 0, discarded: 0 };
+
+  // One run of the last 30 days and one older run.
+  function decided() {
+    const s = setup();
+    const at = (id: number, path: string) => s.db.query("UPDATE review_item SET path = $path WHERE id = $id").run({ id, path });
+    const r = s.run({ started: NOW - 2 * DAY, summary: { volume: "balanced" } });
+    const yes = { verify: { verdict: "confirmed" } };
+    s.finding(r, "posted", { ...yes, severity: "blocker" });
+    at(s.finding(r, "discarded", { ...yes, module: "security" }), "tests/a.test.ts");
+    s.finding(r, "accepted", yes);
+    s.finding(r, "new", { ...yes, module: "made up" });
+    // A fix commit closed it, so it is no decision.
+    s.finding(r, "discarded", { ...yes, fixed: { id: 1, commit: "c", short: "c", was: "new" } });
+    // The fold of the balanced volume: only a decision counts, apart from the shown ones.
+    at(s.finding(r, "posted", { severity: "minor", verify: { verdict: "unsure" } }), "docs/a.md");
+    s.finding(r, "new", { severity: "minor", verify: { verdict: "unsure" } });
+    // Refuted: hidden, and then one that the user restored.
+    s.finding(r, "discarded", { verify: { verdict: "refuted" }, discardedBy: "verify" });
+    s.finding(r, "new", { verify: { verdict: "refuted" } });
+    s.finding(r, "new", { revises: 1 });
+    const old = s.run({ started: NOW - 400 * DAY });
+    s.finding(old, "posted", { severity: "nit" });
+    s.finding(s.run({ started: NOW - DAY, status: "failed" }), "posted");
+    return { ...s, run: r };
+  }
+
+  test("counts each finding once per split, and a decision from a fold apart", () => {
+    const { db } = decided();
+    const d = decisionStats(db, 30, NOW);
+    expect(d.outcome).toEqual([
+      { key: "confirmed", shown: 5, posted: 1, discarded: 1, more: none },
+      { key: "unsure", shown: 0, posted: 0, discarded: 0, more: { posted: 1, discarded: 0 } },
+      { key: "refuted", shown: 1, posted: 0, discarded: 0, more: none },
+    ]);
+    expect(d.severity.map((r) => [r.key, r.shown, r.posted, r.discarded, r.more.posted])).toEqual([
+      ["blocker", 1, 1, 0, 0],
+      ["major", 5, 0, 1, 0],
+      ["minor", 0, 0, 0, 1],
+    ]);
+    expect(d.file.map((r) => [r.key, r.shown, r.posted, r.discarded, r.more.posted])).toEqual([
+      ["product", 5, 1, 0, 0],
+      ["test", 1, 0, 1, 0],
+      ["document", 0, 0, 0, 1],
+    ]);
+    expect(d.check.map((r) => [r.key, r.shown, r.posted, r.discarded, r.more.posted])).toEqual([
+      ["core", 5, 1, 0, 1],
+      ["security", 1, 0, 1, 0],
+    ]);
+  });
+
+  test("all time adds the older runs", () => {
+    const { db } = decided();
+    const d = decisionStats(db, 0, NOW);
+    expect(d.severity.find((r) => r.key === "nit")).toEqual({ key: "nit", shown: 1, posted: 1, discarded: 0, more: none });
+    expect(d.outcome.find((r) => r.key === "unchecked")?.shown).toBe(1);
+  });
+
+  test("a posted finding that the user withdrew in its thread is no posted one, and the last copy of a re-review decides", () => {
+    const s = setup();
+    const r = s.run({ started: NOW - 2 * DAY });
+    const f = s.finding(r, "posted");
+    s.post(r, [f], 11);
+    const back = s.finding(r, "posted", { discardReason: undefined, thread: 11 });
+    s.db.query("UPDATE review_item SET kind = 'reply', payload_json = $p WHERE id = $id").run({
+      id: back,
+      p: JSON.stringify({ thread: 11, action: "reply", recheck: { verdict: "invalid" } }),
+    });
+    s.post(r, [back], 12);
+    expect(decisionStats(s.db, 30, NOW).severity).toEqual([{ key: "major", shown: 1, posted: 1, discarded: 0, more: none }]);
+    s.db.run("UPDATE post SET resolve_root = 11, resolve_state = 'done' WHERE remote_id = 12");
+    expect(decisionStats(s.db, 30, NOW).severity).toEqual([{ key: "major", shown: 1, posted: 0, discarded: 1, more: none }]);
+
+    const source = s.finding(r, "discarded", { severity: "minor" });
+    const b = s.run({ started: NOW - DAY });
+    const copy = s.finding(b, "new", { severity: "minor", carried: { from: source, verdict: "open", reason: "", since: "h" } });
+    const minor = () => decisionStats(s.db, 30, NOW).severity.find((x) => x.key === "minor");
+    expect(minor()).toEqual({ key: "minor", shown: 1, posted: 0, discarded: 0, more: none });
+    s.db.query("UPDATE review_item SET status = 'posted' WHERE id = $id").run({ id: copy });
+    expect(minor()).toEqual({ key: "minor", shown: 1, posted: 1, discarded: 0, more: none });
+  });
+
+  test("GET /api/stats/decisions: 0 days is all time, a bad number gives 400, and no path or repository leaves", async () => {
+    const { db } = decided();
+    db.run(`UPDATE review_run SET started_at = started_at - ${NOW} + ${Date.now()}`);
+    const app = createReviewRoutes({ review: { open: () => db } as unknown as ReviewJobs, live: createLive() });
+    const nits = async (q: string) =>
+      ((await (await app.request(`/stats/decisions${q}`)).json()) as DecisionStatsDto).severity.filter((r) => r.key === "nit").length;
+    expect(await nits("?days=0")).toBe(1);
+    expect(await nits("")).toBe(0);
+    expect((await app.request("/stats/decisions?days=366")).status).toBe(400);
+    expect(await (await app.request("/stats/decisions?days=0")).text()).not.toMatch(/PROJ|repo|\.ts/);
   });
 });

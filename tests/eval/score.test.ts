@@ -13,7 +13,6 @@ import {
   type EvalResult,
   evidenceCheck,
   evidenceRefs,
-  fileKind,
   type Grounding,
   groupBootstrap,
   type JudgeLabel,
@@ -27,6 +26,7 @@ import {
   VOID_TRUTH,
 } from "../../scripts/eval/score";
 import { storedClass } from "../../scripts/eval/verdict";
+import { fileKind } from "../../src/server/review/file-kind";
 import { displayGroup } from "../../src/shared/review";
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/score.ts", import.meta.dir)}`);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
+import { fileKind } from "../../src/server/review/file-kind";
 // Scoring of an eval result file (docs/plans/review-v2/spec.md section 4.3). Pure: no file, no process, no clock.
 import { repoPath } from "../../src/server/review/validate";
-import { globMatch } from "../../src/server/tasks/loop";
 import type { RunPhase, RunSummary, RunUsage, VerifySummary, Volume } from "../../src/shared/dto";
 import {
   type AnchorState,
@@ -19,7 +19,6 @@ import {
   type Side,
 } from "../../src/shared/review";
 import type { RunStatus } from "../../src/shared/run-log";
-import { DEFAULT_TEST_GLOBS } from "../../src/shared/task";
 import type { EvalBug, EvalEarlier, EvalExtra, EvalHuman, EvalSet, EvalTrap } from "./cases";
 
 export type { Check, Severity, Volume };
@@ -915,18 +914,6 @@ export function tallies(r: EvalResult, g?: Grounding): { runs: RunTally[]; groun
 
 // The class names of shared/review.ts bugClass, as local.ts BUG_CLASS_NAMES has them.
 const CLASS_NAMES = ["security", "concurrency", "resource", "behavior", "other"] as const;
-
-// docs/plans/review-v2/tests-and-docs.md WP-TD2: the kind of file of a bug, by its main place. The document globs are the Markdown,
-// reStructuredText, and AsciiDoc extensions of github-linguist languages.yml. The document check comes first, because the test globs
-// hold "spec/", and a spec folder can hold documents. A .txt file is no document: CMakeLists.txt and requirements.txt are code.
-// TEST_DIR adds folders such as "tests_unit/" and "test-data/", which the default globs of the app do not hold.
-const DOC_GLOBS = ["*.md", "*.markdown", "*.mdx", "*.rst", "*.adoc", "*.asciidoc"] as const;
-const TEST_DIR = /(^|\/)tests?[_-][^/]*\//i;
-export type FileKind = "product" | "test" | "document";
-export function fileKind(path: string): FileKind {
-  const any = (globs: readonly string[]) => globs.some((g) => globMatch(g, path));
-  return any(DOC_GLOBS) ? "document" : any(DEFAULT_TEST_GLOBS) || TEST_DIR.test(path) ? "test" : "product";
-}
 
 // review-quality-2026.md E5. Gold slices: severity, file kind, source, module, bug class, and seed kind of the counted must-finds. Case slices:
 // size, task text, and clean cases. The probe set is a set of its own (--set probe), so its result is its slice. focused-passes.md WP-L2:

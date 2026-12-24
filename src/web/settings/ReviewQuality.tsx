@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Review quality (docs/plans/review-v2/spec.md section 4.2): one row per profile name and prompt version, last 30 days.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
+import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DISCARD_REASONS, type ReviewStatsDto } from "../../shared/dto";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { DECISION_SPLITS, type DecisionSplit, type DecisionStatsDto, DISCARD_REASONS, type ReviewStatsDto } from "../../shared/dto";
 import { severities } from "../../shared/review";
 import { api } from "../api";
 import { DISCARD_LABEL, SEVERITY } from "../review/model";
@@ -14,10 +16,15 @@ import {
   type AddressedRow,
   addressedRows,
   addressedText,
+  keyLabel,
+  MIN_SHARE,
   pendingText,
   questionsText,
   risksText,
+  SPLIT_LABEL,
   severityText,
+  shareText,
+  undecided,
   withdrawnText,
 } from "./quality";
 
@@ -94,6 +101,127 @@ function Addressed({ rows }: { rows: AddressedRow[] }) {
         </div>
       ) : (
         <p className="m-0 text-sm text-muted-foreground">No posted findings in the last {DAYS} days.</p>
+      )}
+    </div>
+  );
+}
+
+const pressed = "aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background";
+
+// One choice of a short list.
+function Pick<T extends string>(p: {
+  id: string;
+  label: string;
+  value: T;
+  items: readonly (readonly [T, string])[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <span id={p.id} className="text-xs font-semibold text-ink-2">
+        {p.label}
+      </span>
+      <ToggleGroup
+        aria-labelledby={p.id}
+        variant="outline"
+        size="sm"
+        spacing={0}
+        className="flex-wrap"
+        value={[p.value]}
+        onValueChange={(v) => v[0] && p.onChange(v[0] as T)}
+      >
+        {p.items.map(([value, label]) => (
+          <ToggleGroupItem key={value} value={value} className={pressed}>
+            {label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    </div>
+  );
+}
+
+const PERIODS = [
+  ["30", `Last ${DAYS} days`],
+  ["all", "All time"],
+] as const;
+
+function Decisions() {
+  const [split, setSplit] = useState<DecisionSplit>("outcome");
+  const [period, setPeriod] = useState<"30" | "all">("30");
+  const q = useQuery({
+    queryKey: ["stats", "decisions", period],
+    queryFn: async () =>
+      read<DecisionStatsDto>(await api.api.stats.decisions.$get({ query: { days: period === "all" ? "0" : String(DAYS) } })),
+    placeholderData: keepPreviousData,
+  });
+  const rows = q.data?.[split] ?? [];
+  const more = (n: number) => n > 0 && <span className={sub}>{n} more from a fold</span>;
+  return (
+    <div className="grid gap-2" data-decisions>
+      <div className="grid gap-0.5">
+        <h3 className="m-0 text-sm font-semibold">What you did with the findings</h3>
+        <p className="m-0 text-xs text-muted-foreground">
+          Each finding counts once. "Not decided" also holds the findings that you accepted and did not post, and those that a later commit
+          or review closed. Percentages show from {MIN_SHARE} findings.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <Pick
+          id="decisions-split"
+          label="Split by"
+          value={split}
+          items={DECISION_SPLITS.map((s) => [s, SPLIT_LABEL[s]] as const)}
+          onChange={setSplit}
+        />
+        <Pick id="decisions-period" label="Period" value={period} items={PERIODS} onChange={setPeriod} />
+      </div>
+      {q.isPending ? (
+        <Skeleton className="h-16 w-full" />
+      ) : q.error ? (
+        <p role="alert" className="m-0 flex items-start gap-1.5 text-sm text-destructive">
+          <CircleAlert aria-hidden className="mt-0.5 size-[15px] shrink-0" />
+          Cannot read your decisions. {q.error.message}
+        </p>
+      ) : rows.length ? (
+        <div className="overflow-x-auto rounded-md border">
+          <table className="w-full border-collapse text-sm">
+            <caption className="sr-only">
+              Your decisions, {period === "all" ? "all time" : `last ${DAYS} days`}, by {SPLIT_LABEL[split].toLowerCase()}
+            </caption>
+            <thead>
+              <tr>
+                {[SPLIT_LABEL[split], "Shown", "Posted", "Discarded or withdrawn", "Not decided"].map((h) => (
+                  <th key={h} scope="col" className={th}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key} data-decision-row={r.key}>
+                  <th scope="row" className={`${td} text-left font-semibold`}>
+                    {keyLabel(split, r.key)}
+                  </th>
+                  <td className={td}>{r.shown}</td>
+                  <td className={td}>
+                    {shareText(r.posted, r.shown)}
+                    {more(r.more.posted)}
+                  </td>
+                  <td className={td}>
+                    {shareText(r.discarded, r.shown)}
+                    {more(r.more.discarded)}
+                  </td>
+                  <td className={td}>{shareText(undecided(r), r.shown)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="m-0 text-sm text-muted-foreground">
+          {period === "all" ? "No review findings yet." : `No review findings in the last ${DAYS} days.`}
+        </p>
       )}
     </div>
   );
@@ -213,6 +341,7 @@ export function ReviewQuality() {
       ) : (
         <p className="m-0 text-sm text-muted-foreground">No review runs in the last {DAYS} days.</p>
       )}
+      <Decisions />
     </section>
   );
 }
