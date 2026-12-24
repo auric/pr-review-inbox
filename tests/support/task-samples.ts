@@ -40,6 +40,7 @@ export const part = (o: Partial<TaskPartDto> = {}): TaskPartDto => ({
   comments: null,
   ci: null,
   descriptionStale: null,
+  noChecks: [],
   ...o,
 });
 
@@ -209,6 +210,7 @@ export const PLAN: NonNullable<TaskDto["plan"]> = {
   check: null,
   allow: [],
   shellWarning: true,
+  grant: { on: false, reviewers: [] },
 };
 
 export const prRow = (o: Partial<TaskPrDto> & Pick<TaskPrDto, "taskRepo" | "repo">): TaskPrDto => ({

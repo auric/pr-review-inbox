@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording) and G1 (same commit) are built. G2 and G3 are not built. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. The criteria are AC-PRG1 to AC-PRG32 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), and G2 (server) are built. G3 (web) is not built, so no screen shows the tick yet, and no user can give the grant. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. The criteria are AC-PRG1 to AC-PRG32 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -134,10 +134,18 @@ They run in this order, because G1 and G2 share `pr.ts`.
 |---|---|---|---|
 | G0 Wording (built) | S, implementer | BRIEF, CLAUDE.md, `spec.md` section 6.38 (new criteria replace AC-TB23), `task-builder-v2.md`, `tasks.md`, smoke part PG | Starts only after your answers |
 | G1 Same commit (built) | S, implementer | `preflight.ts` `preflight`; its callers in `pr.ts` | A weaker branch check |
-| G2 Server | M, implementer-high | new `grant.ts`; `tasks.ts` `approve`; `loop.ts` (export the GO check); `pr.ts` `openRows`; `notify.ts` `noteTaskWaits`; `src/server/live.ts` (listener); `routes.ts` (wiring, revoke); `src/shared/dto.ts` | A push while a guard should hold |
+| G2 Server (built) | M, implementer-high | new `grant.ts`; `tasks.ts` `approve`; `loop.ts` (export the GO check); `pr.ts` `openRows`; `notify.ts` `noteTaskWaits`; `src/server/live.ts` (listener); `routes.ts` (wiring, revoke); `src/shared/dto.ts` | A push while a guard should hold |
 | G3 Web | M, implementer | `PlanTab.tsx`, `plan-form.ts`, `TaskView.tsx`, `model.ts`, `data.ts`, e2e, screenshots, and the user documents of section 6 | A tick that is easy to miss |
 
 **Notices (G2).** Today "Part 1 is ready for its PR" would fire while the app still prepares the PR (`notify.ts:138`). The grant sends it only when it hands the part back. The "PR opened" notice reuses the kind `part_ready` with its own ref prefix, so the table needs no rebuild.
+
+**What G2 gives to G3**
+- `POST /api/tasks/:id/plan` takes `autoOpen`. Absent means off. "Add to plan" keeps the grant, and only `false` ends it there.
+- `TaskPlanDto.grant`: `on` is the first value of the tick, and `reviewers` holds the logins per repository.
+- `TaskDto.settings.autoOpen`: the grant is on.
+- `TaskPartDto.noChecks`: the repositories without a check, while only G10 stops the opening. Else it is empty.
+- `DELETE /api/tasks/:id/auto-open` with the task version is "Stop opening PRs by itself".
+- A refused opening is a failed row of `TaskDto.prs` with its sentence in `error`. Its sentence has no "Needs you: ".
 
 | Test | Control mutation that must turn it red |
 |---|---|

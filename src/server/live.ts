@@ -11,12 +11,19 @@ export type Live = ReturnType<typeof createLive>;
 // The heartbeat must stay below the Bun.serve idleTimeout (30 s), or Bun closes the stream.
 export function createLive(heartbeatMs = 15_000) {
   const subscribers = new Set<SSEStreamingApi>();
+  const listeners = new Set<(tasks: number[]) => void>();
 
   return {
     size: () => subscribers.size,
     broadcast(event: LiveEvent, data: unknown) {
       const message = { event, data: JSON.stringify(data) };
       for (const stream of subscribers) stream.writeSSE(message).catch(() => subscribers.delete(stream));
+      const tasks = event === "changed" ? (data as { tasks?: number[] }).tasks : undefined;
+      if (tasks?.length) for (const f of listeners) f(tasks);
+    },
+    // f gets the tasks of each "changed" notice, also without an open tab. The caller of broadcast waits for f, so f must return at once.
+    onTasks(f: (tasks: number[]) => void) {
+      listeners.add(f);
     },
     handler: (c: Context) =>
       streamSSE(c, async (stream) => {

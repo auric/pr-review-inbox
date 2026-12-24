@@ -707,6 +707,9 @@ const Q = {
   steps: `SELECT id, part, ord, kind, run, state, attempt, item, detail_json, started_at, ended_at FROM task_step WHERE task = $id
     ORDER BY id DESC LIMIT 50`,
   busy: "SELECT 1 FROM task_step WHERE task = $id AND state IN ('waiting', 'running')",
+  // spec.md section 6.38, AC-PRG1: the last choice of the PR grant in the repository.
+  lastGrant: `SELECT json_extract(settings_json, '$.autoOpen') AS "on" FROM task WHERE project = $project AND repo = $repo AND id <> $id
+    AND json_extract(settings_json, '$.autoOpen') IS NOT NULL ORDER BY id DESC LIMIT 1`,
   session: `SELECT 1 FROM task_step WHERE part = $part AND state = 'running' AND run IS NOT NULL
     AND kind IN ('implement', 'fix', 'instruct')`,
   stepInsert: `INSERT INTO task_step (task, kind, run, state, ord, item, started_at)
@@ -1159,7 +1162,7 @@ export function openPoints(db: Database, id: number): (TaskPointDto & { payload:
 
 // spec.md section 6.9, Reviewers: the reviewers of the task settings, else the reviewers of your newest PR in this repository. Several
 // repositories (section 6.16.8): project and repo name the repository of a row.
-function defaultReviewers(db: Database, t: TaskRow, project = t.project, repo = t.repo): string[] {
+export function defaultReviewers(db: Database, t: TaskRow, project = t.project, repo = t.repo): string[] {
   const own = settingsOf(t).reviewers;
   if (own) return own;
   const r = db
@@ -1549,6 +1552,13 @@ function planDto(db: Database, t: TaskRow, docs: Docs): TaskPlanDto {
     check: docs.check ? (({ version: _, ...c }) => c)(docs.check) : null,
     allow: allowOf(docs.parsed, repo.allow),
     shellWarning: repo.shellWarnedAt === null,
+    grant: {
+      on: (db.query(Q.lastGrant).get({ id: t.id, project: t.project, repo: t.repo }) as { on: number } | null)?.on === 1,
+      reviewers: editRows(taskRepos(db, t)).map((r) => {
+        const { project, repo } = r as { project: string; repo: string };
+        return { project, repo, logins: defaultReviewers(db, t, project, repo) };
+      }),
+    },
   };
 }
 
@@ -2093,11 +2103,12 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       gate: partGate(db, p, approvals),
       wait: schedule?.waits.get(p.id) ?? null,
       blocked: parseBlocked(p.blocked_json),
-      // The routes set both: instructRun from the loop, comments with the user slug.
+      // The routes set three: instructRun from the loop, comments with the user slug, and noChecks from the PR grant.
       instructRun: null,
       comments: null,
       ci: partCi(db, p.id),
       descriptionStale: synced && descriptionStale(synced),
+      noChecks: [],
     };
   });
   const docs = docsOf(t);
@@ -3417,6 +3428,7 @@ export function createTaskService(opts: TaskServiceOptions) {
           ...kept,
           branchPrefix: prefix,
           existing: input.existing ?? "continue",
+          autoOpen: input.autoOpen === true,
           ...(review && { planReview: review }),
           ...(sub && { maxOpen: sub.maxOpen }),
           ...(sub && builds !== undefined && { buildsAtOnce: builds }),
@@ -3498,7 +3510,12 @@ export function createTaskService(opts: TaskServiceOptions) {
           ...(rest.subtasks && { subtasks: { ...rest.subtasks, starts: [...rest.subtasks.starts, ...adding.starts] } }),
         };
         const builds = input.subtasks?.buildsAtOnce;
-        const settingsJson = JSON.stringify({ ...s, maxOpen: a.maxOpen, ...(builds !== undefined && { buildsAtOnce: builds }) });
+        const settingsJson = JSON.stringify({
+          ...s,
+          maxOpen: a.maxOpen,
+          ...(builds !== undefined && { buildsAtOnce: builds }),
+          ...(input.autoOpen === false && { autoOpen: false }),
+        });
         const v = patch(db, id, t.version, { docs_json: JSON.stringify(next), settings_json: settingsJson }, at);
         // task-builder-v2.md section 5.2: the new steps join the checklist. The rows of the first approval stay.
         addExternal(
@@ -3855,6 +3872,19 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
+  // DELETE /api/tasks/:id/auto-open (spec.md section 6.38, AC-PRG20): "Stop opening PRs by itself". It works while Claude or a push works,
+  // and the new version stops an opening that did not push yet.
+  function endGrant(db: Database, id: number, input: { version: number }): TaskResult {
+    const t = taskRow(db, id);
+    if (!t) return { status: 404, error: "Task not found." };
+    if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
+    const s = settingsOf(t);
+    if (!s.autoOpen) return { status: 200, task: taskDto(db, t) };
+    setSettings(db, { task: id, version: t.version }, { ...s, autoOpen: false }, now(), false);
+    changed(id);
+    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
   // POST /api/tasks/:id/reopen (spec.md section 6.35): Undo of Close, and "Reopen the task". The task goes back to the state before
   // Close with its reason, its held parts, and stopped_from. The route then syncs the part PRs, because the sync skips a done task.
   function reopen(db: Database, id: number, input: { version: number }): TaskResult {
@@ -4121,6 +4151,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     close,
     reopen,
     note,
+    endGrant,
     external,
     writableList,
     get(db: Database, id: number): TaskDto | null {

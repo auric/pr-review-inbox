@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Task notifications (docs/plans/review-v2/spec.md section 6.13): needs_you for a new wait or a stop by the restart recovery, part_ready
-// for each part head that waits for its PR, needs_you for a new part wait (section 6.25.7), and spec_approved for each head of the spec part that colleagues approved. One tab claims each
-// event, as src/web/notify.ts.
+// Task notifications (docs/plans/review-v2/spec.md section 6.13): needs_you for a new wait or a stop by the restart recovery,
+// part_ready for each part head that waits for its PR and for each PR that the PR grant opened (section 6.38), needs_you for a new part
+// wait (section 6.25.7), and spec_approved for each head of the spec part that colleagues approved. One tab claims each event, as
+// src/web/notify.ts.
 import type { Database } from "bun:sqlite";
 import type { ClaimedTaskEvent, PartWaitKind, TaskRowDto } from "../../shared/dto";
 import { type PartKind, RUN_CANCELLED, type TaskEventKind } from "../../shared/task";
 import { rowStatus } from "../../shared/task-status";
-import { baseCheckOf, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow } from "./tasks";
+import { baseCheckOf, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
 
 const SQL = {
   last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref NOT LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
@@ -34,6 +35,7 @@ const SQL = {
     AND NOT EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')) ORDER BY p.ord`,
   // spec-pr-path.md section 4.4: the spec part after the spec gate passed.
   spec: "SELECT head FROM task_part WHERE task = $task AND kind = 'spec' AND state = 'approved' ORDER BY ord LIMIT 1",
+  opened: "SELECT ord, kind FROM task_part WHERE id = $part AND remote_pr IS NOT NULL",
 };
 
 export const RESTART_TEXT = "The app restarted and stopped this task. Continue goes on from there.";
@@ -47,6 +49,18 @@ const readyText = (key: string, p: Ready, parts: number) =>
   p.kind === "spec" ? specReadyText(key) : `Part ${p.ord} of ${parts} is ready for its PR.`;
 // spec.md section 6.13: the ref of part_ready is the part ID and its head, so a new head after a fix notifies again.
 const readyRef = (p: Ready) => `${p.id}@${p.head ?? ""}`;
+
+// spec.md section 6.38, AC-PRG28: the part heads that the PR grant handed back to the user, per database. While the grant is on, only
+// such a head gives part_ready, because the app can still open the PR of another one by itself.
+const handed = new WeakMap<Database, Map<number, string | null>>();
+export function handBack(db: Database, part: number, head: string | null) {
+  handed.set(db, (handed.get(db) ?? new Map()).set(part, head));
+}
+// AC-PRG3: the ref of the part_ready event of an opened PR. The kind stays, so the CHECK of the table needs no migration.
+const OPENED = "opened|";
+export const noteOpened = (db: Database, task: number, part: number, now: number) =>
+  insert(db, task, "part_ready", `${OPENED}${part}`, now);
+
 // The spec part of a task that colleagues approved, with the head of its PR, the ref of spec_approved.
 const approvedSpec = (db: Database, id: number) => db.query(SQL.spec).get({ task: id }) as { head: string | null } | null;
 
@@ -135,7 +149,9 @@ export function noteTaskWaits(
   for (const id of ids) {
     const t = taskRow(db, id);
     if (t && t.closed_at === null) {
-      for (const p of db.query(SQL.ready).all({ task: id }) as Ready[]) if (insert(db, id, "part_ready", readyRef(p), now)) added = true;
+      const grant = taskSettingsOf(t).autoOpen === true;
+      for (const p of db.query(SQL.ready).all({ task: id }) as Ready[])
+        if ((!grant || handed.get(db)?.get(p.id) === p.head) && insert(db, id, "part_ready", readyRef(p), now)) added = true;
       const spec = approvedSpec(db, id);
       if (spec && insert(db, id, "spec_approved", spec.head ?? "", now)) added = true;
     }
@@ -167,6 +183,13 @@ type EventRow = { id: number; task: number; kind: TaskEventKind; ref: string; cr
 function eventText(db: Database, t: TaskRow, r: EventRow, me: string | null): string | null {
   if (t.closed_at !== null) return null;
   if (r.kind === "spec_approved") return approvedSpec(db, t.id) ? specApprovedText(t.key) : null;
+  if (r.ref.startsWith(OPENED)) {
+    const p = db.query(SQL.opened).get({ part: Number(r.ref.slice(OPENED.length)) }) as Pick<Ready, "ord" | "kind"> | null;
+    if (!p) return null;
+    return p.kind === "spec"
+      ? `The app opened the spec PR of ${t.key}.`
+      : `The app opened the PR of part ${p.ord} of ${rowDto(db, t, me).progress.parts}.`;
+  }
   if (r.kind === "part_ready") {
     const p = (db.query(SQL.ready).all({ task: t.id }) as Ready[]).find((x) => readyRef(x) === r.ref);
     return p ? readyText(t.key, p, rowDto(db, t, me).progress.parts) : null;

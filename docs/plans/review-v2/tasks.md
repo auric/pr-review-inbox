@@ -575,7 +575,7 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - TB-9. PR grant, D1 (pr-grant.md, spec.md section 6.38, user answers of 2026-12-24): AC-PRG1 to AC-PRG32, which replace AC-TB23. The packages G0 to G3 run in this order. They are not the Bitbucket gates G1 to G3.
   - G0. Wording (implementer): BRIEF.md, CLAUDE.md, spec.md section 6.38, task-builder-v2.md, these rows, and docs/smoke-task.md part PG. The texts for the user documents wait in pr-grant.md section 6. Built (2026-12-24).
   - G1. Same commit (implementer): the pre-flight accepts a new task branch that is on the server exactly at the commit of the part. It also fixes manual clicks. AC-PRG23. Built (2026-12-24).
-  - G2. Server (implementer-high): grant.ts, the guards, the one try, the version check, the head check after the line end repair, the revoke route, and the notices. The other criteria of section 6.38 without their UI. After G1. Open.
+  - G2. Server (implementer-high): grant.ts, the guards, the one try, the version check, the head check after the line end repair, the revoke route, and the notices. The other criteria of section 6.38 without their UI. After G1. Built (2026-12-24, tests/tasks/grant.test.ts).
   - G3. Web and user documents (implementer): the tick with the reviewers, the Task view texts, "Stop opening PRs by itself", e2e, screenshots, and the texts of pr-grant.md section 6. The UI of AC-PRG1, AC-PRG14, AC-PRG16, AC-PRG20, and AC-PRG31. After G2. Open.
 - Gate UPG (user): docs/smoke-task.md part PG, after G3. Open.
 - PS7a and PS7b: as ps6-ps7-plan.md. PS7a is built (feadba85, 2b84d1fb, 2026-12-11). PS7b is not started. TB-9 blocks neither of them.

@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // "Open the PR" of a task part (docs/plans/review-v2/spec.md sections 6.8, 6.9, 6.12, and 6.16.8), "Push to <branch>" and the move of a
-// part after its lower part merged (section 6.20.10), and the part diff of the Diff tab. The pushes, the PR creates, and the PR moves run
-// only on the user's click: the routes are that click. push.ts refuses the target branch and every branch that is not a part branch of
-// the task before git runs. Each push is a fast-forward with the lease of the last push. With several repositories, all pushes run first,
-// deepest first, then the creates, submodules first, and each description links the other PRs. "Point <parent> at the merged commit"
-// commits the gitlink of a merged submodule and pushes the parent, also only on its click.
+// part after its lower part merged (section 6.20.10), and the part diff of the Diff tab. The pushes, the PR creates, and the PR moves
+// run only on the user's click: the routes are that click. The one exception is openRows with a GrantedOpen (section 6.38). push.ts
+// refuses the target branch and every branch that is not a part branch of the task before git runs. Each push is a fast-forward with
+// the lease of the last push. With several repositories, all pushes run first, deepest first, then the creates, submodules first, and
+// each description links the other PRs. "Point <parent> at the merged commit" commits the gitlink of a merged submodule and pushes the
+// parent, also only on its click.
 import type { Database } from "bun:sqlite";
 import type { PointerLeave, TaskDiffDto } from "../../shared/dto";
 import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
@@ -410,6 +411,11 @@ export type OpenPrDeps = {
 
 type PointerMove = { commit: string; leave: PointerLeave };
 
+// spec.md section 6.38: an opening by the PR grant, without a click. heads: per task_repo ID, the commit that the checks and the own review
+// saw. Another commit is never pushed. holds: false when the task moved since the guards passed.
+export type GrantedOpen = { heads: ReadonlyMap<number, string>; holds: () => boolean };
+export const EOL_AFTER_CHECKS = "The app changed line endings after the checks. Look at the change, then open the PR.";
+
 export function createPrOpener(deps: OpenPrDeps) {
   const now = deps.now ?? Date.now;
   // Two tabs that click "Open the PR" run one push and one create. The second click gets 409 while the first one runs. The PR rows and
@@ -602,6 +608,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     id: number,
     partId: number,
     input: { version: number; rows: ({ taskRepo: number; reviewers: string[] } & OwnText)[] },
+    grant?: GrantedOpen,
   ): Promise<TaskResult> {
     const t = ready(db, id, input.version);
     if ("status" in t) return t;
@@ -633,10 +640,22 @@ export function createPrOpener(deps: OpenPrDeps) {
     } finally {
       opening.delete(id);
     }
-    if (pf) return conflict(db, id, pf.text);
+    // AC-PRG15: a Stop, a revoke, or other work during the pre-flight pushes nothing and writes no step.
+    if (grant && !grant.holds()) return conflict(db, id, TASK_CHANGED);
+    if (pf) {
+      if (grant) refuse(db, id, partId, pf.text.replace(/^Needs you: /, ""));
+      return conflict(db, id, pf.text);
+    }
     const rows = new Map(input.rows.map((r) => [r.taskRepo, r]));
-    start(id, () => runRows(db, id, partId, want, rows));
+    start(id, () => runRows(db, id, partId, want, rows, grant));
     return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
+  // AC-PRG16: the PR grant has one try per part. This failed push step of the main row uses it, and the row shows its sentence.
+  function refuse(db: Database, id: number, partId: number, text: string) {
+    const main = fresh(db, id, partId).rows.find((r) => r.role === "main") as PrRow;
+    endStep(db, insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(main) }, now()), "failed", { notes: [text] }, now());
+    changed(id);
   }
 
   function storePush(db: Database, r: PrRow) {
@@ -700,7 +719,14 @@ export function createPrOpener(deps: OpenPrDeps) {
     return first;
   }
 
-  async function runRows(db: Database, id: number, partId: number, want: number[], input: Map<number, { reviewers: string[] } & OwnText>) {
+  async function runRows(
+    db: Database,
+    id: number,
+    partId: number,
+    want: number[],
+    input: Map<number, { reviewers: string[] } & OwnText>,
+    grant?: GrantedOpen,
+  ) {
     const order = fresh(db, id, partId)
       .rows.filter((r) => want.includes(r.taskRepo))
       .map((r) => r.taskRepo);
@@ -708,6 +734,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (fresh(db, id, partId).part.state !== "merged") await matchBase(db, id, partId);
     // A row with its PR cannot be in the list, but its new commits must not stop the push of its parent.
     const { rows } = fresh(db, id, partId);
+    // AC-PRG32: no push of a commit that the checks and the own review did not see. No await may come between here and the first push.
+    if (grant && rows.some((r) => r.head !== grant.heads.get(r.taskRepo))) return refuse(db, id, partId, EOL_AFTER_CHECKS);
+    if (grant && !grant.holds()) return;
     const listed = rows.filter((r) => want.includes(r.taskRepo));
     const kids = childPushes(rows, listed).filter((r) => r.remotePr !== null);
     await pushRows(db, id, partId, [...want, ...kids.map((r) => r.taskRepo)]);
@@ -1177,6 +1206,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     pointer,
     pushNow,
     move,
+    // true while the pre-flight, a push, or a create of the task runs.
+    opening: (id: number) => opening.has(id),
     // Resolves when the PR work of the task ends.
     idle: (id: number): Promise<void> => running.get(id) ?? Promise.resolve(),
     // At app stop: the PR work ends first.
@@ -1185,6 +1216,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     },
   };
 }
+export type PrOpener = ReturnType<typeof createPrOpener>;
 
 // spec-pr-path.md SP-6: "Build without a spec PR" moves the PR of code part 1 from the spec branch to the target, after the confirm. One
 // fresh read, then one PUT with its version (Gates G4 and G19). A 409 reads the PR once more. No PUT repeats. null: the PR targets `to`

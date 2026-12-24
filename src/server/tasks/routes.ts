@@ -76,6 +76,7 @@ import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
 import { decideFound, type FinderDeps, startFind } from "./find-commands";
 import { lowerUnread, startable, syncParts } from "./gates";
+import { createGrant } from "./grant";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
 import { linkedTasks, noteTaskWaits } from "./notify";
@@ -190,6 +191,11 @@ export function createTaskRoutes(opts: {
     syncNow: () => opts.sync?.syncNow().catch((e) => log(`The sync after a task PR failed: ${noUrl((e as Error).message)}`)),
   });
   review.onStop(() => prs.shutdown());
+  const grant = createGrant({ review, settings: opts.settings, live: opts.live, open: () => openDb(), loop, prs });
+  review.onStop(() => grant.shutdown());
+  opts.live.onTasks((ids) => {
+    for (const id of ids) grant.check(id);
+  });
   const finder: FinderDeps = { review, settings: opts.settings, live: opts.live, working: loop.running };
   const slug = () => opts.settings.config()?.userSlug ?? null;
   // TaskDto.working comes from the loop, which only this layer knows. The Tell Claude box waits while the loop works, except for a send
@@ -205,6 +211,7 @@ export function createTaskRoutes(opts: {
           ...p,
           instructRun: working ? loop.instructRun(db, t.id, p.id) : null,
           comments: partComments(db, p, me),
+          noChecks: t.settings.autoOpen ? grant.noChecks(p.id, p.head) : [],
         }))
       : t.parts;
     return {
@@ -217,13 +224,15 @@ export function createTaskRoutes(opts: {
       canChecks: t.canChecks && !working,
     };
   };
-  // spec.md section 6.18.4, Restart: the first open of a database resets the updates that a restart stopped.
+  // spec.md section 6.18.4, Restart: the first open of a database resets the updates that a restart stopped. AC-PRG21: the PR grant checks
+  // its tasks again.
   const recovered = new WeakSet<object>();
   const openDb = () => {
     const db = review.open();
     if (db && !recovered.has(db)) {
       recovered.add(db);
       loop.recover(db);
+      grant.recover(db);
     }
     return db;
   };
@@ -443,6 +452,17 @@ export function createTaskRoutes(opts: {
       .put("/tasks/:id/note", idParam, body(taskNoteInput, "Give the task version and the note text."), (c) => {
         const db = openDb();
         return db ? answer(c, tasks.note(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
+      })
+      // spec.md section 6.38: "Stop opening PRs by itself". No route turns the grant on again.
+      .delete("/tasks/:id/auto-open", idParam, body(taskVersionInput, "Give the task version."), (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id } = c.req.valid("param");
+        const r = tasks.endGrant(db, id, c.req.valid("json"));
+        // The notice of a part that the grant held back.
+        if (r.status === 200 && noteTaskWaits(db, [id], Date.now(), { me: slug(), on: loop.running }))
+          opts.live.broadcast("events", { count: 1 });
+        return answer(c, r);
       })
       // spec.md section 6.35: the sync skips a done task, so a part PR that merged or declined while the task was closed moves its part
       // now. Nothing goes to the forge or the tracker.

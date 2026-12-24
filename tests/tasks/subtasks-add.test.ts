@@ -302,14 +302,17 @@ test(
     await bare.g(["update-ref", "refs/heads/feature", bare.base]);
     const approve = () =>
       h.json<TaskDto & ApiError>(`/api/tasks/${h.id}/plan`, {
-        body: { version: t.version, size: "small", commands: [], subtasks: { parts: [], track: [], maxOpen: 5 } },
+        body: { version: t.version, size: "small", commands: [], autoOpen: false, subtasks: { parts: [], track: [], maxOpen: 5 } },
       });
     h.others.set("tools", bare.remote);
     expect((await approve()).body.error).toMatch(
       /^PROJ\/tools has the branch feature, so git cannot create feature\/ABC-17-\S+\. Rename or delete feature on the server, then try again\.$/,
     );
     h.others.delete("tools");
-    expect((await approve()).status).toBe(200);
+    // spec.md section 6.38: autoOpen false in Add to plan ends the PR grant.
+    h.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: h.id });
+    const added = await approve();
+    expect([added.status, added.body.settings.autoOpen]).toEqual([200, false]);
     // The part starts: its branch name and its pre-flight read PROJ/tools too, and never the submodule that left.
     const end = Date.now() + 60_000;
     do {
@@ -352,10 +355,12 @@ test(
     ]);
     // The approved plan keeps its contracts and risks until the approval.
     expect([t.plan?.contracts, t.plan?.risks]).toEqual([[], []]);
+    h.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: h.id });
     const ok = await h.json<TaskDto>(`/api/tasks/${h.id}/plan`, {
       body: { version: t.version, size: "small", commands: [], subtasks: { parts: [], track: [], maxOpen: 3 } },
     });
-    expect(ok.status).toBe(200);
+    // spec.md section 6.38: Add to plan keeps the PR grant.
+    expect([ok.status, ok.body.settings.autoOpen]).toEqual([200, true]);
     expect(ok.body.plan?.contracts).toMatchObject([{ ...contract, path: "src/gone.ts", part: 4 }]);
     expect(ok.body.plan?.risks).toEqual([{ text: "The probe slows the lock.", check: "The lock test.", part: 4 }]);
   },

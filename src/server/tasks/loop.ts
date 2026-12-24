@@ -6191,6 +6191,15 @@ export function createLoop(opts: LoopOptions) {
       return modes.has(id) || db.query(Q.openFollow).get({ part: partId }) ? null : "queued";
     },
 
+    // spec.md section 6.38, guard G5: a guard of GO holds for the part at rest, such as a setup, a check, or an own review that is due.
+    async hasWork(db: Database, id: number, partId: number): Promise<boolean> {
+      const t = taskRow(db, id);
+      const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
+      if (!t || !part || part.adopted) return true;
+      const facts = await factsOf(await context(db, t, part));
+      return phaseMachine.resolveState({ value: "idle", context: facts }).can({ type: "GO" });
+    },
+
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.
     async matchBase(db: Database, id: number, partId: number) {
       const t = taskRow(db, id);

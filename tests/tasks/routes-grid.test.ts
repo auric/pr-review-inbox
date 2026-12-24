@@ -118,6 +118,8 @@ const ROUTES: Route[] = [
   // The seeded change comes from a talk, and no send and no run took it. A final task has no Undo, and a driver refuses it.
   // comments.test.ts tests the merged and the declined part.
   { name: "plan-change undo", method: "DELETE", pattern: "plan-changes/:ask", body: {} },
+  // spec.md section 6.38: "Stop opening PRs by itself".
+  { name: "auto-open end", method: "DELETE", pattern: "auto-open", body: {} },
   // The note applies from the next step, so only a final task refuses it.
   { name: "note", method: "PUT", pattern: "note", body: { note: "Name the flag." } },
   // pushback.md section 6.23.12: the second opinion moves no task state. The seeded part has no open push-back, so each state answers

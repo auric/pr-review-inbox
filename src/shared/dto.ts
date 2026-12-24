@@ -2075,6 +2075,8 @@ export const taskPlanInput = z.object({
     .optional(),
   // self-approved-plans.md section 3.2: who reviews a large plan. Absent with size large: "spec-pr".
   review: z.enum(PLAN_REVIEWS).optional(),
+  // spec.md section 6.38: the tick "Open the PRs when they are ready". Absent: off. The approval of "Add to plan" can only turn it off.
+  autoOpen: z.boolean().optional(),
   // spec.md section 6.20.5: the plan of a sub-task task. parts: the start of each plan part n; after names a part number or a tracked
   // sub-task key. existing: the found branch of the part key. track: the PR that the app follows for a sub-task with several open PRs.
   // buildsAtOnce (section 6.20.6): the parts that build at the same time. Absent: the stored value.
@@ -2507,6 +2509,9 @@ export type TaskPartDto = {
   // running, stopped, failed, or red checks).
   ci: { step: number; head: string; cause: CiCause | null; quote: string | null; found: boolean; changed: boolean | null } | null; // The PR of the part: "Description may be out of date". null: no PR or no chip.
   descriptionStale: DescriptionStale | null;
+  // spec.md section 6.38, AC-PRG31: the changed repositories ("PROJ/repo") for which no check ran, while only that stops the app from
+  // opening the PRs of the part. Else []. The routes set it from the PR grant (tasks/grant.ts).
+  noChecks: string[];
 };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a
@@ -2715,6 +2720,9 @@ export type TaskPlanDto = {
   // plan with the IDs "new-1" and up. warning: the text for an interpreter pattern. shellWarning: picks need the first-use warning.
   allow: { id: string; pattern: string; reason: string; saved: boolean; warning: string | null }[];
   shellWarning: boolean;
+  // spec.md section 6.38, the tick "Open the PRs when they are ready". on: its first value, the choice of the newest other task of the
+  // repository. reviewers: whom the app invites now, for each repository that the task can change. The opening reads them again.
+  grant: { on: boolean; reviewers: { project: string; repo: string; logins: string[] }[] };
 };
 
 // spec.md section 6.21: the commands that Claude may run in the repository of the task. warned: the first-use warning was accepted.

@@ -50,6 +50,7 @@ import {
   SPEC_BRANCH,
   spySpawn,
   TITLE,
+  until,
 } from "./spec-fixture";
 import { multiTask, remoteCommit, KEY as TU_KEY, WHO, write } from "./update-fixture";
 
@@ -239,6 +240,29 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       expect(s.w.prs.get(partOf(pr1.body, 1).remotePr as number)?.toRef.id).toBe(`refs/heads/${SPEC_BRANCH}`);
       expect(s.w.writes).toHaveLength(2);
       expect(liveTaskPart(s.db, partOf(pr1.body, 1).pr as number)?.plan).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG13, AC-PRG19: the grant opens the spec PR with its plan text, and each PR of the stack once",
+    async () => {
+      const s = await planned({ size: "large" });
+      expect((await s.approve({ size: "large", review: "spec-pr", autoOpen: true })).status).toBe(200);
+      await until(async () => partOf(await s.get(), 0).state === "pr_open");
+      const opened = await s.settle();
+      const spec = s.w.prs.get(partOf(opened, 0).remotePr as number);
+      expect([spec?.title, spec?.toRef.id]).toEqual([`${PLAN}: ${TITLE}`, "refs/heads/main"]);
+      expect(s.w.writes).toHaveLength(1);
+      expect(s.db.query("SELECT id FROM review_run WHERE kind = 'describe'").all()).toEqual([]);
+      // The upper parts still wait for the review of the PR below.
+      expect(opened.parts.slice(1).map((p) => p.state)).toEqual(["planned", "planned", "planned"]);
+
+      expect((await s.post(`/parts/${partOf(opened, 1).id}/start`, { override: true })).status).toBe(202);
+      await until(async () => partOf(await s.get(), 1).state === "pr_open");
+      const pr = s.w.prs.get(partOf(await s.get(), 1).remotePr as number);
+      expect(pr?.toRef.id).toBe(`refs/heads/${SPEC_BRANCH}`);
+      expect(s.w.writes.filter((w) => w.method === "POST")).toHaveLength(2);
     },
     SLOW,
   );

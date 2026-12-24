@@ -4097,7 +4097,7 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 
 ### 6.38 PR grant: open the finished PRs by one tick (docs/plans/review-v2/pr-grant.md, approved on 2026-12-24)
 
-The design file holds the evidence, the transition table, the restart table, the risks, and the work packages G0 to G3. This section holds the decisions and the acceptance criteria. Only the wording (G0) is built. Until G2 and G3 are built, each PR opens only on the user's click. Some rules of sections 6.1 to 6.37 tie the first push or the first PR of a part to a click. This section adds one exception to each of them.
+The design file holds the evidence, the transition table, the restart table, the risks, and the work packages G0 to G3. This section holds the decisions and the acceptance criteria. The wording (G0), the pre-flight (G1), and the server (G2) are built. Until the web part (G3) is built, no screen offers the tick, so each PR opens only on the user's click. Some rules of sections 6.1 to 6.37 tie the first push or the first PR of a part to a click. This section adds one exception to each of them.
 
 #### 6.38.1 Decisions
 

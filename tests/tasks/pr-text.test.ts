@@ -178,8 +178,9 @@ const until = async (f: () => Promise<boolean>, ms = 120_000) => {
   }
 };
 
-// A medium task whose one part is built and self-reviewed. describe: the fields of the describe runs, in order.
-async function built(describe: Partial<FakeScenario>[]) {
+// A medium task whose one part is built and self-reviewed. describe: the fields of the describe runs, in order. autoOpen: the tick "Open
+// the PRs when they are ready" of the approval (spec.md section 6.38), so the app can open the PR before this resolves.
+async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-prtext-")));
   dirs.push(root);
   const r = await taskRemote(root);
@@ -244,16 +245,16 @@ async function built(describe: Partial<FakeScenario>[]) {
       id: number;
     }
   ).id;
-  const json = async <T>(path: string, body?: unknown) => {
+  const json = async <T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
     const res = await app.request(`${ORIGIN}${path}`, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers: HEADERS,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: res.status, body: (await res.json()) as T };
   };
   const get = async () => (await json<TaskDto>(`/api/tasks/${task}`)).body;
-  const ok = await json<TaskDto>(`/api/tasks/${task}/plan`, { version: (await get()).version, size: "medium", commands: ["t"] });
+  const ok = await json<TaskDto>(`/api/tasks/${task}/plan`, { version: (await get()).version, size: "medium", commands: ["t"], autoOpen });
   expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
   await until(async () => {
     const t = await get();
@@ -261,7 +262,7 @@ async function built(describe: Partial<FakeScenario>[]) {
   });
   const t = await get();
   const part = t.parts[0] as TaskDto["parts"][number];
-  expect(part.state).toBe("self_reviewed");
+  if (!autoOpen) expect(part.state).toBe("self_reviewed");
   const path = `/api/tasks/${task}/parts/${part.id}/describe`;
   const text = async () => (await json<TaskPrTextDto>(path)).body;
   const runs = () =>
@@ -382,6 +383,109 @@ describe("the PR text run of a task part (spec.md section 6.12)", () => {
       expect(body.description).toContain("Acceptance:\n- A1.1 ");
       expect(body.description.split(TAIL)).toHaveLength(2);
       expect(s.runs().map((x) => x.status)).toEqual(["failed", "running"]);
+    },
+    SLOW,
+  );
+});
+
+describe("the PR grant of the approval (spec.md section 6.38)", () => {
+  const grantOf = (s: Awaited<ReturnType<typeof built>>) =>
+    (s.db.query("SELECT json_extract(settings_json, '$.autoOpen') AS v FROM task WHERE id = $id").get({ id: s.task }) as { v: number }).v;
+  const opened = (s: Awaited<ReturnType<typeof built>>) => until(async () => (await s.get()).parts[0]?.state === "pr_open");
+
+  test(
+    "AC-PRG1, AC-PRG13, AC-PRG29: the app opens the PR with Claude's text as the dialog does; the next task starts with the last choice",
+    async () => {
+      const s = await built([{ taskDescribe: WRITTEN }], true);
+      await opened(s);
+      expect(s.writes.writes.map((w) => w.method)).toEqual(["POST"]);
+      expect([grantOf(s), (await s.get()).state]).toEqual([1, "ready"]);
+
+      const hand = await built([{ taskDescribe: WRITTEN }]);
+      expect(grantOf(hand)).toBe(0);
+      expect(hand.writes.writes).toHaveLength(0);
+      await hand.json(hand.path, { again: false });
+      await until(async () => (await hand.text()).proposal?.state === "done");
+      const p = (await hand.text()).proposal;
+      const own = p?.state === "done" ? { title: p.title, description: p.description } : {};
+      const url = `/api/tasks/${hand.task}/parts/${hand.part.id}/pr`;
+      expect((await hand.json(url, { version: (await hand.get()).version, reviewers: [], ...own })).status).toBe(200);
+      expect(s.writes.writes[0]?.body).toEqual(hand.writes.writes[0]?.body);
+      expect(s.writes.writes[0]?.body).toMatchObject({ title: `${KEY}: Add the feature flag` });
+
+      for (const [x, on] of [
+        [s, true],
+        [hand, false],
+      ] as const) {
+        const { id } = x.db
+          .query(
+            `INSERT INTO task (project, repo, key, title, state, size, size_by, target_branch, base_commit, spec_dir, docs_json, estimate_json,
+              created_at, updated_at) SELECT project, repo, 'ABC-2', title, 'spec_draft', size, size_by, target_branch, base_commit, spec_dir,
+              docs_json, estimate_json, 1, 1 FROM task WHERE id = $id RETURNING id`,
+          )
+          .get({ id: x.task }) as { id: number };
+        const t = (await x.json<TaskDto>(`/api/tasks/${id}`)).body;
+        expect(t.plan?.grant).toEqual({ on, reviewers: [{ project: "PROJ", repo: "repo", logins: [] }] });
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG13: after a failed text run the PR gets the plan text",
+    async () => {
+      const s = await built([{ taskDescribe: { title: "" } }], true);
+      await opened(s);
+      const body = s.writes.writes[0]?.body as { title: string; description: string };
+      expect(body.title).toBe(`${KEY}: Add the feature`);
+      expect(body.description).toContain("Acceptance:\n- A1.1 ");
+      expect(s.runs().map((r) => r.status)).toEqual(["failed"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG20: the end of the grant while the text run works opens nothing and gives the notice that the part waits",
+    async () => {
+      const s = await built([{ hang: true }], true);
+      await until(async () => s.runs()[0]?.status === "running");
+      const notices = () => (s.db.query("SELECT kind FROM task_event").all() as { kind: string }[]).map((e) => e.kind);
+      // AC-PRG28: the app still prepares the PR.
+      expect(notices()).toEqual([]);
+      const url = `/api/tasks/${s.task}/auto-open`;
+      const { version } = await s.get();
+      expect((await s.json(url, { version: version - 1 }, "DELETE")).status).toBe(409);
+      expect(grantOf(s)).toBe(1);
+      const r = await s.json<TaskDto>(url, { version }, "DELETE");
+      expect([r.status, r.body.settings.autoOpen, r.body.version > version]).toEqual([200, false, true]);
+      expect((await s.json<TaskDto>(url, { version: r.body.version }, "DELETE")).body.version).toBe(r.body.version);
+      expect(notices()).toEqual(["part_ready"]);
+      expect(s.writes.writes).toHaveLength(0);
+      expect((await s.get()).parts[0]?.state).toBe("self_reviewed");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG31: a part without a check that ran stays with the user, and the task names its repository",
+    async () => {
+      const s = await built([]);
+      s.db
+        .query(
+          `UPDATE task_step SET detail_json = json_set(detail_json, '$.commands[0].skipped', json('true'))
+          WHERE kind = 'check' AND item = 'checks'`,
+        )
+        .run();
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true'))").run();
+      expect((await s.json(`/api/tasks/${s.task}/note`, { version: (await s.get()).version, note: "Go on." }, "PUT")).status).toBe(200);
+      const named = async () => (await s.get()).parts[0]?.noChecks;
+      await until(async () => (await named())?.length === 1);
+      expect(await named()).toEqual(["PROJ/repo"]);
+      expect([s.writes.writes.length, s.runs().length]).toEqual([0, 0]);
+      expect((await s.get()).steps.filter((x) => x.kind === "push" || x.kind === "pr")).toEqual([]);
+      // Without the grant, the text has no use.
+      await s.json(`/api/tasks/${s.task}/auto-open`, { version: (await s.get()).version }, "DELETE");
+      expect(await named()).toEqual([]);
     },
     SLOW,
   );
