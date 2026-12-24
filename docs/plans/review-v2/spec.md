@@ -1396,7 +1396,7 @@ CREATE TABLE repo_task_settings (
 - "Test files" (test_globs_json, section 6.7): a text field with one glob per line. Empty lines and spaces at the ends do not count. An empty field stores NULL, which takes DEFAULT_TEST_GLOBS. The help lists DEFAULT_TEST_GLOBS and says that a saved list replaces them. The PUT takes at most 50 globs of 1 to 200 characters each.
 - The user edits the defaults on the plan screen and in Settings > Commands (GET and PUT /api/repos/:project/:repo/task-settings). The Settings PUT changes no task with an approved plan. The user edits the list of one task in More, "Commands of this task", and in "Change the time limit" (PUT /api/tasks/:id/commands, task-commands.md R3). The route takes {version, commands, defaults?} while the task is implementing or ready and no driver runs. The check box "Also save it for new tasks of <repo>" sends defaults true (task-commands.md R8). Each row has a name, a kind, and one command line. Spaces split the line into argv. Double or single quotes keep spaces and the other quote. No backslash escape exists, so a Windows path keeps its backslashes. A row has Remove, and the list has "Add a command". The plan approval (POST /api/tasks/:id/plan) takes each picked command as its ID when it is unchanged, else as the whole command. An edited or added command keeps an offered ID or an ID that starts with "new-". The app gives a "new-" command the next free ID cmd<n>. A saved list in Settings does not accept the first-use warning: the plan screen still shows it.
 - Migration 044 adds shell_mode, allow_json, shell_warned_at, and bash_timeout_sec to repo_task_settings (section 6.21.1). Settings > Commands shows them per repository as "Commands Claude may run": the mode, the allowlist, and "Longest command" (section 6.21.8). These are the commands that Claude runs in a step. commands_json holds the commands that the app runs.
-- settings_json (task overrides): {lineBudget?, maxOpen?, approvals?, autoOpen?: false, pauseAfterTask?: false, reviewers?: string[], partTimeMin?: 120, branchPrefix?, existing?: "continue" | "new"}.
+- settings_json (task overrides): {lineBudget?, maxOpen?, approvals?, autoOpen?: boolean (the PR grant, section 6.38), pauseAfterTask?: false, reviewers?: string[], partTimeMin?: 120, branchPrefix?, existing?: "continue" | "new"}.
 - Section 6.17.2 adds task_file, the downloaded attachments of a task (036_task_file.sql).
 - Section 6.16.9 adds task_repo, task_pr, and repo_task_settings.last_base in the next free migration. repo_task_settings.branch_prefix stays in the table unused (section 6.16.1). task.target_branch holds the base branch of the main repository.
 
@@ -1670,7 +1670,7 @@ own review (kind review, task set, part base..head, sanitized snapshot of the co
                                     ended ok; its points count again
     confirmed blocker or major   -> a judging run with the findings, the gate, a commit; at most REVIEW_FIX_TRIES, then blocked
                                     blocker
-part state self_reviewed         -> primary "Open PR for part k of n" (or open at once with autoOpen)
+part state self_reviewed         -> primary "Open PR for part k of n"; with autoOpen, the app opens it once (section 6.38)
 ```
 
 - Test files: DEFAULT_TEST_GLOBS, or the test globs of the repository (test_globs_json), name the test files. A part whose base..head changed no test file gets the note "Claude added or changed no test file." on its last commit row. The globs follow the gitignore rules and are case-sensitive. DEFAULT_TEST_GLOBS: the folders `test/`, `tests/`, `unittest/`, `unittests/`, `__tests__/`, `spec/`, and `testing/`, and the names `*_test.*`, `*_tests.*`, `test_*.*`, `*.test.*`, `*.spec.*`, `*Test.*`, `*Tests.*`, and `*_unittest.*`. The tests step of earlier releases is gone. Old step rows of kind tests keep their kind.
@@ -1936,8 +1936,8 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 2. AC-B2. Questions show as a form with the recommended option preselected. "Use the recommended answers" sends them and starts the spec run.
 3. AC-B3. Claude asks a second round at most once. A third interview result with questions is stored, and the spec run starts anyway.
 4. AC-B4. A spec result with db true and size small is shown as medium with the rule line. An estimate of 900 lines with a 400 budget shows large. The user cannot pick a size under a rule's minimum.
-5. AC-B5. A small task produces one branch with plan.md and the code, one own review, and one PR only after the click. Nothing pushes before the click.
-6. AC-B6. A medium task with plan review spec-pr opens the spec PR only after "Open the spec PR" in the PR dialog. The PR shows in My PRs after the next sync. Draft replies work on it (section 6.36, AC-SP6).
+5. AC-B5. A small task produces one branch with plan.md and the code, one own review, and one PR only after the click. Nothing pushes before the click. The PR grant is the one exception (section 6.38).
+6. AC-B6. A medium task with plan review spec-pr opens the spec PR only after "Open the spec PR" in the PR dialog. With the PR grant, the app opens it once by itself (section 6.38). The PR shows in My PRs after the next sync. Draft replies work on it (section 6.36, AC-SP6).
 7. AC-B7. Code part 1 waits until the spec gate passes, then starts by itself. "Start without approval" asks one confirm (AC-SP8).
 8. AC-B8. An implement run gets --tools Read,Grep,Glob,Edit,Write,Agent, cwd in the task folder, and never the user's clone path. Agent starts only rl-explorer (section 6.19.2, AC-B179). It gets Bash only in a repository with shell commands (section 6.21).
 9. AC-B9. A step that writes .claude/settings.json (fake CLI) fails, the file goes back, the patch file exists, and the task shows "Needs you" with the path. AC-B261 keeps the other work of the step.
@@ -2320,7 +2320,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
   4. Commit `<KEY>: <first line of the text, cut at 72 characters>` in each changed repository, deepest first (Q62).
   5. Size check. Over the budget blocks with size.
   6. Own review of the part (base..head), with at most REVIEW_FIX_TRIES fix steps.
-  7. The waiting state again. Before the first push of the part: "Open PR for part k of n". After it: the row "implementing, not pushed" with "Push to <branch>". The push stays a click.
+  7. The waiting state again. Before the first push of the part: "Open PR for part k of n". After it: the row "implementing, not pushed" with "Push to <branch>". The push stays a click. Only the first push of the part can come from the PR grant (section 6.38).
 - A question in the result blocks with question. The answer runs the send again from the last commit, with the answer in context/answers.md. A changed plan file blocks with spec_change. Accept commits the plan files, and Reject resets the step with the rejection of section 6.7 in step.md. Both start the send again as a new instruct row with the same text and the same earlier reason (blockedBefore). The build of a part that waited does not go on by itself.
 - Leave it (the resume option `leave`, part-session.md section 9.4 rule 9) replaces Dismiss since PS5-S2. POST /api/tasks/:id/dismiss is gone and answers 404. Leave it works in task state ready only. It refuses a form reason (spec_change, allow, and a question with an open question) and the slot wait. Red checks after an update also offer "Undo the update" in the view. When the newest send or update row is a send that the reason stopped, the reason of the task before the send comes back, unless it is the same reason. Else the reason clears. The next driver applies the Continue rule to the changes of the step first. The option gets 409 "Leave works only in ready." outside ready, the form sentence for a form reason, and 409 while a driver works.
 - A part that waited in its build (blocked red, size, blocker, or denied_path before the part was ready): after step 5, the build of the part goes on from the new commit. The build ends with the full checks and the own review, so step 6 runs there (WP-TU1).
@@ -2342,7 +2342,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 - All or nothing: a failed repository aborts the update of every repository (section 6.18.4, Abort).
 - A submodule without commits of the task takes no rebase or merge. After its parent update, its worktree moves to the gitlink of the parent's new head (read access too), and task_repo.pinned follows. A missing commit is fetched from the submodule base branch, then from every branch; else the update aborts (WP-TU1). Without this, the parent status shows the old gitlink as a change, and the path check of the next step fails.
 - Checks: after all repositories, the checks of section 6.7 run once for the part. Green: the step ends ok, and the task goes back to its waiting state. Red: blocked red "Needs you: the tests fail after the update from <base>." with "See why", the Tell Claude box, and More "Undo the update" (Q56). Undo resets each repository to its preHead and restores base_commit. Undo exists until the next push of the part, and only while no later commit changed a head of the update (WP-TU1). A Stop during these checks aborts the update as in section 6.18.4. A Stop during the own review after a resolve step keeps the update.
-- The update pushes nothing. The next push is the existing click: "Open PR" or "Push to <branch>".
+- The update pushes nothing. The next push is the existing click: "Open PR" or "Push to <branch>". Before the first push of the part, the PR grant can take the place of "Open PR" (section 6.38).
 - No confirm: a rebase changes only commits that are not on the server, and a merge adds a commit (AC-UX6 stays).
 
 #### 6.18.4 Conflicts
@@ -3829,7 +3829,7 @@ The design file holds the full transition table, the engine sites, the edge case
 - Each part commits only its plan slice `specs/<KEY>/part-<n>/plan.md`. The full plan stays in the Plan tab and is never committed. Commits and the PR title name "<KEY> (part k of n)". The description lists the parts and the keep-branch sentence, and has no "Parent:" line.
 - Skip or Drop of a middle part: each planned part on top of it builds on the part below the dropped one. A sub-task task keeps its base start.
 - A submodule change in a part blocks with LARGE_REPOS_TEXT. Stacks across repositories stay out of scope.
-- The approval and the loop push and post nothing. Each PR opens only on the user's click.
+- The approval and the loop push and post nothing. Each PR opens only on the user's click, or once with the PR grant (section 6.38).
 
 #### 6.32.5 Acceptance criteria
 
@@ -3893,7 +3893,7 @@ The design file holds the evidence, the flow, the schemas, the state machines, t
 20. AC-TB20. Replaced by AC-SP6 (user answer Q2 of 2026-12-11, section 6.36): the spec-pr approval writes the parts and pushes nothing. "Open the spec PR" gives one push and one PR create. The code parts wait for the spec gate.
 21. AC-TB21. A comment run on the spec part changes only `specs/<KEY>/` files.
 22. AC-TB22. The review choice shows for medium and large only.
-23. AC-TB23. With the grant, a self_reviewed part opens its PR without a click. Without it, nothing pushes.
+23. AC-TB23. Replaced by AC-PRG1 to AC-PRG32 of section 6.38 (user answers of 2026-12-24).
 24. AC-TB24. A rebuild sends one POST with the parameters of the failed build to the configured origin only. Deferred with D3.
 25. AC-TB25. A host shows in the manifest only when the mode lets ssh run.
 26. AC-TB26. A remote check copies the tree with no shell and runs the quoted command with the real HOME.
@@ -4020,7 +4020,7 @@ The design file holds the full transition tables, the build details, the evidenc
 
 - The spec PR is a task_part row with kind spec (Q1). The task stays in implementing while colleagues review. The task machine loses spec_pr_open, spec_approved, OPEN_SPEC_PR, SPEC_GATE_PASSED, and OVERRIDE. spec_draft APPROVE always goes to implementing.
 - The choice: radios on the plan screen for medium and large (Q4). Default: the stored planReview, else self. Small and a task with sub-tasks take no choice.
-- Two clicks (Q2): the approval writes the spec part (ord 0, branch `<prefix><KEY>-spec`) and the code parts, and pushes nothing. "Open the spec PR" opens the normal PR dialog and posts to POST /api/tasks/:id/parts/:part/pr.
+- Two clicks (Q2): the approval writes the spec part (ord 0, branch `<prefix><KEY>-spec`) and the code parts, and pushes nothing. "Open the spec PR" opens the normal PR dialog and posts to POST /api/tasks/:id/parts/:part/pr. With the PR grant, the app opens the spec PR without the second click (section 6.38).
 - Medium writes one code part on the spec branch. Large writes the stacked code parts, with part 1 on the spec branch. Medium keeps several repositories (Q6). Large stays in one repository.
 - The spec gate counts approvals and NEEDS_WORK and reads no build (Q7). The spec PR does not count toward max_open.
 - Code part 1 starts by itself when the spec gate passes (Q3). "Start without approval" is the "Start now" of code part 1. "Build without a spec PR" drops or skips the spec part, and code part 1 starts from the target.
@@ -4050,7 +4050,7 @@ The design file holds the full transition tables, the build details, the evidenc
 3. AC-SP3. A medium spec-pr approval writes the spec part and one code part as spec-pr-path.md section 4.1 describes. The fake write counter stays 0.
 4. AC-SP4. A large spec-pr approval writes the spec part and n stacked code parts, with part 1 on the spec part.
 5. AC-SP5. The spec part commits only the plan files, runs no Claude run and no command, and reaches self_reviewed with one ready notice.
-6. AC-SP6. "Open the spec PR" gives one push and one PR create on that click. The text has the part lines and the keep-branch sentence.
+6. AC-SP6. "Open the spec PR" gives one push and one PR create on that click. With the PR grant, the app sends the same push and create once without the click (section 6.38). The text has the part lines and the keep-branch sentence.
 7. AC-SP7. The spec gate counts approvals and NEEDS_WORK and reads no build. A merge passes. The spec PR does not count toward maxOpen.
 8. AC-SP8. Code part 1 waits, takes the override, and starts on the pushed spec head. Its PR targets the spec branch. One spec_approved notice is sent.
 9. AC-SP9. A merge commit of the spec PR gives one PUT. A squash gives the three merges. No push has a force flag or a `+` refspec.
@@ -4120,6 +4120,61 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 32. AC-B540. A failed push posts nothing on any PR. A post that fails keeps the others, its row shows the reason, and the next click sends only that one, never a reply twice. After a newer message in the thread, the failed reply never posts again. "Back to the draft" checks an unknown post on the server first. A failed resolve keeps its row, and "Resolve again" never posts the text (tests/web/post-replies.test.ts, tests/publish/outbox.test.ts, tests/tasks/task-pr.test.ts, tests/e2e/task-comments.e2e.ts).
 33. AC-B541. Edit, Discard, Restore, and a revision work in the Task view. A reload keeps the choices. A group with a new message drops its choice (tests/web/comment-groups.test.tsx, tests/tasks/task-pr.test.ts, tests/e2e/task-comments.e2e.ts).
 34. AC-B542. A push-back that rests on the plan, a comment that needs a decision, and a reply with a missing quote start with no choice. Such a reply, a waiting revision, and a draft in a Fix group never join the confirm (tests/web/tasks-model.test.ts).
+
+### 6.38 PR grant: open the finished PRs by one tick (docs/plans/review-v2/pr-grant.md, approved on 2026-12-24)
+
+The design file holds the evidence, the transition table, the restart table, the risks, and the work packages G0 to G3. This section holds the decisions and the acceptance criteria. Only the wording (G0) is built. Until G2 and G3 are built, each PR opens only on the user's click. Some rules of sections 6.1 to 6.37 tie the first push or the first PR of a part to a click. This section adds one exception to each of them.
+
+#### 6.38.1 Decisions
+
+- The tick "Open the PRs when they are ready" stands on the plan screen for every size. It is the PR grant (task-builder-v2.md D1). The approval stores it in `autoOpen` of settings_json, so no migration is needed.
+- With the grant, the app pushes and creates the first PRs of each part once, without a click. "First" means that the part has no push step and no pr step yet. A spec part counts as a part.
+- User answer 1: a PR can go out with a text that the user did not read. The app uses Claude's text (section 6.12, PR text), else the plan text. This changes BRIEF section 5, principle 1.
+- User answer 2: a part waits while a decision that Claude made during its build is still `assumed`. "Change" ends that state of a decision. No button confirms a decision, so to keep it the user opens the PR with the normal button. A decision from the interview or the plan does not count, because the user approved the plan.
+- User answer 3: the app invites the reviewers that the PR dialog fills in: the reviewers of the task settings, else those of the user's newest PR in that repository. The names show beside the tick. The app reads the list again at the opening.
+- The grant changes no state of the part machine. The app derives "armed", "text", "opening", and "yours" from stored rows, as the table of pr-grant.md section 3 says. A check runs at each task change and at the first open of the database.
+- A base that only moved does not stop the grant. Conflicts then show on the PR.
+- No checks, no automatic opening (decision of 2026-12-24). A part waits for the click when the push covers a changed repository for which no check ran. The app decides this per PR row. The commands run in the work tree of the main repository, and a submodule sits inside that tree. So the checks of the main repository count for the main row and for each submodule row. The app cannot know whether a command builds a submodule. A separately added repository sits outside that tree, so no check covers it. A task without a build, test, or lint command covers no row. A setup command is no check.
+- A spec part has only plan files, so the rule above does not apply to it.
+- No unseen commit (decision of 2026-12-24). The opening can make a commit itself: the line end repair of section 6.7. When a head after the repair differs from the head that the checks and the own review saw, the opening pushes nothing. A normal click works as today.
+- Known limit: when the app opens the PR while the user edits its text in the dialog, that edit is lost.
+
+#### 6.38.2 Acceptance criteria
+
+The guards G1 to G10 are those of pr-grant.md section 3. They are not the Bitbucket gates of the same names.
+
+1. AC-PRG1. The approval stores autoOpen true or false, never nothing. The tick starts with the value of the newest other task of the repository that has one, else off.
+2. AC-PRG2. Without the grant, a self_reviewed part pushes nothing and creates no PR before the click. A task from before this section has no grant.
+3. AC-PRG3. With the grant and all guards true, the app pushes the part and creates its PRs without a click. The part gets PR_OPENED, and one notice says that the PR opened.
+4. AC-PRG4 (guard G1). Nothing pushes while the task is not in implementing, or while the task or the part holds a reason. An open question is such a reason.
+5. AC-PRG5 (guard G2). Nothing pushes unless the part wait is `open-pr`. A running step, a hold, a merged lower part, a failed PR row, and a changed base pick each stop the opening.
+6. AC-PRG6 (guard G3). Nothing pushes while a driver works on the task or while a PR of the task opens.
+7. AC-PRG7 (guard G4). A part with a push or pr step gets no automatic opening, whatever the result of that step.
+8. AC-PRG8 (guard G5). Nothing pushes while the setup is out of date or the checks are not green at this head. Nothing pushes while the own review is due or holds a confirmed blocker or major point. A follow-up that the user stopped after its commit opens no PR, although the part is self_reviewed. A spec part has no such work.
+9. AC-PRG9 (guard G6). A decision of the build of this part in state `assumed` stops the opening. A decision of the interview, of the plan, or of another part does not. After "Change" and its follow-up, the part opens when no such decision is left and all guards hold.
+10. AC-PRG10 (guard G7). Nothing pushes when Claude asked for a newer base and the update did not run.
+11. AC-PRG11 (guard G8). Nothing pushes when one row has a pushed commit, or has no commit of its own. So a part on "Continue on <branch>" always waits for the click.
+12. AC-PRG12 (guard G9). Nothing pushes while a PR text run of the part runs. When the run ends, the app checks all guards again.
+13. AC-PRG13. The opening sends Claude's text of that head. After a failed or refused text run, it sends the plan text. A spec PR keeps its plan text and starts no text run.
+14. AC-PRG14. The plan screen shows the reviewers beside the tick, per repository. The opening reads the list again, so a reviewer list that changed after the approval counts. Each PR invites the reviewers of its own repository.
+15. AC-PRG15. After the pre-flight, the app compares the task version again. A Stop, a revoke, or another task change during the pre-flight pushes nothing and writes no step. The app then checks the guards again.
+16. AC-PRG16. One automatic try per part. A pre-flight refusal writes a failed push step with its sentence. A refused push or create leaves the failed step, and the app sends no second push and no second create. The Task view shows "The app could not open this PR: <sentence>" with the normal button. Only the user's click tries again.
+17. AC-PRG17. Each push of the grant has the lease, and no argument has a `+` refspec or a plain force flag. The branch rules of section 6.8 hold: never the target branch, and never the branch of a PR that the app tracks but did not create.
+18. AC-PRG18. A part with several repositories opens all its rows in one try: all pushes first, deepest first, then the creates, submodules first. Each repository gets one PR. When some rows fail, the others stay open, and "Try again" stays a click.
+19. AC-PRG19. In a stack, each part gets its own one try. An upper part still waits for the review of the lower PR (section 6.20).
+20. AC-PRG20. "Stop opening PRs by itself" on the Task view sets autoOpen to false. From then on, each part waits for the click. A revoke after the version check lets the running opening finish its rows. No button turns the grant on again.
+21. AC-PRG21. A stop of the app keeps the grant. When no step row exists yet, the app checks the guards again after the start. When a push or pr step exists, the part waits for the user, and nothing pushes by itself.
+22. AC-PRG22. After a stop between the push and the create, the user's click pushes nothing new and creates the PR. After a stop between the create and its record, the click links the open PR and creates no second one.
+23. AC-PRG23 (package G1, also for manual clicks). The pre-flight accepts a new task branch that exists on the server exactly at the commit of the part. It refuses the branch at any other commit with today's sentence.
+24. AC-PRG24. The grant never sends a later push or a "Try again". It never pushes a repository that changed only after the main PR opened (`late-pr`).
+25. AC-PRG25. The grant never changes the text or the target of a PR and never does "Push and move". One exception: the links between the PRs that the same opening just created.
+26. AC-PRG26. The grant never does "Point at the merged commit". It never posts a reply, moves a Jira issue, or approves, declines, or merges a PR.
+27. AC-PRG27. The grant never force-pushes. It gives Claude no token and no git command.
+28. AC-PRG28. While the app prepares the opening, no "Part k is ready for its PR." notice fires. That notice fires once when the app hands the part back to the user.
+29. AC-PRG29. The opening of one repository through `openRows` gives the same title, description, target, and reviewers as the PR dialog.
+30. AC-PRG30 (guard G10). Nothing pushes when a changed repository of the part has no check that ran. Three cases stop the opening: a changed added repository, a task without a check command, and checks that were all skipped. A changed submodule in the main work tree counts as covered by the green checks of the main repository. The wait writes no step, so it uses no try. A spec part has no such wait.
+31. AC-PRG31. While only G10 stops the opening, the Task view shows "No checks ran in <repo>. Look at the change, then open the PR." with the normal button. Several repositories show as one list in place of <repo>. The plan screen shows "A PR waits for your click when no checks ran in one of its repositories." beside the tick.
+32. AC-PRG32. After the line end repair and before the first push, the app compares the head of each row with the head before the repair. The main head must also equal the head of the last green checks. On a difference, the opening pushes no repository and creates no PR. It writes a failed push step, so the part waits for the click and AC-PRG16 allows no second try. The sentence is "The app changed line endings after the checks. Look at the change, then open the PR.". A normal click makes the same repair and pushes it, as today.
 
 ## 7. UX rules check
 
@@ -4278,6 +4333,7 @@ The review start route keeps its input. Modules and volume come from the profile
 | 2, 3.3, 3.6, 4 Architecture, 7 Plan (Jira task text at run start, 2026-11-18) | 2 and 3.3: the app fetches the task text at the start of each PR run, and on a click, with the 3-key cap, the 5 min refresh, the 15 s deadline, and Clear as a skip. 3.6: the run-start Jira reads. 4: the context/ line. 7: the run task times and the task_fetch table. WP-JC-D wrote them. |
 | 3.5, 3.6 (linked repositories, 2026-12-10) | 3.5: PR runs get read copies at `work/repos/<project>/<slug>` of the listed repositories, sanitized and detached, from the app cache. No submodules. 3.6: the fetch of a listed repository goes only to the configured origin. WP-LR-D wrote the 3.5 text. |
 | 5 Constitution, 3.6, Hard rules (part 7, on hold: do not change BRIEF.md until part 7 resumes) | Principle 1 and the hard rule "Nothing goes to Bitbucket without an explicit user action" add ", unless the user turned on Autopilot for that PR" (Q25, decided 2026-10-22), with the safeguards list of design.md section 10.1. Principle 4 allows reply runs from a sync on PRs in draft or post mode. 3.6 outbound adds comment delete of own Autopilot replies, the open-PR list, and the blocking-PR read. 7 Plan adds run kind autopilot, the guard phase, the part 7 tables, and the Autopilot mark. CLAUDE.md "Hard rules" gets the same rule text. |
+| 2, 3.2, 3.5, 3.6, 5 Constitution, 6 Specify, Hard rules (PR grant, 2026-12-24) | The tick "Open the PRs when they are ready" of the plan approval is the one exception to "a push and a PR create go out only on a click". Principle 1 says that a PR can go out with a text that the user did not read. Package G0 of pr-grant.md wrote the BRIEF text (section 6.38). |
 
 ## 11. Part 7: Autopilot replies
 

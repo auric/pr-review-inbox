@@ -572,7 +572,12 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - TB-7W. Web (implementer): ask cards, checklist, owner chips, "What Claude can do in this task", check markers, files, Finish, Abandon. AC-TB19. Open.
 - Gate U2 (user): docs/smoke-task.md part V2. Open.
 - TB-8 and TB-8W. Replaced by SP-1 to SP-3 (wave WSP, user answers of 2026-12-11). The spec PR opens on a second click, not on the approval click (Q2; AC-SP6 replaces AC-TB20).
-- TB-9. PR grant, D1 (implementer): AC-TB23. Open.
+- TB-9. PR grant, D1 (pr-grant.md, spec.md section 6.38, user answers of 2026-12-24): AC-PRG1 to AC-PRG32, which replace AC-TB23. The packages G0 to G3 run in this order. They are not the Bitbucket gates G1 to G3.
+  - G0. Wording (implementer): BRIEF.md, CLAUDE.md, spec.md section 6.38, task-builder-v2.md, these rows, and docs/smoke-task.md part PG. The texts for the user documents wait in pr-grant.md section 6. Built (2026-12-24).
+  - G1. Same commit (implementer): the pre-flight accepts a new task branch that is on the server exactly at the commit of the part. It also fixes manual clicks. AC-PRG23. Open.
+  - G2. Server (implementer-high): grant.ts, the guards, the one try, the version check, the head check after the line end repair, the revoke route, and the notices. The other criteria of section 6.38 without their UI. After G1. Open.
+  - G3. Web and user documents (implementer): the tick with the reviewers, the Task view texts, "Stop opening PRs by itself", e2e, screenshots, and the texts of pr-grant.md section 6. The UI of AC-PRG1, AC-PRG14, AC-PRG16, AC-PRG20, and AC-PRG31. After G2. Open.
+- Gate UPG (user): docs/smoke-task.md part PG, after G3. Open.
 - PS7a and PS7b: as ps6-ps7-plan.md. PS7a is built (feadba85, 2b84d1fb, 2026-12-11). PS7b is not started. TB-9 blocks neither of them.
 - TB-10. Rebuild, D3 (implementer-xhigh): AC-TB24. Deferred with no date (user answer of 2026-11-19). A rebuild stays a user step.
 - TB-11. Build hosts (implementer): Settings > Tasks hosts, "Test the host", manifest hosts. AC-TB25. After TB-9. Open.
@@ -683,6 +688,7 @@ Claude can ask for another repository during a build, and the user adds it with 
 | LR-G2 | `bun scripts/gate/linked-timing.ts --remote <clone URL of repo B> --branch <default branch>` (no model call) | before WP-LR2 starts | The times, file count, and disk size are recorded. They pick option A or option C. PASS on 2026-12-10: option A stays (linked-repos.md section 11). |
 | LR-P (UL-R) | linked-repos.md section 11 LR-P | after WP-LR3 | Each run log footer (the run record) names each copy and its commit. The run line shows only a copy that could not load, as a warning. At least one finding or answer cites a file of repo B. |
 | Smoke task AR (UAR) | docs/smoke-task.md part AR | after WAR-2 and WAR-3 | Every step as written. Nothing pushes without a click. Both PRs open. |
+| Smoke task PG (UPG) | docs/smoke-task.md part PG | after G3 of pr-grant.md | Every step as written. Only the first PRs of a ticked task open without a click, once per part. |
 | Reply eval (PR context) | `bun run eval -- --replies --real --repeat 2` | after WP-PN | The recommended pass of WP-PN. |
 | G8, G10, G11 (on hold) | `bun scripts/gate/bitbucket-write.ts --only G8,G10,G11` on the test repository | before WP-A2 (G10) and WP-A5 (G8) | spec of WP-GA. |
 | UA1 (on hold) | docs/smoke-autopilot.md part 1 | after WA3 | A draft for each scripted comment, one notification per burst, "Post this reply" posts once, nothing posts by itself. |

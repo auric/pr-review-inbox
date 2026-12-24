@@ -167,7 +167,7 @@ Today each Ask is a fresh run. Earlier answers reach it only through context/his
 | B6 | Write runs (kind implement) run only in an app-owned worktree of the cache, never in the user's clone. Claude gets Read, Grep, Glob, Edit, Write, and the read-only git tools. It gets no shell. The app runs the allowlisted build and test commands. | Give Claude an allowlisted Bash. | S15: Bash rules are no boundary, and native Windows has no sandbox. The app keeps a full log of each command. |
 | B7 | Tests first in each part, from its acceptance criteria. A line budget of 400 changed lines per PR (lock files excluded). A part that grows past it stops and proposes a split. | Tests last. No budget. | Reviewable PRs and proof of behavior. |
 | B8 | Own review (the part 1 finder and verify phase) before any PR. The loop fixes confirmed blocker and major points, at most 2 tries. | Open the PR and let colleagues find them. | Colleagues see fewer known defects. |
-| B9 | Push and PR only on a click. Only branches the task created. Never the target branch. A force push only after a confirm, with a lease. | Auto-push. | BRIEF: nothing goes to Bitbucket without an explicit action. |
+| B9 | Push and PR only on a click. One exception since 2026-12-24: the PR grant (spec.md section 6.38). Only branches the task created. Never the target branch. A force push only after a confirm, with a lease. | Auto-push. | BRIEF: nothing goes to Bitbucket without an explicit action. |
 | B10 | At most 2 open code PRs per task. After a lower PR merges, the app proposes to move the next PR to the new target in one click. After a squash merge, the update merges the base in three steps (spec.md section 6.20). It never needs a force push. "Push and move" pushes and retargets in one click with one confirm (B32). | Unlimited stack. Auto-retarget. | Reviewer load and review safety. |
 | B11 | The next part starts when the PR before it has at least 1 approval, no "Needs work", no open blocker task, and green or no builds on its head. The user can override with one confirm. | Wait for the merge. | Fast flow with a review gate. Section 10 Q19. |
 | B12 | The loop shares the one run slot step by step. It takes the slot for each Claude step and frees it between steps. Amended (limits.md decision 1): a pool of N slots, see spec section 6.26. | A second slot for tasks. | Constitution principle 5: one run at a time. A review click waits at most one step. |
@@ -563,7 +563,7 @@ The user answered every question on 2026-10-22. Q1 to Q5 change BRIEF hard rules
 17. Q17 Line budget per PR: 400 changed lines, lock files excluded, per repository setting.
 18. Q18 Open code PRs per task at once: 2.
 19. Q19 Gate for the next part: 1 approval, no Needs work, no open blocker task, builds green or none. One confirm overrides it.
-20. Q20 Open part PRs without a click: off. A per-task switch "Open part PRs for me" sits under More.
+20. Q20 Open part PRs without a click: off. A per-task switch "Open part PRs for me" sits under More. Replaced on 2026-12-24: the tick "Open the PRs when they are ready" at the plan approval takes the place of that switch (spec.md section 6.38).
 21. Q21 Minor points of the own review: listed in the Task view, not fixed by the loop. "Fix these too" is one click.
 22. Q22 Attachments of tasks started outside a PR: later. v1 lists them by name only.
 23. Q23 Retarget after a merge: one click with one confirm, because it changes a colleague's view.

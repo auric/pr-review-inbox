@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed on 2026-12-24, not built. The three choices at the end wait for the user. Package G1 is also a fix for manual clicks and needs no answer.
+Status: designed and approved on 2026-12-24. G0 (wording) is built. G1 to G3 are not built. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. The criteria are AC-PRG1 to AC-PRG32 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -29,7 +29,7 @@ Two points of the old row are out of date:
 - `BRIEF.md:247`: "Approval binds the exact text and destination."
 - The same promise is in `SECURITY.md:28`, `README.md:27` and `:40`, `docs/guide/tasks.md:3` and `:519`, `docs/guide/safety-and-privacy.md:44`, and `spec.md:3832`, `:1940`, `:4053`.
 
-`CLAUDE.md:103` ("explicit user action") can stay, because the tick is one. I found no conflicting click rule in BRIEF 3.5.
+`CLAUDE.md:103` ("explicit user action") can stay, because the tick is one. BRIEF 3.5 has one conflicting line, `BRIEF.md:167`: it counts "the user's look at each PR before the push" as a safeguard. G0 changed it, and also `BRIEF.md:87`, `:100`, `:123`, `:248`, and `:298`.
 
 **Is the approval recorded?**
 - **Yes, for the exception.** See `task-builder-v2.md:409` (wording), `:438` (D1), and `:454` (your answer).
@@ -62,25 +62,35 @@ Two points of the old row are out of date:
 | G7 | Claude did not ask for a newer base | `tasks.ts:2149` |
 | G8 | Every branch is new on the server (`pushed` is null), and every row has its own commits | `repos.ts:466` |
 | G9 | No PR text run is still running | `pr-text.ts:155` |
+| G10 | A check ran for each changed repository that the push covers. A spec part passes | The last gate row and the PR rows, see below |
 
 - **G8** keeps the grant away from "Continue on <branch>", where a push could update an open PR.
+- **G10** decides per PR row (`prRows`), from stored rows only:
+  - Main row: the last gate row (`loop.ts:992`) lists at least one command in its detail. A task without a check command also ends green, because an empty list is green (`checks.ts:443`). So G5 alone does not see this case.
+  - Checks that were skipped are never green (`checks.ts:443`), so G5 stops them already.
+  - Submodule row: covered by the main row. The commands run in the work tree of the main repository (`checks.ts:430`), and the submodule sits inside it (`worktree.ts:776`). The app stores only the command, its exit code, and its output. So it cannot tell whether the command builds the submodule. The position in the tree is the rule.
+  - Added row: never covered. Its work tree is `repos/<project>/<slug>`, beside the main one (`repos.ts:285`, `worktree.ts:721`). The dialog already says "No checks ran in this repository." for this role only (`OpenPrDialog.tsx:444`).
+  - A row without a change does not count (`same`, `repos.ts:466`).
 - **A base that only moved does not stop the grant.** This follows `task-builder-v2.md:319`. Conflicts then show on the PR.
 
 **Opening**
 - Use `openRows` for every part. It has the pre-flight, submodule-first order, leases, and PR links (`pr.ts:580-709`).
 - After the pre-flight, compare the task version again, so a Stop or a revoke in that time pushes nothing.
+- The line end repair of `openRows` runs after the pre-flight and can commit (`pr.ts:658`). Under the grant, compare the head of each row before and after it. Also compare the main head with the head of the last gate row. On a difference, push nothing and write a failed push step with the reason. The repair commit stays in the work tree. A normal click does not compare.
 
 **Transitions** (derived states; the part machine does not change)
 
 | From | Event | Guard | To | Action |
 |---|---|---|---|---|
 | off | Approval with the tick | approval accepted | armed | Store `autoOpen` |
-| armed | Any task change | G1 to G8 | text | Start the missing text runs |
+| armed | Any task change | G1 to G8, and G10 | text | Start the missing text runs |
 | armed | Any task change | one of G1 to G8 fails | armed | Nothing. The normal button and notice show |
-| text | Runs done, failed, or refused | G1 to G9 | opening | `openRows` with Claude's text, else the plan text |
+| armed | Any task change | only G10 fails | armed | Nothing. The normal button and notice show, with "No checks ran in <repo>. Look at the change, then open the PR." |
+| text | Runs done, failed, or refused | G1 to G10 | opening | `openRows` with Claude's text, else the plan text |
 | text | New commit, Stop, or reason | - | armed | Nothing is pushed |
 | opening | Version changed after the pre-flight | - | armed | Nothing is pushed; check again |
 | opening | Pre-flight refuses | - | yours | Write a failed push step with the sentence |
+| opening | The line end repair changed a head | - | yours | Nothing is pushed. Write a failed push step with the reason |
 | opening | Push or create refused | - | yours | The existing failed step |
 | opening | Main PR created | - | open | Existing `PR_OPENED`, plus a notice |
 | opening | App restart | - | yours | The existing "Continue" reason |
@@ -103,6 +113,7 @@ The dead end also affects manual clicks. The fix: accept a remote branch that is
 **Revoke.** A Task view button "Stop opening PRs by itself" sets `autoOpen` to false. Turning it on again later is left out, because D1 covers only the approval.
 
 **Several repositories and stacks**
+- A changed added repository keeps the whole part for your click (G10).
 - One try opens all rows of the part. If some fail, "Try again" stays yours.
 - Upper parts still wait for the review of the lower PR (`schedule.ts:40`).
 - The spec PR is included. Your two-click answer of 2026-12-11 was to a question that left this open (`spec-pr-path.md:499`, `:543`).
@@ -110,6 +121,7 @@ The dead end also affects manual clicks. The fix: accept a remote branch that is
 ## 4. Never covered
 
 - Later pushes, late repositories (`late-pr`), and "Try again".
+- A part with a changed repository for which no check ran, and a commit that the opening itself made.
 - PR text or target changes, and "Push and move". One exception: the links between PRs that the same opening just created (`pr.ts:764`).
 - "Point at the merged commit", replies, Jira moves, approvals, declines, and merges.
 - Force pushes. `push.ts:99` refuses them in every path.
@@ -120,10 +132,10 @@ They run in this order, because G1 and G2 share `pr.ts`.
 
 | WP | Size, tier | Files and functions | Main risk |
 |---|---|---|---|
-| G0 Wording | S, implementer | BRIEF, CLAUDE.md, SECURITY, README, guide, `spec.md` (new criteria replace AC-TB23) | Starts only after your answers |
+| G0 Wording (built) | S, implementer | BRIEF, CLAUDE.md, `spec.md` section 6.38 (new criteria replace AC-TB23), `task-builder-v2.md`, `tasks.md`, smoke part PG | Starts only after your answers |
 | G1 Same commit | S, implementer | `preflight.ts` `preflight`; its callers in `pr.ts` | A weaker branch check |
 | G2 Server | M, implementer-high | new `grant.ts`; `tasks.ts` `approve`; `loop.ts` (export the GO check); `pr.ts` `openRows`; `notify.ts` `noteTaskWaits`; `src/server/live.ts` (listener); `routes.ts` (wiring, revoke); `src/shared/dto.ts` | A push while a guard should hold |
-| G3 Web | M, implementer | `PlanTab.tsx`, `plan-form.ts`, `TaskView.tsx`, `model.ts`, `data.ts`, e2e, screenshots, changelog | A tick that is easy to miss |
+| G3 Web | M, implementer | `PlanTab.tsx`, `plan-form.ts`, `TaskView.tsx`, `model.ts`, `data.ts`, e2e, screenshots, and the user documents of section 6 | A tick that is easy to miss |
 
 **Notices (G2).** Today "Part 1 is ready for its PR" would fire while the app still prepares the PR (`notify.ts:138`). The grant sends it only when it hands the part back. The "PR opened" notice reuses the kind `part_ready` with its own ref prefix, so the table needs no rebuild.
 
@@ -138,11 +150,15 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | Two repositories: submodule first, one PR each | Reverse the order |
 | Push arguments have the lease and no `+` | Add `+` |
 | One repository through `openRows` equals the dialog result | Drop the text |
+| A changed added repository, or a task without a check command: no push, the reason shows, and no step row | Remove G10 |
+| A changed submodule with green checks of the main repository: the PRs open | Treat a submodule row as not covered |
+| The line end repair makes a commit during the opening: no push in any repository, one failed push step, no second try. A click then pushes | Remove the head check after the repair |
 
 **Other risks**
 - If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).
 - During the text run, the task list still says "Needs you: push and open the PR".
 - Small review points leave the "Fix these too" list when the PR opens (`tasks.ts:1114`).
+- The checks of the main repository can pass without a build of a changed submodule. The app cannot see that, and G10 counts the submodule as covered.
 
 ## Your choices
 
@@ -150,4 +166,85 @@ They run in this order, because G1 and G2 share `pr.ts`.
 2. **Should a PR wait when Claude made its own decision during the build?** Recommended: yes. You never saw that decision. Decisions from the plan do not count, because you approved them.
 3. **May the app invite reviewers by itself?** Recommended: yes, the reviewers of your newest PR in that repository, as the dialog fills in today (`tasks.ts:1143`). The names show beside the tick, but the list is read again at the opening.
 
+**Decided later on 2026-12-24:** a part waits when no check ran for a changed repository of the push (G10). An opening never pushes a commit that it made itself after the checks.
+
 **Unverified:** how often Claude makes such decisions, so how often choice 2 holds a PR; the same-commit push on the installed git and a real Bitbucket; `openRows` with one repository, for which I found no test.
+
+## 6. Texts for G3
+
+The feature is not built, so the user documents do not name it yet. G3 puts these texts into the files together with the code. "Old" is the sentence of today. "New" replaces it.
+
+**SECURITY.md, line 28**
+- Old: "PR Review Inbox pushes only on your click."
+- New: "PR Review Inbox pushes only on your click, with one exception. You can tick "Open the PRs when they are ready" when you approve the plan of a Jira task. The app then pushes and opens the first pull requests of each part by itself, once. A pull request can then go out with a text that you did not read."
+
+**README.md, line 27**
+- Old: "The pull request opens only when you click."
+- New: "The pull request opens when you click, or by itself when you ticked that at the plan approval."
+
+**README.md, line 40**
+- Old: "Only Build a Jira task changes code or pushes, and only the task branch, on your click."
+- New: "Only Build a Jira task changes code or pushes. It pushes only the task branch, on your click or for the first pull requests that you allowed at the plan approval."
+
+**docs/guide/tasks.md, line 3**
+- Old: "The pull request opens only when you click."
+- New: "The pull request opens when you click, or by itself when you [allowed that at the plan approval](#let-the-app-open-the-pull-requests)."
+
+**docs/guide/tasks.md, "Tell Claude", line 410**
+- Old: "Pushes and other git actions stay buttons."
+- New: "Your text never starts a push or another git action."
+
+**docs/guide/tasks.md, line 519**
+- Old: "the app pushes only on your click."
+- New: "the app pushes only on your click, or once per part when you ticked "Open the PRs when they are ready"."
+
+**docs/guide/tasks.md, a new section after the pictures of "Open the pull request"**
+
+```markdown
+### Let the app open the pull requests
+
+Tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests without a click. The tick is off the first time. Later it starts with your last choice in the repository.
+
+- The app waits until your commands pass and its own review of the last commit is clean. The pull request of a plan has no such checks.
+- The pull request gets the title and the description that Claude wrote, or the plan text when Claude could not write them. **It can go out with a text that you did not read.**
+- The app invites the reviewers of your newest pull request in that repository. Their names show beside the tick. The app reads the list again when it opens the pull request.
+- The app waits for your click when Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click "Push and open the PR…", or click Change.
+- The app waits for your click when no checks ran in a changed repository. The Task view then says "No checks ran in <repo>. Look at the change, then open the PR." This is always so for a repository that you added to the task, and for a task without a build, test, or lint command. The checks of the main repository also count for its submodules.
+- The app also waits when it had to correct line endings after the checks.
+- The app also waits when the part goes on with a branch that was already on the server.
+- The app tries once per part. If the pull request does not open, the Task view says "The app could not open this PR: <reason>" and shows the normal button.
+- In a task with several parts, an upper part still waits for the review of the part below it.
+
+To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.
+
+The tick covers only the first push and the first pull requests of each part. New commits, changes of a pull request, replies, Jira moves, and merges always wait for you.
+```
+
+**docs/guide/tasks-multi-part.md, line 31**
+- Old: ""Open the spec PR…" pushes it and opens its pull request into the target branch."
+- New: ""Open the spec PR…" pushes it and opens its pull request into the target branch. With "Open the PRs when they are ready", the app does this by itself."
+
+**docs/guide/tasks-multi-part.md, line 175**
+- Old: "Nothing goes to the server until you push."
+- New: "Nothing goes to the server until you push, also with "Open the PRs when they are ready": no checks run in an added repository."
+
+**docs/guide/safety-and-privacy.md, line 22**
+- Old: "Nothing goes to Bitbucket until you click."
+- New: "Nothing goes to Bitbucket until you click. One tick at a plan approval can cover the first pull requests of a Jira task (see [Build a Jira task](#build-a-jira-task))."
+
+**docs/guide/safety-and-privacy.md, line 40**
+- Old: "and every git action stays a button."
+- New: "and your text never starts a git action."
+
+**docs/guide/safety-and-privacy.md, line 44**
+- Old: "Nothing goes to Bitbucket before "Push and open PR" or "Push and open 2 PRs"."
+- New: "Nothing goes to Bitbucket before "Push and open PR" or "Push and open 2 PRs", unless you ticked "Open the PRs when they are ready" at the plan approval. The app then opens the first pull requests of each part by itself, once. You may not have read their text. "Stop opening PRs by itself" ends this."
+
+**CHANGELOG.md, "Unreleased"**
+- New: "Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. "Stop opening PRs by itself" ends it."
+
+**Texts in the app**
+- Beside the tick, with the reviewers: "A PR waits for your click when no checks ran in one of its repositories."
+- Task view, when only G10 stops the opening: "No checks ran in <repo>. Look at the change, then open the PR."
+- Task view, after a line end repair: "The app could not open this PR: The app changed line endings after the checks. Look at the change, then open the PR."
+- The form "Add a repository" keeps "Nothing goes to the server until you push." It stays true, because G10 keeps such a part for the click.

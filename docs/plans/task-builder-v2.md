@@ -406,7 +406,7 @@ No state is final. The task's FINISHED guard reads the states.
 
 ## 13. Wording for approval
 
-1. BRIEF 3.6:177 and the CLAUDE.md hard rule (D1). Add: "The plan approval can grant 'Open the PRs when they are ready'. Then the app pushes and opens each PR after the part passes its own review. Every push keeps the lease rules. Off by default."
+1. BRIEF 3.6:177 and the CLAUDE.md hard rule (D1). Add: "The plan approval can grant 'Open the PRs when they are ready'. Then the app pushes and opens each PR after the part passes its own review. Every push keeps the lease rules. Off by default." Replaced on 2026-12-24 by the text of BRIEF 3.6, "PR grant", which also names the unread text and the limits.
 2. BRIEF 3.6:172 (D3). Replace "The client sends GET only" with: "The client sends GET, plus one POST that starts a failed build again with its parameters, on a click or inside the red-build budget."
 3. BRIEF 3.5:158 (D4). Add: "A remote check runs with the real HOME, so ssh finds its key."
 4. BRIEF.md:87 and spec.md 6.1: the size table of section 8, with the review choice for medium and large (D2).
@@ -460,6 +460,13 @@ No state is final. The task's FINISHED guard reads the states.
 - Conflicts with docs/plans/review-v2/fix-setup-checks.md: its buttons win. "Let Claude find a fix" stays on red checks, and stays the main button when a check also fails on the base branch. Per-change answers for command changes and Resume of stopped tasks stay as built.
 - Record these answers here, and mark TB-5a in tasks.md and in the status line.
 
+### User answers of 2026-12-24 (TB-9, PR grant)
+
+- The design is docs/plans/review-v2/pr-grant.md. The user took its three recommendations.
+- A PR may go out with a text that the user did not read. This answers open question 7 of section 17.
+- A part waits for the user's click while a decision that Claude made during its build stands.
+- The app may invite the reviewers of the user's newest PR in the repository. Their names show beside the tick.
+
 ## 16. Work packages
 
 One implementer at a time. The packages share loop.ts, tasks.ts, and shared/task.ts, so they are not file-disjoint. Each ends green on `bun run check`. Web packages run `bun run test:e2e` on their own ports and print the `E2E code:` line. Web packages start after SA-3 lands.
@@ -478,7 +485,7 @@ One implementer at a time. The packages share loop.ts, tasks.ts, and shared/task
 | Gate U2 | user | docs/smoke-task.md part V2 | asks by cause; reuse of an earlier answer | all pass | TB-7W | none |
 | TB-8 Spec part | implementer-xhigh | tasks.ts (spec part at the approval); pr.ts (plan commit, push, PR on the click); loop.ts (plan-edit run from comments); schedule.ts (after the spec part) | tests/tasks/spec-part.test.ts (one push and one PR on the click; code parts wait; Start now; comment edit run touches only specs/; merge moves the stack); control mutation: count NEEDS_WORK as approval | AC-TB20, AC-TB21. Replaced by SP-1 and SP-2 (section 8 note) | Gate U2 | WP-B6 |
 | TB-8W Spec part web | implementer | PlanTab review choice for medium and large; spec part row; e2e | e2e spec PR flow | AC-TB22. Replaced by SP-3 (section 8 note) | TB-8 | WP-B7 |
-| TB-9 PR grant (D1) | implementer | tasks.ts (grant in settings); loop.ts (after REVIEWED, call the pr open path); PlanTab tick; notify.ts | push argv has the lease and no `+`; no push without the grant; control mutation: ignore the grant flag | AC-TB23 | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none |
+| TB-9 PR grant (D1) | G0, G1, G3: implementer; G2: implementer-high | packages G0 to G3 of docs/plans/review-v2/pr-grant.md section 5 (a new grant.ts opens the PRs, not loop.ts) | the test table of pr-grant.md section 5, with one control mutation per row | AC-PRG1 to AC-PRG32 of spec.md section 6.38 (they replace AC-TB23) | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none; G0 built, G1 to G3 open |
 | PS7a-A, PS7a-B | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B400 to AC-B405 | nothing | kept; built 2026-12-11 |
 | PS7b-0, P, A, B, C | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B406 to AC-B416 | PS7a-B | kept |
 | TB-10 Rebuild (D3) | implementer-xhigh | src/server/ci/jenkins.ts (rebuild POST, crumb); loop.ts (infra cause inside the budget); scripts/gate/ci.ts (CI15); BRIEF and CLAUDE.md wording | tests/ci with the fake Jenkins: same parameters, one POST per click, budget cap, no other origin | AC-TB24 | PS7b-C and gates | Layer B (redesigned) |
@@ -517,7 +524,7 @@ Other packages:
 20. AC-TB20. The spec-pr approval gives one push and one PR create on that click. The code parts wait for the spec gate. Replaced by AC-SP6 of spec.md section 6.36 (user answer Q2 of 2026-12-11).
 21. AC-TB21. A comment run on the spec part changes only `specs/<KEY>/` files.
 22. AC-TB22. The review choice shows for medium and large only.
-23. AC-TB23. With the grant, a self_reviewed part opens its PR without a click. Without it, nothing pushes.
+23. AC-TB23. Replaced by AC-PRG1 to AC-PRG32 of spec.md section 6.38 (user answers of 2026-12-24).
 24. AC-TB24. A rebuild sends one POST with the parameters of the failed build to the configured origin only.
 25. AC-TB25. A host shows in the manifest only when the mode lets ssh run.
 26. AC-TB26. A remote check copies the tree with no shell and runs the quoted command with the real HOME.
@@ -530,4 +537,4 @@ Other packages:
 4. Does `--restricted` let a Bash `cd` leave the part folder in Unrestricted? The manifest claims that Bash reaches the whole disk, and that Read and Edit stay inside.
 5. Does a medium plan with a spec PR conflict with any SA-3 web code? SA-3 is not inspected.
 6. Is the next free migration number 057 when TB-2 lands?
-7. Does the D1 grant need a PR text that the user edits? Today the PR dialog lets the user edit it.
+7. Does the D1 grant need a PR text that the user edits? Today the PR dialog lets the user edit it. Answered on 2026-12-24: no. The PR goes out with Claude's text or the plan text, also when the user did not read it (section 15).
