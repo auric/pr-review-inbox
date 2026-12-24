@@ -5,8 +5,9 @@
 // the fetched base branch of the submodule holds the merge commit, and the gitlink commit in the parent worktree. pr.ts reads the merge
 // commit before and pushes the parent after. All of it runs only on the user's click.
 import type { Database } from "bun:sqlite";
+import type { PointerLeave } from "../../shared/dto";
 import { git } from "../review/git";
-import { type BranchRemote, fetchInto, gitSetup, longPath } from "../review/workspace";
+import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
 import { madeSet } from "./implement";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer } from "./update";
@@ -17,6 +18,9 @@ const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 export const noMergeText = (parent: string, base: string, sub: string) =>
   `Bitbucket did not name the merge commit. Point ${parent} at the newest ${base} commit of ${sub}?`;
 
+// The fetched head of the base branch of a submodule.
+const pointerRef = (task: number, sub: number) => `refs/rl/task/${task}/pointer/${sub}`;
+
 // Fetches the base branch of the submodule into its cache and returns its head. commit: the merge commit, which the base must hold
 // (`git merge-base --is-ancestor`). null: the newest base commit, which the user confirmed.
 export async function pointerTarget(
@@ -26,7 +30,7 @@ export async function pointerTarget(
   remote: BranchRemote,
   commit: string | null,
 ): Promise<{ commit: string } | { error: string }> {
-  const ref = `refs/rl/task/${task}/pointer/${sub.id}`;
+  const ref = pointerRef(task, sub.id);
   const cache = await fetchInto(dataDir, sub.project, sub.repo, remote, [`+refs/heads/${sub.base}:${ref}`]);
   const { env } = gitSetup(longPath(dataDir));
   const head = (await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }).catch(() => "")).trim();
@@ -41,16 +45,54 @@ export async function pointerTarget(
   return holds ? { commit } : { error: `The merge commit ${commit.slice(0, 12)} is not on ${sub.base} of ${name}.` };
 }
 
+export const POINTER_LEAVE_SHOWN = 20;
+
+// The commits that a move of the submodule branch would drop, after pointerTarget fetched the base: they are not on the base branch and not
+// in source, the head of the merged PR. After a squash merge only source names the merged commits. A source that the cache does not have
+// adds no exclusion.
+export async function leaveOf(
+  dataDir: string,
+  task: number,
+  sub: { id: number; project: string; repo: string },
+  branch: string,
+  source: string,
+): Promise<PointerLeave> {
+  const { env } = gitSetup(longPath(dataDir));
+  const run = (args: string[]) =>
+    git([`--git-dir=${cachePath(longPath(dataDir), { project: sub.project, repo: sub.repo, id: task })}`, ...args], { env }).then((x) =>
+      x.trim(),
+    );
+  const head = await run(["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
+  const has = HASH.test(source) && (await run(["rev-parse", "--verify", "--quiet", `${source}^{commit}`]).catch(() => "")) !== "";
+  const range = [head, `^${pointerRef(task, sub.id)}`, ...(has ? [`^${source}`] : [])];
+  const count = Number(await run(["rev-list", "--count", ...range]));
+  const out = count ? await run(["log", `--max-count=${POINTER_LEAVE_SHOWN}`, "--format=%H %s", ...range]) : "";
+  const commits = out
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => ({ hash: l.slice(0, l.indexOf(" ")), subject: l.slice(l.indexOf(" ") + 1) }));
+  return { head, count, commits };
+}
+
+// Keeps head under an own ref in the app copy of the submodule. The name has the hash, so a second try writes the same ref.
+export async function keepLeft(dataDir: string, task: number, sub: { project: string; repo: string }, head: string): Promise<string> {
+  const ref = `refs/rl/task/${task}/backup/pointer-${head.slice(0, 12)}`;
+  const cache = cachePath(longPath(dataDir), { ...sub, id: task });
+  await locked(cache, () => git([`--git-dir=${cache}`, "update-ref", ref, head], { env: gitSetup(longPath(dataDir)).env }));
+  return ref;
+}
+
 type TaskRef = Parameters<typeof taskRepos>[1] & { key: string; base_commit: string | null };
 
 // Commits the gitlink of the submodule at commit in the parent worktree with "<KEY>: point <path> at the merged commit", unless the
-// parent already points there, and moves the submodule worktree to commit. Returns the parent head.
+// parent already points there, and moves the submodule branch from its checked head to commit. Returns the parent head.
 export async function commitGitlink(i: {
   dataDir: string;
   db: Database;
   t: TaskRef;
   part: { id: number; ord: number; branch: string };
   sub: TaskRepoRow;
+  from: string;
   commit: string;
   who: { name: string; email: string };
 }): Promise<{ head: string } | { error: string }> {
@@ -82,7 +124,19 @@ export async function commitGitlink(i: {
       )
     )
       return { error: `${w === main ? `${t.project}/${t.repo}` : path} has changes that are not committed.` };
+  if (i.from !== i.commit) {
+    const { cache, env } = tree.wt;
+    // A driver can commit after the check of the click. git-update-ref(1): the old value makes the move fail then.
+    const moved = await locked(cache, () =>
+      git([`--git-dir=${cache}`, "update-ref", `refs/heads/${part.branch}`, i.commit, i.from], { env }).then(
+        () => true,
+        () => false,
+      ),
+    );
+    if (!moved) return { error: `${part.branch} of ${path} changed after the check. Try again.` };
+    // Only the files follow. The branch stays at its head, so the reset drops no commit.
+    await resetWorktree(tree.wt, await headOf(tree.wt));
+  }
   await commitPointer(main, path, i.commit, `${t.key}: point ${path} at the merged commit`, i.who);
-  if ((await headOf(tree.wt)) !== i.commit) await resetWorktree(tree.wt, i.commit);
   return { head: await headOf(main) };
 }

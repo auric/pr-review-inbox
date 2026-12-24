@@ -214,7 +214,7 @@ The task machine gets one fact, lateRepo: a merged part, not tracked, has an add
 - A late submodule gets no button. Its parent needs a new pointer commit, and the merged main PR cannot take one. The task ends or waits for its checklist as before, the commits stay on this computer, and Close names them. This case has no flow yet (section 10).
 - A task that ended before this change does not open again by itself.
 
-**Close.** Close counts a commit as not on the server when the head of a repository differs from its last push and from its base commit. The pointer move sets the head and the base commit of the merged submodule to the merge commit, so that commit does not count. When the submodule had commits after its merge, the base commit stays, and Close names the work. Close counts the merged parts too.
+**Close.** Close counts a commit as not on the server when the head of a repository differs from its last push and from its base commit. The pointer move sets the head and the base commit of the merged submodule to the merge commit, so that commit does not count. When the submodule has commits that are not in its merged PR, the pointer move waits for a confirm that lists them (spec.md section 6.16.8). Close names this work until the user confirms. After the confirm, the backup ref keeps the commits, and Close does not name them. Close counts the merged parts too.
 
 ## 5. Contracts
 

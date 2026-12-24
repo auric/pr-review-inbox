@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording) is built. G1 to G3 are not built. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. The criteria are AC-PRG1 to AC-PRG32 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording) and G1 (same commit) are built. G2 and G3 are not built. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. The criteria are AC-PRG1 to AC-PRG32 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -106,9 +106,9 @@ Two points of the old row are out of date:
 | Before the push | Nothing was sent. With no step row yet, the grant checks again |
 | After the push is recorded | Your click pushes nothing new and creates the PR |
 | After the create | The app finds the open PR and uses it (`src/server/bitbucket/provider.ts:447-454`) |
-| After Bitbucket took the push, before the app recorded it | **Dead end:** "already exists on the server" (`preflight.ts:128`) |
+| After Bitbucket took the push, before the app recorded it | Your click finds the branch at the commit of the part, records the push, and creates the PR (G1) |
 
-The dead end also affects manual clicks. The fix: accept a remote branch that is exactly at our commit. Git reports that ref as up to date before it checks the lease (upstream `remote.c`, `set_ref_status_for_push`).
+Before G1, the last row was a dead end, also for manual clicks: "already exists on the server". The app now accepts a remote branch that is exactly at our commit, also at a later push. It refuses another commit, the target branch, and a branch with a PR that the app tracks but did not create. Git reports that ref as up to date before it checks the lease (upstream `remote.c`, `set_ref_status_for_push`).
 
 **Revoke.** A Task view button "Stop opening PRs by itself" sets `autoOpen` to false. Turning it on again later is left out, because D1 covers only the approval.
 
@@ -133,7 +133,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | WP | Size, tier | Files and functions | Main risk |
 |---|---|---|---|
 | G0 Wording (built) | S, implementer | BRIEF, CLAUDE.md, `spec.md` section 6.38 (new criteria replace AC-TB23), `task-builder-v2.md`, `tasks.md`, smoke part PG | Starts only after your answers |
-| G1 Same commit | S, implementer | `preflight.ts` `preflight`; its callers in `pr.ts` | A weaker branch check |
+| G1 Same commit (built) | S, implementer | `preflight.ts` `preflight`; its callers in `pr.ts` | A weaker branch check |
 | G2 Server | M, implementer-high | new `grant.ts`; `tasks.ts` `approve`; `loop.ts` (export the GO check); `pr.ts` `openRows`; `notify.ts` `noteTaskWaits`; `src/server/live.ts` (listener); `routes.ts` (wiring, revoke); `src/shared/dto.ts` | A push while a guard should hold |
 | G3 Web | M, implementer | `PlanTab.tsx`, `plan-form.ts`, `TaskView.tsx`, `model.ts`, `data.ts`, e2e, screenshots, and the user documents of section 6 | A tick that is easy to miss |
 

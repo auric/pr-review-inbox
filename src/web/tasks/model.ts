@@ -17,6 +17,7 @@ import {
   listedOnly,
   type PartCommentsDto,
   type PlanKept,
+  type PointerLeave,
   RUN_TEXT_BYTES,
   type SubtaskDto,
   type TaskDto,
@@ -1942,6 +1943,23 @@ const partFacts = (t: TaskDto, p: TaskPartDto, build: BuildDto | null): PartFact
 // A part of the 409 sentence of the pointer route when the forge names no merge commit (pointer.ts noMergeText). The same button then
 // sends newest. UI code names no product, so the forge name stays out.
 export const NO_MERGE = " did not name the merge commit.";
+
+// The confirm of a pointer move that leaves commits of the submodule out (spec.md section 6.16.8). name: the submodule repository.
+export function leaveConfirm(name: string, leave: PointerLeave) {
+  const one = leave.count === 1;
+  const hidden = leave.count - leave.commits.length;
+  return {
+    title: `Leave ${one ? "1 commit" : `${leave.count} commits`} of ${name} out?`,
+    text: [
+      `${one ? "This commit is" : "These commits are"} not in the merged PR of ${name}. The move takes ${one ? "it" : "them"} out of the task branch.`,
+      `The app keeps the old head ${leave.head.slice(0, 12)} in its copy of the repository, and the step in the Log tab names it.`,
+      ...(hidden ? [`The list shows the newest ${leave.commits.length}.`] : []),
+    ].join(" "),
+    confirm: `Point at the merged commit and leave ${one ? "this commit" : "these commits"} out`,
+    listName: "Commits",
+    list: leave.commits.map((c) => ({ at: c.hash.slice(0, 12), text: c.subject, note: null })),
+  };
+}
 
 // The state of one row in "Push and open PRs". sentAt: the newest step ID when the user sent this row in the open dialog, else null. A
 // sent row waits until a push or PR step of its repository ends after that step, so an old failure does not show again. A sent row

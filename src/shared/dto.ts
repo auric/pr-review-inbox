@@ -2061,8 +2061,11 @@ export type TaskPrTextDto = {
 // POST /api/tasks/:id/repos/:taskRepo (spec.md section 6.16.5): Add (true) or Skip (false) of a proposed repository.
 export const taskRepoChoiceInput = z.object({ version, add: z.boolean() });
 // POST /api/tasks/:id/prs/:taskPr/pointer (spec.md section 6.16.8). newest: the user confirmed the newest base commit, because
-// Bitbucket named no merge commit.
-export const taskPointerInput = z.object({ version, newest: z.literal(true).optional() });
+// Bitbucket named no merge commit. leave: PointerLeave.head, when the user confirmed that these commits stay out.
+export const taskPointerInput = z.object({ version, newest: z.literal(true).optional(), leave: z.string().max(64).optional() });
+// The commits of the submodule branch that are in no merged PR: they are not in the merge commit and not in the source of its PR.
+// head: the branch head that the server read. commits: the newest ones, at most POINTER_LEAVE_SHOWN. count: all of them.
+export type PointerLeave = { head: string; count: number; commits: { hash: string; subject: string }[] };
 // POST /api/tasks/:id/build. override: start without the approval of the spec PR.
 export const taskBuildInput = z.object({ version, override: z.literal(true).optional() });
 // POST /api/tasks/:id/parts/:part/push. force: the confirmed rebase push. It keeps the lease.
@@ -2770,4 +2773,5 @@ export type TaskBaseDto = { taskRepo: number; branch: string; newCommits: number
 
 // 409 of a task mutation: the version is old, or the state takes no such change. task: the current task.
 // field "branch": a server branch blocks a planned branch name, so the form moves the focus to the branch type.
-export type TaskConflict = ApiError & { task: TaskDto; field?: "branch" };
+// leave: the move of a pointer waits for a confirm.
+export type TaskConflict = ApiError & { task: TaskDto; field?: "branch"; leave?: PointerLeave };

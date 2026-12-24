@@ -574,7 +574,7 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - TB-8 and TB-8W. Replaced by SP-1 to SP-3 (wave WSP, user answers of 2026-12-11). The spec PR opens on a second click, not on the approval click (Q2; AC-SP6 replaces AC-TB20).
 - TB-9. PR grant, D1 (pr-grant.md, spec.md section 6.38, user answers of 2026-12-24): AC-PRG1 to AC-PRG32, which replace AC-TB23. The packages G0 to G3 run in this order. They are not the Bitbucket gates G1 to G3.
   - G0. Wording (implementer): BRIEF.md, CLAUDE.md, spec.md section 6.38, task-builder-v2.md, these rows, and docs/smoke-task.md part PG. The texts for the user documents wait in pr-grant.md section 6. Built (2026-12-24).
-  - G1. Same commit (implementer): the pre-flight accepts a new task branch that is on the server exactly at the commit of the part. It also fixes manual clicks. AC-PRG23. Open.
+  - G1. Same commit (implementer): the pre-flight accepts a new task branch that is on the server exactly at the commit of the part. It also fixes manual clicks. AC-PRG23. Built (2026-12-24).
   - G2. Server (implementer-high): grant.ts, the guards, the one try, the version check, the head check after the line end repair, the revoke route, and the notices. The other criteria of section 6.38 without their UI. After G1. Open.
   - G3. Web and user documents (implementer): the tick with the reviewers, the Task view texts, "Stop opening PRs by itself", e2e, screenshots, and the texts of pr-grant.md section 6. The UI of AC-PRG1, AC-PRG14, AC-PRG16, AC-PRG20, and AC-PRG31. After G2. Open.
 - Gate UPG (user): docs/smoke-task.md part PG, after G3. Open.

@@ -13,7 +13,7 @@ import { reviewRemote } from "../support/review-fixture";
 const TOKEN = "rl-wpb1-token-7c41d9e2";
 const HEADER = `Authorization: Bearer ${TOKEN}`;
 const B = (s: string) => `task/ABC-1-${s}`;
-const TASK = { key: "ABC-1", prefix: "task/", branches: ["new", "again", "ff", "stale", "token", "raw"].map(B), target: "main" };
+const TASK = { key: "ABC-1", prefix: "task/", branches: ["new", "again", "ff", "stale", "token", "raw", "same"].map(B), target: "main" };
 
 let root: string;
 let remote: string;
@@ -89,6 +89,17 @@ describe("pushTaskBranch against a bare remote", () => {
     expect(r).toEqual({ status: "stale", sentence: staleText(B("again")) });
     expect(staleText(B("again"))).toBe(`Someone else pushed to ${B("again")}. Get their commits first.`);
     expect(await at(B("again"))).toBe(c.source);
+  });
+
+  // pr-grant.md package G1: git compares the remote ref with the pushed commit before it checks the lease (remote.c
+  // set_ref_status_for_push), so a push that the app did not store can go again.
+  test("a push of the commit that the branch already has passes with an empty lease and with an old lease", async () => {
+    await pushTaskBranch(input({ branch: B("same") }));
+    expect(await pushTaskBranch(input({ branch: B("same") }))).toEqual({ status: "pushed" });
+    expect(await at(B("same"))).toBe(c.source);
+    await pushTaskBranch(input({ branch: B("same"), commit: c.next, lease: c.source }));
+    expect(await pushTaskBranch(input({ branch: B("same"), commit: c.next, lease: c.source }))).toEqual({ status: "pushed" });
+    expect(await at(B("same"))).toBe(c.next);
   });
 
   test("a later push uses the pushed lease; a rewrite is never pushed", async () => {

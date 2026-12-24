@@ -364,7 +364,7 @@ export type TaskAction =
   // spec.md section 6.16.8: "Push and open N PRs" and the retry of some rows (202), and "Point <parent> at the merged commit". Each row
   // carries the text of its own PR (pr-texts-per-repo.md section 2.1).
   | { kind: "prs"; part: number; rows: ({ taskRepo: number; reviewers: string[] } & Partial<PrOwnText>)[] }
-  | { kind: "pointer"; taskPr: number; newest?: true }
+  | { kind: "pointer"; taskPr: number; newest?: true; leave?: string }
   | { kind: "fix"; part: number; points?: number[] }
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
   | { kind: "allow"; step: number; decisions: TaskAllowInput["decisions"]; shellWarning?: true }
@@ -479,7 +479,7 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(
         await tasks.prs[":taskPr"].pointer.$post({
           param: { ...param, taskPr: String(a.taskPr) },
-          json: { version, ...(a.newest && { newest: a.newest }) },
+          json: { version, ...(a.newest && { newest: a.newest }), ...(a.leave !== undefined && { leave: a.leave }) },
         }),
       );
     case "fix":

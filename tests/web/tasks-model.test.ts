@@ -70,6 +70,7 @@ import {
   groupChoice,
   inTask,
   keepsFocus,
+  leaveConfirm,
   listText,
   logRows,
   NO_MERGE,
@@ -1823,6 +1824,21 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     // After the move, the task waits for the review again.
     const pointed = view(multi([{ ...merged, pointer: "merged_commit" }, opened(MAIN, 101)], READY_OPEN));
     expect(shape(pointed)).toMatchObject({ status: "Waiting for Anna Lee's review. Nothing to do.", primary: "Go to the PR" });
+  });
+
+  test("the confirm of a pointer move names each commit that the move leaves out", () => {
+    const head = "a".repeat(40);
+    const one = leaveConfirm("PROJ/lib", { head, count: 1, commits: [{ hash: head, subject: "ABC-1: late" }] });
+    expect(one).toEqual({
+      title: "Leave 1 commit of PROJ/lib out?",
+      text: "This commit is not in the merged PR of PROJ/lib. The move takes it out of the task branch. The app keeps the old head aaaaaaaaaaaa in its copy of the repository, and the step in the Log tab names it.",
+      confirm: "Point at the merged commit and leave this commit out",
+      listName: "Commits",
+      list: [{ at: "aaaaaaaaaaaa", text: "ABC-1: late", note: null }],
+    });
+    const many = leaveConfirm("PROJ/lib", { head, count: 21, commits: Array(20).fill({ hash: head, subject: "x" }) });
+    expect(many.confirm).toBe("Point at the merged commit and leave these commits out");
+    expect(many.text).toEndWith("The list shows the newest 20.");
   });
 
   test("add-repo.md WAR-4: a repository without a PR beside the open main PR: its button, the line of the comments, and Close", () => {

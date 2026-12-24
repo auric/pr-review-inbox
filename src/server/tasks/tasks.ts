@@ -18,6 +18,7 @@ import {
   type IssueSubtask,
   listedOnly,
   MAX_TASK_COMMANDS,
+  type PointerLeave,
   type RepoTaskSettingsDto,
   type RepoTaskSettingsInput,
   type RunConflict,
@@ -2194,7 +2195,7 @@ export type TaskResult =
   | { status: 200 | 201 | 202; task: TaskDto; defaultsNote?: string }
   | { status: 400 | 404 | 413 | 502; error: string }
   | { status: 422; error: string; line: number }
-  | { status: 409; error: string; task?: TaskDto; running?: RunConflict["running"]; field?: TaskConflict["field"] };
+  | { status: 409; error: string; task?: TaskDto; running?: RunConflict["running"]; field?: TaskConflict["field"]; leave?: PointerLeave };
 
 // task.md of a task and its included files (spec.md section 6.17): the issue of its origin PR or of its create, with the task files.
 // A task with sub-tasks adds subtasks.md (spec.md section 6.20.3). o.keys: the sub-task keys of a part run.

@@ -10,6 +10,7 @@ import type {
   CheckpointDto,
   Claimed,
   FollowState,
+  PointerLeave,
   PrDetail,
   PrRow,
   ReviewStatusResult,
@@ -30,6 +31,8 @@ export class ApiError extends Error {
     readonly stale = false,
     // TaskConflict field: the part of the form that the refusal is about.
     readonly field?: "branch",
+    // TaskConflict leave: the commits that a confirm leaves out.
+    readonly leave?: PointerLeave,
   ) {
     super(message);
   }
@@ -49,11 +52,11 @@ export async function read<T>(res: Res): Promise<T> {
   if (res.ok) return (await res.json()) as T;
   const text = await res.text();
   if (res.status === 403 && text === "session_stale") throw new ApiError(403, "The service restarted. Reload the page.", true);
-  let body: { error?: string; field?: "branch" } = {};
+  let body: { error?: string; field?: "branch"; leave?: PointerLeave } = {};
   try {
     body = JSON.parse(text) ?? {};
   } catch {}
-  throw new ApiError(res.status, body.error ?? (text || `Request failed (${res.status}).`), false, body.field);
+  throw new ApiError(res.status, body.error ?? (text || `Request failed (${res.status}).`), false, body.field, body.leave);
 }
 
 export type Status = { sync: SyncStatus; dashboard: CheckpointDto | null };

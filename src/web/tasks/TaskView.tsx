@@ -73,6 +73,7 @@ import {
   goneBase,
   keepsFocus,
   latePrs,
+  leaveConfirm,
   NO_MERGE,
   noteEditable,
   offersPost,
@@ -723,19 +724,25 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             .map((r) => ({ taskRepo: r.taskRepo, reviewers: picks[r.taskRepo] ?? r.reviewers })),
         );
       case "pointer": {
-        const id = pointerRow(rows)?.id;
-        if (id == null) return;
-        setErrorText(null);
-        return act.mutate(
-          { kind: "pointer", taskPr: id, ...(newest === id && { newest: true as const }) },
-          {
-            onSuccess: () => setNewest(null),
-            onError: (e) => {
-              setErrorText(e.message);
-              if (e.message.includes(NO_MERGE)) setNewest(id);
+        const row = pointerRow(rows);
+        if (row?.id == null) return;
+        const { id } = row;
+        const move = (leave?: string) => {
+          setErrorText(null);
+          act.mutate(
+            { kind: "pointer", taskPr: id, ...(newest === id && { newest: true as const }), ...(leave !== undefined && { leave }) },
+            {
+              onSuccess: () => setNewest(null),
+              onError: (e) => {
+                setErrorText(e.message);
+                if (e.message.includes(NO_MERGE)) setNewest(id);
+                const left = e instanceof ApiError ? e.leave : undefined;
+                if (left) setConfirm({ ...leaveConfirm(prName(row), left), run: () => move(left.head) });
+              },
             },
-          },
-        );
+          );
+        };
+        return move();
       }
     }
   };

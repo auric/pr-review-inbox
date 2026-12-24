@@ -16,6 +16,8 @@
 - Build a Jira task: when a submodule or another repository changes for the first time after the main pull request opened, the task now offers "Push and open the PR for PROJ/lib…". Before, that change got no pull request.
 - Build a Jira task: when the main pull request merged first, the task still offers "Push and open the PR for PROJ/lib…" for an added repository that has commits and no pull request. Before, the task ended without it.
 - Build a Jira task: "Close the task" no longer says that the work of a submodule is not on the server after its pull request merged. It now also names commits that are in no pull request when all pull requests merged.
+- Build a Jira task: "Point PROJ/app at the merged commit" no longer drops commits of the submodule that are not in its merged pull request. It lists them first, and it leaves them out only after you confirm. The app keeps the old commit in its copy, and the Log tab names it.
+- Build a Jira task: when the app stopped just after a push, the next click opens the pull request. Before, it failed with "already exists on the server" or "Someone else pushed".
 - Build a Jira task: "Push" no longer pushes to the branch of a submodule whose pull request merged when the submodule has no new commit.
 - Build a Jira task: "Find the commands" keeps your unsaved edits. Its proposals show above the list, and you take the ones that you want. When you close the dialog, the task shows that the search runs and how it ended, with a button back to the result, "Run log", and "Stop".
 - Build a Jira task: when "Approve the plan" cannot go on, the reason shows at the button and at the field, and the focus goes to the field. "Read the plan" opens the Spec tab.

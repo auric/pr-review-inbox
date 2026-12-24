@@ -265,7 +265,10 @@ export function createTaskRoutes(opts: {
       return r.running
         ? c.json<RunConflict>({ error: r.error, running: r.running }, 409)
         : r.task
-          ? c.json<TaskConflict>({ error: r.error, task: live(r.task), ...(r.field && { field: r.field }) }, 409)
+          ? c.json<TaskConflict>(
+              { error: r.error, task: live(r.task), ...(r.field && { field: r.field }), ...(r.leave && { leave: r.leave }) },
+              409,
+            )
           : c.json<ApiError>({ error: r.error }, 409);
     if (r.status === 422) return c.json({ error: r.error, line: r.line }, 422);
     return c.json<ApiError>({ error: r.error }, r.status);

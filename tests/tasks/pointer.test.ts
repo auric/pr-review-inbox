@@ -9,12 +9,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { dirname, join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitlinkAt } from "../../src/server/tasks/update";
+import { headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
-import { BRANCH, cleanup, KEY, multiTask, SLOW } from "./update-fixture";
+import { BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, WHO } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "bitbucket/provider"])
   console.log(`pointer.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -27,7 +29,7 @@ const dto = (s: S): TaskDto => taskDto(s.db, s.t());
 const rowOf = (t: TaskDto, repo: string) => t.prs.find((r) => r.repo === repo) as TaskDto["prs"][number];
 
 // Both PRs open, then Bitbucket merges the lib PR into main with a merge commit, and the sync marks the row merged.
-async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogus"; other?: "late" } = {}) {
+async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogus"; other?: "late"; squash?: true } = {}) {
   const s = await multiTask({ forge: true, ...(o.other && { other: o.other }) });
   const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
   const t = dto(s);
@@ -40,7 +42,11 @@ async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogu
   const g = (args: string[]) => git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env }).then((x) => x.trim());
   const main = await g(["rev-parse", "refs/heads/main"]);
   const tree = await g(["rev-parse", `${lib.head}^{tree}`]);
-  const merge = await g(["commit-tree", tree, "-p", main, "-p", lib.head as string, "-m", "Merge pull request #101"]);
+  // squash: the merge commit has one parent, so only the source head of the PR names the merged commits.
+  const second = o.squash ? [] : ["-p", lib.head as string];
+  const merge = await g(["commit-tree", tree, "-p", main, ...second, "-m", "Merge pull request #101"]);
+  const pr = s.m.forges.lib?.prs.get(101);
+  if (pr) pr.fromRef.latestCommit = lib.head as string;
   await g(["update-ref", "refs/heads/main", merge]);
   const pick = (x: "merge" | "bogus" | null | undefined) => (x === "merge" ? merge : x === "bogus" ? "f".repeat(40) : x);
   s.m.forges.lib?.merge(101, { activity: o.activity === undefined ? merge : pick(o.activity), property: pick(o.property) ?? undefined });
@@ -269,16 +275,114 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
   );
 
   test(
-    "a commit in the submodule after its PR merged is in no PR, so Close still names it after the pointer moved",
+    "a commit in the submodule after its PR merged: the click refuses and names it, and only a confirm of that head leaves it out and keeps it",
     async () => {
-      const { s, op, lib } = await merged();
-      await s.commitMore({ "lib/lib.c": "int lib = 9;\n" });
+      const { s, op, lib, merge, appHead } = await merged();
+      const click = (leave?: string) =>
+        op.pointer(s.db, s.task, lib.id as number, { version: s.t().version, ...(leave !== undefined && { leave }) });
+      const head = async () => headOf((await s.tree("lib")).wt as Worktree);
       const close = () => closeConfirm(dto(s), { runner: "Claude", forge: "Bitbucket" })?.text;
+      await s.commitMore({ "lib/lib.c": "int lib = 9;\n" }, "K: the first late change");
+      const first = await head();
+      const flow = s.flow();
+      const r = await click();
+      expect(r).toMatchObject({
+        status: 409,
+        error: "PROJ/lib has 1 commit that is not in its merged PR.",
+        leave: { head: first, count: 1, commits: [{ hash: first, subject: "K: the first late change" }] },
+      });
+      expect([await head(), s.flow()]).toEqual([first, flow]);
+
+      // A commit after the dialog opened: the confirm of the old head refuses with the new list.
+      await s.commitMore({ "lib/lib.c": "int lib = 10;\n" }, "K: the second late change");
+      const second = await head();
+      expect(await click(first)).toMatchObject({ status: 409, leave: { head: second, count: 2 } });
+      expect([await head(), s.flow().slice(flow.length)]).toEqual([second, ["commit:T1.1:ok"]]);
       expect(close()).toContain(`The work on ${BRANCH} is not on the server.`);
-      expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+
+      expect((await click(second)).status).toBe(202);
       await op.idle(s.task);
-      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "merged", pointer: "merged_commit" });
-      expect(close()).toContain(`The work on ${BRANCH} is not on the server.`);
+      expect(s.flow().slice(-2)).toEqual(["commit:pointer:ok", "push:PROJ/app:ok"]);
+      expect(await head()).toBe(merge);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "merged_commit", head: merge, error: null });
+      expect((await appRemoteHead(s)).trim()).not.toBe(appHead);
+      const wt = (await s.tree("lib")).wt as Worktree;
+      const ref = `refs/rl/task/${s.task}/backup/pointer-${second.slice(0, 12)}`;
+      expect((await git([`--git-dir=${wt.cache}`, "rev-parse", ref], { env: wt.env })).trim()).toBe(second);
+      const step = s.db.query("SELECT detail_json FROM task_step WHERE item = 'pointer' ORDER BY id DESC LIMIT 1").get();
+      expect(JSON.parse((step as { detail_json: string }).detail_json).notes).toEqual([
+        `Pointed lib at ${merge}.`,
+        `The task left out 2 commits of lib. The old head ${second} is at ${ref} in the app copy of PROJ/lib.`,
+      ]);
+      // The user left the commits out, so no push and no Close waits for them.
+      expect(close()).not.toContain("is not on the server");
+    },
+    SLOW,
+  );
+
+  test(
+    "a squash merge: the commits of the merged PR are no lost work, and a later commit is",
+    async () => {
+      const { s, op, lib } = await merged({ squash: true });
+      await s.commitMore({ "lib/lib.c": "int lib = 9;\n" }, "K: late");
+      const refused = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
+      expect(refused).toMatchObject({ status: 409, leave: { count: 1, commits: [{ subject: "K: late" }] } });
+      // The branch took a newer base: the commits of the base are on the server, so only the merge commit is at stake.
+      const at = { id: lib.taskRepo, project: "PROJ", repo: "lib", base: "main" };
+      const newer = await remoteCommit(s.m.lib, "main", { "new.c": "int fresh;\n" });
+      await pointerTarget(s.dataDir, s.task, at, await s.m.remote("PROJ", "lib"), null);
+      const wt = (await s.tree("lib")).wt as Worktree;
+      const g = (args: string[]) => git([`--git-dir=${wt.cache}`, ...args], { env: { ...wt.env, ...s.m.lib.env } }).then((x) => x.trim());
+      const up = await g(["commit-tree", `${newer}^{tree}`, "-p", lib.head as string, "-p", newer, "-m", "K: merge main"]);
+      await g(["update-ref", `refs/heads/${BRANCH}`, up]);
+      expect(await leaveOf(s.dataDir, s.task, at, BRANCH, lib.head as string)).toEqual({
+        head: up,
+        count: 1,
+        commits: [{ hash: up, subject: "K: merge main" }],
+      });
+      const t = await merged({ squash: true });
+      expect((await t.op.pointer(t.s.db, t.s.task, t.lib.id as number, { version: t.s.t().version })).status).toBe(202);
+      await t.op.idle(t.s.task);
+      expect(rowOf(dto(t.s), "lib")).toMatchObject({ pointer: "merged_commit", head: t.merge });
+    },
+    SLOW,
+  );
+
+  test(
+    "the move refuses a head that changed after the check, and a file of the submodule that is not committed",
+    async () => {
+      const { s, lib, merge } = await merged();
+      const head = async () => headOf((await s.tree("lib")).wt as Worktree);
+      const from = await head();
+      await s.commitMore({ "lib/lib.c": "int lib = 9;\n" }, "K: late");
+      const late = await head();
+      const parent = await headOf(await s.wt());
+      const at = { id: lib.taskRepo, project: "PROJ", repo: "lib", base: "main" };
+      expect(await pointerTarget(s.dataDir, s.task, at, await s.m.remote("PROJ", "lib"), merge)).toEqual({ commit: merge });
+      const sub = (await s.tree("lib")).row;
+      expect(
+        await commitGitlink({
+          dataDir: s.dataDir,
+          db: s.db,
+          t: s.t(),
+          part: { id: s.part().id, ord: 1, branch: BRANCH },
+          sub,
+          from,
+          commit: merge,
+          who: WHO,
+        }),
+      ).toEqual({
+        error: `${BRANCH} of lib changed after the check. Try again.`,
+      });
+      expect([await head(), await headOf(await s.wt())]).toEqual([late, parent]);
+
+      const t = await merged();
+      const file = join((await t.s.wt()).repo, "lib", "lib.c");
+      writeFileSync(file, "int lib = 77;\n");
+      expect((await t.op.pointer(t.s.db, t.s.task, t.lib.id as number, { version: t.s.t().version })).status).toBe(202);
+      await t.op.idle(t.s.task);
+      expect(rowOf(dto(t.s), "lib").error).toBe("lib has changes that are not committed.");
+      expect(readFileSync(file, "utf8")).toBe("int lib = 77;\n");
     },
     SLOW,
   );

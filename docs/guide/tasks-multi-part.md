@@ -206,3 +206,5 @@ The view says that the main repository still points at the task branch commit. I
 
 - The click commits the new pointer and pushes the main branch with a lease.
 - When Bitbucket does not name the merge commit, the view asks to point at the newest commit of the submodule base instead.
+- When the submodule has commits that are not in its merged pull request, the click moves nothing. A dialog lists these commits. "Point at the merged commit and leave these commits out" takes them out of the task branch. The app keeps them in its copy of the repository. The step in the Log tab names the old commit and its ref.
+- When the submodule has changes that are not committed, the click moves nothing and says so.

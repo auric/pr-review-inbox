@@ -236,7 +236,20 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await expect(status(page)).toHaveText(`The ${LIB} PR merged. ${MAIN} still points at the task branch commit.`, { timeout: 30_000 });
   await expect(primary(page)).toHaveText(`Point ${MAIN} at the merged commit`);
   expect((await taskRepos({ branch: BRANCH })).gitlink).toBe(open.heads.lib[BRANCH]);
+  // Commits that are in no merged PR (tests/tasks/pointer.test.ts makes real ones): only the button of the dialog sends the head.
+  const late = "a".repeat(40);
+  const leave = { head: late, count: 1, commits: [{ hash: late, subject: "A late lib change" }] };
+  const confirmed: unknown[] = [];
+  await page.route("**/api/tasks/*/prs/*/pointer", async (route) => {
+    confirmed.push(route.request().postDataJSON().leave);
+    if (confirmed.length > 1) return route.continue();
+    await route.fulfill({ status: 409, json: { error: `${LIB} has 1 commit that is not in its merged PR.`, leave } });
+  });
   await primary(page).click();
+  const leaveDialog = page.getByRole("dialog", { name: `Leave 1 commit of ${LIB} out?` });
+  await expect(leaveDialog.getByRole("list", { name: "Commits" })).toHaveText(`${late.slice(0, 12)}A late lib change`);
+  await leaveDialog.getByRole("button", { name: "Point at the merged commit and leave this commit out" }).click();
+  await expect.poll(() => confirmed).toEqual([undefined, late]);
   await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.", { timeout: 60_000 });
   const pointed = await taskRepos({ branch: BRANCH });
   expect(pointed.gitlink).toBe(merged.merged);

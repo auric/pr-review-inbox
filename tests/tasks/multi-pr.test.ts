@@ -9,9 +9,11 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { syncParts } from "../../src/server/tasks/gates";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createPrOpener, withRelated } from "../../src/server/tasks/pr";
-import { baseGoneText } from "../../src/server/tasks/preflight";
+import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
 import { taskDto } from "../../src/server/tasks/tasks";
+import type { Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
@@ -219,6 +221,57 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const done = dto(s);
       expect([rowOf(done, "lib").state, rowOf(done, "app").state, rowOf(done, "lib").error]).toEqual(["pr_open", "pr_open", null]);
       expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  // pr-grant.md package G1 (AC-PRG23): the app stopped after the server took the push and before the app stored it.
+  test(
+    "a branch that is on the server at our own commit counts as pushed, and another commit or a PR that the app did not create refuses",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const before = dto(s);
+      const [lib, app] = [rowOf(before, "lib"), rowOf(before, "app")];
+      const put = async (repo: "lib" | "app", commit: string) => {
+        const wt = (await s.tree(repo === "app" ? "" : "lib")).wt as Worktree;
+        await git([`--git-dir=${wt.cache}`, "push", "-q", "--force", s.m[repo].remote, `${commit}:refs/heads/${BRANCH}`], { env: wt.env });
+      };
+      const click = () => op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(before) });
+      const refused = { status: 409, error: existsText(BRANCH) };
+      await put("lib", lib.head as string);
+      await put("app", s.base);
+      expect(await click()).toMatchObject(refused);
+      expect([s.part().pushed, creates(s)]).toEqual([null, []]);
+
+      await put("app", app.head as string);
+      const { id: foreign } = s.db
+        .query(`INSERT INTO pull_request (project, repo, pr_id, source_branch, target_branch, state)
+          VALUES ('PROJ', 'app', 900, $branch, 'main', 'OPEN') RETURNING id`)
+        .get({ branch: BRANCH }) as { id: number };
+      expect(await click()).toMatchObject(refused);
+      expect([s.part().pushed, creates(s)]).toEqual([null, []]);
+      s.db.query("DELETE FROM pull_request WHERE id = $foreign").run({ foreign });
+
+      expect((await click()).status).toBe(202);
+      await op.idle(s.task);
+      const open = dto(s);
+      expect(open.prs.map((r) => [r.repo, r.state, r.pushed])).toEqual([
+        ["lib", "pr_open", lib.head],
+        ["app", "pr_open", app.head],
+      ]);
+      expect(creates(s)).toHaveLength(2);
+
+      // The same stop at a later push: the server is past the stored lease, at our commit.
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      const next = rowOf(dto(s), "app").head as string;
+      await put("app", next);
+      // The restart ended the running push step as failed.
+      const cut = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/app" });
+      endStep(s.db, cut, "failed", { notes: ["The app stopped."] });
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      expect(rowOf(dto(s), "app")).toMatchObject({ pushed: next, state: "pr_open", error: null });
+      expect(s.flow().slice(-2)).toEqual(["push:PROJ/app:failed", "push:PROJ/app:ok"]);
     },
     SLOW,
   );
