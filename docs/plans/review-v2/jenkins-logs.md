@@ -1,6 +1,6 @@
 # Jenkins logs for a red build of a task PR (PS7b, new design of 2026-12-24)
 
-Status: designed on 2026-12-24. Nothing is built. The two questions wait for the user.
+Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is in work. The hold of the next part and JL-1 start after the PR grant.
 
 This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan.md` sections 2.2 and 6. Migration, `ciMachine`, the `ci-mode` route, and "red-build fixes" (pushes without a click) are not in this design. They can come later.
 

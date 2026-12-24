@@ -1,6 +1,6 @@
 # Diff since my last review (design)
 
-Status: designed on 2026-12-24. Nothing is built. The two questions of section 2 wait for the user. I ran no test and no git experiment. Facts marked "unverified" need a test or a real server.
+Status: designed on 2026-12-24. The user approved both recommendations of section 2 on 2026-12-24. DS1 is in work. I ran no test and no git experiment. Facts marked "unverified" need a test or a real server.
 
 ## 1. Answer
 
