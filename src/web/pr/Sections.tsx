@@ -168,10 +168,10 @@ export function Err({ children }: { children: ReactNode }) {
   );
 }
 
-// Plan r2 UI-DIFF: every loaded PR has Files. n: the file count, null while no list is known. stat: "+a −d" once the code is there.
+// Plan r2 UI-DIFF: every loaded PR has Files. n: the file count, empty while no list is known. stat: "+a −d" once the code is there.
 // children: the file list.
 export function FilesFold(props: {
-  n: number | null;
+  n: string;
   stat: string | null;
   open: boolean;
   onOpen: (open: boolean) => void;
@@ -187,7 +187,7 @@ export function FilesFold(props: {
       onOpen={props.onOpen}
       head={
         <>
-          <FoldHead label="Files" n={props.n === null ? "" : `${props.n}`} />
+          <FoldHead label="Files" n={props.n} />
           {props.stat && <span className="font-mono text-xs font-normal text-muted-foreground">{props.stat}</span>}
         </>
       }
@@ -224,7 +224,7 @@ export function FileRowButton(props: {
       aria-busy={props.busy || undefined}
       onClick={props.onClick}
       className={cn(
-        "grid w-full cursor-pointer grid-cols-[15px_15px_minmax(0,1fr)_auto_auto] items-center gap-2 border-b px-1.5 py-1.5 text-left text-sm hover:bg-hover",
+        "grid w-full scroll-mt-[var(--rl-sw,0px)] cursor-pointer grid-cols-[15px_15px_minmax(0,1fr)_auto_auto] items-center gap-2 border-b px-1.5 py-1.5 text-left text-sm hover:bg-hover",
         props.open && "sticky top-[var(--rl-bar,0px)] z-[2] bg-sunken",
       )}
     >
@@ -323,7 +323,7 @@ export function FoldHead({ label, n }: { label: string; n: string }) {
   );
 }
 
-// The mark sits above the commit that my last review covered. Newer commits are new since that review.
+// The mark sits above the commit that my last review covered (PrDetail.reviewedHead: a posted review comment or a verdict). Newer commits are new since that review.
 export function CommitsFold(props: {
   commits: CommitDto[];
   detail: PrDetail;
@@ -333,8 +333,10 @@ export function CommitsFold(props: {
   now: number;
   hints: Hints;
 }) {
-  const mine = props.detail.pr.reviewers.find((r) => isMe(r, props.me));
-  const at = mine?.lastReviewedCommit ? props.commits.findIndex((c) => c.hash === mine.lastReviewedCommit) : -1;
+  const { pr, reviewedHead } = props.detail;
+  const at = reviewedHead ? props.commits.findIndex((c) => c.hash === reviewedHead) : -1;
+  // The verdict shows only when I set it on that commit.
+  const mine = pr.reviewers.find((r) => isMe(r, props.me) && r.lastReviewedCommit === reviewedHead);
   const n = props.commits.length;
   return (
     <Fold
@@ -346,9 +348,9 @@ export function CommitsFold(props: {
       <ul className="m-0 list-none p-0">
         {props.commits.map((c, i) => (
           <Fragment key={c.hash}>
-            {i === at && mine && (
+            {i === at && (
               <li className="border-b pt-3.5 pb-1.5 text-xs text-muted-foreground">
-                Your review ({(STATUS_TEXT[mine.status] ?? mine.status).toLowerCase()}) covered the commits below.
+                Your review {mine && `(${(STATUS_TEXT[mine.status] ?? mine.status).toLowerCase()}) `}covered the commits below.
               </li>
             )}
             <li className="grid grid-cols-[9ch_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 border-b py-[7px]">

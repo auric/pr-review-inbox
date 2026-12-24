@@ -1,6 +1,6 @@
 # Release 3 manual smoke test: Fix it, Jira Markdown, and Jira attachments
 
-This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md). Part Q checks the Judge comments panel and "Tell Claude…" (docs/plans/judge-panel.md, docs/plans/judge-feedback.md).
+This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md). Part Q checks the Judge comments panel and "Tell Claude…" (docs/plans/judge-panel.md, docs/plans/judge-feedback.md). Part R checks Files since your review (docs/plans/diff-since-review.md).
 
 ## Rules
 
@@ -329,6 +329,18 @@ Part Q checks docs/plans/judge-panel.md and docs/plans/judge-feedback.md. Run it
 14. Zero-post check. Open the test pull request in Bitbucket and reload. Expect no new reply, comment, task, or resolve from you since step 1. [ ] pass [ ] fail
 15. Undo commit X, or run `git -C <CLONE> reset --keep HEAD~1`. Delete T15 and T16 in Bitbucket by hand. Discard the remaining drafts. [ ] pass [ ] fail
 
+## R. Files since your review
+
+Use a test pull request of another user. The author can be a second test account. The git version must be 2.43 or later.
+
+1. Review the pull request with Claude. Post nothing. Ask the author to push commit 1 with a change in one of several files. Open Files. Expect all changes and no switch. [ ] pass [ ] fail
+2. Post one inline comment of a review on the newest head. Ask the author to push commit 2 that changes the commented line. Open Files and get the code. Expect "Since your review", "N of M" in the head, and only the files of commit 2. Expect your comment on the old line. [ ] pass [ ] fail
+3. Ask the author for one more push. Expect your comment on the old line still. If it moved to the list at the top of the file, record it: Bitbucket changed `toHash`. [ ] pass [ ] fail
+4. Click "Show in diff" on a thread in a file that did not change. Expect "All changes" pressed and the line in focus. [ ] pass [ ] fail
+5. Click "Needs work" without a post. Ask the author to push. Select another pull request, then this one. Expect the range from the commit of your verdict (U117). Do the same with "Approve". [ ] pass [ ] fail
+6. Ask the author to rebase onto a newer base branch and to force-push. Expect only the real changes since your review and no change of the base branch. [ ] pass [ ] fail
+7. Close the app. Rename the cache folder of this repository in the data folder. Start the app and click "Get the code now". Expect the range, or "Bitbucket did not give commit …" with all changes. Record which one: this shows if Bitbucket gives a commit by its hash. [ ] pass [ ] fail
+
 ## H. Record
 
 - The build commit from the startup line.
@@ -339,6 +351,7 @@ Part Q checks docs/plans/judge-panel.md and docs/plans/judge-feedback.md. Run it
 - From part J: the reason that the fix run gave for T9 in step 4.
 - From part P: the verdict of each row T10 to T14, the count of found and missing proofs from step 12, and the Bitbucket check of step 9. Record no text.
 - From part Q: the time of each run step of step 3. Record the result of step 9 and the notification count of step 6. Record no text.
+- From part R: the result of each step, and the answers of steps 3, 5, and 7. Update U117 in integration-check.md and section 9 of docs/plans/diff-since-review.md.
 - From part K: the item count and the size of the copy, the count of entries per verdict, and the count of skipped rows. From steps 14 to 17: the count of listed sessions, the size and the token estimate of the picked session, the token count of the session run (hint of its time), and the count of new transcripts. Record no text and no path.
 - From part L: the gate lines of steps 2 and 4. Update U62 to U67 in integration-check.md.
 - From part N: the result of each step and the `src` path form of step 4. Update U75 to U81 in integration-check.md.

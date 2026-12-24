@@ -486,7 +486,8 @@ const jump = "rl-hit inline-flex cursor-pointer items-center gap-1.5 rounded und
 
 // Status strip (plan pr-view-v4 2.3): one line of jumps. Each part is a button. Only "No comments yet" is text.
 // since: the last visit before this one. fresh: the new messages. open: the threads that are not resolved.
-// files: the count of Files, null while no list is known. answering: a question runs while Ask is closed (plan 2.4).
+// files: the count of Files, null while no list is known. changed: Files holds changes since your review.
+// answering: a question runs while Ask is closed (plan 2.4).
 export function Strip(p: {
   your: number;
   fresh: number;
@@ -496,6 +497,7 @@ export function Strip(p: {
   open: number;
   drafts: number;
   files: number | null;
+  changed: boolean;
   answering: boolean;
   onYour: () => void;
   onNew: () => void;
@@ -552,6 +554,7 @@ export function Strip(p: {
         <button type="button" onClick={p.onFiles} className={jump}>
           <FileDiff aria-hidden className="size-[15px]" />
           {p.files === null ? "Files" : `${p.files} ${p.files === 1 ? "file" : "files"}`}
+          {p.changed && " · new since your review"}
         </button>
       </Hint>
       {/* Last, so the other parts keep their place when it shows and goes. */}

@@ -1,6 +1,6 @@
 # Diff since my last review (design)
 
-Status: designed on 2026-12-24. The user approved both recommendations of section 2 on 2026-12-24. DS1 is in work. I ran no test and no git experiment. Facts marked "unverified" need a test or a real server.
+Status: designed on 2026-12-24. The user approved both recommendations of section 2 on 2026-12-24. DS1 to DS3 are built on 2026-12-25. Facts marked "unverified" need a real server (docs/smoke-r3.md part R).
 
 ## 1. Answer
 
@@ -33,7 +33,7 @@ Status: designed on 2026-12-24. The user approved both recommendations of sectio
 - Own PRs have no value.
 - A manual choice of a commit is not needed.
 
-**The value stays fixed while the PR is open.** It moves only when it is empty or equals the current head. So a post in the middle of your reading does not remove the view. The "new" marks of messages already work this way (`PrDetail.tsx:203`).
+**The value stays fixed while the PR is open.** It moves only when it is empty or equals the current head, or until the first read of the PR ends. So a post in the middle of your reading does not remove the view. The "new" marks of messages already work this way (`PrDetail.tsx:203`).
 
 `PrDetail` gets the field `reviewedHead`. The mark in Commits (`Sections.tsx:337`) uses it too, so the pane has one meaning of "your review".
 
@@ -44,6 +44,8 @@ Names: `since` is the reviewed commit. `MB` is the merge base of the target and 
 1. If `from` equals `MB`, the left side is `since`.
 2. Else merge `since` with `MB`, using `from` as the merge base. The left side is the result tree.
 3. If step 2 has a conflict, merge again with `-X theirs`. A conflicting block then takes the base text, so your view shows the author's whole change there. A note says so.
+   - `-X theirs` decides only text and binary content. For a delete against a change and for a submodule pointer, git keeps the reviewed version. The app then puts the version of the base in the tree.
+   - git can invent a path, for example for a file against a folder. The left side is then `MB`, so the view shows all changes.
 4. The view is `git diff <left side> <head>`.
 
 This is the r2.md:79 method with two changes:
@@ -60,7 +62,7 @@ This is the r2.md:79 method with two changes:
 | Rebase or force push | The reviewed state moves to the new base. Only real differences show. Bitbucket shows all changes here (Atlassian docs). |
 | Only a rebase or a clean base merge | Empty range, with a sentence |
 | PR moved to another target | Bitbucket clears its commit (BSERV-12623), but the posted head stays. A move plus a rebase onto an older base can show extra removed lines. |
-| Submodule pointer | One row, old pointer to new pointer, as today. If both sides moved it, git reports a conflict and the result tree is used. Unverified; a test must pin it. |
+| Submodule pointer | One row, old pointer to new pointer, as today. If both sides moved it, git reports a conflict and keeps the reviewed pointer. The app takes the pointer of the base. A test pins it. |
 | Old commit not in the cache | All changes show, with the button "Get that commit". It fetches by hash. Unverified: Bitbucket may refuse. |
 | Old commit gone | All changes show, with one sentence |
 | git before 2.43, or a git error | All changes show, with one sentence. `--merge-base` needs 2.40 and `-X` needs 2.43. |
@@ -74,7 +76,7 @@ After each successful range, the app points `refs/rl/<PR>/since` at the commit, 
 ```
 Files 3 of 12   +40 −12                                   v
 [ Since your review ] [ All changes ]
-What changed after your review of a1b2c3d.
+Only what changed after your review of a1b2c3d. 9 files did not change since then.
 > M src/cache/flush.ts            2 threads    +12 −4
 > M src/cache/lock.ts                          +20 −8
 > A tests/cache/lock.test.ts                    +8 −0
@@ -118,6 +120,8 @@ Other sentences:
 | New comments | Nothing to build. The diff has no "write a comment". Findings are checked against the full diff, and posts anchor to target and source heads (`outbox.ts:393`). |
 | Viewed-file marks | The app has none. Nothing to build. |
 | Counts | The Files head shows "3 of 12". The strip keeps the full count. |
+| Scrolling | The switch sticks under the action bar, above the open file row, so a part of the diff never looks like the whole one. |
+| Jump to all changes | A message says "This is not in the changes since your review. Files shows all changes now." |
 | Keyboard | No new key. `g f` goes to the first row shown, and Shift+Tab reaches the switch. `j`, `k`, and `o` work as today. |
 | URL | The view is not in the URL. A reload opens the default. |
 
@@ -144,7 +148,8 @@ Other sentences:
 | All | "Since your review" | Since or Empty |
 | Since, Empty, All | Push arrives | The range is computed again. The choice stays. NoCode if the new head is not cached. |
 | Missing | Button works | Since, Empty, or Failed |
-| Missing | Button fails | Gone |
+| Missing | The server does not give the commit | Gone |
+| Missing | The request fails, for example without a network | Missing with the error. The button stays. |
 | Since, Empty, All | You post or set a verdict | No change until the PR opens again |
 | Any | PR opens again or reload | Computed from the stored facts |
 
@@ -189,7 +194,7 @@ Run order: DS1, DS2, DS3. The file scopes are disjoint.
 
 - **Files:**
   - new `tests/e2e/diff-since.e2e.ts`
-  - `scripts/demo.ts`, `scripts/screenshots.ts`, and one new image
+  - `scripts/demo.ts`, `scripts/screenshots.ts`, and one new image (not built: the demo PR "Batch cache writes in the sync worker" shows the view already)
   - `docs/guide/reviews.md`, `docs/guide/getting-started.md`, `CHANGELOG.md`, `BRIEF.md` (lines 68 and 345)
   - `CLAUDE.md`, `integration-check.md`, `docs/smoke-r3.md`
 - **E2E flow:** review, post, push, open Files, see the range, switch, "Show in diff" outside the range, then a force push.
@@ -230,6 +235,6 @@ Run order: DS1, DS2, DS3. The file scopes are disjoint.
 | Fetch by commit hash works | None found | Missing always becomes Gone |
 | An outdated comment keeps the old head in `toHash` after several pushes | One capture with one push (U12) | The comment goes to the list at the top of the file |
 
-**Unverified git facts:** `-X theirs` together with `--stdin`, and the tree content for delete and submodule conflicts. The git docs describe the options. WP-DS1 tests must prove them.
+**Git facts from the WP-DS1 tests:** `-X theirs` works together with `--stdin`. It does not decide delete conflicts and submodule pointers, so section 4 step 3 handles them.
 
 I skipped the mapping of outdated comments after a rebase; add it if you miss them on the line. The main user risk is the default view: it hides files that you did not read before you posted.

@@ -4,6 +4,9 @@
 
 - Pull request: on your own open pull request that Claude never reviewed, a hint offers "Review now". One click starts the review with the named profile. "Dismiss for this pull request" hides the hint.
 - Build a Jira task: after a push of fixes, the Task view shows again that the pull request of a submodule or of an added repository merged or was declined. After a submodule merge it offers "Point <repository> at the merged commit". Tasks that missed a merge correct themselves at the next sync. "Update from <base>" now leaves out a repository whose pull request merged.
+- Files: on a pull request that you reviewed, Files opens on "Since your review" with only the changes after your last review. It also works after a rebase or a force push. "All changes" shows the whole diff again. A review counts when you posted comments of it or set a verdict.
+- Files: the cards of the list "Not on the lines shown" keep their "Go to thread" and "Go to draft" links inside the pane.
+- Commits: the mark "Your review" also shows when you posted review comments without a verdict.
 - Post: as a reviewer, you can pick "Approve" or "Needs work" in the post confirm, for example "Post 3 and set Needs work". The status goes out after all comments are posted. When a comment fails or the pull request has new commits, the status waits for your click, and a line says why.
 - Review quality: a new table counts what you did with the findings: shown, posted, discarded or withdrawn, and not decided. You split it by the check result, the severity, the file kind, or the topic, for the last 30 days or for all time.
 - Pull request: when several builds failed, the build line names each one with its own link, for example "Build failed: app build, QA tests (2 failed)". The hint of the list row and the build line of a task name them too.

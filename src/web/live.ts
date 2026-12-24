@@ -35,8 +35,7 @@ export function changedFilters(data: { prs?: number[]; runs?: number[]; tasks?: 
     out.push(
       {
         queryKey: ["pr", id],
-        predicate: (q) =>
-          q.queryKey[2] !== "diff" || (q.queryKey.length === 3 && (q.state.data as { fetch?: unknown } | undefined)?.fetch === true),
+        predicate: (q) => q.queryKey[2] !== "diff" || (q.state.data as { fetch?: unknown } | undefined)?.fetch === true,
       },
       { queryKey: ["brief", id] },
       // RunDto.stale compares the run heads with the PR heads, so a synced push changes the runs of the PR.

@@ -755,8 +755,9 @@ r[key("GET", "/__control/clone")] = async (req) => {
   });
 };
 // Pushes the clone HEAD to the PR ref of the fake remote. The PR then reports it as its source head, with its commits.
+// outdated: the posted comments of PR 1001 with this text get orphaned true and keep their anchor (integration-check.md U12).
 r[key("POST", "/__control/push")] = async (req) => {
-  const { pr, path: raw } = (await req.json()) as { pr: number; path: string };
+  const { pr, path: raw, outdated } = (await req.json()) as { pr: number; path: string; outdated?: string };
   const p = PRS[pr];
   const path = cloneOf(raw);
   if (!p || !path) return NOT_FOUND;
@@ -764,6 +765,10 @@ r[key("POST", "/__control/push")] = async (req) => {
   await inClone(path, ["push", "-q", "--force", "origin", `HEAD:refs/pull-requests/${pr}/from`]);
   pushed.set(pr, { head, ...(await forgeMeta(head, p.pr.toRef.latestCommit)) });
   p.pr.fromRef.latestCommit = head;
+  for (const { comment } of postsA.posted) {
+    const anchor = comment.anchor as { orphaned?: boolean } | undefined;
+    if (anchor && outdated && comment.text.includes(outdated)) anchor.orphaned = true;
+  }
   return ok({ head });
 };
 // Windows keeps a folder busy for a short time after a process in it ends. The loop tries for at most 5 s.

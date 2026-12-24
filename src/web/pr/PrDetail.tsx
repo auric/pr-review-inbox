@@ -25,7 +25,7 @@ import { toast } from "@/components/ui/toast";
 import type { CommentDto, PrRow, ReviewItemDto } from "../../shared/dto";
 import { archived } from "../../shared/views";
 import { useAsks } from "../ask/data";
-import { fileCount, useDiffIndex } from "../diff/data";
+import { fileCount, noChange, useDiffIndex } from "../diff/data";
 import { type DiffCtx, DiffSection, useDiffView } from "../diff/FileDiff";
 import type { Card } from "../diff/model";
 import { detailStep, type Layer } from "../keys";
@@ -391,9 +391,21 @@ export function PrDetail({
   if (briefOpen && askOpen) setAskOpen(false);
   const answering = useAsks(row.id).data?.some((a) => a.run.status === "running") ?? false;
   const openFiles = useCallback(() => setSecs((s) => (s.has("files") ? s : new Set(s).add("files"))), []);
-  const diff = useDiffView(row.id, { ...review.diff, threads, forge, openFold: openFiles, focusAfter });
+  const settled = q.isFetchedAfterMount || !q.isFetching;
+  const reviewedHead = data?.reviewedHead ?? null;
+  const diff = useDiffView(row.id, {
+    ...review.diff,
+    threads,
+    forge,
+    reviewedHead,
+    sourceHead: head ?? null,
+    settled,
+    openFold: openFiles,
+    focusAfter,
+  });
   // The same query as Files, so the summary line and the head of Files show the same count.
-  const files = fileCount(useDiffIndex(row.id, secs.has("files")).data, data?.files);
+  const diffIndex = useDiffIndex(row.id, secs.has("files"), diff.since).data;
+  const files = fileCount(diffIndex, data?.files);
   showDiff.current = diff.show;
   const { openDraft } = review.api;
   const diffCtx = useMemo<DiffCtx | null>(
@@ -538,7 +550,6 @@ export function PrDetail({
   const isOpen = (t: { id: number; open: boolean }) => open.get(t.id) ?? t.open;
   // The cause waits for the data. Cached data from an earlier visit can miss it, so the first fetch after mount must end too.
   const wantCause = useRef(false);
-  const settled = q.isFetchedAfterMount || !q.isFetching;
   useLayoutEffect(() => {
     if (!wantCause.current || !data || !settled) return;
     wantCause.current = false;
@@ -769,6 +780,7 @@ export function PrDetail({
                 open={sum.unresolved}
                 drafts={lead === "check" ? 0 : review.draftCount}
                 files={files}
+                changed={diff.since !== null && !noChange(diffIndex)}
                 answering={answering && !askOpen}
                 onYour={nextYour}
                 onNew={() => nextNew(1)}

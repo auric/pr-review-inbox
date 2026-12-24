@@ -518,7 +518,8 @@ details[open] > summary .rl-chev {
   grid-template-columns: var(--nw) var(--nw) 2ch max-content;
   padding-right: 12px;
   white-space: pre;
-  scroll-margin: 48px 0;
+  /* --rl-sw: the height of the switch above the file rows (FileDiff.tsx useBarTop). */
+  scroll-margin: calc(48px + var(--rl-sw, 0px)) 0 48px;
 }
 .rl-dr[data-k="add"] {
   background: var(--add);

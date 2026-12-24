@@ -191,6 +191,24 @@ Use the page:
 
 ![The large view of a diagram with Zoom out, the zoom in percent, Zoom in, Fit, and 100%](../screenshots/diagram-zoom.webp)
 
+## See only the changes since your review
+
+After the author pushes to a pull request that you reviewed, Files opens on "Since your review". It shows only what changed after your last review. The head of Files shows for example "3 of 12", and a line under the switch names the commit of your review. Click "All changes" to see the whole diff.
+
+- Your last review is the newer of two things: your last posted review comments, and your last Approve or Needs work. A review by Claude alone does not count.
+- Changes that only came from the base branch do not show. This also works after a rebase or a force push.
+- A comment on a line that the author changed shows on the old line, next to the new code. After an update from the base branch, it shows at the top of the file instead.
+- "Show in diff" goes to all changes when the line did not change since your review. A line under the files counts the open threads and drafts in the other files.
+- The view keeps its start commit while the pull request is open, also when you post. Select the pull request again to start from your newest review.
+
+| Files says | What it means |
+|---|---|
+| "No file changed since your review of …" | The new commits make no net change, for example a merge of the base branch. |
+| "Your reviewed version conflicts with the new base, so lines that you saw can show again." | The author solved a conflict in code that you reviewed. Files shows the whole change there. |
+| "The local cache does not have this commit, so Files shows all changes." | Click "Get that commit". |
+| "Bitbucket did not give commit …" | The commit is gone, for example after a force push. Review all changes. |
+| "Git cannot compare with your review of …" | Install git 2.43 or later. |
+
 ## The run log
 
 The run log shows each tool call of the review and of its subagents. The calls of the check step show under "Check". Press `3` to go to the run log.

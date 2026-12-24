@@ -8,17 +8,17 @@ import { applyLive, changedFilters, connectLive, diffRefresh, type LiveEnv, live
 const KEYS: QueryKey[] = [
   ["prs"],
   ["pr", 1],
-  ["pr", 1, "diff"],
-  ["pr", 1, "diff", "src/a.ts", 0],
+  ["pr", 1, "diff", null],
+  ["pr", 1, "diff", "a1b2", "src/a.ts", 0],
   ["pr", 2],
-  ["pr", 2, "diff"],
+  ["pr", 2, "diff", null],
   ["brief", 1],
 ];
 
 // The keys that the filters mark stale in a cache that holds every key of KEYS.
 async function stale(filters: Parameters<QueryClient["invalidateQueries"]>[0][], index: unknown = { files: [] }, keys = KEYS) {
   const qc = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-  for (const k of keys) qc.setQueryData(k, k.length === 3 && k[2] === "diff" ? index : {});
+  for (const k of keys) qc.setQueryData(k, k.length === 4 && k[2] === "diff" ? index : {});
   for (const f of filters) await qc.invalidateQueries(f);
   return keys.filter((k) => qc.getQueryState(k)?.isInvalidated).map((k) => JSON.stringify(k));
 }
@@ -34,7 +34,7 @@ describe("live event keys", () => {
   });
 
   test("a PR event refetches a diff index that asks for the code", async () => {
-    expect(await stale(changedFilters({ prs: [1] }), { fetch: true })).toContain('["pr",1,"diff"]');
+    expect(await stale(changedFilters({ prs: [1] }), { fetch: true })).toContain('["pr",1,"diff",null]');
   });
 
   test("a change during the first load of a query sends a new request, because the request out can be older than the change", async () => {
@@ -59,7 +59,7 @@ describe("live event keys", () => {
   test("a source head change refetches the diff index and pages of that PR only", async () => {
     const f = diffRefresh(1, "aaa", "bbb");
     expect(f).not.toBeNull();
-    expect(await stale(f ? [f] : [])).toEqual(['["pr",1,"diff"]', '["pr",1,"diff","src/a.ts",0]']);
+    expect(await stale(f ? [f] : [])).toEqual(['["pr",1,"diff",null]', '["pr",1,"diff","a1b2","src/a.ts",0]']);
   });
 
   test("a task event refetches the task list, that task, and the PR list for PrRow.taskLine (spec.md sections 6.11 and 6.12)", () => {

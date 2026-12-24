@@ -141,7 +141,7 @@ The app shows the Bitbucket build status of each open pull request. A row says "
 
 ### New commits
 
-A reviewed pull request that got new commits since the review shows a chip such as "3 new commits" on its row. The chip opens the review brief for those commits.
+A reviewed pull request that got new commits since the review shows a chip such as "3 new commits" on its row. The chip opens the review brief for those commits. Files shows [only the changes since your review](reviews.md#see-only-the-changes-since-your-review).
 
 ## Configuration
 

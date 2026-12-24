@@ -12,14 +12,19 @@ import {
   fileOf,
   hidden,
   type Item,
+  nextFixed,
+  OLD_LINE,
   offId,
   olderHead,
+  outsideText,
   place,
+  rangeItem,
   rowId,
   THREAD_OUTDATED,
   targetOf,
   threadItem,
   threadSpot,
+  UNCHANGED,
 } from "../../src/web/diff/model";
 import { activities, findComment } from "../support/scenarios";
 
@@ -170,6 +175,88 @@ describe("draft lines", () => {
     expect(targetOf(2, rows, p, { kind: "draft", id: 41 })).toBe(offId(2, { kind: "draft", id: 41 }));
     expect(draftItem(draft({ status: "discarded" }), "h1", "h1")).toBeNull();
     expect(draftItem(draft({ anchor: null }), "h1", "h1")).toBeNull();
+  });
+});
+
+// docs/plans/diff-since-review.md sections 3 and 5.
+describe("since your review", () => {
+  const HEAD = "a".repeat(40);
+  const TREE = "c".repeat(40);
+  const self = { head: HEAD, base: HEAD };
+  const added = (line: number, o: object = {}) => threadItem(root({ ...U4, lineType: "ADDED", line, ...o })) as Item;
+  const put = (it: Item, r = self, complete = true) => place(rows, complete, [rangeItem(it, r)]);
+
+  test("a new-side comment keeps its line; without a row it says that the line did not change", () => {
+    expect([...put(added(6)).at.keys()]).toEqual([at("new", 6)]);
+    expect(put(added(15)).off[0]?.why).toBe(UNCHANGED);
+    // The line can be on a page that is not loaded.
+    expect(put(added(15), self, false).off[0]?.why).toBe("Line 15 is not in the lines shown.");
+  });
+
+  test("an old-side line number never names a row, because the old side is another version", () => {
+    const p = put(threadItem(root(U4)) as Item);
+    expect(p.at.size).toBe(0);
+    expect(p.off).toEqual([{ kind: "thread", id: 5, why: OLD_LINE }]);
+    const old = draftItem(draft({}, { side: "old", line: 9, lineEnd: 9 }), "h1", "h1") as Item;
+    expect(put(old).off[0]?.why).toBe(OLD_LINE);
+  });
+
+  test("an outdated comment made on the reviewed commit sits on its old line, only when that commit is the left side", () => {
+    // Line 9 of the reviewed commit is the removed row. New line 9 is another row.
+    const made = added(9, { orphaned: true, toHash: HEAD });
+    expect([...put(made).at.keys()]).toEqual([at("old", 9)]);
+    expect(put(made, { head: HEAD, base: TREE }).off[0]?.why).toBe(THREAD_OUTDATED);
+    expect(put(added(9, { orphaned: true, toHash: TREE })).off[0]?.why).toBe(THREAD_OUTDATED);
+    expect(put(added(9, { orphaned: true })).off[0]?.why).toBe(THREAD_OUTDATED);
+    // An old line of an outdated comment counts in the merge base of that time.
+    expect(put(added(9, { orphaned: true, toHash: HEAD, lineType: "REMOVED" })).off[0]?.why).toBe(THREAD_OUTDATED);
+    // The range leaves the line out.
+    expect(put(added(15, { orphaned: true, toHash: HEAD })).off[0]?.why).toBe(THREAD_OUTDATED);
+    // The full diff keeps every outdated comment in the list.
+    expect(place(rows, true, [made]).off[0]?.why).toBe(THREAD_OUTDATED);
+  });
+
+  test("a whole-file comment, and a draft of an older run, keep their place in the list", () => {
+    expect(put(threadItem({ id: 6, root: { anchor: { path: "sample1.md" } } }) as Item).off[0]?.why).toBe("A comment on the whole file.");
+    expect(put(draftItem(draft(), HEAD, TREE) as Item).off[0]?.why).toBe(olderHead(HEAD));
+  });
+
+  test("a comment on several lines sits on the lines that the range has, when its first line did not change", () => {
+    const p = put(draftItem(draft({}, { line: 18, lineEnd: 23 }), "h1", "h1") as Item);
+    expect([...p.marked]).toEqual([at("new", 22), at("new", 23)]);
+    expect([...p.at.keys()]).toEqual([at("new", 23)]);
+  });
+
+  test("the reviewed commit stays fixed while its range shows, and moves when no range shows", () => {
+    const next = (since: string | null, reviewed: string, head: string, firm = true) =>
+      nextFixed({ since, firm }, reviewed, head, true).since;
+    expect(next(null, "r1", "h1")).toBe("r1");
+    // A post at the new head keeps the range.
+    expect(next("r1", "h2", "h2")).toBe("r1");
+    // The review equals the head, so no range shows.
+    expect(next("h2", "h3", "h2")).toBe("h3");
+    // The push after the review starts the range.
+    expect(next("h1", "h1", "h2")).toBe("h1");
+    // The cache of an earlier visit held r1. The first read gives the newer review.
+    expect(next("r1", "r2", "h2", false)).toBe("r2");
+    expect(nextFixed({ since: "r1", firm: false }, "r1", "h2", false).firm).toBe(false);
+    // The same object: the hook sets no state.
+    const same = { since: "r1", firm: true };
+    expect(nextFixed(same, "r2", "h2", true)).toBe(same);
+  });
+
+  test("the line under the list counts the threads and drafts of the files that did not change", () => {
+    const f = (path: string) => ({ path, oldPath: path, binary: false, added: 1, removed: 0, rows: 1 });
+    const on = (path: string) => added(6, { path });
+    const files = [f("a.ts"), f("b.ts")];
+    const text = (t: Item[], d: Item[] = []) => outsideText(files, [f("a.ts")], t, d);
+    expect(text([on("a.ts")])).toBeNull();
+    // A path outside the full diff has no place there either.
+    expect(text([on("gone.ts")])).toBeNull();
+    expect(text([on("a.ts"), on("b.ts")])).toBe("1 open thread is in files that did not change since your review.");
+    expect(text([on("b.ts"), on("b.ts")], [on("b.ts")])).toBe(
+      "2 open threads and 1 draft are in files that did not change since your review.",
+    );
   });
 });
 

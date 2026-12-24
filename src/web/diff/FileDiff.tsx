@@ -34,6 +34,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import {
   type ChangedFile,
@@ -49,7 +50,7 @@ import { Err, FileRowButton, FilesFold, ForgeFiles } from "../pr/Sections";
 import { Avatar, NewMark, ResolvedMark } from "../pr/Thread";
 import { firstName, mdSnippet, type ThreadModel } from "../pr/threads";
 import { AiAvatar, CheckChip, Severity } from "../review/Drafts";
-import { CHECK_LABEL, checkChip, draftTitle, notCheckedText, plural } from "../review/model";
+import { CHECK_LABEL, checkChip, draftTitle, notCheckedText, plural, shortHash } from "../review/model";
 import type { Focus } from "../review/useReview";
 import type { Hints } from "../shell/Hint";
 import { failText } from "../shell/model";
@@ -63,9 +64,14 @@ import {
   hidden,
   type Item,
   lineIndex,
+  nextFixed,
   offId,
+  outsideText,
   type Placement,
   place,
+  type Range,
+  rangeItem,
+  rangeOf,
   rowId,
   targetOf,
   threadItem,
@@ -116,6 +122,11 @@ const useUnfolded = (pr: number, thread: number) => useSyncExternalStore(subscri
 
 // Keys of open and pages: the file name in the index (fileName).
 export type DiffView = {
+  // The commit of your last review, while the source head is a newer one. null: Files shows all changes without a switch.
+  since: string | null;
+  // The user or a jump chose all changes. It means nothing without a range.
+  all: boolean;
+  setAll: (all: boolean) => void;
   open: ReadonlySet<string>;
   pages: ReadonlyMap<string, number>;
   toggle: (name: string) => void;
@@ -123,7 +134,8 @@ export type DiffView = {
   openFile: (name: string) => void;
   closeFile: (name: string) => void;
   more: (name: string) => void;
-  // Opens Files and the file, loads the pages up to the line, then focuses its row.
+  // Opens Files and the file, loads the pages up to the line, then focuses its row. show and goFile go to all changes when the target
+  // is not on a row of the changes since the review.
   show: (card: Card) => void;
   // Opens Files and the file of the URL. focus: also loads the pages up to the line and focuses it, else the file row.
   // Without the code, Files shows the file list and the fetch. Nothing fetches.
@@ -139,6 +151,10 @@ export function useDiffView(
     drafts: ReviewItemDto[];
     head: string | null;
     forge: string;
+    reviewedHead: string | null;
+    sourceHead: string | null;
+    // The first read of the PR ended.
+    settled: boolean;
     openFold: () => void;
     focusAfter: (f: Focus) => void;
   },
@@ -146,6 +162,25 @@ export function useDiffView(
   const qc = useQueryClient();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [pages, setPages] = useState<ReadonlyMap<string, number>>(new Map());
+  const [fixed, setFixed] = useState({ since: o.reviewedHead, firm: false });
+  const next = nextFixed(fixed, o.reviewedHead, o.sourceHead, o.settled);
+  if (next !== fixed) setFixed(next);
+  const since = next.since === o.sourceHead ? null : next.since;
+  const [all, setAllState] = useState(false);
+  // The page counts belong to one view: the file can have fewer rows in the other one.
+  const setAll = useCallback((on: boolean) => {
+    setAllState(on);
+    setPages(new Map());
+  }, []);
+  // The views where a jump looks for its target: the one that shows, then all changes.
+  const lefts = (index: DiffIndexDto): (Range | null)[] => {
+    const range = all ? null : rangeOf(index);
+    return range ? [range, null] : [null];
+  };
+  const leave = () => {
+    setAll(true);
+    toast.add({ title: "This is not in the changes since your review. Files shows all changes now." });
+  };
   const toggle = useCallback(
     (name: string) =>
       setOpen((s) => {
@@ -171,7 +206,7 @@ export function useDiffView(
     o.openFold();
     let index: DiffIndex;
     try {
-      index = await cachedIndex(qc, pr);
+      index = await cachedIndex(qc, pr, since);
     } catch (e) {
       toast.add({ title: "Cannot show the diff", description: failText(e) });
       return;
@@ -183,32 +218,39 @@ export function useDiffView(
     }
     const item = (t ? threadItem(t) : d && draftItem(d, o.head, index.sourceHead)) as Item;
     if (t) setUnfolded(pr, t.id, true);
-    const i = fileOf(index.files, item.spot.path);
-    const f = index.files[i];
-    if (!f) {
-      toast.add({ title: `${item.spot.path} is not in the diff.` });
+    const views = lefts(index);
+    for (const left of views) {
+      const { files } = left ?? index;
+      const i = fileOf(files, item.spot.path);
+      const f = files[i];
+      if (!f) continue;
+      const name = fileName(f);
+      const it = left ? rangeItem(item, left) : item;
+      const { line, side } = it.spot;
+      let got: Awaited<ReturnType<typeof loadUntil>>;
+      try {
+        got = await loadUntil(qc, pr, left, name, (rows) => !!it.stale || line === null || lineIndex(rows)[side].has(line));
+      } catch (e) {
+        toast.add({ title: "Cannot show the diff", description: failText(e) });
+        return;
+      }
+      const p = place(got.rows, got.complete, [it]);
+      // An item without a line in the full diff stays in the list of this view.
+      if (left && !item.stale && line !== null && !p.first.has(cardKey(card))) continue;
+      if (left !== views[0]) leave();
+      openFile(name);
+      setPages((m) => ((m.get(name) ?? 1) >= got.pages ? m : new Map(m).set(name, got.pages)));
+      o.focusAfter({ id: targetOf(i, got.rows, p, card) ?? `df-${i}`, block: "center", flash: true });
       return;
     }
-    const name = fileName(f);
-    const { line, side } = item.spot;
-    let got: Awaited<ReturnType<typeof loadUntil>>;
-    try {
-      got = await loadUntil(qc, pr, name, (rows) => !!item.stale || line === null || lineIndex(rows)[side].has(line));
-    } catch (e) {
-      toast.add({ title: "Cannot show the diff", description: failText(e) });
-      return;
-    }
-    const id = targetOf(i, got.rows, place(got.rows, got.complete, [item]), card);
-    openFile(name);
-    setPages((m) => ((m.get(name) ?? 1) >= got.pages ? m : new Map(m).set(name, got.pages)));
-    o.focusAfter({ id: id ?? `df-${i}`, block: "center", flash: true });
+    toast.add({ title: `${item.spot.path} is not in the diff.` });
   };
 
   const goFile: DiffView["goFile"] = async ({ path, line, side }, focus) => {
     o.openFold();
     let index: DiffIndex;
     try {
-      index = await cachedIndex(qc, pr);
+      index = await cachedIndex(qc, pr, since);
     } catch {
       return;
     }
@@ -218,26 +260,34 @@ export function useDiffView(
       toast.add({ title: `Get the code from ${o.forge} first. Then the diff shows.` });
       return o.focusAfter({ id: "diff-get", block: "center", flash: true });
     }
-    const i = fileOf(index.files, path);
-    const f = index.files[i];
-    if (!f) {
-      if (focus) toast.add({ title: `${path} is not in the diff.` });
+    const views = lefts(index);
+    for (const left of views) {
+      const { files } = left ?? index;
+      const i = fileOf(files, path);
+      const f = files[i];
+      // An old line number belongs to the merge base, so only the full diff has it.
+      if (!f || (left && focus && line !== null && side === "old")) continue;
+      const name = fileName(f);
+      let target: Focus = { id: `df-${i}`, block: "start", flash: false };
+      let count = 1;
+      if (focus && line !== null) {
+        try {
+          const got = await loadUntil(qc, pr, left, name, (rows) => lineIndex(rows)[side].has(line));
+          const r = got.rows[lineIndex(got.rows)[side].get(line) ?? -1];
+          if (!r && left) continue;
+          count = got.pages;
+          if (r) target = { id: rowId(i, r), block: "center", flash: true };
+        } catch {
+          // The file row takes the focus.
+        }
+      }
+      if (left !== views[0]) leave();
+      openFile(name);
+      setPages((m) => ((m.get(name) ?? 1) >= count ? m : new Map(m).set(name, count)));
+      if (focus) o.focusAfter(target);
       return;
     }
-    const name = fileName(f);
-    openFile(name);
-    if (!focus) return;
-    if (line !== null) {
-      try {
-        const got = await loadUntil(qc, pr, name, (rows) => lineIndex(rows)[side].has(line));
-        setPages((m) => ((m.get(name) ?? 1) >= got.pages ? m : new Map(m).set(name, got.pages)));
-        const r = got.rows[lineIndex(got.rows)[side].get(line) ?? -1];
-        if (r) return o.focusAfter({ id: rowId(i, r), block: "center", flash: true });
-      } catch {
-        // The file row takes the focus.
-      }
-    }
-    o.focusAfter({ id: `df-${i}`, block: "start", flash: false });
+    if (focus) toast.add({ title: `${path} is not in the diff.` });
   };
 
   // Opens Files and focuses its first row. Without the code, it focuses the first row of the forge file list, else Get the code.
@@ -247,7 +297,7 @@ export function useDiffView(
     const list = { id: "s-files-sum", block: "start", flash: false } as const;
     let index: DiffIndex;
     try {
-      index = await cachedIndex(qc, pr);
+      index = await cachedIndex(qc, pr, since);
     } catch {
       return o.focusAfter(list);
     }
@@ -255,11 +305,14 @@ export function useDiffView(
       return o.focusAfter(
         document.getElementById("ff-0") ? { id: "ff-0", block: "start", flash: false } : { id: "diff-get", block: "center", flash: false },
       );
-    if (!index.files[0]) return o.focusAfter(list);
+    if (!(lefts(index)[0] ?? index).files[0]) return o.focusAfter(list);
     o.focusAfter({ id: "df-0", block: "start", flash: false });
   };
 
   return {
+    since,
+    all,
+    setAll,
     open,
     pages,
     toggle,
@@ -286,20 +339,34 @@ export function DiffSection(props: {
   ctx: DiffCtx;
 }) {
   const { ctx, forge, view } = props;
-  const q = useDiffIndex(ctx.pr, props.open);
+  const { since } = view;
+  const q = useDiffIndex(ctx.pr, props.open, since);
   const index = q.data && !("fetch" in q.data) ? q.data : null;
-  const n = fileCount(q.data, props.files);
+  const total = fileCount(q.data, props.files);
+  const range = index && !view.all ? rangeOf(index) : null;
+  // A file that the author took back is in the range only, so the range can hold more files than the full diff.
+  const n = total === null && !range ? "" : range ? `${range.files.length} of ${Math.max(total ?? 0, range.files.length)}` : `${total}`;
   // path: the file row that started the fetch. Its diff opens when the code is there.
-  const get = useGetCode(ctx.pr, (got, path) => {
-    const i = path === null ? -1 : fileOf(got.files, path);
-    const f = got.files[i];
-    const head = `Got the code. ${plural(got.files.length, "changed file")}.`;
+  const get = useGetCode(ctx.pr, since, (got, path) => {
+    let left = view.all ? null : rangeOf(got);
+    // The forge list shows every file. A file outside the range opens in all changes.
+    if (left && path !== null && fileOf(left.files, path) < 0 && fileOf(got.files, path) >= 0) {
+      view.setAll(true);
+      left = null;
+    }
+    const { files } = left ?? got;
+    const i = path === null ? -1 : fileOf(files, path);
+    const f = files[i];
+    const head =
+      since && got.since?.state === "missing"
+        ? goneText(forge, since)
+        : `Got the code. ${plural(files.length, "changed file")}${left ? " since your review" : ""}.`;
     if (f) view.openFile(fileName(f));
     ctx.announce(f ? `${head} Showing ${path}.` : path === null ? head : `${head} ${path} is not in the diff.`);
     // The focus follows the fetch only when the user did not move it out of Files.
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest("#s-files")) return;
-    ctx.focusAfter({ id: got.files.length ? `df-${Math.max(i, 0)}` : "s-files-sum", block: "nearest", flash: false });
+    ctx.focusAfter({ id: files.length ? `df-${Math.max(i, 0)}` : "s-files-sum", block: "nearest", flash: false });
   });
   const fetchCode = (path: string | null) => {
     if (get.isPending) return;
@@ -320,9 +387,22 @@ export function DiffSection(props: {
     );
   else if (!q.data && q.isFetching) state = <Skeleton className="mt-2 h-7 w-56" />;
   return (
-    <FilesFold n={n} stat={index && diffStat(index)} open={props.open} onOpen={props.onOpen} web={props.web} forge={forge}>
+    <FilesFold n={n} stat={index && diffStat((range ?? index).files)} open={props.open} onOpen={props.onOpen} web={props.web} forge={forge}>
       {index ? (
-        <DiffFiles index={index} view={view} ctx={ctx} />
+        <>
+          {since && index.since && index.since.state !== "ready" && (
+            <NoRangeNote
+              state={index.since.state}
+              since={since}
+              forge={forge}
+              gone={get.data?.since?.head === since && get.data.since.state === "missing"}
+              busy={get.isPending}
+              error={get.error?.message ?? null}
+              onGet={() => fetchCode(null)}
+            />
+          )}
+          <DiffFiles index={index} view={view} ctx={ctx} />
+        </>
       ) : (
         <>
           {q.data && "fetch" in q.data && (
@@ -351,8 +431,48 @@ export function DiffSection(props: {
   );
 }
 
-const diffStat = (index: DiffIndexDto) =>
-  index.files.length ? `+${index.files.reduce((n, f) => n + f.added, 0)} −${index.files.reduce((n, f) => n + f.removed, 0)}` : null;
+const diffStat = (files: DiffFileDto[]) =>
+  files.length ? `+${files.reduce((n, f) => n + f.added, 0)} −${files.reduce((n, f) => n + f.removed, 0)}` : null;
+
+const goneText = (forge: string, since: string) => `${forge} did not give commit ${shortHash(since)}. Files shows all changes.`;
+
+// Why Files shows all changes after a review (docs/plans/diff-since-review.md section 6). gone: the server did not give the commit.
+function NoRangeNote(props: {
+  state: "missing" | "failed";
+  since: string;
+  forge: string;
+  gone: boolean;
+  busy: boolean;
+  error: string | null;
+  onGet: () => void;
+}) {
+  const at = shortHash(props.since);
+  const offer = props.state === "missing" && !props.gone;
+  return (
+    <div className="mb-2.5 grid max-w-[86ch] gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md bg-sunken px-2.5 py-2 text-sm text-ink-2">
+        <span className="min-w-0 flex-[1_1_260px]">
+          {offer
+            ? `Your review was at ${at}. The local cache does not have this commit, so Files shows all changes.`
+            : props.state === "missing"
+              ? goneText(props.forge, props.since)
+              : `Git cannot compare with your review of ${at}. Files shows all changes. Check that git is 2.43 or later.`}
+        </span>
+        {offer && (
+          <Button id="diff-since-get" size="sm" variant="outline" aria-busy={props.busy || undefined} onClick={props.onGet}>
+            {props.busy && <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />}
+            Get that commit
+          </Button>
+        )}
+      </div>
+      {offer && props.error !== null && (
+        <p className="m-0 text-sm">
+          <Err>Cannot get the commit. {props.error}</Err>
+        </p>
+      )}
+    </div>
+  );
+}
 
 // list: the forge file list shows under the note. busy and error: a fetch from this button.
 function CodeNote(props: { list: boolean; forge: string; busy: boolean; error: string | null; onGet: () => void }) {
@@ -388,65 +508,154 @@ function changeOf(f: DiffFileDto): [LucideIcon, string] {
 
 function DiffFiles({ index, view, ctx }: { index: DiffIndexDto; view: DiffView; ctx: DiffCtx }) {
   const { threads, drafts, head } = ctx;
+  const range = rangeOf(index);
+  const left = view.all ? null : range;
+  const { files } = left ?? index;
   // The items of each file, by file index. A thread or draft on a path outside the diff shows in no file.
   const items = useMemo(() => {
     const out = new Map<number, Item[]>();
     const add = (it: Item | null) => {
-      const i = it ? fileOf(index.files, it.spot.path) : -1;
+      const i = it ? fileOf(files, it.spot.path) : -1;
       if (!it || i < 0) return;
+      const x = left ? rangeItem(it, left) : it;
       const list = out.get(i);
-      if (list) list.push(it);
-      else out.set(i, [it]);
+      if (list) list.push(x);
+      else out.set(i, [x]);
     };
     for (const t of threads) add(threadItem(t));
     for (const d of drafts) add(draftItem(d, head, index.sourceHead));
     return out;
-  }, [index, threads, drafts, head]);
-  const list = useRef<HTMLUListElement>(null);
-  useBarTop(list, index.files.length > 0);
-  if (!index.files.length) return <p className="m-0 mt-1 mb-2.5 text-muted-foreground">No file changed between the two branches.</p>;
+  }, [index, files, left, threads, drafts, head]);
+  const outside = useMemo(() => {
+    if (!left) return null;
+    const some = (list: (Item | null)[]) => list.filter((x) => x !== null);
+    const unresolved = threads.filter((t) => t.turn !== "resolved");
+    return outsideText(
+      index.files,
+      left.files,
+      some(unresolved.map(threadItem)),
+      some(drafts.map((d) => draftItem(d, head, index.sourceHead))),
+    );
+  }, [index, left, threads, drafts, head]);
+  const box = useRef<HTMLDivElement>(null);
+  useBarTop(box, files.length > 0 || !!range, !!range);
   // Rows keep the reading measure until a diff opens. An open diff takes the full pane width.
-  const wide = index.files.some((f) => view.open.has(fileName(f)));
+  const wide = files.some((f) => view.open.has(fileName(f)));
   return (
-    <ul ref={list} aria-label="Changed files" className={cn("m-0 mb-2.5 list-none border-t p-0", !wide && "max-w-[86ch]")}>
-      {index.files.map((f, i) => {
-        const name = fileName(f);
-        return (
-          <FileRow
-            key={name}
-            i={i}
-            f={f}
-            open={view.open.has(name)}
-            pages={view.pages.get(name) ?? 1}
-            items={items.get(i) ?? NO_ITEMS}
-            toggle={view.toggle}
-            more={view.more}
-            ctx={ctx}
-          />
-        );
-      })}
-    </ul>
+    <div ref={box} className="isolate mb-2.5">
+      {range && <RangeHead range={range} total={index.files} view={view} />}
+      {files.length > 0 ? (
+        <ul aria-label="Changed files" className={cn("m-0 list-none border-t p-0", !wide && "max-w-[86ch]")}>
+          {files.map((f, i) => {
+            const name = fileName(f);
+            return (
+              <FileRow
+                key={name}
+                i={i}
+                f={f}
+                range={left}
+                open={view.open.has(name)}
+                pages={view.pages.get(name) ?? 1}
+                items={items.get(i) ?? NO_ITEMS}
+                toggle={view.toggle}
+                more={view.more}
+                ctx={ctx}
+              />
+            );
+          })}
+        </ul>
+      ) : (
+        !left && <p className="m-0 mt-1 text-muted-foreground">No file changed between the two branches.</p>
+      )}
+      {outside && (
+        <p className="m-0 mt-2 flex max-w-[86ch] flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+          {outside}
+          <button
+            type="button"
+            className={linkish}
+            onClick={() => {
+              view.setAll(true);
+              // The click removes this button.
+              ctx.focusAfter({ id: "diff-all", block: "nearest", flash: false });
+            }}
+          >
+            Show all changes
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+// The switch between the changes since your review and all changes. It sticks above the open file row, so a part of the diff never looks
+// like the whole one. total: the files of the full diff.
+function RangeHead({ range, total, view }: { range: Range; total: DiffFileDto[]; view: DiffView }) {
+  const at = shortHash(range.head);
+  const same = total.filter((f) => fileOf(range.files, fileName(f)) < 0).length;
+  return (
+    <>
+      <div data-diff-switch className="sticky top-[var(--rl-top,0px)] z-[3] bg-pane py-1.5">
+        <ToggleGroup
+          aria-label="Changes to show"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={[view.all ? "all" : "since"]}
+          onValueChange={(v) => v[0] && view.setAll(v[0] === "all")}
+        >
+          {[
+            ["since", "Since your review"],
+            ["all", "All changes"],
+          ].map(([value, label]) => (
+            <ToggleGroupItem
+              key={value}
+              id={`diff-${value}`}
+              value={value}
+              className="aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background"
+            >
+              {label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
+      {!view.all && (
+        <p className="m-0 mb-2 max-w-[86ch] text-sm text-ink-2">
+          {range.files.length
+            ? `Only what changed after your review of ${at}.${same ? ` ${plural(same, "file")} did not change since then.` : ""}`
+            : `No file changed since your review of ${at}. The new commits make no net change.`}
+          {range.conflict && " Your reviewed version conflicts with the new base, so lines that you saw can show again."}
+        </p>
+      )}
+    </>
   );
 }
 
 const NO_ITEMS: Item[] = [];
 
 // The open file row sticks under the action bar of the detail (Header.tsx data-actionbar). The bar height changes with the pane width.
-// shown: the list renders.
-function useBarTop(list: RefObject<HTMLUListElement | null>, shown: boolean) {
+// shown: the list renders. switched: the switch of RangeHead sticks between the two.
+function useBarTop(box: RefObject<HTMLDivElement | null>, shown: boolean, switched: boolean) {
   useLayoutEffect(() => {
-    const ul = list.current;
-    const bar = ul?.closest("[data-scroll]")?.querySelector<HTMLElement>("[data-actionbar]");
-    if (!shown || !ul || !bar) return;
-    const ro = new ResizeObserver(() => ul.style.setProperty("--rl-bar", `${bar.offsetHeight}px`));
+    const el = box.current;
+    const bar = el?.closest("[data-scroll]")?.querySelector<HTMLElement>("[data-actionbar]");
+    if (!shown || !el || !bar) return;
+    const sw = switched ? el.querySelector<HTMLElement>("[data-diff-switch]") : null;
+    const ro = new ResizeObserver(() => {
+      const h = sw?.offsetHeight ?? 0;
+      el.style.setProperty("--rl-top", `${bar.offsetHeight}px`);
+      el.style.setProperty("--rl-sw", `${h}px`);
+      el.style.setProperty("--rl-bar", `${bar.offsetHeight + h}px`);
+    });
     ro.observe(bar);
+    if (sw) ro.observe(sw);
     return () => ro.disconnect();
-  }, [list, shown]);
+  }, [box, shown, switched]);
 }
 
 const FileRow = memo(function FileRow(props: {
   i: number;
   f: DiffFileDto;
+  range: Range | null;
   open: boolean;
   pages: number;
   items: Item[];
@@ -473,7 +682,7 @@ const FileRow = memo(function FileRow(props: {
         onClick={() => props.toggle(name)}
       />
       <div id={`dfb-${i}`} hidden={!open}>
-        {open && <FileBody i={i} f={f} pages={props.pages} items={items} more={props.more} ctx={ctx} />}
+        {open && <FileBody i={i} f={f} range={props.range} pages={props.pages} items={items} more={props.more} ctx={ctx} />}
       </div>
     </li>
   );
@@ -534,10 +743,18 @@ export function Rows(props: {
   );
 }
 
-function FileBody(props: { i: number; f: DiffFileDto; pages: number; items: Item[]; more: (name: string) => void; ctx: DiffCtx }) {
+function FileBody(props: {
+  i: number;
+  f: DiffFileDto;
+  range: Range | null;
+  pages: number;
+  items: Item[];
+  more: (name: string) => void;
+  ctx: DiffCtx;
+}) {
   const { i, f, items, ctx } = props;
   const name = fileName(f);
-  const p = useDiffPages(ctx.pr, name, props.pages);
+  const p = useDiffPages(ctx.pr, props.range, name, props.pages);
   const placement = useMemo(() => place(p.rows, p.complete, items), [p.rows, p.complete, items]);
   const total = f.rows ?? p.total ?? 0;
   const left = total - p.rows.length;
@@ -600,7 +817,7 @@ function OffList({ i, p, ctx }: { i: number; p: Placement; ctx: DiffCtx }) {
   return (
     <div className="rl-doff">
       <p className="m-0 mb-1.5 text-xs font-semibold text-muted-foreground">Not on the lines shown</p>
-      <ul className="m-0 grid list-none gap-2 p-0">
+      <ul className="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-2 p-0">
         {p.off.map((c) => (
           <li key={cardKey(c)} id={offId(i, c)} tabIndex={-1} className="rounded-md">
             <CardView c={c} ctx={ctx} />

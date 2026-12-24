@@ -386,7 +386,7 @@ Run: set the environment variable `GATE_BITBUCKET_TOKEN` to the token, then `bun
 | U114. `PUT .../pull-requests/{id}/participants/{userSlug}` with `{"user":{"name":<username>},"approved":false,"status":"NEEDS_WORK"}` sets Needs work, and the same body with UNAPPROVED clears it, also over an approval | UNVERIFIED | Gate lines "participants PUT NEEDS_WORK" and "participants PUT UNAPPROVED". |
 | U115. The participants path takes the slug, not the username | UNVERIFIED | The app sends the slug of its reviewer entry and the username in `user.name`. The gate tries the username in the path only when the two differ. |
 | U116. Bitbucket gives 409 for an approve or a participants PUT on a PR that is not open, or by the PR author | UNVERIFIED | Gate line "author approve POST" with `--own-pr`. The app refuses the author and a PR that is not open before any write. A 409 shows "The pull request is not open, or you are its author." 401, 403, and 404 have their own sentences (`reviewProblem` in src/server/bitbucket/errors.ts). |
-| U117. An approve sets `lastReviewedCommit` of the reviewer | UNVERIFIED | Gate field `lastReviewedCommit`. The app does not depend on it. |
+| U117. An approve sets `lastReviewedCommit` of the reviewer | UNVERIFIED | Gate field `lastReviewedCommit`. Files uses it as one of two sources of "Since your review" (docs/plans/diff-since-review.md section 3). If it is wrong, only the posted review comments count. |
 
 ## Review v2 (not run)
 

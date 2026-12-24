@@ -376,8 +376,9 @@ export async function cloneState(path: string): Promise<CloneState> {
 }
 
 // Pushes the clone HEAD to the PR. The fake then lists it as the PR source head, with its commits and changes. Sync after it.
-export async function pushClone(pr: number, path: string): Promise<string> {
-  const res = await fetch(`${FAKE_URL}/__control/push`, { method: "POST", headers: auth, body: JSON.stringify({ pr, path }) });
+// outdated: the posted comments of PR 1001 with this text become outdated.
+export async function pushClone(pr: number, path: string, outdated?: string): Promise<string> {
+  const res = await fetch(`${FAKE_URL}/__control/push`, { method: "POST", headers: auth, body: JSON.stringify({ pr, path, outdated }) });
   if (!res.ok) throw new Error(`control push: ${res.status}`);
   return ((await res.json()) as { head: string }).head;
 }
