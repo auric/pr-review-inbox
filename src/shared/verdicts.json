@@ -127,6 +127,20 @@
     "reason": null,
     "probe": "Probe 2026-12-04, 11 cases, 3 repeats: all 8 omissions each repeat against 8, 7, 7, no false finding, usage 1.01x."
   },
+  "request-scope": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-24",
+    "source": null,
+    "reason": "No run has measured the effect of this check rule."
+  },
   "show-unsure": {
     "state": "inconclusive",
     "class": "rescore",

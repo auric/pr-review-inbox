@@ -840,3 +840,7 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - Judge false positives per run: 0.418 at medium and 0.564 at high.
 - Usage: $184.0 at medium and $215.9 at high. The ratio per case is 1.18, with a 90% interval of 1.11 to 1.25. Median time per review: 4.6 minutes and 5.6 minutes.
 - Verdict: no-gain. The upper bound of d is below +3 points, so the finder stays at effort medium.
+
+### 2026-12-24: request-scope not measured (eval:measure record)
+
+- request-scope: not-measured (2026-12-24). No run has measured the effect of this check rule.

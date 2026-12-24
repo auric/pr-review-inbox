@@ -640,7 +640,7 @@ describe("eval:ab arguments", () => {
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, blind-spots, build-record, handoff, judge-proof, line-history, lists2, obligations, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
+          "--variants must be a comma list of architecture, blind-spots, build-record, handoff, judge-proof, line-history, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
         ),
       });
   });
@@ -710,6 +710,11 @@ describe("eval:ab arguments", () => {
     expect(parseAb(["--candidate-replay", "--candidate-variants", "verify-first"])).toMatchObject({
       replay: true,
       variants: ["verify-first"],
+    });
+    // tests-and-docs.md WP-TD3: request-scope changes only the verify rules.
+    expect(parseAb(["--candidate-replay", "--candidate-variants", "request-scope"])).toMatchObject({
+      replay: true,
+      variants: ["request-scope"],
     });
     // --effort changes both sides, so the finder of the replay matches its baseline.
     expect(parseAb(["--candidate-replay", "--effort", "medium"])).toMatchObject({ replay: true });

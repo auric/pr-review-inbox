@@ -1,6 +1,6 @@
 # Better review of changed tests and documents
 
-Status: designed on 2026-12-22. WP-TD1 is built (user approval of 2026-12-22): the switch stays off by default, and runs record its new text as `blind-spots.2`. WP-TD2 to WP-TD4 are not built. No paid run is approved.
+Status: designed on 2026-12-22. WP-TD1 is built (user approval of 2026-12-22): the switch stays off by default, and runs record its new text as `blind-spots.2`. WP-TD2 is built (2026-12-24): the slices of a score and the output of `eval:mined check` count bugs by product, test, and document file. WP-TD3 is built (2026-12-24) as the hidden variant `request-scope`. It is not measured. WP-TD4 is not built. No paid run is approved.
 
 **Decision:** do the prompt repair, but as a rewrite of the existing switch "Blind-spot checks", not a new feature. Make it a default only after a gain check on new cases. It is not the best lever for review quality (last section).
 
@@ -102,10 +102,12 @@ There is a real crowding fault. The Drafts list sorts by bug class before severi
    - Files: `scripts/eval/score.ts` (`slices`), `mined.ts` (tally, kind `doc`). Reuse `globMatch` and `DEFAULT_TEST_GLOBS`.
    - Tests: one per file kind.
    - Risk: a wrong path rule shifts the counts.
+   - Built: `fileKind` in `score.ts` is the one path rule. A document extension wins over a test folder. A `.txt` file is never a document.
 3. **WP-TD3, `implementer`, after TD1:** the check line as a hidden variant.
    - Files: `catalog.ts`, `dto.ts`, `verdicts.json`, `run.ts` (`VERIFY_ONLY`).
    - Tests: `verify.test.ts`, and the finder prompt stays the same.
    - Risk: more false findings.
+   - Built: `REQUEST_SCOPE_LINE` follows the line "In reason, name the guard" of the check rules. Each check agent gets it, also `rl-verifier`, the check salvage, and the second check.
 4. **Main session:** the counts, then A and D, then the gain set and C.
 5. **WP-TD4, `implementer`, after all paid runs:** "Show last" as default, because a profile change can invalidate the stored control.
 

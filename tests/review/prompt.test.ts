@@ -38,10 +38,12 @@ import {
   profileRevision,
   promptVersion,
   RECHECK_RULES,
+  REQUEST_SCOPE_LINE,
   RETIRED_PROFILES,
   type ReviewContext,
   replyAgent,
   replySalvageAgent,
+  requestScope,
   resolveProfiles,
   reviewerAgent,
   rubric,
@@ -1096,6 +1098,7 @@ describe("review v3 prompt switches", () => {
       "line-history",
       "lists2",
       "obligations",
+      "request-scope",
       "show-unsure",
       "spec-focus",
       "stack",
@@ -1558,5 +1561,53 @@ describe("the hidden variant verify-first", () => {
 
   test("ASD-STE100: every line has at most 20 words", () => {
     expect(longSentences([VERIFY_FIRST_ORDER, ...VERIFY_FIRST_NOTES])).toEqual([]);
+  });
+});
+
+// docs/plans/review-v2/tests-and-docs.md section 3 (WP-TD3): the hidden variant "request-scope".
+describe("the hidden variant request-scope", () => {
+  const on = { ...general, variants: [...general.variants, "request-scope" as const] };
+  const contexts: ReviewContext[] = [NO_CONTEXT, { ...NO_CONTEXT, history: true, taskFile: true }];
+  const flags = [false, true];
+  const GUARD = "In reason, name the guard or the list item with path:line.";
+
+  test("no shipped profile has it, and the prompt version names it", () => {
+    for (const p of SHIPPED_PROFILES) expect(requestScope(p)).toBe(false);
+    expect(promptVersion({ variants: ["request-scope"] })).toBe(`${REVIEW_PROMPT_VERSION}+request-scope`);
+  });
+
+  test("each check agent gets one more line, right after the refuted lines", () => {
+    const added = (off: string, got: string) => {
+      const base = off.split("\n");
+      expect(base).not.toContain(REQUEST_SCOPE_LINE);
+      expect(base.filter((l) => l === GUARD)).toHaveLength(1);
+      expect(got.split("\n")).toEqual(base.toSpliced(base.indexOf(GUARD) + 1, 0, REQUEST_SCOPE_LINE));
+    };
+    for (const c of contexts) {
+      for (const q of flags)
+        for (const r of flags) {
+          added(verifyAgent(general, c, q, r).prompt, verifyAgent(on, c, q, r).prompt);
+          added(verifierAgent(general, c, q, r).prompt, verifierAgent(on, c, q, r).prompt);
+          added(checkSalvageAgent(general, c, q, r, "turns").prompt, checkSalvageAgent(on, c, q, r, "turns").prompt);
+        }
+      added(secondCheckAgent(general, c).prompt, secondCheckAgent(on, c).prompt);
+    }
+  });
+
+  test("it changes no finder, salvage, or re-check prompt, and no stdin prompt", () => {
+    for (const c of contexts) {
+      expect(mainAgent(on, c)).toEqual(mainAgent(general, c));
+      expect(reviewerAgent(on, c)).toEqual(reviewerAgent(general, c));
+      expect(postedRecheckAgent(on, c)).toEqual(postedRecheckAgent(general, c));
+    }
+    expect(salvageAgent(on)).toEqual(salvageAgent(general));
+    expect(buildPrompt({ ...input, profile: on })).toBe(buildPrompt(input));
+    expect(buildVerifyPrompt({ ...input, profile: on, count: 2, risks: 1, rereview: false })).toBe(
+      buildVerifyPrompt({ ...input, profile: general, count: 2, risks: 1, rereview: false }),
+    );
+  });
+
+  test("ASD-STE100: every line has at most 20 words", () => {
+    expect(longSentences([REQUEST_SCOPE_LINE])).toEqual([]);
   });
 });

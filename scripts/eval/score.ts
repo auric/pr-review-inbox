@@ -3,6 +3,7 @@
 
 // Scoring of an eval result file (docs/plans/review-v2/spec.md section 4.3). Pure: no file, no process, no clock.
 import { repoPath } from "../../src/server/review/validate";
+import { globMatch } from "../../src/server/tasks/loop";
 import type { RunPhase, RunSummary, RunUsage, VerifySummary, Volume } from "../../src/shared/dto";
 import {
   type AnchorState,
@@ -18,6 +19,7 @@ import {
   type Side,
 } from "../../src/shared/review";
 import type { RunStatus } from "../../src/shared/run-log";
+import { DEFAULT_TEST_GLOBS } from "../../src/shared/task";
 import type { EvalBug, EvalEarlier, EvalExtra, EvalHuman, EvalSet, EvalTrap } from "./cases";
 
 export type { Check, Severity, Volume };
@@ -914,7 +916,17 @@ export function tallies(r: EvalResult, g?: Grounding): { runs: RunTally[]; groun
 // The class names of shared/review.ts bugClass, as local.ts BUG_CLASS_NAMES has them.
 const CLASS_NAMES = ["security", "concurrency", "resource", "behavior", "other"] as const;
 
-// review-quality-2026.md E5. Gold slices: severity, source, module, bug class, and seed kind of the counted must-finds. Case slices:
+// docs/plans/review-v2/tests-and-docs.md WP-TD2: the kind of file of a bug, by its main place. The document globs are the Markdown,
+// reStructuredText, and AsciiDoc extensions of github-linguist languages.yml. The document check comes first, because the test globs
+// hold "spec/", and a spec folder can hold documents. A .txt file is no document: CMakeLists.txt and requirements.txt are code.
+const DOC_GLOBS = ["*.md", "*.markdown", "*.mdx", "*.rst", "*.adoc", "*.asciidoc"] as const;
+export type FileKind = "product" | "test" | "document";
+export function fileKind(path: string): FileKind {
+  const any = (globs: readonly string[]) => globs.some((g) => globMatch(g, path));
+  return any(DOC_GLOBS) ? "document" : any(DEFAULT_TEST_GLOBS) ? "test" : "product";
+}
+
+// review-quality-2026.md E5. Gold slices: severity, file kind, source, module, bug class, and seed kind of the counted must-finds. Case slices:
 // size, task text, and clean cases. The probe set is a set of its own (--set probe), so its result is its slice. focused-passes.md WP-L2:
 // with finder passes, "pass k" counts the must-finds that an item of pass k raised, and "only pass k" those that no other pass raised.
 function slices(runs: RunTally[], grounded: boolean, hits: (x: RunTally) => Hits, volume: Volume | null): Slice[] {
@@ -945,6 +957,7 @@ function slices(runs: RunTally[], grounded: boolean, hits: (x: RunTally) => Hits
       const hit = h.shown.has(`bug:${b.id}`) ? 1 : 0;
       for (const name of [
         `severity ${b.severityMin === "blocker" || b.severityMin === "major" ? "blocker, major" : "minor, nit"}`,
+        `file ${fileKind(b.path)}`,
         `source ${b.source ?? "none"}`,
         `module ${b.module}`,
         `class ${CLASS_NAMES[bugClass({ module: b.module, category: b.category })] ?? "other"}`,

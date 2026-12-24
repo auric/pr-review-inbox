@@ -2078,6 +2078,12 @@ const QUESTION_FINDING_LINE = QUESTION_BLOCK_RULES.at(-1) as string;
 const QUESTION_RISK_FINDING_LINE =
   "Never give duplicate for a question. Set finding to null in every verdict, except confirmed for a question or a risk.";
 
+// docs/plans/review-v2/tests-and-docs.md section 3: the hidden variant "request-scope". It changes only the verify rules, so every
+// check agent gets the line, and the eval can replay the finder calls (scripts/eval/run.ts VERIFY_ONLY).
+export const requestScope = (p: Partial<Pick<Profile, "variants">>) => has(p, "request-scope");
+export const REQUEST_SCOPE_LINE =
+  "A request excuses only the behavior that it names. A harmful side effect that the text does not name stays a finding.";
+
 // spec.md section 1.6: the rules of rl-verify and rl-verifier. One rubric and one do-not-flag list for both phases.
 // questions: candidates.md holds finder questions. risks: candidates.md holds finder risks.
 export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: ReviewContext, questions = false, risks = false): string[] {
@@ -2087,6 +2093,7 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
     "confirmed: the code shows the trigger and the wrong result.",
     "refuted: the code prevents the trigger, the problem is not in the change, or it is on the do-not-flag list.",
     "In reason, name the guard or the list item with path:line.",
+    ...(requestScope(p) ? [REQUEST_SCOPE_LINE] : []),
     "unsure: the code that you can read neither confirms nor refutes it. In reason, name what is missing.",
     "question: only the author can answer the point, and no file or tool of this run answers it. Write the question in question. In reason, name what you checked.",
     "When the code or the task text answers the point, give confirmed or refuted, not question.",

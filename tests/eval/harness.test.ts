@@ -248,6 +248,7 @@ describe("eval harness without --real (AC-M2)", () => {
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
     expect(VERIFY_ONLY).toEqual([
       "obligations",
+      "request-scope",
       "show-unsure",
       "verify-first",
       "recheck",
@@ -275,6 +276,8 @@ describe("eval harness without --real (AC-M2)", () => {
     // eval-method-review-2026-12-18.md section 4b: verify-first changes only the prompt of the first check, so a replay can run it.
     expect(finderChange(base, { ...p.profile, variants: ["verify-first"] })).toEqual([]);
     expect(VERIFY_ONLY.includes("verify-first")).toBe(true);
+    // tests-and-docs.md WP-TD3: request-scope changes only the verify rules.
+    expect(finderChange(base, { ...p.profile, variants: ["request-scope"] })).toEqual([]);
     // A replay runs each verify call live, also one with the obligations schema.
     expect(callKind({ schema: verifyJsonSchema() })).toBe("verify");
     expect(callKind({ schema: verifyJsonSchema(true) })).toBe("verify");
@@ -431,7 +434,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, build-record, handoff, judge-proof, line-history, lists2, obligations, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, build-record, handoff, judge-proof, line-history, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {

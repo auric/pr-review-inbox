@@ -362,7 +362,7 @@ type Recorded = { kind: "find" | "verify" | "recheck"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
 // variants "recheck", "recheck-plain", "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
-  ...(["obligations", "show-unsure", "verify-first"] satisfies Variant[]),
+  ...(["obligations", "request-scope", "show-unsure", "verify-first"] satisfies Variant[]),
   "recheck",
   "recheck-plain",
   "verify-scope",

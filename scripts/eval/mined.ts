@@ -42,7 +42,7 @@ import {
   readFrozen,
   writeBundle,
 } from "./local";
-import { LOCAL_TOLERANCE, overlaps } from "./score";
+import { fileKind, LOCAL_TOLERANCE, overlaps } from "./score";
 
 const REPO = resolve(import.meta.dir, "../..");
 const USAGE = [
@@ -93,6 +93,7 @@ const minedLine = z
       "build-deploy",
       "performance",
       "test",
+      "doc",
     ]),
     severity: z.enum(["blocker", "high", "medium", "low"]),
     bug: text,
@@ -443,7 +444,7 @@ async function checkText(s: Scan): Promise<string> {
     `Must-finds: ${counted.length}, at ${new Set(counted.map((p) => p.l.introHead)).size} heads. ${counted.filter((p) => devOnly(p.l)).length} of them are for the dev set only. Neutral: ${s.passed.length - counted.length}.`,
     groupText(sizes),
     `Unknown in the must-finds: aiReviewed ${unknown("aiReviewed")}, caughtBy ${unknown("caughtBy")}, publicUpstream ${unknown("publicUpstream")}. Holdout must-finds with an unknown publicUpstream or caughtBy: ${unsure}.`,
-    `Must-finds by severity: ${tally(counted.map((p) => SEVERITY[p.l.severity]))}. By kind: ${tally(counted.map((p) => p.l.kind))}.`,
+    `Must-finds by severity: ${tally(counted.map((p) => SEVERITY[p.l.severity]))}. By kind: ${tally(counted.map((p) => p.l.kind))}. By file: ${tally(counted.map((p) => fileKind(p.l.file)))}.`,
     `Repositories without a .jsonl file: ${s.noInput}. The .jsonl files without a clone in the map: ${s.noClone}.`,
   ].join("\n");
 }

@@ -13,6 +13,7 @@ import {
   type EvalResult,
   evidenceCheck,
   evidenceRefs,
+  fileKind,
   type Grounding,
   groupBootstrap,
   type JudgeLabel,
@@ -20,6 +21,7 @@ import {
   noiseRule,
   overlaps,
   pairedDelta,
+  type Slice,
   score,
   unionRecall,
   VOID_TRUTH,
@@ -767,6 +769,44 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
     expect(rows["cases with task text"]).toMatchObject({ runs: 1 });
     expect(rows["cases without task text"]).toMatchObject({ runs: 1 });
     expect(summaryText(sr, score(sr, sg))).toMatch(/clean cases\s+0\/0\s+-\s+1\s+2\.00\s+1\.00/);
+  });
+
+  // docs/plans/review-v2/tests-and-docs.md WP-TD2.
+  test("the file kind: a document by its extension, then a test by the default test globs, else product code", () => {
+    const kinds = {
+      document: ["README.md", "docs/guide/a.mdx", "docs/a.rst", "a/b.adoc", "spec/T-1/design.md", "tests/README.md"],
+      test: ["tests/x.py", "pkg/test_parser.py", "src/x.test.ts", "src/parser_test.go", "src/ParserTest.java", "spec/a.rb"],
+      product: ["src/a.ts", "src/latest.go", "src/inspect.ts", "docs/conf.py", "CMakeLists.txt", "requirements.txt", "a.md.ts"],
+    };
+    for (const [kind, paths] of Object.entries(kinds)) for (const p of paths) expect([p, fileKind(p)]).toEqual([p, kind]);
+  });
+
+  test("the file rows split the counted must-finds and the found ones; the totals stay", () => {
+    // N is a nit, so balanced leaves it out of every row.
+    const bugs = [
+      gbug("P1", 10),
+      gbug("P2", 20),
+      gbug("T", 30, { path: "tests/a.test.ts" }),
+      gbug("D", 40, { path: "docs/a.md", severityMin: "minor", alt: [{ path: "g.ts", side: "new", lines: [60, 60] }] }),
+      gbug("N", 50, { path: "docs/b.md", severityMin: "nit" }),
+    ];
+    const fr = gresult(
+      [gcase("f", bugs)],
+      [run("f", 1, [at("p1"), at("t")]), run("f", 2, [at("p1"), at("d"), at("gone", { group: "hidden", verdict: "refuted" })])],
+      "balanced",
+    );
+    const s = score(fr, grounding({ p1: ["bug:P1"], t: ["bug:T"], d: ["bug:D"], gone: ["bug:P2"] }));
+    const rows = s.slices.filter((x) => x.name.startsWith("file "));
+    expect(rows.map((x) => [x.name, x.found, x.mustFinds, x.runs])).toEqual([
+      ["file document", 1, 2, null],
+      ["file product", 2, 4, null],
+      ["file test", 1, 2, null],
+    ]);
+    const sum = (prefix: string, k: "found" | "mustFinds") =>
+      s.slices.filter((x: Slice) => x.name.startsWith(prefix)).reduce((n, x) => n + x[k], 0);
+    for (const k of ["found", "mustFinds"] as const) expect(sum("file ", k)).toBe(sum("severity ", k));
+    expect(s.suite.groundedRecall?.mean).toBe(sum("file ", "found") / sum("file ", "mustFinds"));
+    expect(summaryText(fr, s)).toMatch(/file document\s+1\/2\s+50\.0%/);
   });
 
   test("the security row counts shown findings with category security per case run, by gold match and judge label", () => {

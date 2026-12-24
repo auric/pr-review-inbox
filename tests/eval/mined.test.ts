@@ -391,6 +391,18 @@ describe("check", () => {
     SLOW,
   );
 
+  // docs/plans/review-v2/tests-and-docs.md WP-TD2.
+  test(
+    "the kind doc passes, and the must-finds count by kind of file",
+    async () => {
+      const r = await check([mined("code"), mined("doc", { kind: "doc" }), mined("low", { severity: "low" })]);
+      expect(r.problems).toEqual([]);
+      expect(r.text).toContain("Must-finds: 2, at 1 heads.");
+      expect(r.text).toContain("By kind: doc 1, logic 1. By file: product 2.");
+    },
+    SLOW,
+  );
+
   test(
     "a neighbor of the diff passes up to 3 lines away",
     async () => {
