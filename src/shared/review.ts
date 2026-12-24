@@ -954,7 +954,9 @@ export type RecheckResult = z.infer<typeof recheckResult>;
 export const recheckJsonSchema = (): Record<string, unknown> => aiJsonSchema(recheckResult);
 
 // A finding or question that a re-review copied from its base run. from: the source item ID. since: the head that the base run reviewed.
-export type Carried = { from: number; verdict: Verdict; reason: string; since: string };
+// unplaced: findings only, the line that the user chose at that head. The app could not place it for sure at the new head, so anchor holds
+// only a line number, and the copy waits for a new accept.
+export type Carried = { from: number; verdict: Verdict; reason: string; since: string; unplaced?: number };
 
 // docs/plans/fix-ux.md decision 3: a fix commit that covers an open finding discards it with this mark. id: the fix_commit ID.
 // was: the status before the mark. An undo of the commit and a restore by the user return it. A restore keeps the mark.
@@ -1088,6 +1090,10 @@ export type ValidatedResult = Omit<ReviewResult, "findings"> & { findings: Ancho
 // A user move may pick only these lines: the excerpt lines that exist on the finding's side.
 export const moveChoices = (excerpt: ExcerptLine[], side: Side): number[] =>
   excerpt.filter((l) => l.kind !== (side === "new" ? "del" : "add")).map((l) => l.n);
+
+// The code of line n on the finding's side. undefined: the line is not in the excerpt.
+export const lineOf = (excerpt: ExcerptLine[], side: Side, n: number): string | undefined =>
+  excerpt.find((l) => l.n === n && l.kind !== (side === "new" ? "del" : "add"))?.text;
 
 // The excerpt line n of the finding's side, if the diff shows it. Excerpts stored without the hunk flag count ctx lines as outside.
 export const diffLine = (excerpt: ExcerptLine[], side: Side, n: number): ExcerptLine | undefined =>

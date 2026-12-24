@@ -89,6 +89,7 @@ import { storeDescriptionAsk } from "../review/description-head";
 import { findingItem, sentRun } from "../review/discuss";
 import { currentDrafts, writeThreadDraft } from "../review/drafts";
 import { fold } from "../review/edits";
+import { globMatch } from "../review/file-kind";
 import { git } from "../review/git";
 import { triage } from "../review/items";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
@@ -404,19 +405,6 @@ class StepFailed extends Halt {
   constructor(readonly text: string) {
     super(text);
   }
-}
-
-// gitignore(5) pattern rules: a pattern without "/" matches a name at any depth, a "/" at the start or in the middle anchors it to the
-// top folder, and a "/" at the end matches a folder and every path below it.
-export function globMatch(pattern: string, path: string): boolean {
-  const folder = pattern.endsWith("/");
-  const core = folder ? pattern.slice(0, -1) : pattern;
-  const body = core.startsWith("/") ? core.slice(1) : core;
-  const glob = new Bun.Glob(folder ? `${body}/**` : body);
-  if (core.includes("/")) return glob.match(path);
-  const parts = path.split("/");
-  for (let k = 0; k < parts.length; k++) if (glob.match(parts.slice(k).join("/"))) return true;
-  return false;
 }
 
 export type LineCount = { files: number; added: number; removed: number; lines: number };

@@ -12,15 +12,17 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
+import { earlierItem, HISTORY_REJECTED_BYTES, rejectedFile } from "../../src/server/review/context-files";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
 import { gitMcpServer } from "../../src/server/review/git-mcp";
-import { createReviewJobs } from "../../src/server/review/jobs";
+import { createReviewJobs, type ItemRow } from "../../src/server/review/jobs";
+import { carryOver } from "../../src/server/review/rereview";
 import { CODE_GONE, NO_VERDICT, validateEarlier } from "../../src/server/review/validate";
 import { cachePath, type GitRemote, prepareWorkspace, UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { PostPlanDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import type { DiscussTurnDto, PostPlanDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
 import { type Carried, type EarlierVerdict, type Finding, MAX_EARLIER, type ReplyPayload } from "../../src/shared/review";
 import type { PullRequest } from "../../src/shared/types";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
@@ -357,6 +359,63 @@ describe("earlier findings", () => {
   });
 });
 
+// A move by the user changes the line of the item only. The stored excerpt holds the code of that line.
+describe("a finding that the user moved", () => {
+  const HEAD = ["// header", "one", "two changed", "}", "", "same", "same", "three;", ""].join("\n");
+  const DIFF = ["--- a/a.ts", "+++ b/a.ts", "@@ -1,2 +1,3 @@", "+// header", " one", "-two", "+two changed", ""].join("\n");
+  const OLD = ["one", "two changed", "}", "", "same", "same", "three;"];
+  const excerpt = OLD.map((text, i) => ({ n: i + 1, kind: "ctx" as const, text }));
+  const row = (line: number, o: Record<string, unknown> = {}, carried?: Partial<Carried>, text = "two changed") =>
+    ({
+      id: 1,
+      kind: "finding",
+      status: "accepted",
+      path: "a.ts",
+      side: "new",
+      line,
+      line_end: line,
+      excerpt_json: JSON.stringify(excerpt),
+      payload_json: JSON.stringify({
+        ...{ path: "a.ts", side: "new", line: 2, lineEnd: null, anchorText: text, severity: "minor", body: "b" },
+        anchor: { state: "exact", path: "a.ts", oldPath: null, line: 2, lineEnd: 2, excerpt },
+        ...(carried && { carried }),
+      }),
+      ...o,
+    }) as unknown as ItemRow;
+  const place = (r: ItemRow, earlier: EarlierVerdict[] = [], newFiles = new Map([["a.ts", HEAD]])) => {
+    const [c] = validateEarlier({ diff: DIFF, newFiles, oldFiles: new Map(), earlier, items: [earlierItem(r)] }).checked;
+    return [c?.anchor?.line, c?.finding.anchorText, c?.unplaced, c?.verdict];
+  };
+
+  test("the code comes from the excerpt at the new line; a line that is unique at the head is placed there", () => {
+    expect(earlierItem(row(2)).finding.anchorText).toBe("two changed");
+    expect(earlierItem(row(7)).finding.anchorText).toBe("three;");
+    expect(place(row(2))).toEqual([3, "two changed", undefined, "open"]);
+    expect(place(row(7))).toEqual([8, "three;", undefined, "open"]);
+    expect(place(row(1))).toEqual([2, "one", undefined, "open"]);
+    // The start line of a range is a move too.
+    expect(earlierItem(row(2, { line_end: 3 })).moved).toBe("user");
+  });
+
+  test("a blank line, a lone brace, a repeated line, a gone line, and a line outside the excerpt keep the number and ask for a check", () => {
+    expect(place(row(4))).toEqual([4, "}", "user", "open"]);
+    expect(place(row(3))).toEqual([3, "two changed", "user", "open"]);
+    expect(place(row(5))).toEqual([5, "", "user", "open"]);
+    expect(place(row(7), [], new Map([["a.ts", "// header\none\n"]]))).toEqual([2, "one", "user", "open"]);
+    expect(place(row(7), [], new Map([["a.ts", `if (x) three;\n${HEAD.replace("three;", "")}`]]))[2]).toBe("user");
+    expect(place(row(7, { excerpt_json: "[]" }))[2]).toBe("user");
+    // The new line of the verdict gives the number.
+    expect(place(row(5), [{ id: 1, status: "open", reason: "", path: null, line: 6 }])).toEqual([6, "same", "user", "open"]);
+    expect(place(row(7), [], new Map())).toEqual([undefined, "three;", undefined, "outdated"]);
+  });
+
+  test("an unchecked line stays unchecked in the next re-review; an accept is the check", () => {
+    const from = { from: 9, unplaced: 7 };
+    expect(place(row(2, { status: "new" }, from))).toEqual([3, "two changed", "unplaced", "open"]);
+    expect(place(row(2, {}, from, "gone"))).toEqual([3, "two changed", undefined, "open"]);
+  });
+});
+
 type Call = { argv: string[]; cwd: string; stdin: string };
 const flag = (argv: string[], name: string) => argv[argv.indexOf(name) + 1] as string;
 const carriedOf = (i: ReviewItemDto) => (i.payload as { carried?: Carried }).carried;
@@ -462,13 +521,34 @@ async function setup() {
   // The finder processes. A review run also starts the verify process (docs/plans/review-v2/spec.md section 1.6).
   const runCalls = (): Call[] =>
     readRecords<Call>(record).filter((c) => c.argv?.includes("-p") && !flag(c.argv, "--json-schema").includes('"verdicts"'));
+  const verifyCalls = (): Call[] =>
+    readRecords<Call>(record).filter((c) => c.argv?.includes("-p") && flag(c.argv, "--json-schema").includes('"verdicts"'));
   const reviewed = async () => {
     const cache = cachePath(realpathSync.native(dir), { project: "PROJ", repo: "repo", id: 2 });
     return (
       await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", "refs/rl/2/reviewed"], { env: r.env }).catch(() => "")
     ).trim();
   };
-  return { base, target, s1, s2, s3, db, pr, runner, stream, json, post, brief, finish, push, runCalls, reviewed };
+  return {
+    commit: r.commit,
+    base,
+    target,
+    s1,
+    s2,
+    s3,
+    db,
+    pr,
+    runner,
+    stream,
+    json,
+    post,
+    brief,
+    finish,
+    push,
+    runCalls,
+    verifyCalls,
+    reviewed,
+  };
 }
 
 describe("re-review runs", () => {
@@ -854,6 +934,302 @@ describe("stale accepted drafts", () => {
       expect([earlier.includes(fa.id), earlier.includes(fb.id)]).toEqual([true, false]);
       expect(c.items.filter((i) => carriedOf(i)?.from === fb.id)).toEqual([]);
       expect((await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body.blocked).toEqual([blockedOf(fb, h.s1)]);
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/spec.md sections 2.2 and 2.20: the talk belongs to the item, and a re-review gives the item a new ID.
+describe("the talk about a carried item", () => {
+  test(
+    "the talk and the waiting text of a finding and a question follow two re-reviews; no talk starts while a review runs",
+    async () => {
+      const h = await setup();
+      await h.brief("general");
+      const a = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/review`)).body.id);
+      const fa = a.items.find((i) => i.kind === "finding" && i.anchor?.line === 3) as ReviewItemDto;
+      const qa = a.items.find((i) => i.kind === "question") as ReviewItemDto;
+      const turn = { answer: "Shorter.", verdict: "revised", reason: "Too long.", reply: "", coverage: BASE_RESULT.coverage };
+      const talk = async (it: ReviewItemDto, revision: object) => {
+        h.runner.write({ fixture: h.stream(BASE_RESULT), discuss: { ...turn, revision } });
+        const r = await h.post<RunDto>(`/api/items/${it.id}/discuss`, { message: `About ${it.kind}.`, revision: it.revision });
+        expect(r.status).toBe(202);
+        expect((await h.finish(r.body.id)).run.status).toBe("completed");
+      };
+      await talk(fa, { severity: "nit", title: "New title", body: "NEW-FINDING." });
+      await talk(qa, { text: "NEW-QUESTION?", why: "Shorter." });
+      const turns = async (id: number) => (await h.json<DiscussTurnDto[]>(`/api/items/${id}/discuss`)).body;
+      const told = [await turns(fa.id), await turns(qa.id)];
+      expect(told.map((t) => t.length)).toEqual([1, 1]);
+
+      let [f, q] = [fa, qa];
+      for (const head of [h.s2, h.s3]) {
+        await h.push(head);
+        h.runner.write({
+          fixture: h.stream(BASE_RESULT),
+          delayMs: 100,
+          rereview: { ...BASE_RESULT, findings: [], questions: [], answered: [], earlier: [] },
+        });
+        const calls = h.runCalls().length;
+        const started = await h.post<RunDto>(`/api/prs/${h.pr}/rereview`);
+        expect(await waitFor(() => h.runCalls().length > calls)).toBe(true);
+        expect((await h.post(`/api/items/${f.id}/discuss`, { message: "Now?", revision: f.revision })).status).toBe(409);
+        const d = await h.finish(started.body.id);
+        const [f2, q2] = [f, q].map((x) => d.items.find((i) => carriedOf(i)?.from === x.id)) as [ReviewItemDto, ReviewItemDto];
+        expect([f2.revised?.body, q2.revised?.body]).toEqual(["NEW-FINDING.", "NEW-QUESTION?"]);
+        expect(f2.revised).toMatchObject({ run: d.run.id, payload: { revises: f2.id } });
+        expect([await turns(f2.id), await turns(q2.id)]).toEqual(told);
+        // The waiting texts are no items of their own.
+        expect(d.items.filter((i) => i.body.startsWith("NEW-"))).toEqual([]);
+        [f, q] = [f2, q2];
+      }
+      const rev = f.revised as ReviewItemDto;
+      const used = await h.post<ReviewItemDto>(`/api/items/${rev.id}`, {
+        action: "use-revision",
+        revision: rev.revision,
+        draft: f.revision,
+      });
+      expect([used.status, used.body.id, used.body.body]).toEqual([200, f.id, "NEW-FINDING."]);
+    },
+    SLOW,
+  );
+});
+
+describe("findings that the user discarded", () => {
+  type Full = Call & { context: Record<string, string>; agents: Record<string, { prompt: string }> };
+  const RULE = 'Do not raise a finding with the state "discarded by the user" again, unless the code at that place changed.';
+  const REFUTED = 'A candidate with the state "discarded by the user" in ./context/history.md is refuted';
+  const LINE = "- ./context/history.md holds";
+  // The finder call of the newest run, and all calls of that run folder.
+  const newest = (h: Awaited<ReturnType<typeof setup>>) => {
+    const c = h.runCalls().at(-1) as Full;
+    return {
+      ...c,
+      prompts: Object.values(c.agents)
+        .map((a) => a.prompt)
+        .join("\n"),
+    };
+  };
+  const start = async () => {
+    const h = await setup();
+    await h.brief("general");
+    const review = async (kind: "review" | "rereview") => h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/${kind}`)).body.id);
+    const at = (d: RunDetail, line: number) => d.items.find((i) => i.kind === "finding" && i.anchor?.line === line) as ReviewItemDto;
+    const act = async (it: ReviewItemDto, body: object) => {
+      const r = await h.post<ReviewItemDto>(`/api/items/${it.id}`, { ...body, revision: it.revision });
+      expect(r.status).toBe(200);
+      return r.body;
+    };
+    const mark = (id: number, name: string, value: unknown) =>
+      h.db
+        .query("UPDATE review_item SET status = 'discarded', payload_json = json_set(payload_json, $path, json($value)) WHERE id = $id")
+        .run({ id, path: `$.${name}`, value: JSON.stringify(value) });
+    return { h, review, at, act, mark };
+  };
+
+  test(
+    "a full review and Review changes read the discarded findings of all reviews, newest first, with the reason and the comment",
+    async () => {
+      const { h, review, at, act, mark } = await start();
+      const a = await review("review");
+      const reasoned = await act(await act(at(a, 3), { action: "discard" }), { action: "reason", code: "intended" });
+      mark(at(a, 10).id, "declined", { run: 9, reason: "We keep it.\n## Not a heading", was: "new" });
+      mark(at(a, 20).id, "discardedBy", "verify");
+      mark(at(a, 30).id, "fixed", { id: 1, commit: "c".repeat(40), short: "ccccccc", was: "new" });
+      const b = await review("review");
+      const plain = await act(at(b, 35), { action: "discard" });
+      const block = (it: ReviewItemDto, line: number, more: string[] = []) =>
+        [
+          `### Finding ${it.id}`,
+          "",
+          "- Path: src/app.ts",
+          "- Side: new",
+          `- Lines: ${line} at ${h.s1}`,
+          `- Title: FINDING-CANARY-${line} Fix line ${line}.`,
+          "- State: discarded by the user",
+          ...more,
+          "",
+          "",
+        ].join("\n");
+      const HEAD = "## Findings that the user discarded in earlier reviews\n\n";
+      const first = block(at(a, 10), 10, ["- Comment: We keep it. ## Not a heading"]) + block(reasoned, 3, ["- Reason: Intended"]);
+
+      // The newest review stays in full, and the older discards follow it.
+      const base = await review("review");
+      const full = newest(h);
+      expect(full.context["history.md"]).toContain(`- Run: ${b.run.id}\n`);
+      expect(full.context["history.md"]).toEndWith((HEAD + first).slice(0, -1));
+      expect(full.context["history.md"]?.split(`### Finding ${plain.id}\n`)).toHaveLength(2);
+
+      await h.push(h.s2);
+      await review("rereview");
+      const next = newest(h);
+      expect(next.context["history.md"]).toEndWith((HEAD + block(plain, 35) + first).slice(0, -1));
+      expect(next.context["history.md"]).not.toContain("## Latest review");
+      expect(next.stdin).toContain(LINE);
+      expect(next.prompts).toContain(RULE);
+      // The re-review discarded the rows that it carried, and line 20 lost its code. Neither is a reject of the user.
+      const carried = h.db.query("SELECT status, count(*) AS n FROM review_item WHERE run = $run AND kind = 'finding' GROUP BY status");
+      expect(carried.all({ run: base.run.id })).toEqual([{ status: "discarded", n: 5 }]);
+      const ids = (text = "") => [...(text.split(HEAD)[1] ?? "").matchAll(/### Finding (\d+)/g)].map((m) => Number(m[1]));
+      await review("review");
+      expect(ids(newest(h).context["history.md"])).toEqual([plain.id, at(a, 10).id, reasoned.id]);
+      const check = h.verifyCalls().at(-1) as Full;
+      expect(Object.values(check.agents).some((a) => a.prompt.includes(REFUTED))).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "without a discarded finding in an older review the prompts and the files keep their bytes",
+    async () => {
+      const { h, review, at, act, mark } = await start();
+      const a = await review("review");
+      mark(at(a, 20).id, "discardedBy", "verify");
+      mark(at(a, 30).id, "withdrawn", { run: 9, reason: "R.", was: "new" });
+      const b = await review("review");
+      await act(at(b, 35), { action: "discard" });
+      await review("review");
+      const full = newest(h);
+      const banner = (full.context["history.md"] ?? "").split("## Latest review")[0] ?? "";
+      const item = (line: number, state: string) => [
+        `### Finding ${at(b, line).id}`,
+        "",
+        "- Path: src/app.ts",
+        "- Side: new",
+        `- Lines: ${line} at ${h.s1}`,
+        "- Severity: minor",
+        "- Category: Correctness",
+        `- State: ${state}`,
+        "",
+        "Text:",
+        "",
+        `    FINDING-CANARY-${line} Fix line ${line}.`,
+        "",
+      ];
+      expect(full.context["history.md"]).toBe(
+        banner +
+          [
+            "## Latest review",
+            "",
+            `- Run: ${b.run.id}`,
+            "- Profile: Review",
+            "- Status: incomplete",
+            `- Reviewed head: ${h.s1}`,
+            "",
+            "Summary:",
+            "",
+            "    Five lines change.",
+            "",
+            ...[3, 10, 20, 30].flatMap((l) => item(l, "new")),
+            ...item(35, "discarded by the user"),
+          ].join("\n"),
+      );
+
+      // Review changes of a PR without a discard: no file, no line in the prompt, and no rule of an agent.
+      h.db.query("UPDATE review_item SET status = 'new' WHERE json_extract(payload_json, '$.discardedBy') IS NULL").run();
+      h.db.query("UPDATE review_item SET payload_json = json_remove(payload_json, '$.withdrawn')").run();
+      await h.push(h.s2);
+      await review("rereview");
+      const next = newest(h);
+      expect(Object.keys(next.context)).not.toContain("history.md");
+      expect(next.stdin + next.prompts).not.toContain("history.md");
+    },
+    SLOW,
+  );
+
+  test("the list of discarded findings has a size cap, and the oldest leave", async () => {
+    const { h, review, at, act } = await start();
+    const a = await review("review");
+    const it = await act(at(a, 3), { action: "discard" });
+    const n = 200;
+    h.db
+      .query(
+        `WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < $n)
+        INSERT INTO review_item (run, kind, payload_json, body, status, path, side, line, line_end)
+        SELECT run, kind, payload_json, body, status, path, side, line, line_end FROM review_item, k WHERE id = $id`,
+      )
+      .run({ n, id: it.id });
+    const text = rejectedFile(h.db, h.pr)?.text ?? "";
+    const kept = text.split("### Finding ").length - 1;
+    expect(kept).toBeGreaterThan(50);
+    expect(Buffer.byteLength(text)).toBeLessThan(HISTORY_REJECTED_BYTES + 200);
+    expect(text).toContain(`${n + 1 - kept} older discarded findings left out.`);
+    expect(text).not.toContain(`### Finding ${it.id}\n`);
+  });
+});
+
+describe("moved drafts", () => {
+  test(
+    "a re-review keeps the line of the user; a line that is not unique loses the accept, stays open, and asks for a check in each round",
+    async () => {
+      const h = await setup();
+      await h.brief("general");
+      const a = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/review`)).body.id);
+      const at = (line: number) => a.items.find((i) => i.kind === "finding" && i.anchor?.line === line) as ReviewItemDto;
+      const act = async (it: ReviewItemDto, body: object) =>
+        (await h.post<ReviewItemDto>(`/api/items/${it.id}`, { ...body, revision: it.revision })).body;
+      const move = async (from: number, line: number) => act(await act(at(from), { action: "move", line }), { action: "accept" });
+      const sure = await move(10, 11);
+      const twice = await move(20, 22);
+      const late = await act(at(30), { action: "accept" });
+      expect([sure, twice].map((i) => [i.status, i.anchor?.line])).toEqual([
+        ["accepted", 11],
+        ["accepted", 22],
+      ]);
+
+      // Two new lines on top, and line 40 is now a second "line 22".
+      const edits = Object.fromEntries(LINES.map((l) => [l, `line ${l} changed`]));
+      const next = await h.commit([h.s1], { "src/app.ts": appText({ ...edits, 40: "line 22" }, ["// header", "// more"]) }, "next");
+      await h.push(next);
+      const open = { ...BASE_RESULT, findings: [], questions: [], answered: [], earlier: [] };
+      h.runner.write({ fixture: h.stream(BASE_RESULT), rereview: open });
+      const b = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/rereview`)).body.id);
+      const copy = (list: ReviewItemDto[], from: ReviewItemDto) => list.find((i) => carriedOf(i)?.from === from.id) as ReviewItemDto;
+      expect([copy(b.items, sure).status, copy(b.items, sure).anchor?.line, carriedOf(copy(b.items, sure))?.unplaced]).toEqual([
+        "accepted",
+        13,
+        undefined,
+      ]);
+      const file = (h.runCalls().at(-1) as Call & { context: Record<string, string> }).context["findings.md"] as string;
+      expect(file.slice(file.indexOf(`## Finding ${sure.id}\n`))).toMatch(
+        /- Lines: 11 at \w+\n- Severity: minor\n\nCode at the finding:\n\n {4}line 11\n/,
+      );
+      const lost = copy(b.items, twice);
+      expect([lost.status, lost.anchor?.line, carriedOf(lost)]).toEqual([
+        "new",
+        22,
+        { from: twice.id, verdict: "open", reason: NO_VERDICT, since: h.s1, unplaced: 22 },
+      ]);
+      expect([copy(b.items, late).status, copy(b.items, late).anchor?.line]).toEqual(["accepted", 32]);
+      const plan = (await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body;
+      expect(plan.posts.flatMap((p) => p.items.map((i) => i.id)).sort()).toEqual([copy(b.items, sure).id, copy(b.items, late).id].sort());
+
+      // Nobody checked the line, so the next re-review asks again, with the line that the user chose.
+      await h.push(await h.commit([next], { "docs/notes.md": "notes\n" }, "third"));
+      const c = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/rereview`)).body.id);
+      const again = copy(c.items, lost);
+      expect([again.status, again.anchor?.line, carriedOf(again)?.unplaced]).toEqual(["new", 22, 22]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a move while the re-review ends never goes back to the line that the check read",
+    async () => {
+      const h = await setup();
+      await h.brief("general");
+      const a = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/review`)).body.id);
+      const row = h.db.query("SELECT * FROM review_item WHERE id = $id").get({
+        id: a.items.find((i) => i.kind === "finding" && i.anchor?.line === 10)?.id as number,
+      }) as ItemRow;
+      const files = { newFiles: new Map([["src/app.ts", appText({}, ["// header", "// more"])]]), oldFiles: new Map() };
+      const item = { ...earlierItem(row), finding: { ...earlierItem(row).finding, anchorText: "line 10" } };
+      const { checked } = validateEarlier({ diff: "", ...files, earlier: [], items: [item] });
+      h.db.query("UPDATE review_item SET line = 12, line_end = 12, status = 'accepted' WHERE id = $id").run({ id: row.id });
+      const carry = { base: a.run.id, since: h.s1, sinceBase: null, incomplete: false, items: [{ ...row, status: "accepted" as const }] };
+      const [copy] = carryOver(h.db, carry, checked).open;
+      expect([copy?.status, JSON.parse(copy?.payload_json ?? "{}").carried.unplaced]).toEqual(["new", 12]);
     },
     SLOW,
   );

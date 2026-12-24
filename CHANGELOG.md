@@ -11,6 +11,14 @@
 - Review quality: a new table counts what you did with the findings: shown, posted, discarded or withdrawn, and not decided. You split it by the check result, the severity, the file kind, or the topic, for the last 30 days or for all time.
 - Pull request: when several builds failed, the build line names each one with its own link, for example "Build failed: app build, QA tests (2 failed)". The hint of the list row and the build line of a task name them too.
 - Settings, CI server: the field "User name" is now "Jenkins user ID", and a hint says where to find it. The message for a rejected login names it too.
+- Posting: "Resolve after posting" now runs also when the app finds your reply only after a lost answer. Before, the thread stayed open until the next post.
+- Posting: a resolve no longer closes a thread in which someone wrote after your reply. The row says so, and "Resolve again" resolves it.
+- Posting: a draft from Ask or Explain on an older commit now says what works: ask or explain again, or discard it.
+- Review changes: a comment that you moved to another line keeps your line. When the app cannot find the line for sure in the new commits, the draft asks you to check it.
+- Review changes: the talk about a finding or a question, and a new text that waits for you, now move with the draft.
+- Review: Claude now sees the findings that you discarded in all earlier reviews of the pull request, also in "Review changes". It raises them again only when the code at that place changed.
+- Fix: when you commit a staged fix yourself, for example after a hook stopped the commit, the card finds your commit and drafts the "Fixed in" reply. For a changed fix, Close ends it and leaves your clone alone.
+- Fix: Undo no longer removes a commit that also changes files outside the fix.
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.

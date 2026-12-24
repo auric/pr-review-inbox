@@ -7,10 +7,17 @@ import { CircleAlert } from "lucide-react";
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { DECISION_SPLITS, type DecisionSplit, type DecisionStatsDto, DISCARD_REASONS, type ReviewStatsDto } from "../../shared/dto";
+import {
+  DECISION_SPLITS,
+  type DecisionSplit,
+  type DecisionStatsDto,
+  DISCARD_LABEL,
+  DISCARD_REASONS,
+  type ReviewStatsDto,
+} from "../../shared/dto";
 import { severities } from "../../shared/review";
 import { api } from "../api";
-import { DISCARD_LABEL, SEVERITY } from "../review/model";
+import { SEVERITY } from "../review/model";
 import { read } from "../shell/data";
 import {
   type AddressedRow,

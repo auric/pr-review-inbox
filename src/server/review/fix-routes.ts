@@ -17,12 +17,14 @@ import {
   type CloneRowDto,
   cloneInput,
   cloneOpenQuery,
+  type FixCheckDto,
   type FixCommitDto,
   type FixCommitInput,
   type FixConflict,
   type FixDeclineInput,
   type FixDto,
   type FixUndeclineInput,
+  fixCheckInput,
   fixCommitInput,
   fixDeclineInput,
   fixUndeclineInput,
@@ -56,12 +58,15 @@ import {
   CLONE_TEXT,
   cacheCommit,
   checkClone,
+  cloneHead,
   clonePath,
   cloneProblem,
   commitIndex,
+  commitPaths,
   copyCommit,
   type FixCommitRow,
   fixRef,
+  handCommit,
   hooksFolder,
   IN_CACHE,
   identity,
@@ -93,6 +98,7 @@ import {
 } from "./instructions";
 import type { ReviewJobs } from "./jobs";
 import { effortsNow, type FixEditRow, SQL as RUN_SQL, type RunRow as RunDtoRow, toFixEditDto, toRunDto } from "./run-rows";
+import { repoPath } from "./validate";
 import { cachePath, gitSetup, locked, longPath } from "./workspace";
 
 type PrRow = {
@@ -124,7 +130,7 @@ type RunRow = {
 };
 // Exactly one of thread and item is set. item: the review_item ID of a finding.
 type EditRow = PatchEdit & { thread: number | null; item: number | null };
-type CommitRow = FixCommitRow & { project: string; repo: string };
+type CommitRow = FixCommitRow & { project: string; repo: string; message: string };
 
 const SQL = {
   pr: "SELECT id, project, repo, pr_id, source_branch, source_head, target_head FROM pull_request WHERE id = $id",
@@ -155,6 +161,7 @@ const SQL = {
   edits: "SELECT id, thread, item, path, old, new FROM fix_edit WHERE run = $run ORDER BY ord",
   byKey: "SELECT id FROM fix_commit WHERE idem_key = $key AND state <> 'undone'",
   commit: "SELECT c.*, p.pr_id, p.project, p.repo FROM fix_commit c JOIN pull_request p ON p.id = c.pr WHERE c.id = $id",
+  stagedIn: "SELECT id FROM fix_commit WHERE state = 'staged' AND clone_path = $path ORDER BY id",
   insert: `INSERT INTO fix_commit (pr, run, idem_key, edits_json, mode, clone_path, branch, before_head, state, message, created_at, updated_at)
     VALUES ($pr, $run, $key, $edits, $mode, $clone, $branch, $before, 'staged', $message, $now, $now) RETURNING id`,
   committed: "UPDATE fix_commit SET state = 'committed', commit_hash = $hash, short_hash = $short, updated_at = $now WHERE id = $id",
@@ -261,6 +268,7 @@ const UNDO_BLOCKS: CloneProblem[] = ["missing", "not_repo", "detached", "branch"
 type Out = { status: 200 | 201; dto: FixCommitDto } | { status: 404 | 409 | 502; body: ApiError | FixConflict };
 // A decline or its undo: the PR and the runs whose items changed, or an error.
 type DeclineOut = { status: 200; pr: number; runs: number[] } | { status: 404 | 409; body: ApiError };
+const MOVED = "The newest commit of your clone is not this fix. Click Close on the card. It changes nothing in your clone.";
 const target = (n: FixNote, t: { thread?: number; finding?: number }) =>
   t.thread !== undefined ? n.thread === t.thread : n.finding === t.finding;
 const conflict = (error: string, problems: FixConflict["problems"] = []): Out => ({ status: 409, body: { error, problems } });
@@ -573,6 +581,32 @@ export function createFixRoutes(opts: {
     }
   }
 
+  // A hook refused the commit, or the app stopped before it stored the commit. The user can commit the staged edits by hand. Then this
+  // finishes the row as Apply does. moved: HEAD moved in another way, or the user changed the fix. Runs under the folder lock and only
+  // reads git in the clone.
+  async function settle(db: Database, r: CommitRow): Promise<FixCheckDto["state"]> {
+    if (r.state !== "staged") return r.state;
+    const path = r.clone_path as string;
+    const { head, branch } = await cloneHead(path);
+    if (head === r.before_head) return "staged";
+    if (head === null || branch !== r.branch) return "moved";
+    const run = db.query(SQL.run).get({ id: r.run }) as RunRow;
+    const edits = editsOf(db, r);
+    const cache = cacheOf(r);
+    const patch = await locked(cache, () => buildPatch(cache, env(), run.source, edits));
+    if ("error" in patch) return "moved";
+    const short = await handCommit(path, { head, before: r.before_head }, cache, env(), patch);
+    if (short === null) return "moved";
+    finish(db, run, r.id, edits, { commit: head, short });
+    await copyToCache(db, run, r.id, { clone: path, commit: head, before: r.before_head }, patch.patch, r.message);
+    changed(db, dtoOf(db, r.id));
+    return "committed";
+  }
+  const editsOf = (db: Database, r: CommitRow) => {
+    const ids = JSON.parse(r.edits_json) as number[];
+    return (db.query(SQL.edits).all({ run: r.run }) as EditRow[]).filter((e) => ids.includes(e.id));
+  };
+
   // Runs under the cache lock.
   async function intoCache(
     db: Database,
@@ -627,6 +661,10 @@ export function createFixRoutes(opts: {
     }
     // Plan r3: apply, commit, and undo run under a per-folder lock, not in the run slot. Undo locks on the stored clone_path.
     return locked(folder ? `clone:${folder.path}` : cacheOf(run), async (): Promise<Out> => {
+      // The new commit moves HEAD, and settle finds a commit by hand only at HEAD.
+      if (folder)
+        for (const { id } of db.query(SQL.stagedIn).all({ path: folder.path }) as { id: number }[])
+          await settle(db, commitRow(db, id) as CommitRow);
       const done = db.query(SQL.byKey).get({ key }) as { id: number } | null;
       if (done) return { status: 200, dto: dtoOf(db, done.id) };
       const held = new Set((db.query(SQL.held).all({ run: runId }) as { id: number }[]).map((r) => r.id));
@@ -644,14 +682,17 @@ export function createFixRoutes(opts: {
   }
 
   // A committed clone fix: HEAD still at the commit on its branch and a clean tree. Returns the refusal text.
-  async function undoCommitted(r: CommitRow): Promise<string | null> {
+  async function undoCommitted(db: Database, r: CommitRow): Promise<string | null> {
     const path = r.clone_path as string;
     const state = await checkClone(path, { branch: r.branch ?? "" });
     const block = state.problems.find((p) => UNDO_BLOCKS.includes(p.kind));
     if (block) return block.text;
     // The user reset the commit away. The app still reads the row as an unpushed commit, so Undo only closes it.
     if (state.head === r.before_head) return null;
-    if (state.head !== r.commit_hash) return "The clone HEAD moved since the fix commit. Undo it in your clone.";
+    if (state.head === null || state.head !== r.commit_hash) return "The clone HEAD moved since the fix commit. Undo it in your clone.";
+    const own = new Set(editsOf(db, r).map((e) => repoPath(e.path)));
+    if ((await commitPaths(path, r.before_head, state.head)).some((p) => !own.has(p)))
+      return "The commit also changes files that are not in the fix. Undo it in your clone.";
     await resetKeep(path, r.before_head);
     return null;
   }
@@ -660,10 +701,8 @@ export function createFixRoutes(opts: {
   async function undoStaged(db: Database, r: CommitRow): Promise<string | null> {
     const path = r.clone_path as string;
     const run = db.query(SQL.run).get({ id: r.run }) as RunRow;
-    const ids = JSON.parse(r.edits_json) as number[];
-    const edits = (db.query(SQL.edits).all({ run: r.run }) as EditRow[]).filter((e) => ids.includes(e.id));
     const cache = cacheOf(r);
-    const patch = await locked(cache, () => buildPatch(cache, env(), run.source, edits));
+    const patch = await locked(cache, () => buildPatch(cache, env(), run.source, editsOf(db, r)));
     if ("error" in patch) return patch.error;
     const state = await checkClone(path, { branch: r.branch ?? "" });
     const block = state.problems.find((p) => p.kind === "missing" || p.kind === "not_repo");
@@ -694,8 +733,17 @@ export function createFixRoutes(opts: {
         return conflict("The commit is on the pull request already. Revert it in your clone.");
       const top = r.commit_hash ? (db.query(SQL.onTop).get({ pr: r.pr, hash: r.commit_hash }) as { short: string | null } | null) : null;
       if (top) return conflict(top.short ? `Commit ${top.short} stands on this commit. Undo it first.` : "Undo the staged fix first.");
+      if (r.mode === "clone" && r.state === "staged") {
+        const now = await settle(db, r);
+        if (now === "moved") return conflict(MOVED);
+        // The user asked to drop staged edits, not a commit.
+        if (now === "committed")
+          return conflict(
+            `You committed this fix as ${commitRow(db, id)?.short_hash} in your clone. To undo that commit, click Undo again.`,
+          );
+      }
       if (r.mode === "clone") {
-        const why = r.state === "committed" ? await undoCommitted(r) : await undoStaged(db, r);
+        const why = r.state === "committed" ? await undoCommitted(db, r) : await undoStaged(db, r);
         if (why) return conflict(why);
       }
       // The ref of an app-branch commit, or of the copy of a clone commit.
@@ -715,6 +763,21 @@ export function createFixRoutes(opts: {
         db.query(SQL.unfixed).run({ id });
       })();
       return { status: 200, dto: dtoOf(db, id) };
+    });
+  }
+
+  // The check of a staged row. close: a moved row ends as undone, and its edits are free again. Its row has no commit, draft, or mark,
+  // so nothing else changes. A row that the check finishes stays committed.
+  async function check(db: Database, id: number, close: boolean): Promise<FixCheckDto | null> {
+    const first = commitRow(db, id);
+    if (!first) return null;
+    if (first.mode !== "clone") return { state: first.state };
+    return locked(`clone:${first.clone_path}`, async () => {
+      const state = await settle(db, commitRow(db, id) as CommitRow);
+      if (state !== "moved" || !close) return { state };
+      db.query(SQL.undone).run({ id, now: Date.now() });
+      changed(db, dtoOf(db, id));
+      return { state: "undone" };
     });
   }
 
@@ -982,6 +1045,25 @@ export function createFixRoutes(opts: {
       if (r.status === 404) return c.json(r.body, 404);
       return r.status === 502 ? c.json(r.body, 502) : c.json(r.body, 409);
     })
+    .post(
+      "/fix-commits/:id/check",
+      commitParam,
+      validator("json", (v, c) => {
+        const r = fixCheckInput.safeParse(v);
+        return r.success ? r.data : c.json<ApiError>({ error: "Invalid fix commit check." }, 400);
+      }),
+      async (c) => {
+        const db = review.open();
+        if (!db) return c.json(unconfigured, 409);
+        try {
+          const r = await check(db, c.req.valid("param").id, c.req.valid("json").close);
+          return r ? c.json(r, 200) : c.json(notFound("Fix commit"), 404);
+        } catch (e) {
+          if (e instanceof GitError) return c.json<ApiError>({ error: e.message }, 409);
+          throw e;
+        }
+      },
+    )
     .post(
       "/fix-declines",
       validator("json", (v, c) => {

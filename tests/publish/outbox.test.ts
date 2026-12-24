@@ -1077,6 +1077,89 @@ describe("resolve after posting", () => {
     expect(s.sent()).toBe(1);
   });
 
+  // An unknown reply that arrived. The check of the user confirms it, so the resolve comes late.
+  const NEW = "New messages arrived in the thread. Read them, then resolve it again.";
+  const late = async (s: S) => {
+    const draft = seedReply(s, THEIRS);
+    await tick(s, draft);
+    s.posts.drop = true;
+    s.fake.routes[key("GET", ACTIVITIES_PATH)] = refuse(503);
+    await confirm(s, draft);
+    await s.settle();
+    const [post] = await s.list();
+    expect(post).toMatchObject({ state: "unknown", resolve: { state: "pending" } });
+    s.fake.routes[key("GET", ACTIVITIES_PATH)] = () => ok(onePage(s.posts.activities()));
+    return post?.id as number;
+  };
+  // A message in the thread after the reply of the app.
+  const after = (s: S, id: number, user: unknown) => {
+    const before = s.world.list;
+    s.world.list = () => {
+      const list = addReply(before(), ROOT, id, user, "One more thing.");
+      Object.assign(findComment(list, id), { createdDate: Date.now() + id, updatedDate: Date.now() + id });
+      return list;
+    };
+  };
+
+  test("a post that a check of the user confirms resolves its thread at once, also after a drop", async () => {
+    for (const [way, body, status] of [
+      ["retry", {}, 200],
+      ["drop", { check: true }, 409],
+    ] as const) {
+      const s = await setup();
+      const id = await late(s);
+      // My own later message does not stop the resolve.
+      after(s, 4_100_000, ME);
+      expect((await s.call(`/api/posts/${id}/${way}`, body)).status).toBe(status);
+      await s.settle();
+      expect((await s.list())[0]).toMatchObject({ state: "confirmed", remoteId: FIRST_ID, resolve: { state: "done", error: null } });
+      expect(writes(s)).toEqual([COMMENTS, PUT]);
+    }
+  });
+
+  test("a resolve never closes a thread over a newer message of another person until the user asks again", async () => {
+    const s = await setup();
+    const id = await late(s);
+    after(s, 4_100_000, OTHER);
+    await s.call(`/api/posts/${id}/retry`, {});
+    await s.settle();
+    expect((await s.list())[0]?.resolve).toEqual({ root: ROOT, state: "failed", error: NEW });
+    expect(s.posts.puts).toEqual([]);
+    // One more message after the reason: the app asks again.
+    after(s, 4_200_000, OTHER);
+    const again = async () => {
+      expect((await s.call(`/api/posts/${id}/resolve`, {})).status).toBe(202);
+      await s.settle();
+      return (await s.list())[0]?.resolve;
+    };
+    expect(await again()).toMatchObject({ state: "failed", error: NEW });
+    expect(await again()).toMatchObject({ state: "done", error: null });
+    expect(writes(s)).toEqual([COMMENTS, PUT]);
+
+    // A draft without a reply starts at the message that it answers.
+    const t = await setup();
+    const only = seedReply(t, THEIRS, "");
+    await tick(t, only);
+    after(t, 4_100_000, OTHER);
+    await confirm(t, only);
+    await t.settle();
+    expect((await t.list())[0]?.resolve).toMatchObject({ state: "failed", error: NEW });
+    expect(writes(t)).toEqual([]);
+  });
+
+  test("a resolve that cannot read the messages changes nothing and says so", async () => {
+    const s = await setup();
+    s.fake.routes[key("GET", ACTIVITIES_PATH)] = refuse(503);
+    const draft = seedReply(s, THEIRS);
+    await tick(s, draft);
+    await confirm(s, draft);
+    await s.settle();
+    const [post] = await s.list();
+    expect(post).toMatchObject({ state: "confirmed", resolve: { state: "failed" } });
+    expect(post?.resolve?.error).toStartWith("Could not read all comments on Bitbucket (");
+    expect(s.posts.puts).toEqual([]);
+  });
+
   test("manual resolve and reopen go out at once; stale screens, refusals, and unknown threads give their reasons", async () => {
     const s = await setup();
     const set = (body: Record<string, unknown>) =>

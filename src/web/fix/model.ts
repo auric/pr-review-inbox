@@ -336,6 +336,10 @@ export const appRefPrefix = (prId: number) => `refs/rl/${prId}/fix-commit/`;
 // Cache mode: the fast-forward keeps the hash, so the "Fixed in" reply rule still holds.
 export const fetchCommands = (f: { cache: string; ref: string }) => [`git fetch "${f.cache}" ${f.ref}`, "git merge --ff-only FETCH_HEAD"];
 
+// HEAD of the clone moved, and its newest commit is not the staged fix.
+export const MOVED_TEXT =
+  "You staged this fix, but the newest commit of your clone is not this fix. Close the fix here. Your clone stays as it is.";
+
 export function commitText(c: FixCommitDto): string {
   const short = c.short ?? (c.commit ? shortHash(c.commit) : "");
   if (c.state === "undone") return `You undid the fix commit${short ? ` ${short}` : ""}.`;

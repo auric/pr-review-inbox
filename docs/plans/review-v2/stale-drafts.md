@@ -38,7 +38,7 @@ Proposed. One derived state, no new stored status:
 |---|---|---|
 | accepted, run head is not the stored PR head | plan read | blocked "older commit": not in posts, not counted as ready, other drafts post |
 | blocked "older commit" | user clicks Discard on the blocked line | discarded |
-| new or accepted on the base run, or accepted on any earlier review run | re-review ends with a result | discarded, plus a copy (open: accepted on the new run with the new anchor; fixed or outdated: discarded) |
+| new or accepted on the base run, or accepted on any earlier review run | re-review ends with a result | discarded, plus a copy (open: accepted on the new run with the new anchor, or new when the app cannot place the line of the user; fixed or outdated: discarded) |
 | blocked "older commit" | the PR head returns to the run head | postable again (derived, no write) |
 
 ## 3. Fix
@@ -47,6 +47,7 @@ F1. Stop stale drafts from blocking posts and from counting as ready.
 - outbox.ts blockedDrafts: an accepted finding or question whose run source_head differs from pull_request.source_head is blocked with reason "older-commit". Revisions (payload.revises) stay out. Confirm keeps the live headCheck, because the stored head can lag behind the server.
 - dto.ts: add "older-commit" to BlockedReason. BlockedDraft.thread becomes optional, because a finding has no thread. Check each user of b.thread (PostBar.tsx toThread, blockedList).
 - PostBar.tsx act: for "older-commit", send the item discard. The blocked line reads "N drafts are on an older commit. Review changes (c) carries them, or Discard."
+- A draft from Ask or Explain has the reason "older-answer" and its own text, because "Review changes" carries review runs only.
 - useReadyToPost and readyLine then show "N cannot post" and no longer count them as ready. Post works for everything else of the PR.
 
 F2. The next re-review carries them.

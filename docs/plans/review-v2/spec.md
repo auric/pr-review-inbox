@@ -304,7 +304,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 - Finding payload: verify {verdict, reason, evidence, severity, duplicateOf (item ID), by} when a verdict exists; finderSeverity; title, trigger, cause, rule, module from the finder; discardedBy "verify" for refuted and duplicate items.
 - summary_json: volume; verify {candidates, confirmed, refuted, unsure, questions, duplicates, unchecked}; phases [{name "recheck", "find", or "check", startedAt, endedAt, usage}]. "recheck" comes first, and only when the re-check phase started (recheck-findings.md section 6.10). Its entry has `failed` with the kind when the phase did not finish. Old summaries parse without them.
 - review_run.prompt_version: REVIEW_PROMPT_VERSION at the start (migration 030). NULL reads as "1".
-- history.md (context-files.ts:79) names the state of each finding with its writer: "discarded by the user", "refuted by the check", "withdrawn in a talk", "accepted", "posted", "new". The history rule of section 1.5 covers only "discarded by the user".
+- history.md (context-files.ts:79) names the state of each finding with its writer: "discarded by the user", "refuted by the check", "withdrawn in a talk", "accepted", "posted", "new". The history rule of section 1.5 covers only "discarded by the user". The section "Findings that the user discarded in earlier reviews" lists such findings of the older review runs, and it is the whole file of a re-review. It is absent without such a finding, so the prompts of those runs keep their bytes and REVIEW_PROMPT_VERSION stays.
 - Restore of a refuted item: status new, discardedBy removed, payload.verify stays, and the card says "You restored it".
 - demoted true: a refuted finding that stays in the list (section 1.7). movedFrom {path, line}: a finding that the wrong-file rule moved.
 
@@ -1014,7 +1014,7 @@ Acceptance criteria (talk about a question):
   - The item lives in the ask run with status new and payload `fromAsk: <run>`. A finding gets the anchored place, the picked severity, category "Ask", evidenceStatus "unverified", confidence "medium", an empty title, trigger, rule, and evidence, and module "core". A question gets the text and an empty why.
   - GET /api/prs/:id/ask-drafts lists the drafts of all ask runs of the PR, with their waiting revisions. The Drafts list shows them after the review items and the Explain questions, with the badge "From Ask". A finding from Ask always shows in the main list, never in a fold, because the user chose it. A question from Ask renders as Markdown, as it posts. AskDto `draft` names the draft of an answer, so the answer shows "Show draft".
   - The general comment adds no text for an empty why, and a question of several lines indents its next lines, so it stays one list item.
-  - The post plan takes an accepted draft of any run. The older-commit block and the head check cover an ask run, so a draft from an answer at an older head cannot post. Stats, the carry of a re-review, and history.md read review runs only, so they skip these drafts.
+  - The post plan takes an accepted draft of any run. The older-commit block and the head check cover an ask run, so a draft from an answer at an older head cannot post. Its block reason is older-answer, also for a draft from Explain, because no re-review carries it: the text says to ask or explain again, or to discard. Stats, the carry of a re-review, and history.md read review runs only, so they skip these drafts.
 
 Acceptance criteria (Ask and talk usability):
 

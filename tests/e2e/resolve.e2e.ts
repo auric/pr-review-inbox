@@ -200,6 +200,40 @@ test("thread outcome: a thread that another person resolved after the draft keep
   expect((await posts()).map((p) => [p.text, p.parent?.id])).toEqual([[MARK + REPLY, 1000202]]);
 });
 
+test("a late resolve: the check finds the reply after a lost answer and goes on with the resolve at once; it stops at a newer message until Resolve again", async ({
+  page,
+}) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: REPLIES });
+  await page.locator("#replies-btn").click();
+  await expect(page.locator("[data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  const both = card(page, BOTH);
+  await expect(tick(both)).toBeChecked();
+  await both.getByRole("button", { name: "Accept" }).click();
+  await expect(both).toContainText("Accepted");
+
+  // Bitbucket stores the reply, but the answer gets lost, and the check cannot read the comments yet.
+  await posts({ drop: true, hide: true });
+  await page.keyboard.press("p");
+  await page
+    .getByRole("dialog", { name: /^Post 1 reply/ })
+    .getByRole("button", { name: "Post", exact: true })
+    .click();
+  const out = thread(page, BOTH).locator("[data-post]");
+  await expect(out).toContainText("Outcome unknown.");
+  // Alex writes in the thread. Then the check finds the reply.
+  await posts({ hide: false, answer: { parent: 1000202, text: "One more question." } });
+  await out.getByRole("button", { name: "Post again" }).click();
+  await expect(out).toContainText("New messages arrived in the thread. Read them, then resolve it again.");
+  await expect(badge(page, BOTH)).toHaveCount(0);
+  expect(await writes()).toEqual([`POST ${A}/comments`]);
+
+  await out.getByRole("button", { name: "Resolve again" }).click();
+  await showResolved(page, 3);
+  await expect(badge(page, BOTH)).toContainText("Resolved by you");
+  expect(await writes()).toEqual([`POST ${A}/comments`, `PUT ${A}/comments/${BOTH}`]);
+});
+
 test("manual Reopen and Resolve: my thread goes at once, another person's thread asks first", async ({ page }) => {
   await connect(page);
 

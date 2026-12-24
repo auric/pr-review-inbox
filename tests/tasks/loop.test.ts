@@ -21,21 +21,13 @@ import {
   SHIPPED_PROFILES,
 } from "../../src/server/review/catalog";
 import { CONTINUE_PATHS_MAX, continueFile } from "../../src/server/review/context-files";
+import { globMatch } from "../../src/server/review/file-kind";
 import { git, gitEnv } from "../../src/server/review/git";
 import { TASK_NOTE_FILE, TASK_NOTE_POINTER, TASK_NOTE_TRUST } from "../../src/server/review/instructions";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import { cutJson, madeSet, mainPath, type StepOutcome, startStep } from "../../src/server/tasks/implement";
-import {
-  changedLines,
-  createLoop,
-  dropFiles,
-  globMatch,
-  LOCK_GLOBS,
-  REVIEW_FIX_TRIES,
-  TEST_FIX_TRIES,
-  tickTask,
-} from "../../src/server/tasks/loop";
+import { changedLines, createLoop, dropFiles, LOCK_GLOBS, REVIEW_FIX_TRIES, TEST_FIX_TRIES, tickTask } from "../../src/server/tasks/loop";
 import { pushTaskBranch, staleText } from "../../src/server/tasks/push";
 import { PAUSED, recoverTasks, taskDto } from "../../src/server/tasks/tasks";
 import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, setupMark, status } from "../../src/server/tasks/worktree";

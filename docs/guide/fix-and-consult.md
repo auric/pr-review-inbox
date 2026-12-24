@@ -100,6 +100,8 @@ The card says why: Already done, Not valid, Out of scope, Unclear, or Needs your
 
 - For the first four, the run drafts your answer to the commenter. The card points to the draft.
 - A decision or a risk card offers "Fix anyway". It asks the run for edits despite the note.
+- When a hook stops the commit, the edits stay staged in your clone. Fix the problem and commit in your clone, or click Undo. When you come back to the page, the card finds your commit and drafts the "Fixed in" reply.
+- When your commit changes the fix, or more commits came on top, the card shows Close. Close ends the fix in the app only. Your clone stays as it is.
 - "Don't fix…" asks for your reason, drafts a "Won't fix" reply, and folds the proposal until you Undo it.
 - Judge comments shows the outcome of each row.
 

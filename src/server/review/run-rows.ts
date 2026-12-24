@@ -279,6 +279,12 @@ export const SQL = {
   historyAsks:
     "WHERE r.pr = $pr AND r.kind = 'ask' AND r.status IN ('completed', 'incomplete') AND r.answer IS NOT NULL ORDER BY r.id DESC",
   historyItems: `SELECT * FROM review_item i WHERE run = $run AND kind = 'finding' AND ${NOT_REVISION} ORDER BY id`,
+  // A re-review also discards each row that it carried, and its copy then holds the state (rereview.ts carryOver).
+  rejected: `SELECT i.*, r.source_head AS run_head, r.merge_base AS run_base FROM review_item i JOIN review_run r ON r.id = i.run
+    WHERE r.pr = $pr AND r.kind = 'review' AND i.kind = 'finding' AND i.status = 'discarded' AND ${NOT_REVISION}
+      AND i.id NOT IN (SELECT json_extract(k.payload_json, '$.carried.from') FROM review_item k JOIN review_run q ON q.id = k.run
+        WHERE q.pr = $pr AND q.kind = 'review' AND json_extract(k.payload_json, '$.carried.from') IS NOT NULL)
+    ORDER BY i.id DESC`,
   // docs/plans/review-v2/spec.md section 2.15: the parent of a follow-up, and the follow-up that a run already has.
   askParent: "SELECT id, pr, kind, profile, status FROM review_run WHERE id = $id",
   // docs/plans/review-v2/spec.md section 2.21: the draft that the user made from an ask answer, and the drafts of all ask runs of a PR.

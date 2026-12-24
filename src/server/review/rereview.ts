@@ -49,7 +49,14 @@ export function carryOver(db: Database, carry: Carry, checked: CheckedEarlier[])
         ...keep,
       });
     } else if (c) {
-      const carried: Carried = { from: r.id, verdict: c.verdict, reason: c.reason, since: carry.since };
+      // The user can move the finding after the check read its line. Then its place is not the line of the user.
+      const late = r.line !== null && (r.line !== c.at.line || r.line_end !== c.at.lineEnd);
+      const before = (payload as { carried?: Carried }).carried?.unplaced;
+      const unplaced = c.anchor && (late || c.unplaced) ? ((!late && c.unplaced === "unplaced" ? before : null) ?? r.line) : null;
+      const carried: Carried = {
+        ...{ from: r.id, verdict: c.verdict, reason: c.reason, since: carry.since },
+        ...(unplaced !== null && { unplaced }),
+      };
       const a = c.anchor;
       const at = a
         ? {
@@ -63,11 +70,26 @@ export function carryOver(db: Database, carry: Carry, checked: CheckedEarlier[])
           }
         : { payload_json: JSON.stringify({ ...payload, carried }), ...NO_ANCHOR };
       const open = c.verdict === "open";
-      (open ? out.open : out.closed).push({ kind: "finding", ...at, status: open ? r.status : "discarded", ...keep });
+      (open ? out.open : out.closed).push({
+        kind: "finding",
+        ...at,
+        status: !open ? "discarded" : unplaced !== null ? "new" : r.status,
+        ...keep,
+      });
     } else continue;
     db.query(SQL.carried).run({ id: r.id });
   }
   return out;
+}
+
+// The talk and the waiting text of a carried finding or question follow its copy, in the run-end transaction. No talk runs then:
+// a talk and a review never share a pull request (shared/dto.ts sharesPr). run: the run of the copy.
+export function carryTalk(db: Database, from: number, to: number, run: number) {
+  db.query("UPDATE review_run SET item = $to WHERE item = $from AND kind = 'discuss'").run({ from, to });
+  db.query(
+    `UPDATE review_item SET run = $run, payload_json = json_set(payload_json, '$.revises', $to), revision = revision + 1
+      WHERE kind IN ('finding', 'question') AND status = 'discarded' AND json_extract(payload_json, '$.revises') = $from`,
+  ).run({ from, to, run });
 }
 
 // docs/plans/review-v2/recheck-findings.md sections 4.3 and 6.9: the writes of the re-check phase at the run end.

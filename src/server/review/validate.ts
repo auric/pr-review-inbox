@@ -5,24 +5,25 @@
 // section 1.7), earlier-finding validator (r2 S-RR), re-check validator (recheck-findings.md section 6.7), reply validator (replies.md WP17), and answer validator (thread-outcome.md section 9).
 // Pure: the caller passes the file contents, the diff, and the run's agent names.
 import { MAX_NOTE } from "../../shared/dto";
-import type {
-  Anchor,
-  AnchoredFinding,
-  AnsweredQuestion,
-  Coverage,
-  DropReason,
-  EarlierVerdict,
-  ExcerptLine,
-  Finding,
-  RecheckEntry,
-  RecheckVerdict,
-  ReplyPayload,
-  ReplyResult,
-  ReviewResult,
-  Side,
-  StoredFinding,
-  ValidatedResult,
-  Verdict,
+import {
+  type Anchor,
+  type AnchoredFinding,
+  type AnsweredQuestion,
+  type Coverage,
+  type DropReason,
+  type EarlierVerdict,
+  type ExcerptLine,
+  type Finding,
+  lineOf,
+  type RecheckEntry,
+  type RecheckVerdict,
+  type ReplyPayload,
+  type ReplyResult,
+  type ReviewResult,
+  type Side,
+  type StoredFinding,
+  type ValidatedResult,
+  type Verdict,
 } from "../../shared/review";
 import { type DiffFile, parseDiff } from "./diffmap";
 import { checkCites } from "./notes";
@@ -189,7 +190,8 @@ export function anchorer(input: Pick<ValidateInput, "diff" | "newFiles" | "oldFi
     return true;
   };
 
-  const anchor = (f: Placed): Anchor | DropReason => {
+  // The file of a place with its text, or the reason to drop the place.
+  const fileOf = (f: Placed) => {
     const p = repoPath(f.path);
     if (p === null) return "path";
     const file = byNew.get(p) ?? byOld.get(p);
@@ -201,10 +203,16 @@ export function anchorer(input: Pick<ValidateInput, "diff" | "newFiles" | "oldFi
     const content = src === null ? undefined : (sideFiles.get(src) ?? (file ? undefined : input.newFiles.get(src)));
     if (content === undefined) return "file";
     if (content.length > MAX_FILE_CHARS) return "size";
+    return { file, path, oldPath, t: text(`${f.side}:${src}`, content) };
+  };
+
+  const anchor = (f: Placed): Anchor | DropReason => {
+    const at = fileOf(f);
+    if (typeof at === "string") return at;
+    const { file, path, oldPath, t } = at;
     const quote = collapse(f.anchorText);
     if (!quote) return "match";
 
-    const t = text(`${f.side}:${src}`, content);
     const end = f.lineEnd ?? f.line;
     const valid = f.line >= 1 && end >= f.line && end <= t.lines.length && end - f.line < MAX_RANGE_LINES;
     let state: Anchor["state"] = "exact";
@@ -221,6 +229,24 @@ export function anchorer(input: Pick<ValidateInput, "diff" | "newFiles" | "oldFi
     const lines = f.side === "new" ? file?.newLines : file?.oldLines;
     for (let k = s; k <= e; k++) if (!lines?.has(k)) state = "outside";
     return { state, path, oldPath, line: s, lineEnd: e, excerpt: excerpt(t, file, f.side, s, e) };
+  };
+
+  // The place of a line that the user chose. sure: one line of the file is that line, and it holds a letter or a digit. Else the place is
+  // only the line number, inside the file. null: no such file.
+  const lineAnchor = (f: Placed): { anchor: Anchor; sure: boolean } | null => {
+    const at = fileOf(f);
+    if (typeof at === "string" || !at.t.lines.length) return null;
+    const { file, path, oldPath, t } = at;
+    const code = collapse(f.anchorText);
+    // The excerpt that gives the code cuts its lines at the same length.
+    const hits = /[\p{L}\p{N}]/u.test(code)
+      ? t.lines.flatMap((l, i) => (collapse(l.slice(0, MAX_LINE_CHARS)) === code ? [i + 1] : []))
+      : [];
+    const sure = hits.length === 1;
+    const line = sure ? (hits[0] as number) : Math.min(Math.max(f.line, 1), t.lines.length);
+    const shown = (f.side === "new" ? file?.newLines : file?.oldLines)?.has(line);
+    const state = !shown ? "outside" : line === f.line ? "exact" : "moved";
+    return { anchor: { state, path, oldPath, line, lineEnd: line, excerpt: excerpt(t, file, f.side, line, line) }, sure };
   };
 
   // The finding at the one exact match of its anchorText in the new side of another changed file, else null. Two or more matches
@@ -242,7 +268,7 @@ export function anchorer(input: Pick<ValidateInput, "diff" | "newFiles" | "oldFi
     }
     return hit && { ...f, path: hit.path, side: "new", line: hit.s, lineEnd: hit.e === hit.s ? null : hit.e };
   };
-  return { anchor, changed, added, relocate };
+  return { anchor, lineAnchor, changed, added, relocate };
 }
 
 // The file of an anchored line: the new path on side new, the base path on side old.
@@ -356,11 +382,18 @@ export function overlapGroups(list: readonly { side: Side; anchor: Pick<Anchor, 
 
 // ---------- Earlier findings of a re-review (plan r2 S-RR) ----------
 
-// id: the source item ID. finding: the stored finding at the item's current path and lines.
-export type EarlierItem = { id: number; finding: StoredFinding };
+// id: the source item ID. finding: the stored finding at the item's current path and lines. moved: the line is no line of the finder.
+// user: the user chose it. unplaced: an earlier re-review could not place the line of the user, and the user did not check it since.
+export type EarlierItem = { id: number; finding: StoredFinding; moved?: "user" | "unplaced" };
 // finding: the stored finding with the verdict path and line. anchor: null when its code is not at the head.
 export type EarlierCase = { id: number; verdict: Verdict; reason: string; finding: StoredFinding };
-export type CheckedEarlier = EarlierCase & { anchor: Anchor | null };
+// at: the lines of the item that the check read. unplaced: the anchor of a line of the user is only a line number, so the user must check
+// it. The value is EarlierItem.moved.
+export type CheckedEarlier = EarlierCase & {
+  anchor: Anchor | null;
+  at: Pick<StoredFinding, "line" | "lineEnd">;
+  unplaced?: EarlierItem["moved"];
+};
 
 export const NO_VERDICT = "The run gave no verdict.";
 export const CODE_GONE = "The code of the finding is gone.";
@@ -393,10 +426,19 @@ export function earlierCases(earlier: readonly EarlierVerdict[], items: readonly
 export function validateEarlier(
   input: Pick<ValidateInput, "diff" | "newFiles" | "oldFiles"> & { earlier: readonly EarlierVerdict[]; items: readonly EarlierItem[] },
 ): { checked: CheckedEarlier[]; skipped: string[] } {
-  const { anchor } = anchorer(input);
+  const { anchor, lineAnchor } = anchorer(input);
+  const byId = new Map(input.items.map((i) => [i.id, i]));
   const { cases, skipped } = earlierCases(input.earlier, input.items);
-  const checked = cases.map((c): CheckedEarlier => {
-    const a = anchor(c.finding);
+  const checked = cases.map((e): CheckedEarlier => {
+    const { moved: by, finding: was } = byId.get(e.id) as EarlierItem;
+    const c = { ...e, at: { line: was.line, lineEnd: was.lineEnd } };
+    const placed = by ? lineAnchor({ ...c.finding, lineEnd: null }) : null;
+    if (placed) {
+      const { anchor: a, sure } = placed;
+      const finding = { ...c.finding, lineEnd: null, anchorText: lineOf(a.excerpt, c.finding.side, a.line) ?? "" };
+      return { ...c, finding, anchor: a, ...((!sure || by === "unplaced") && { unplaced: by }) };
+    }
+    const a = by ? "file" : anchor(c.finding);
     const at = typeof a === "string" ? null : a;
     return c.verdict === "open" && at === null ? { ...c, verdict: "outdated", reason: CODE_GONE, anchor: null } : { ...c, anchor: at };
   });

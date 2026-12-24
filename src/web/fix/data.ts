@@ -4,9 +4,11 @@
 // Fix it server state (plan r3 UI-FIX). Keys ["pr", pr, "fixes"] and ["pr", pr, "clone"]: a live `changed` that names the PR
 // refreshes both. A commit or an undo names the PR too.
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type {
   CloneDto,
   CloneRowDto,
+  FixCheckDto,
   FixCommitDto,
   FixCommitInput,
   FixConflict,
@@ -102,6 +104,21 @@ export async function commitFix(run: number, input: FixCommitInput): Promise<Com
 }
 
 export const undoFix = async (id: number) => read<FixCommitDto>(await api.api["fix-commits"][":id"].undo.$post(param(id)));
+
+// Runs git in the clone, so the staged card asks only when it shows and when the user comes back to the page, never on a live event.
+// TanStack Query sees a hidden page only. The window focus also covers a terminal beside the browser.
+export const checkFix = async (id: number, close: boolean) =>
+  read<FixCheckDto>(await api.api["fix-commits"][":id"].check.$post({ ...param(id), json: { close } }));
+export function useFixCheck(id: number) {
+  const q = useQuery({ queryKey: ["fix-check", id], queryFn: () => checkFix(id, false) });
+  const { refetch } = q;
+  useEffect(() => {
+    const again = () => void refetch({ cancelRefetch: false });
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [refetch]);
+  return q;
+}
 
 // "Don't fix" (docs/plans/thread-outcome.md): 204, or 409 when a commit holds the fix or the decline exists.
 export async function declineFix(input: FixDeclineInput) {

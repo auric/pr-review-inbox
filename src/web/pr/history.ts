@@ -190,7 +190,7 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
         at: c.undoneAt,
         exact: true,
         actor: "You",
-        text: c.short ? `undid the fix commit ${c.short}` : "undid the staged edits",
+        text: c.short ? `undid the fix commit ${c.short}` : "closed the staged fix",
       });
   }
 

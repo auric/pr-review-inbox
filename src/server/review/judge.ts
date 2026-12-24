@@ -34,6 +34,7 @@ import {
   askResult,
   type Basis,
   basisReplyResult,
+  type Carried,
   type Check,
   checkOf,
   confidences,
@@ -1180,7 +1181,10 @@ export function markCopy(it: NewItem, m: CarriedMark): NewItem {
   if (!m.verify) return it;
   const p = JSON.parse(it.payload_json) as FindingPayload;
   const restored = (p.verify?.verdict === "refuted" || p.verify?.verdict === "duplicate") && p.discardedBy === undefined && !p.demoted;
-  if (it.status !== "new" || it.edited === 1 || restored) return { ...it, payload_json: JSON.stringify({ ...p, verify: m.verify }) };
+  // A copy whose line the user must check stays visible.
+  const unplaced = (p as { carried?: Carried }).carried?.unplaced !== undefined;
+  if (it.status !== "new" || it.edited === 1 || restored || unplaced)
+    return { ...it, payload_json: JSON.stringify({ ...p, verify: m.verify }) };
   const { finderSeverity, demoted: _, ...rest } = p;
   const finder = finderSeverity ?? p.severity;
   const next: FindingPayload = {

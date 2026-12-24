@@ -6,7 +6,7 @@
 // continue.md (loop.ts).
 import type { Database } from "bun:sqlite";
 import { indentBlock, oneLine } from "../../shared/consult";
-import type { RunSummary } from "../../shared/dto";
+import { DISCARD_LABEL, type DiscardReason, type RunSummary } from "../../shared/dto";
 import { isMe } from "../../shared/me";
 import { replyVerdict, VERDICT, type Verdict } from "../../shared/outcome";
 import {
@@ -16,6 +16,7 @@ import {
   type ExcerptLine,
   type Finding,
   type FindingPayload,
+  lineOf,
   MAX_ANSWERED,
   MAX_FINDINGS,
   parseFixNotes,
@@ -30,17 +31,24 @@ import { commentLines } from "../../shared/types";
 import type { BuildStats } from "../bitbucket/provider";
 import { currentDrafts, touched } from "./drafts";
 import { type FindingRow, type FixInput, type ItemRow, type RunRow, SQL } from "./run-rows";
+import { type StatsPayload, userDiscard } from "./stats";
 import type { RunNote } from "./stream";
 import type { AskedThread, EarlierItem } from "./validate";
 import { type ContextFile, UNTRUSTED } from "./workspace";
 
-// An earlier finding at the current place of its item. A user move changes the line.
+// An earlier finding at the current place of its item. A user move changes the line, so the code of the finding is then the code of that
+// line in the stored excerpt. A finding that an earlier re-review could not place takes its code from there too.
 export function earlierItem(r: ItemRow): EarlierItem {
-  const { anchor: _anchor, carried: _carried, ...f } = JSON.parse(r.payload_json) as AnchoredFinding & { carried?: Carried };
-  const at = r.path !== null && r.side !== null && r.line !== null;
+  const { anchor, carried, ...f } = JSON.parse(r.payload_json) as AnchoredFinding & { carried?: Carried };
+  if (r.path === null || r.side === null || r.line === null) return { id: r.id, finding: f };
+  const finding = { ...f, path: r.path, side: r.side, line: r.line, lineEnd: r.line_end };
+  const moved = !!anchor && (r.line !== anchor.line || r.line_end !== anchor.lineEnd);
+  if (!moved && carried?.unplaced === undefined) return { id: r.id, finding };
+  const excerpt = r.excerpt_json ? (JSON.parse(r.excerpt_json) as ExcerptLine[]) : [];
   return {
     id: r.id,
-    finding: at ? { ...f, path: r.path as string, side: r.side as Finding["side"], line: r.line as number, lineEnd: r.line_end } : f,
+    finding: { ...finding, anchorText: lineOf(excerpt, r.side, r.line) ?? "" },
+    moved: moved || r.status === "accepted" ? "user" : "unplaced",
   };
 }
 
@@ -253,6 +261,7 @@ export function continueDiffFile(diff: string, kept: boolean): ContextFile {
 // Byte caps of the context/history.md sections. The cut drops the blocks after the first block that does not fit.
 export const HISTORY_FINDING_BYTES = 60 * 1024;
 export const HISTORY_ASK_BYTES = 40 * 1024;
+export const HISTORY_REJECTED_BYTES = 20 * 1024;
 
 // kept: the number of blocks in lines, from the first one.
 function capped(blocks: string[][], max: number, left: (n: number) => string): { lines: string[]; kept: number } {
@@ -441,8 +450,50 @@ export function discussionFile(turns: DiscussTurnRow[], item: number, kind: "fin
   return { name: "discussion.md", text: size(text) <= room ? text : cutBytes(text, room - size(CUT)) + CUT };
 }
 
+// The findings that the user discarded in the review runs of the PR, newest first. skip: a run that the file lists in full. The state
+// line matches the finder and verify rules of catalog.ts. A finding that a fix commit or a re-review
+// closed is no reject (stats.ts userDiscard). [] when there are none.
+function rejectedFindings(db: Database, pr: number, skip: number | null): string[] {
+  const blocks = (db.query(SQL.rejected).all({ pr }) as HeadedRow[]).flatMap((r) => {
+    const p = JSON.parse(r.payload_json) as StatsPayload & { declined?: { reason: string }; discardReason?: { code: DiscardReason } };
+    const session = p.session?.verdict === "reject" ? p.session.reason : undefined;
+    if (r.run === skip || findingState(r) !== "discarded by the user") return [];
+    if (!p.declined && session === undefined && !userDiscard(p, false)) return [];
+    const { finding: f } = earlierItem(r);
+    const end = f.lineEnd !== null && f.lineEnd !== f.line ? `-${f.lineEnd}` : "";
+    const comment = p.declined?.reason ?? session;
+    return [
+      [
+        `### Finding ${r.id}`,
+        "",
+        `- Path: ${oneLine(f.path)}`,
+        `- Side: ${f.side}`,
+        `- Lines: ${f.line}${end} at ${f.side === "new" ? r.run_head : (r.run_base ?? "the merge base of that run")}`,
+        `- Title: ${oneLine(p.title?.trim() || (r.body.trim().split("\n")[0] ?? ""))}`,
+        "- State: discarded by the user",
+        ...(p.discardReason ? [`- Reason: ${DISCARD_LABEL[p.discardReason.code]}`] : []),
+        ...(comment?.trim() ? [`- Comment: ${oneLine(comment)}`] : []),
+        "",
+      ],
+    ];
+  });
+  if (!blocks.length) return [];
+  return [
+    "## Findings that the user discarded in earlier reviews",
+    "",
+    ...capped(blocks, HISTORY_REJECTED_BYTES, (n) => `${n} older discarded findings left out.`).lines,
+  ];
+}
+
+// context/history.md of a re-review: only the discarded findings, because findings.md holds the open ones. null: none.
+export function rejectedFile(db: Database, pr: number): (ContextFile & { asks: Set<number> }) | null {
+  const lines = rejectedFindings(db, pr, null);
+  return lines.length ? { name: "history.md", text: lines.join("\n"), asks: new Set() } : null;
+}
+
 // context/history.md of an ask, reply, fix, or plain review run: the newest finished review with its findings, and the earlier answers.
-// head: the current source head. null when no earlier result exists. review: null also when no earlier review exists.
+// head: the current source head. null when no earlier result exists. review: null also when no earlier review exists, and the file adds
+// the discarded findings of the older reviews.
 // asks: the IDs of the ask runs that the file holds in full (docs/plans/review-v2/spec.md section 2.16).
 export function historyFile(db: Database, pr: number, head: string, review = false): (ContextFile & { asks: Set<number> }) | null {
   const run = db.query(`${SQL.run} ${SQL.baseRun}`).get({ pr }) as RunRow | null;
@@ -486,6 +537,7 @@ export function historyFile(db: Database, pr: number, head: string, review = fal
       indentBlock(summary || "(none)"),
       "",
       ...(findings.length ? capped(findings, HISTORY_FINDING_BYTES, (n) => `${n} more findings left out.`).lines : ["No findings.", ""]),
+      ...(review ? rejectedFindings(db, pr, run.id) : []),
     );
   }
   const kept = new Set<number>();

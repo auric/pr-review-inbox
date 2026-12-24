@@ -30,7 +30,9 @@ import { type PromptCopy, PromptNote, Text } from "../pr/Thread";
 import { AiAvatar, Inline } from "../review/Drafts";
 import { plural, RUN_TEXT } from "../review/model";
 import { type Hints, HintTrigger } from "../shell/Hint";
-import { cardHead, cardKey, commitText, type FixState, type FixTarget, fetchCommands, type TellTurn } from "./model";
+import { failText } from "../shell/model";
+import { checkFix, useFixCheck } from "./data";
+import { cardHead, cardKey, commitText, type FixState, type FixTarget, fetchCommands, MOVED_TEXT, type TellTurn } from "./model";
 import { Conversation, Tell, type TellActs } from "./Tell";
 
 export type FixCtx = {
@@ -152,9 +154,45 @@ function Edit({ e, ticked, free, ctx }: { e: FixEditDto; ticked: boolean; free: 
 }
 
 // top: no commit of this card is on top of it. The server refuses the undo of a commit below another one.
-function Commit({ c, target, busy, top, ctx }: { c: FixCommitDto; target: FixTarget; busy: boolean; top: boolean; ctx: FixCtx }) {
+function Commit(props: { c: FixCommitDto; target: FixTarget; busy: boolean; top: boolean; ctx: FixCtx }) {
+  return props.c.state === "staged" ? <Staged {...props} /> : <CommitRow {...props} moved={false} />;
+}
+
+// The user can commit the staged edits by hand. The check then finishes the row, and the live event brings the commit.
+function Staged(props: Parameters<typeof Commit>[0]) {
+  const { c, target, ctx } = props;
+  const check = useFixCheck(c.id);
+  const moved = check.data?.state === "moved";
+  const [closing, setClosing] = useState(false);
+  const close = async () => {
+    setClosing(true);
+    try {
+      const r = await checkFix(c.id, true);
+      if (r.state !== "undone") {
+        // The clone changed since the check: the commit is the fix now, or HEAD is back and the edits are still staged.
+        ctx.announce(r.state === "committed" ? "The app found your commit." : "The edits are staged again. Use Undo.");
+        void check.refetch();
+      } else ctx.announce("Closed. Your clone did not change.");
+      document.getElementById(`fx-${cardKey(target)}`)?.focus({ preventScroll: true });
+    } catch (e) {
+      toast.add({ title: "The fix did not close", description: failText(e) });
+    }
+    setClosing(false);
+  };
+  return <CommitRow {...props} busy={props.busy || closing} moved={moved} onClose={close} />;
+}
+
+function CommitRow({
+  c,
+  target,
+  busy,
+  top,
+  ctx,
+  moved,
+  onClose,
+}: Parameters<typeof Commit>[0] & { moved: boolean; onClose?: () => Promise<void> }) {
   const staged = c.state === "staged";
-  const text = commitText(c);
+  const text = moved ? MOVED_TEXT : commitText(c);
   return (
     <div id={top ? `fxc-${cardKey(target)}` : undefined} tabIndex={-1} className="rl-indent mt-2.5 grid scroll-mt-3 gap-1.5 rounded">
       <p key={`${c.id}:${c.state}`} className="rl-fade m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm">
@@ -166,7 +204,12 @@ function Commit({ c, target, busy, top, ctx }: { c: FixCommitDto; target: FixTar
             <span>{text}</span>
           </span>
         )}
-        {top && (
+        {moved && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void onClose?.()}>
+            Close
+          </Button>
+        )}
+        {top && !moved && (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => ctx.onUndo(c, target)}>
             {busy ? (
               <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin" />

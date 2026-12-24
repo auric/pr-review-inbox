@@ -481,6 +481,20 @@ describe("drafts", () => {
     expect(anchorNote(finding(1))).toBeNull();
   });
 
+  test("a line that a re-review could not place asks for a check until the user moves or accepts the draft", () => {
+    const carried = { from: 1, verdict: "open" as const, reason: "", since: "a", unplaced: 14 };
+    const at = (o: Record<string, unknown> = {}) => finding(1, o, { carried } as Partial<AnchoredFinding>);
+    const CHECK =
+      "Check the line. You moved it to line 14, and the app cannot find that line for sure in the new commits. Move it, or accept it here.";
+    expect([anchorNote(at()), carriedNote(at())]).toEqual([CHECK, "Still open after the new commits. Check the line."]);
+    expect(anchorNote(at({ anchor: { ...anchor, state: "outside", side: "new" } }))).toBe(CHECK);
+    expect([anchorNote(at({ status: "accepted" })), carriedNote(at({ status: "accepted" }))]).toEqual([
+      null,
+      "Still open after the new commits.",
+    ]);
+    expect(anchorNote(at({ anchor: { ...anchor, line: 13, lineEnd: 13, side: "new" } }))).toBe("You moved it from line 12.");
+  });
+
   test("triage text: each action says what happened to the item that loses the focus", () => {
     const accepted = finding(1, { status: "accepted" });
     expect(triageText(finding(1), accepted, "accept")).toBe("Accepted.");

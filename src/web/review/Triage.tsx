@@ -9,9 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { DISCARD_REASONS, type DiscardReason, MAX_NOTE, type ReviewItemDto } from "../../shared/dto";
+import { DISCARD_LABEL, DISCARD_REASONS, type DiscardReason, MAX_NOTE, type ReviewItemDto } from "../../shared/dto";
 import { moveChoices } from "../../shared/review";
-import { DISCARD_LABEL } from "./model";
 
 export type TriageAction = "accept" | "discard" | "restore" | "post-anyway";
 // The open triage control of one item.

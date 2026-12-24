@@ -35,6 +35,9 @@ Each reply draft links to its thread and has its action: "Reply to the newest as
 - The confirm updates while it is open.
 - The post bar counts the out-of-date drafts and the drafts on an older commit. Its Discard discards the drafts on an older commit, and the toast offers Undo.
 - The next "Review changes since" carries the drafts on an older commit to the new head.
+- It does not carry the drafts that you made from an Ask answer or from Explain. Ask or explain again and add the new draft, or discard the old one.
+- When you moved a comment to another line, "Review changes since" keeps your line. If the app cannot find that line for sure in the new commits, the draft is no longer accepted and says "Check the line". Move it, or accept it as it is.
+- The talk about a finding or a question, and a new text that waits for you, move with the draft.
 - Ready to post also lists pull requests with only drafts that cannot post.
 - The inbox row says "2 reply drafts out of date" when new messages or a resolve after the draft keep your drafts from posting. A narrow list shows only the count with a clock icon.
 - A draft that you accepted or edited gives one notification when another person makes it out of date.
@@ -130,6 +133,7 @@ When the reply and the fix disagree, for example a "Not valid" reply next to a t
 - Each thread footer has "Resolve", or "Reopen" on a resolved thread. The key `x` does the same on the current thread. The change goes to Bitbucket at once.
 - A thread that another person started asks first.
 - Tick "Resolve after posting" to resolve the thread after the reply.
+- When someone wrote in the thread after your reply, the app does not resolve it. The row says so. Read the messages, then click "Resolve again".
 - Bitbucket takes no reply in a resolved thread. So the app reopens a resolved thread first. The confirm says "Reopen thread, post reply".
 - When someone resolved the thread after Claude drafted the reply, the draft says "Resolved since the draft". The post leaves it out until you reopen the thread.
 

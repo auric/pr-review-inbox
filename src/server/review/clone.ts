@@ -390,9 +390,9 @@ export async function indexEntries(path: string, paths: string[]): Promise<Map<s
   return out;
 }
 
-export async function treeEntries(cache: string, env: Record<string, string>, tree: string, paths: string[]): Promise<Map<string, string>> {
+const lsTree = (tree: string, paths: string[]) => ["ls-tree", "-z", "--full-tree", tree, "--", ...paths];
+function treeRows(rows: string): Map<string, string> {
   const out = new Map<string, string>();
-  const rows = await git(["--literal-pathspecs", `--git-dir=${cache}`, "ls-tree", "-z", "--full-tree", tree, "--", ...paths], { env });
   for (const r of rows.split("\0").filter(Boolean)) {
     const [info = "", name = ""] = r.split("\t");
     const [mode, , sha] = info.split(" ");
@@ -400,6 +400,28 @@ export async function treeEntries(cache: string, env: Record<string, string>, tr
   }
   return out;
 }
+export const treeEntries = async (cache: string, env: Record<string, string>, tree: string, paths: string[]) =>
+  treeRows(await git(["--literal-pathspecs", `--git-dir=${cache}`, ...lsTree(tree, paths)], { env }));
+
+// The commit that the user made by hand from a staged fix: the only parent of `head` is `before`, and its fix paths equal the patch
+// tree of the cache. Returns its short hash, else null. Only reads git.
+export async function handCommit(
+  path: string,
+  at: { head: string; before: string },
+  cache: string,
+  env: Record<string, string>,
+  patch: Patch,
+): Promise<string | null> {
+  if ((await inClone(path, ["rev-list", "--parents", "-n", "1", at.head])).trim() !== `${at.head} ${at.before}`) return null;
+  const want = await treeEntries(cache, env, patch.tree, patch.paths);
+  const have = treeRows(await inClone(path, ["--literal-pathspecs", ...lsTree(at.head, patch.paths)]));
+  if (patch.paths.some((p) => have.get(p) !== want.get(p))) return null;
+  return (await inClone(path, ["rev-parse", "--short", at.head])).trim();
+}
+
+// The paths that a commit of the clone changes against its parent.
+export const commitPaths = async (path: string, before: string, commit: string) =>
+  (await inClone(path, ["diff-tree", "-r", "--name-only", "-z", "--no-renames", before, commit])).split("\0").filter(Boolean);
 
 // The commit of the cache with the tree of a fix commit c: an app-branch commit itself, or the copy of a clone commit, else NULL.
 export const IN_CACHE = "CASE c.mode WHEN 'cache' THEN c.commit_hash ELSE c.copy_hash END";

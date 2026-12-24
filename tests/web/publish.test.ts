@@ -14,6 +14,7 @@ import {
   draftKey,
   editDraft,
   firstBlocked,
+  isOlder,
   mergePosts,
   olderNote,
   parentOf,
@@ -230,6 +231,12 @@ describe("post states", () => {
       text: "The review ran on an older commit. Review changes (c) carries these drafts, or Discard.",
       action: "Discard",
     });
+    // Review changes carries no draft of an ask or explain run.
+    expect(BLOCKED["older-answer"]).toEqual({
+      title: "From Ask or Explain, on an older commit",
+      text: "Review changes does not carry these drafts. Ask or explain again and add the new draft, or Discard.",
+      action: "Discard",
+    });
     const older = { item: 1, revision: 1, reason: "older-commit" as const, commit: "abc1234" };
     expect(blockedText({ ...older, path: "src/cache/flush.ts", line: 3 }, [root])).toBe("src/cache/flush.ts:3");
     expect(blockedText(older, [root])).toBe("Question");
@@ -269,6 +276,12 @@ describe("post states", () => {
     expect(olderNote(list)).toBe("");
     expect(olderNote([older(5), ...list])).toBe("1 draft is on an older commit. Review changes (c) carries it, or Discard.");
     expect(olderNote([older(5), older(6)])).toBe("2 drafts are on an older commit. Review changes (c) carries them, or Discard.");
+    const answer = { ...older(7), reason: "older-answer" as const };
+    expect(olderNote([answer])).toBe("1 draft from Ask or Explain is on an older commit. Ask or explain again, or Discard.");
+    expect(olderNote([older(5), answer, { ...answer, item: 8 }])).toBe(
+      "1 draft is on an older commit. Review changes (c) carries it, or Discard. 2 drafts from Ask or Explain are on an older commit. Ask or explain again, or Discard.",
+    );
+    expect([blockedNote([answer]), firstBlocked([answer]), isOlder(answer)]).toEqual(["", null, true]);
     expect(readyLine({ posts: [], blocked: [older(5), older(6)] })).toEqual({ posts: null, blocked: "2 cannot post" });
   });
 

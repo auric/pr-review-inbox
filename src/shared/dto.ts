@@ -1032,6 +1032,13 @@ export type NoteConflict = ApiError & { note: NoteDto };
 // docs/plans/review-v2/spec.md section 4.1: the codes of payload.discardReason. Not a bug, Not worth fixing, Duplicate, Intended, Wrong place.
 export const DISCARD_REASONS = ["bug", "worth", "duplicate", "intended", "place"] as const;
 export type DiscardReason = (typeof DISCARD_REASONS)[number];
+export const DISCARD_LABEL: Record<DiscardReason, string> = {
+  bug: "Not a bug",
+  worth: "Not worth fixing",
+  duplicate: "Duplicate",
+  intended: "Intended",
+  place: "Wrong place",
+};
 
 // POST /api/items/:id. revision: the item revision on screen. A mismatch gives 409 with ItemConflict.
 // Every change raises the revision. edit also accepts the item. move takes a line of moveChoices(excerpt, side).
@@ -1092,7 +1099,7 @@ export type PlannedPost = {
 // stored PR head. path, line: the place of such a finding. A question has none.
 // revision: the item revision, for an item action. commit: the short hash of the fix commit, for unpushed and commit-gone, or of
 // the run head, for older-commit.
-export type BlockedReason = "out-of-date" | "resolved-since" | "unpushed" | "commit-gone" | "older-commit";
+export type BlockedReason = "out-of-date" | "resolved-since" | "unpushed" | "commit-gone" | "older-commit" | "older-answer";
 export type BlockedDraft = {
   item: number;
   revision: number;
@@ -1562,6 +1569,11 @@ export type FixCommitDto = {
   fetch: { cache: string; ref: string } | null;
   createdAt: number;
 };
+
+// POST /api/fix-commits/:id/check: the app looks for a staged fix that the user committed by hand, and finishes the row.
+// moved: HEAD moved, and it is not that commit. close: a moved row ends as undone. Nothing in the clone changes.
+export const fixCheckInput = z.object({ close: z.boolean() });
+export type FixCheckDto = { state: FixCommitState | "moved" };
 
 // GET /api/prs/:id/fixes gives FixDto[], newest first: the newest 10 fix runs without a follow-up text, the follow-ups between them, and
 // each older run with a fix commit that is not undone. Each note names exactly one of thread and finding. base: the FixCommitDto.id of

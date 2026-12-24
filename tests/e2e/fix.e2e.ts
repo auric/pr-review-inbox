@@ -466,6 +466,64 @@ test("a failing pre-commit hook leaves the edits staged; the dialog shows its st
   expect(await writes()).toEqual([]);
 });
 
+test("a staged fix that the user commits by hand becomes the commit of the card; after a changed commit, Close ends it and leaves the clone alone", async ({
+  page,
+}) => {
+  await connect(page);
+  await draftReplies(page);
+  await control("claude", { stream: "tree", fix: FIX });
+  await fixOne(page, LOCK);
+  await expect(fixCard(page, LOCK)).toContainText("Proposed fix, 1 edit", { timeout: RUN_MS });
+  const path = await makeClone(1004);
+  const hooks = join(path, ".git", "hooks");
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  git(path, ["config", "core.hooksPath", hooks.replaceAll("\\", "/")]);
+  const before = (await cloneState(path)).head;
+  const box = applyDialog(page);
+  const open = page.locator("[data-fixbar]").getByRole("button", { name: "Apply 1 edit from 1 comment" });
+  const card = fixCard(page, LOCK);
+  const STAGED = "The edits are staged in your clone, but the commit did not finish.";
+  const apply = async () => {
+    await box.getByRole("button", { name: "Apply and commit" }).click();
+    await expect(box.getByRole("alert")).toContainText("The edits stay staged.", { timeout: 60_000 });
+    await page.keyboard.press("Escape");
+    await expect(box).toBeHidden();
+    await expect(card).toContainText(STAGED);
+  };
+  // The user goes to a terminal and comes back to the page.
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await open.click();
+  await setClone(page, path);
+  await apply();
+  git(path, ["commit", "-q", "--no-verify", "-m", "By hand"]);
+  const hash = git(path, ["rev-parse", "--short", "HEAD"]);
+  await back();
+  await expect(card).toContainText(`Committed ${hash} on fix/flush-lock in your clone.`, { timeout: COMMIT_MS });
+  await expect(draft(page, LOCK)).toContainText(`Fixed in ${hash}`);
+  await card.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(card).toContainText("Proposed fix, 1 edit", { timeout: COMMIT_MS });
+  await expect(open).toBeVisible();
+  expect((await cloneState(path)).head).toBe(before);
+
+  await open.click();
+  await apply();
+  writeFileSync(join(path, "src", "cache", "flush.ts"), "// Changed by the user.\n");
+  git(path, ["commit", "-q", "--no-verify", "-a", "-m", "Changed"]);
+  const changed = (await cloneState(path)).head;
+  await back();
+  await expect(card).toContainText("the newest commit of your clone is not this fix. Close the fix here. Your clone stays as it is.", {
+    timeout: COMMIT_MS,
+  });
+  await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
+  await card.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(open).toBeVisible({ timeout: COMMIT_MS });
+  await expect(card).not.toContainText("the newest commit of your clone");
+  await expect(card).toBeFocused();
+  expect((await cloneState(path)).head).toBe(changed);
+  expect(await writes()).toEqual([]);
+});
+
 test("Commit to an app branch: the two shown commands bring the commit into the clone with the same hash", async ({ page }) => {
   await connect(page);
   await draftReplies(page);

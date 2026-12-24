@@ -26,6 +26,7 @@ import {
   destLabel,
   destText,
   firstBlocked,
+  isOlder,
   mergePosts,
   olderNote,
   planItems,
@@ -103,7 +104,7 @@ export function usePostBar(
   const [c, setC] = useState<Open | null>(null);
   const posts = plan.data?.posts ?? [];
   const blocked = plan.data?.blocked ?? [];
-  const older = blocked.filter((b) => b.reason === "older-commit");
+  const older = blocked.filter(isOlder);
   // The review status of this post. Each open confirm starts with no choice. seen: the head on screen when the confirm opened.
   const [pick, setPick] = useState<StatusPick | null>(null);
   const seen = useRef<string | null>(null);
@@ -135,7 +136,7 @@ export function usePostBar(
     }
   };
 
-  // docs/plans/review-v2/stale-drafts.md F1: Discard sends the item discard for each older-commit draft. error: the text for the
+  // docs/plans/review-v2/stale-drafts.md F1: Discard sends the item discard for each draft on an older commit. error: the text for the
   // drafts that did not change, else null.
   const discard = async (list: BlockedDraft[]) => {
     setDiscarding(true);
@@ -147,7 +148,7 @@ export function usePostBar(
     return { gone, error: kept ? `Cannot discard ${plural(kept, "draft")}. It changed in another page, or the request failed.` : null };
   };
 
-  // No screen lists a discarded older-commit draft, so the toast of the bar Discard offers Undo. A restore gives the status new,
+  // No screen lists a discarded draft of an older commit, so the toast of the bar Discard offers Undo. A restore gives the status new,
   // so Undo accepts the draft again. The toast covers the right end of the bar, so Undo closes it.
   const discardOlder = async () => {
     const { gone, error } = await discard(older);
@@ -209,7 +210,7 @@ export function usePostBar(
     if (b.reason === "out-of-date")
       return void (await fixDraft(b, "reply-to-newest", "The draft answers the newest message now. It is in the list."));
     // A toast would cover the Discard of the next row, so the live region tells, after the new list.
-    if (b.reason === "older-commit") {
+    if (isOlder(b)) {
       const { gone, error } = await discard([b]);
       await load(error);
       if (gone.length) o.announce("The draft is discarded.");

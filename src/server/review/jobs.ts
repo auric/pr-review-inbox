@@ -206,6 +206,7 @@ import {
   prContextFile,
   questionFile,
   questionsFile,
+  rejectedFile,
   reworkable,
   type Stack,
   salvageNotesFile,
@@ -313,7 +314,7 @@ import {
   type ReplyThread,
 } from "./prompt";
 import { copyList, type ReadCopy, readCopies, readGaps, readRelated, reposFile } from "./read-repos";
-import { type Carry, carryOver, current, DISCARD_PROPOSAL, type PostedFinding, recheckProposals } from "./rereview";
+import { type Carry, carryOver, carryTalk, current, DISCARD_PROPOSAL, type PostedFinding, recheckProposals } from "./rereview";
 import {
   commentsOf,
   effortsNow,
@@ -1123,6 +1124,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const add = (list: NewItem[]) => {
         for (const it of list) {
           const id = Number(q.run({ run: j.id, ...it }).lastInsertRowid);
+          const from = j.carry ? carriedFrom(it) : undefined;
+          if (from !== undefined) carryTalk(j.db, from, id, j.id);
           const l = links.get(it);
           if (!l) continue;
           placed.set(l.n, id);
@@ -1495,16 +1498,18 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const carry = j.carry;
     const earlier = carry?.items.filter((r) => r.kind === "finding") ?? [];
     const heads = new Map(earlier.map((r) => [r.id, r as Partial<PostedFinding>]));
-    // A re-review gets findings.md instead. An explain run gets no history (docs/plans/review-v2/spec.md section 3.2). A discuss run gets
+    // A re-review gets findings.md, and only the discarded findings in history.md. An explain run gets no history (docs/plans/review-v2/spec.md section 3.2). A discuss run gets
     // finding.md and discussion.md instead (spec.md section 2.4).
     const history =
       j.kind === "explain" || j.kind === "discuss" || j.kind === "describe"
         ? null
         : j.kind !== "review"
           ? historyFile(j.db, j.pr, pr.source_head)
-          : carry || j.profile.explain
+          : j.profile.explain
             ? null
-            : historyFile(j.db, j.pr, pr.source_head, true);
+            : carry
+              ? rejectedFile(j.db, j.pr)
+              : historyFile(j.db, j.pr, pr.source_head, true);
     const fixState =
       j.kind === "reply" && j.threads
         ? fixStateFile(

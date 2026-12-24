@@ -422,7 +422,7 @@ describe("Add as draft", () => {
       expect((await planned()).posts.flatMap((p) => p.items.map((i) => i.id))).toContain(made.body.id);
       // An answer at an older head cannot post at moved lines.
       h.db.query("UPDATE pull_request SET source_head = $head WHERE id = $id").run({ head: "f".repeat(40), id: h.pr });
-      expect((await planned()).blocked?.map((b) => [b.item, b.reason])).toContainEqual([made.body.id, "older-commit"]);
+      expect((await planned()).blocked?.map((b) => [b.item, b.reason])).toContainEqual([made.body.id, "older-answer"]);
       expect(h.fake.requests.filter((q) => !q.startsWith("GET "))).toEqual([]);
     },
     SLOW,

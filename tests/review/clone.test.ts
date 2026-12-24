@@ -838,6 +838,138 @@ describe("hooks", () => {
     SLOW,
   );
 
+  // Apply stops at a hook, so the row stays staged. Then the user works in the clone.
+  const stagedFix = async (ids?: (ids: number[]) => number[]) => {
+    const s = await setup();
+    const clone = await makeClone();
+    hook(clone, "pre-commit", "exit 1");
+    expect((await s.setClone(clone)).status).toBe(200);
+    const edits = ids?.(s.ids) ?? s.ids;
+    expect((await s.apply(edits)).status).toBe(409);
+    rmSync(join(clone, ".git", "hooks", "pre-commit"));
+    const { id } = s.db.query("SELECT id FROM fix_commit").get() as { id: number };
+    const byHand = async (msg = "By hand") => {
+      await cg(clone, ["commit", "-q", "-m", msg]);
+      return cg(clone, ["rev-parse", "HEAD"]);
+    };
+    const check = (close: boolean) => s.call<{ state: string; error?: string }>("POST", `/api/fix-commits/${id}/check`, { close });
+    return { ...s, clone, edits, fix: id, byHand, check };
+  };
+
+  test(
+    "a staged fix that the user commits by hand: the check finishes the row as Apply does, and Undo works then",
+    async () => {
+      const s = await stagedFix();
+      // Nothing moved yet: the row stays staged, and Close is refused.
+      expect((await s.check(true)).body).toEqual({ state: "staged" });
+      const hash = await s.byHand();
+      const before = await snapshot(s.clone);
+      expect((await s.check(false)).body).toEqual({ state: "committed" });
+      expect(s.row(s.fix)).toMatchObject({ state: "committed", commit_hash: hash });
+      const [old, made] = s.items();
+      expect(old).toMatchObject({ id: s.draft, status: "discarded" });
+      expect(made).toMatchObject({ status: "new" });
+      expect(made?.body).toBe(`Will do.\n\nFixed in ${await cg(s.clone, ["rev-parse", "--short", "HEAD"])}.`);
+      // The next fix run reads the commit from its exact copy in the cache.
+      expect((s.row(s.fix) as unknown as { copy_hash: string | null }).copy_hash).not.toBeNull();
+      expect(await snapshot(s.clone)).toEqual(before);
+      // A second check, also with close, changes nothing.
+      expect((await s.check(true)).body).toEqual({ state: "committed" });
+      expect(s.items()).toHaveLength(2);
+
+      expect((await s.undo(s.fix)).body.state).toBe("undone");
+      expect(await snapshot(s.clone)).toEqual([heads.source, ""]);
+      expect(s.items().map((i) => i.status)).toEqual(["new", "discarded"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a commit by hand: Undo of the staged row finishes it and keeps the commit; Apply of another edit finishes it first",
+    async () => {
+      const s = await stagedFix(([a]) => [a as number]);
+      const hash = await s.byHand();
+      const u = await s.undo(s.fix);
+      expect([u.status, u.body.error]).toEqual([
+        409,
+        `You committed this fix as ${await cg(s.clone, ["rev-parse", "--short", "HEAD"])} in your clone. To undo that commit, click Undo again.`,
+      ]);
+      expect(s.row(s.fix)).toMatchObject({ state: "committed", commit_hash: hash });
+      expect(await cg(s.clone, ["rev-parse", "HEAD"])).toBe(hash);
+
+      const t = await stagedFix(([a]) => [a as number]);
+      const first = await t.byHand();
+      const next = await t.apply([t.ids[2] as number]);
+      expect([next.status, next.body.error ?? "", next.body.before]).toEqual([201, "", first]);
+      expect(t.row(t.fix)).toMatchObject({ state: "committed", commit_hash: first });
+    },
+    SLOW,
+  );
+
+  test(
+    "a changed fix, two commits, a merge, or another branch: the row stays staged until Close, which leaves the clone alone and frees the edits",
+    async () => {
+      const cases: ((s: Awaited<ReturnType<typeof stagedFix>>) => Promise<unknown>)[] = [
+        async (s) => {
+          writeFileSync(join(s.clone, "README.md"), "# Changed by the user\n");
+          await cg(s.clone, ["add", "README.md"]);
+          await s.byHand();
+        },
+        async (s) => {
+          await s.byHand();
+          await cg(s.clone, ["commit", "-q", "--allow-empty", "-m", "More"]);
+        },
+        async (s) => {
+          const tree = await cg(s.clone, ["write-tree"]);
+          const merge = await cg(s.clone, ["commit-tree", tree, "-p", heads.source, "-p", "refs/remotes/origin/main", "-m", "Merge"]);
+          await cg(s.clone, ["reset", "-q", "--hard", merge]);
+        },
+        async (s) => {
+          await cg(s.clone, ["checkout", "-q", "-b", "other"]);
+          await s.byHand();
+        },
+      ];
+      for (const [i, move] of cases.entries()) {
+        const s = await stagedFix();
+        await move(s);
+        const before = await snapshot(s.clone);
+        expect([i, (await s.check(false)).body]).toEqual([i, { state: "moved" }]);
+        const u = await s.undo(s.fix);
+        expect([u.status, u.body.error]).toEqual([
+          409,
+          "The newest commit of your clone is not this fix. Click Close on the card. It changes nothing in your clone.",
+        ]);
+        expect(s.row(s.fix).state).toBe("staged");
+        expect((await s.check(true)).body).toEqual({ state: "undone" });
+        expect(s.row(s.fix)).toMatchObject({ state: "undone", commit_hash: null });
+        expect(await snapshot(s.clone)).toEqual(before);
+        expect(s.items().map((x) => [x.id, x.status])).toEqual([[s.draft, "new"]]);
+        // The edits are free: another commit can take them.
+        expect((await s.apply(s.edits, "cache")).status).toBe(201);
+      }
+      expect((await (await stagedFix()).call("POST", "/api/fix-commits/999/check", { close: false })).status).toBe(404);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "a commit by hand that also holds another file finishes the row, and Undo never drops that file",
+    async () => {
+      const s = await stagedFix();
+      writeFileSync(join(s.clone, "mine.txt"), "My work.\n");
+      await cg(s.clone, ["add", "mine.txt"]);
+      const hash = await s.byHand();
+      expect((await s.check(false)).body).toEqual({ state: "committed" });
+      const u = await s.undo(s.fix);
+      expect([u.status, u.body.error]).toEqual([409, "The commit also changes files that are not in the fix. Undo it in your clone."]);
+      expect(await snapshot(s.clone)).toEqual([hash, ""]);
+      // After the user undoes it in the clone, Undo closes the row.
+      await cg(s.clone, ["reset", "-q", "--hard", heads.source]);
+      expect((await s.undo(s.fix)).body.state).toBe("undone");
+    },
+    SLOW,
+  );
+
   test(
     "edits to .husky, the core.hooksPath folder, and the hook keys of package.json are refused before apply",
     async () => {

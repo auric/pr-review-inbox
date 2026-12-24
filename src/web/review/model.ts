@@ -5,7 +5,6 @@
 import {
   type BriefDto,
   type CommitDto,
-  type DiscardReason,
   type ExcerptLine,
   type InstructionFileDto,
   type ItemActionInput,
@@ -681,13 +680,6 @@ export function profileSetupText(p: ProfileDto, defaults: RunnerDefaults | null)
 
 export const SEVERITY: Record<AnchoredFinding["severity"], string> = { blocker: "Blocker", major: "Major", minor: "Minor", nit: "Nit" };
 // docs/plans/review-v2/spec.md section 4.1: the discard reason chips.
-export const DISCARD_LABEL: Record<DiscardReason, string> = {
-  bug: "Not a bug",
-  worth: "Not worth fixing",
-  duplicate: "Duplicate",
-  intended: "Intended",
-  place: "Wrong place",
-};
 export const EVIDENCE: Record<AnchoredFinding["evidenceStatus"], string> = {
   code: "Shown in code",
   reproduced: "Reproduced",
@@ -1072,12 +1064,23 @@ export function draftExcerpt(a: Anchor & { side: Side }): ExcerptLine[] {
   return a.excerpt.map((l) => ({ ...l, hit: l.kind !== other && l.n >= a.line && l.n <= a.lineEnd }));
 }
 
+// The line that the user chose when a re-review could not place it at the new head. null: the line needs no check, or a move or an accept
+// was the check.
+function uncheckedLine(it: ReviewItemDto): number | null {
+  const at = it.kind === "finding" ? (it.payload as AnchoredFinding).anchor : null;
+  const same = it.anchor && at && it.anchor.line === at.line && it.anchor.lineEnd === at.lineEnd;
+  return same && it.status !== "accepted" && it.status !== "posted" ? (it.payload.carried?.unplaced ?? null) : null;
+}
+
 // How the app resolved the line against the snapshot. An exact match shows nothing.
 // payload.anchor is the validator's anchor. A different current anchor is a move by the user (WP12).
 export function anchorNote(it: ReviewItemDto): string | null {
   const a = it.anchor;
   if (!a || it.kind !== "finding") return null;
   const p = it.payload as AnchoredFinding;
+  const chose = uncheckedLine(it);
+  if (chose !== null)
+    return `Check the line. You moved it to line ${chose}, and the app cannot find that line for sure in the new commits. Move it, or accept it here.`;
   if (a.state === "outside") return `Outside the diff. Posts as a general comment with a link to ${base(a.path)}:${lineText(a)}.`;
   if (a.line !== p.anchor.line || a.lineEnd !== p.anchor.lineEnd) return `You moved it from line ${lineText(p.anchor)}.`;
   if (a.state === "moved") return `Moved from line ${p.line}: the quoted code is on line ${lineText(a)}.`;
@@ -1109,7 +1112,8 @@ export function sessionNote(it: ReviewItemDto): string | null {
 export function carriedNote(it: ReviewItemDto): string | null {
   const v = it.payload.carried?.verdict;
   if (!v) return null;
-  return v === "open" ? "Still open after the new commits." : `${carriedLabel(v)}. You restored it.`;
+  if (v === "open") return `Still open after the new commits.${uncheckedLine(it) === null ? "" : " Check the line."}`;
+  return `${carriedLabel(v)}. You restored it.`;
 }
 
 // A restore keeps the mark of the fix commit, so a fixed finding that is not discarded is one that you restored.

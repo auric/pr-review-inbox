@@ -54,6 +54,7 @@ type PostRow = {
 
 const UNCONFIGURED = "Configure the Bitbucket URL and token first.";
 const NO_MATCH = "No matching comment on Bitbucket. Post again or drop.";
+const NEW_MESSAGES = "New messages arrived in the thread. Read them, then resolve it again.";
 
 // The reason of a resolve or reopen that did not end in the wanted state.
 function resolveText(status: Exclude<ResolveResult["status"], "done">, resolved: boolean): string {
@@ -97,7 +98,7 @@ const SQL = {
   ref: "SELECT project, repo, pr_id AS id FROM pull_request WHERE id = $pr",
   heads: "SELECT source_head, target_head FROM review_run WHERE id = $run",
   // docs/plans/review-v2/stale-drafts.md F1: the runs of the PR on another source head than the stored one.
-  older: `SELECT r.id, r.source_head AS head FROM review_run r JOIN pull_request p ON p.id = r.pr
+  older: `SELECT r.id, r.source_head AS head, r.kind IN ('ask', 'explain') AS answer FROM review_run r JOIN pull_request p ON p.id = r.pr
     WHERE r.pr = $pr AND r.source_head <> p.source_head`,
   parent: "SELECT root_id, tombstoned_at FROM comment WHERE pr = $pr AND comment_id = $id",
   // Plan r3: sync writes pr_commit and meta_head together, after a complete commits fetch for the current heads.
@@ -200,18 +201,20 @@ async function fixCheck(db: Database, pr: number, fix: NonNullable<ReplyPayload[
 // docs/plans/thread-outcome.md: the accepted reply drafts that confirm cannot post now, with one reason each, in this order:
 // out-of-date, resolved-since, then unpushed or commit-gone. resolved: the root comments of the resolved threads.
 // A draft without text posts no reply, so a resolved thread never blocks it.
-// docs/plans/review-v2/stale-drafts.md F1: an accepted finding or question of a run on an older head is older-commit. A revision
+// docs/plans/review-v2/stale-drafts.md F1: an accepted finding or question of a run on an older head is older-commit, and of an
+// ask or explain run older-answer, because a re-review carries review runs only. A revision
 // never posts (plan.ts), so it never blocks. Confirm still checks the live head of the posts that remain.
 export async function blockedDrafts(db: Database, pr: number, items: ReviewItemDto[], resolved: number[] = []): Promise<BlockedDraft[]> {
   const shut = new Set(resolved);
-  const older = new Map((db.query(SQL.older).all({ pr }) as { id: number; head: string }[]).map((r) => [r.id, r.head]));
+  const older = new Map((db.query(SQL.older).all({ pr }) as { id: number; head: string; answer: number }[]).map((r) => [r.id, r]));
   const out: BlockedDraft[] = [];
   for (const it of items) {
-    const head = older.get(it.run);
-    if ((it.kind === "finding" || it.kind === "question") && it.status === "accepted" && head !== undefined) {
+    const run = older.get(it.run);
+    if ((it.kind === "finding" || it.kind === "question") && it.status === "accepted" && run) {
       if ((it.payload as { revises?: number }).revises !== undefined) continue;
       const at = it.anchor && { path: it.anchor.path, line: it.anchor.line };
-      out.push({ item: it.id, revision: it.revision, reason: "older-commit", commit: head.slice(0, 7), ...at });
+      const reason = run.answer ? "older-answer" : "older-commit";
+      out.push({ item: it.id, revision: it.revision, reason, commit: run.head.slice(0, 7), ...at });
       continue;
     }
     if (it.kind !== "reply" || it.status !== "accepted") continue;
@@ -257,6 +260,9 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
   const recovered = new WeakSet<Database>();
   // Unknown rows that wait for a check or are in one.
   const checking = new Set<number>();
+  // The newest message of the thread when a resolve step stopped for new messages. "Resolve again" stops only for a newer one.
+  // A restart forgets it, so the step then asks once more.
+  const told = new Map<number, number>();
   let busy: Promise<void> | null = null;
   let again = false;
   let stopped = false;
@@ -348,6 +354,7 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
       db.query(SQL.recover).run({ text: "The app stopped while the post was out.", now: now() });
       // The row IDs of another database name other rows.
       checking.clear();
+      told.clear();
       for (const { id } of db.query(SQL.unknown).all() as { id: number }[]) checking.add(id);
       void kick();
     }
@@ -466,7 +473,26 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
     notify(r.pr);
     const found = await check(db, r.id).finally(() => checking.delete(r.id));
     notify(r.pr);
+    // The resolve step of a confirmed row waits for the sender.
+    if (found === "confirmed") void kick();
     return found === "unclear" ? null : { row: row(db, r.id) };
+  }
+
+  // Why the resolve step must not close the thread. null: nobody else wrote after the reply. The step can run long after the reply, so the
+  // messages come from the forge. A row without a comment starts at the message that the draft answers.
+  // A thread that is resolved already or gone goes on: setThreadResolved changes nothing there.
+  async function newMessages(r: PostRow, ref: PrRef, forge: ForgeProvider, root: number): Promise<string | null> {
+    const list = await forge.listComments(ref);
+    const msgs = list.items.filter((c) => c.rootId === root).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    if (!msgs.length) return list.complete ? null : `Could not read all comments on Bitbucket (${list.reason}).`;
+    if (msgs.some((c) => c.threadResolved)) return null;
+    const dest = JSON.parse(r.destination_json) as PostDestination;
+    const from = told.get(r.id) ?? r.remote_id ?? (dest.kind === "reply" ? dest.parentId : root);
+    const at = msgs.findIndex((c) => c.id === from);
+    const me = settings.config()?.userSlug ?? null;
+    if (at >= 0 && msgs.slice(at + 1).every((c) => isMe(c.author, me))) return null;
+    told.set(r.id, (msgs.at(-1) as Comment).id);
+    return NEW_MESSAGES;
   }
 
   // Runs after the comment step. Each end leaves the pending state, so the drain loop cannot repeat a row.
@@ -480,6 +506,8 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
     if (!ref || !forge || r.resolve_root === null) return end("failed", UNCONFIGURED);
     let res: ResolveResult;
     try {
+      const stop = await newMessages(r, ref, forge, r.resolve_root);
+      if (stop) return end("failed", stop);
       res = await forge.setThreadResolved(ref, r.resolve_root, true);
     } catch (e) {
       if (!(e instanceof ForgeError)) log(`Post ${r.id} resolve: ${(e as Error).message}`);

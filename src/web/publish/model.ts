@@ -93,7 +93,15 @@ export const BLOCKED: Record<BlockedReason, { title: string; text: string; actio
     text: "The review ran on an older commit. Review changes (c) carries these drafts, or Discard.",
     action: "Discard",
   },
+  "older-answer": {
+    title: "From Ask or Explain, on an older commit",
+    text: "Review changes does not carry these drafts. Ask or explain again and add the new draft, or Discard.",
+    action: "Discard",
+  },
 };
+
+// The drafts of a run on an older commit. Discard ends them, and olderNote counts them.
+export const isOlder = (b: Pick<BlockedDraft, "reason">) => b.reason === "older-commit" || b.reason === "older-answer";
 
 // docs/plans/review-v2/stale-drafts.md F1: the place of a blocked draft. A reply names its thread, a finding its line.
 export const blockedText = (b: BlockedDraft, comments: CommentDto[]) =>
@@ -106,9 +114,9 @@ export const blockedGroups = (blocked: BlockedDraft[]): { reason: BlockedReason;
     .filter((g) => g.items.length > 0);
 
 // The blocked count of the post bar, with the out-of-date drafts called out. "" when nothing is blocked.
-// The older-commit drafts have their own line (olderNote).
+// The drafts on an older commit have their own line (olderNote).
 export function blockedNote(list: Pick<BlockedDraft, "reason">[]): string {
-  const blocked = list.filter((b) => b.reason !== "older-commit");
+  const blocked = list.filter((b) => !isOlder(b));
   const stale = blocked.filter((b) => b.reason === "out-of-date").length;
   const all = plural(blocked.length, "draft");
   if (!blocked.length) return "";
@@ -118,13 +126,21 @@ export function blockedNote(list: Pick<BlockedDraft, "reason">[]): string {
 
 // The target of the blocked note in the post bar: the first draft of blockedNote in the order of BLOCKED. null: none.
 export const firstBlocked = (list: BlockedDraft[]): BlockedDraft | null =>
-  blockedGroups(list.filter((b) => b.reason !== "older-commit"))[0]?.items[0] ?? null;
+  blockedGroups(list.filter((b) => !isOlder(b)))[0]?.items[0] ?? null;
 
-// docs/plans/review-v2/stale-drafts.md F1: the post bar line of the older-commit drafts. "" when there are none.
+// docs/plans/review-v2/stale-drafts.md F1: the post bar lines of the drafts on an older commit. "" when there are none.
 export function olderNote(blocked: Pick<BlockedDraft, "reason">[]): string {
-  const n = blocked.filter((b) => b.reason === "older-commit").length;
-  if (!n) return "";
-  return `${n === 1 ? "1 draft is" : `${n} drafts are`} on an older commit. Review changes (c) carries ${n === 1 ? "it" : "them"}, or Discard.`;
+  const count = (reason: BlockedReason) => blocked.filter((b) => b.reason === reason).length;
+  const n = count("older-commit");
+  const m = count("older-answer");
+  return [
+    n &&
+      `${n === 1 ? "1 draft is" : `${n} drafts are`} on an older commit. Review changes (c) carries ${n === 1 ? "it" : "them"}, or Discard.`,
+    m &&
+      `${m === 1 ? "1 draft" : `${m} drafts`} from Ask or Explain ${m === 1 ? "is" : "are"} on an older commit. Ask or explain again, or Discard.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 // The line of a PR in the Ready to post view. null: the PR has nothing to post and nothing blocked.
