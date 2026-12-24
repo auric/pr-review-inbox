@@ -912,6 +912,8 @@ export type RunDto = {
   // A step of a Judge comments chain, running or ended (docs/plans/judge-panel.md WP2). chain: on the judge run only, from its launch.
   // A run from before migration 072 gives summary.judge here.
   judge?: NonNullable<RunSummary["judge"]>;
+  // A cancelled reply or fix run only: its threads and findings, and its options, for "Start again". Absent: the run did not store them.
+  again?: { threads: number[]; findings: number[]; bulk?: true; anyway?: true; judge?: { fix: boolean } };
   // A follow-up fix run only ("Tell Claude", docs/plans/judge-feedback.md section 4.2).
   tell?: FixTellDto;
   // A session run only: the transcript that it forked and the text that it got, with no transcript text. tokens: sessionTokens(bytes).
@@ -1486,7 +1488,8 @@ export type DiffFetchNeeded = ApiError & { fetch: true };
 // anyway: "Fix anyway" (docs/plans/thread-outcome.md). The user wants edits despite a decision or risk note. It names its targets:
 // one run takes every refused row (docs/plans/judge-comments.md section 3).
 // tell: "Tell Claude" (docs/plans/judge-feedback.md section 4.2), a follow-up on the earlier results of the named targets. text: the
-// user's message. output: pasted build or test output, at most FAILURE_TAIL UTF-8 bytes.
+// user's message. output: pasted build or test output, at most FAILURE_TAIL UTF-8 bytes. outputOf: an earlier follow-up run of the pull
+// request. The server takes the pasted output of that run and ignores output.
 const fixTargets = z.array(positiveInt).min(1).max(MAX_FIX_ITEMS).optional();
 export const fixTellInput = z.object({
   text: z.string().trim().min(1).max(MAX_QUESTION),
@@ -1496,6 +1499,7 @@ export const fixTellInput = z.object({
       message: `The pasted output is longer than ${FAILURE_TAIL / 1024} KB. Paste its last part.`,
     })
     .optional(),
+  outputOf: positiveInt.optional(),
 });
 export const fixRunInput = z
   .object({ threads: fixTargets, findings: fixTargets, profile: runProfile, anyway: z.boolean().optional(), tell: fixTellInput.optional() })

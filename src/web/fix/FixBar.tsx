@@ -13,7 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
 import { useFocusBack } from "@/lib/focus";
 import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
-import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto } from "../../shared/dto";
+import type { FixCommitDto, FixDto, FixTellInput, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto } from "../../shared/dto";
 import { type Choice, tells } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { savePicked, useSessions, useStartSession } from "../consult/data";
@@ -24,7 +24,7 @@ import { planKey } from "../publish/data";
 import type { TalkCtx } from "../review/Discuss";
 import { replyKey, sendItem, usePrRuns } from "../review/data";
 import { threadTalk } from "../review/discuss-model";
-import { lineText, plural, replyOf, shortHash } from "../review/model";
+import { againTell, lineText, plural, replyOf, shortHash } from "../review/model";
 import { sizeText } from "../review/tasks";
 import type { Focus } from "../review/useReview";
 import { usePr, useSettings } from "../shell/data";
@@ -132,6 +132,10 @@ export type FixUi = {
   chooseVerdict: (rev: ReviewItemDto) => void;
   // A new fix run for one target, with the checks of Fix again. anyway: "Fix anyway".
   again: (t: FixTarget, anyway?: boolean) => void;
+  // "Start again" of a cancelled fix or judge run (RunDto.again): the same targets, options, text, pasted output, and profile.
+  startAgain: (r: RunDto) => void;
+  // The run kinds with a start on its way.
+  starting: { fix: boolean; judge: boolean };
 };
 
 const NO_CARDS: ReadonlyMap<number, ReactNode> = new Map();
@@ -430,9 +434,12 @@ export function useFix(
       );
       return;
     }
-    const threads = toJudge;
+    judgeRun(toJudge, fixAfter);
+  };
+  // profile: "Start again" of a cancelled judge run. Absent: the brief profile.
+  const judgeRun = (threads: number[], fix: boolean, profile?: string) =>
     startJudge.mutate(
-      { threads, fix: fixAfter },
+      { threads, fix, profile },
       {
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
@@ -441,30 +448,39 @@ export function useFix(
           unpick(threads);
           setSheet((s) => s && { ...s, view: "verdicts" });
           announce(`Judging ${plural(threads.length, "comment")}.`);
-          focusAfter({ id: "judge-state", block: "nearest", flash: false });
+          focusAfter({ id: profile ? "runline-log" : "judge-state", block: "nearest", flash: false });
         },
         onError: (e) => toast.add({ title: "The judge run did not start", description: failText(e) }),
       },
     );
-  };
 
-  // focus: the element that takes the focus after the start, or null. anyway: "Fix anyway" for the one target.
-  const runFor = (ts: number[], fs: number[], focus: string | null = null, anyway = false) => {
+  // focus: the element that takes the focus after the start, or null. anyway: "Fix anyway" for the targets. profile, tell:
+  // "Start again" of a cancelled run.
+  const runFor = (
+    ts: number[],
+    fs: number[],
+    focus: string | null = null,
+    anyway = false,
+    { profile, tell }: { profile?: string; tell?: FixTellInput } = {},
+  ) => {
     const n = ts.length + fs.length;
     start.mutate(
       // fixRunInput refuses an empty list.
-      { threads: ts.length ? ts : undefined, findings: fs.length ? fs : undefined, anyway },
+      { threads: ts.length ? ts : undefined, findings: fs.length ? fs : undefined, anyway, profile, tell },
       {
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
-          setAsked({ run: r.run.id, threads: ts, findings: fs });
-          // The user asked for these edits, so an earlier Push back or Reply only does not hold them back.
-          pick(ts, "fix");
+          setAsked({ run: r.run.id, threads: ts, findings: fs, ...(tell && { tell: true }) });
+          // The user asked for these edits, so an earlier Push back or Reply only does not hold them back. The new edits of a follow-up
+          // bring their own default choices.
+          if (tell) unpick(ts);
+          else pick(ts, "fix");
           closeSheet();
           o.show(ts);
           o.showFindings(fs);
           void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
-          announce(n === 1 ? "Proposing a fix." : `Proposing fixes for ${plural(n, "point")}.`);
+          if (tell) announce(`Reworking ${plural(n, "fix", "fixes")}.`);
+          else announce(n === 1 ? "Proposing a fix." : `Proposing fixes for ${plural(n, "point")}.`);
           if (focus) focusAfter({ id: focus, block: "nearest", flash: false });
         },
         onError: (e) => toast.add({ title: "The fix run did not start", description: failText(e) }),
@@ -483,6 +499,13 @@ export function useFix(
     if (why.kind !== "ok") return void toast.add({ title: why.text });
     // The button leaves with the card, so the focus goes to the running card.
     runFor(t.kind === "thread" ? [t.id] : [], t.kind === "finding" ? [t.id] : [], `fx-${cardKey(t)}`, anyway);
+  };
+
+  const startAgain = (r: RunDto) => {
+    const a = r.again;
+    if (!a || start.isPending || startJudge.isPending) return;
+    if (a.judge) return judgeRun(a.threads, a.judge.fix, r.profile);
+    runFor(a.threads, a.findings, "runline-log", !!a.anyway, { profile: r.profile, tell: againTell(r) });
   };
 
   // "Tell …": a follow-up on the earlier results of these targets. The panel stays open, and the cards keep the earlier result. Resolves
@@ -1080,6 +1103,8 @@ export function useFix(
     ticks,
     tick: setMany,
     chooseFix: (thread) => pick([thread], "fix"),
+    startAgain,
+    starting: { fix: start.isPending, judge: startJudge.isPending },
     chooseVerdict: (rev) => pick([replyOf(rev).thread], verdictChoice(replyOf(rev))),
     again: (t, anyway) => acts.current.again(t, anyway),
   };

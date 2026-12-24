@@ -1757,6 +1757,48 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
   );
 
   test(
+    "Start again: a cancelled fix run gives its targets and options, and outputOf takes the stored pasted output",
+    async () => {
+      const h = await setup();
+      const f = h.finding();
+      h.scenario({ fix: { ...firstFix, coverage: emptyCoverage } });
+      const done = await h.finish((await h.startFix({ threads: [101] })).body.id);
+      expect(done.run.again).toBeUndefined();
+      const cancelled = async (body: Record<string, unknown>) => {
+        h.scenario({ hang: true });
+        const r = await tellRun(h, body);
+        expect(r.status).toBe(202);
+        expect(r.body.again).toBeUndefined();
+        await h.json(`/api/runs/${r.body.id}/cancel`, { method: "POST" });
+        const { run } = await h.finish(r.body.id);
+        expect(run.status).toBe("cancelled");
+        return run;
+      };
+      expect((await cancelled({ threads: [201, 101], findings: [f] })).again).toEqual({ threads: [101, 201], findings: [f] });
+      expect((await cancelled({ findings: [f], anyway: true })).again).toEqual({ threads: [], findings: [f], anyway: true });
+
+      const a = await cancelled({ threads: [101], tell: { text: TELL, output: OUTPUT } });
+      expect(a.again).toEqual({ threads: [101], findings: [] });
+      const b = await cancelled({ threads: [101], tell: { text: TELL, outputOf: a.id } });
+      const input = (id: number) =>
+        (h.db.query("SELECT fix_input_json FROM review_run WHERE id = $id").get({ id }) as { fix_input_json: string }).fix_input_json;
+      expect(input(b.id)).toBe(input(a.id));
+      expect(input(b.id)).toContain("OUTPUT-CANARY");
+      // A run without a follow-up text, and the follow-up of another pull request.
+      const none = (id: number) => ({ status: 400, error: `Run ${id} of this pull request has no pasted output.` });
+      expect(await refused(h, { threads: [101], tell: { text: TELL, outputOf: done.run.id } })).toEqual(none(done.run.id));
+      const { id: other } = h.db
+        .query(
+          "INSERT INTO pull_request (project, repo, pr_id, updated_date, on_dashboard, followed) VALUES ('PROJ', 'repo', 3, 1, 1, 1) RETURNING id",
+        )
+        .get() as { id: number };
+      h.db.query("UPDATE review_run SET pr = $other WHERE id = $id").run({ other, id: a.id });
+      expect(await refused(h, { threads: [101], tell: { text: TELL, outputOf: a.id } })).toEqual(none(a.id));
+    },
+    SLOW,
+  );
+
+  test(
     "a kept note writes no reply draft",
     async () => {
       imports();

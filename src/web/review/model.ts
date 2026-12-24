@@ -736,11 +736,17 @@ export const MODULE_LABEL: Record<ModuleId, string> = {
 export const SHOWN_CHECKS: readonly ModuleId[] = ["security", "concurrency", "performance", "tests", "api", "simplify"];
 export const MORE_CHECKS: readonly ModuleId[] = ["docs", "rules", "intent"];
 export const LANGUAGE_LABEL = "Language checklists (C++, C, Python, C#, Rust)";
+// The runs with "Start again": a cancelled review or ask, and a cancelled reply or fix run that stored its inputs. taskPr: the pull request
+// belongs to a live task, whose Task view handles the comments.
+export const againOffered = (r: Pick<RunDto, "kind" | "status" | "question" | "again">, taskPr = false): boolean =>
+  r.status === "cancelled" && (r.kind === "review" || (r.kind === "ask" && !!r.question) || (!!r.again && !taskPr));
 // "Start again" of a cancelled review: the same kind, profile, and choices. The run reads the newest note and the newest commit.
 export const againStart = (r: Pick<RunDto, "profile" | "setup" | "since">) => ({
   rereview: !!r.since,
   from: { profile: r.profile, ...(r.setup && { setup: r.setup }) },
 });
+// The follow-up text of a cancelled follow-up fix run. The pasted output stays on the server, so the start names the run that holds it.
+export const againTell = (r: Pick<RunDto, "id" | "tell">) => r.tell && { text: r.tell.text, ...(r.tell.output > 0 && { outputOf: r.id }) };
 // RunDto.setup in Details of a run.
 export const ownSetupText = (s: RunSetup): string =>
   [

@@ -92,16 +92,17 @@ export function useStart(
   };
 
   // threads absent: every thread where it is my turn, as the server selects them (WP17). The run uses the brief profile.
-  // bulk: threads holds the threads of Draft replies that need a reply draft, not a pick.
-  const draftReplies = (threads?: number[], bulk = false) => {
+  // bulk: threads holds the threads of Draft replies that need a reply draft, not a pick. profile: "Start again" of a cancelled run.
+  const draftReplies = (threads?: number[], bulk = false, profile?: string) => {
     const ids = threads ?? o.threads.filter((t) => t.turn === "your").map((t) => t.id);
     startReplies.mutate(
-      { threads, bulk },
+      { threads, bulk, profile },
       {
         onSuccess: (r) => {
           if ("conflict" in r) return slotTaken(r.conflict);
           setAsked({ run: r.run.id, threads: ids });
-          o.announce(threads && !bulk ? "Drafting a reply." : `Drafting replies for ${plural(ids.length, "thread")}.`);
+          o.announce(threads && !bulk && ids.length === 1 ? "Drafting a reply." : `Drafting replies for ${plural(ids.length, "thread")}.`);
+          if (profile) focusAfter({ id: "runline-log", block: "nearest", flash: false });
         },
         onError: (e) => toast.add({ title: "The reply drafts did not start", description: failText(e) }),
       },
@@ -146,10 +147,12 @@ export function useStart(
     slotTaken,
     refused,
     starting: start.isPending || startRereview.isPending,
+    drafting: startReplies.isPending,
     rereviewPending: startRereview.isPending,
     // setup: the checks and the volume that the user picked for this run only.
     startNow: (setup: RunSetup) => (mode.kind === "rereview" ? rereviewNow({ setup }) : runNow({ setup })),
     startAgain: (r: RunDto) => {
+      if (r.again) return draftReplies(r.again.threads, !!r.again.bulk, r.profile);
       const { rereview, from } = againStart(r);
       if (rereview) rereviewNow(from);
       else runNow(from);

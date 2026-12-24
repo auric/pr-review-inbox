@@ -9,6 +9,7 @@
 - Settings, CI server: the field "User name" is now "Jenkins user ID", and a hint says where to find it. The message for a rejected login names it too.
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
+- Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.
 - Build a Jira task: the first approval in a repository asks "I understand" once, in one dialog that names each point.
 - Build a Jira task: "Try again" after a failed push shows only when a new try can help. If not, the dialog says what you must do first.
 - Build a Jira task: the help of the commands is folded under "How commands run".

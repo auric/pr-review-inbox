@@ -3642,9 +3642,18 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     });
     const at = threads.map((t) => `${t.thread}@${t.replyTo}`);
     const chain = judge ? ("c" in judge ? ["judge", judge.c.root, judge.step] : ["judge", judge.fix ? "fix" : "only"]) : [];
-    const key = [id, "reply", source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note), ...at, ...chain].join(
-      ":",
-    );
+    const key = [
+      id,
+      "reply",
+      source_head,
+      target_head,
+      profile.id,
+      profileRevision(profile),
+      sha256(brief.note),
+      ...at,
+      ...(picked ? [] : ["all"]),
+      ...chain,
+    ].join(":");
     return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "reply", {
       threads,
       picked,
@@ -3677,7 +3686,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!Array.isArray(findings)) return findings;
     const at = [...threads.map((t) => `${t.thread}@${t.replyTo}`), ...findings.map((f) => `finding${f}`)];
     const anyway = pick.anyway === true;
-    const tell = pick.tell && { text: pick.tell.text, output: pick.tell.output ?? "" };
+    const from = pick.tell?.outputOf;
+    const kept = from === undefined ? null : (db.query(SQL.fixInputOf).get({ id: from, pr: id }) as { fix_input_json: string } | null);
+    if (from !== undefined && !kept) return { status: 400, error: `Run ${from} of this pull request has no pasted output.` };
+    const output = kept ? (JSON.parse(kept.fix_input_json) as FixInput).output : (pick.tell?.output ?? "");
+    const tell = pick.tell && { text: pick.tell.text, output };
     const { base, blocked, open } = fixBase(db, id, source_head);
     if (tell) {
       const points: FixPoint[] = [...threads.map((t) => ({ thread: t.thread })), ...findings.map((finding) => ({ finding }))];

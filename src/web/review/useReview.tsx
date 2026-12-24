@@ -7,9 +7,9 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import type { CommitDto, MetaDto, PrRow, ReviewItemDto, RunDetail, RunDto } from "../../shared/dto";
+import { type CommitDto, type MetaDto, MOVED_ON, type PrRow, type ReviewItemDto, type RunDetail, type RunDto } from "../../shared/dto";
 import { undecided } from "../../shared/outcome";
-import { useAskDrafts, useAsks } from "../ask/data";
+import { MovedOn, useAskDrafts, useAsks, useStartAsk } from "../ask/data";
 import { type ConsultUi, useConsult } from "../consult/Consult";
 import type { Card } from "../diff/model";
 import { type FixUi, type TaskEntry, useFix } from "../fix/FixBar";
@@ -535,6 +535,27 @@ export function useReview(
   const firstDraft = loaded ? ([...list, ...groups.fold].find((i) => i.status !== "discarded")?.id ?? null) : undefined;
   const answered = useMemo(() => new Set(asks?.flatMap((a) => (a.answer === null ? [] : [a.run.id]))), [asks]);
   const turns = o.threads.map((t) => t.turn);
+  // "Start again" of a cancelled ask: the same question as the next turn of its conversation, as "Ask again" in the Ask panel.
+  const startAsk = useStartAsk(pr.id);
+  const askAgain = (r: RunDto) =>
+    startAsk.mutate(
+      { question: r.question ?? "", parent: r.id, profile: r.profile },
+      {
+        onSuccess: (x) => {
+          if ("conflict" in x) return st.slotTaken(x.conflict);
+          announce(`Asked again. ${short} is answering.`);
+          focusAfter({ id: "runline-log", block: "nearest", flash: false });
+        },
+        onError: (e) =>
+          toast.add(e instanceof MovedOn ? { title: MOVED_ON } : { title: "The question was not sent", description: failText(e) }),
+      },
+    );
+  const startAgain = (r: RunDto) => {
+    if (r.kind === "ask") askAgain(r);
+    else if (r.kind === "fix" || r.again?.judge) fix.startAgain(r);
+    else st.startAgain(r);
+  };
+  const starting = { review: st.starting, ask: startAsk.isPending, reply: st.drafting || fix.starting.judge, fix: fix.starting.fix };
   const record = (part: "review" | "rest") => (
     <RunRecord
       part={part}
@@ -544,8 +565,9 @@ export function useReview(
       cancelling={cancel.isPending}
       onLog={(id, raw) => openLog(null, raw, id)}
       onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
-      starting={st.starting}
-      onAgain={st.startAgain}
+      starting={starting}
+      taskPr={o.task !== null}
+      onAgain={startAgain}
       onAnswer={(id) => consult.session("session-answer-btn", id)}
       onExplain={o.openExplain}
       answered={answered}

@@ -296,6 +296,25 @@ describe("thread selection", () => {
     },
     SLOW,
   );
+
+  test(
+    "Start again: a cancelled reply run gives its threads, and bulk when the user picked no thread",
+    async () => {
+      const h = await setup();
+      h.scenario({ hang: true });
+      const again = async (body: Record<string, unknown>) => {
+        const r = await h.json<RunDto>(`/api/prs/${h.pr}/reply-run`, { body });
+        expect(r.status).toBe(202);
+        expect(r.body.again).toBeUndefined();
+        await h.json(`/api/runs/${r.body.id}/cancel`, { method: "POST" });
+        return (await h.finish(r.body.id)).run.again;
+      };
+      expect(await again({ threads: [601, 101] })).toEqual({ threads: [101, 601], findings: [] });
+      expect(await again({ threads: [101, 601], bulk: true })).toEqual({ threads: [101], findings: [], bulk: true });
+      expect(await again({})).toEqual({ threads: [101, 501], findings: [], bulk: true });
+    },
+    SLOW,
+  );
 });
 
 describe("profile for one run", () => {

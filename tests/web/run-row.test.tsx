@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RunDto } from "../../src/shared/dto";
-import { againStart, opensFindings, runLine } from "../../src/web/review/model";
+import { againStart, againTell, opensFindings, runLine } from "../../src/web/review/model";
 
 // src/web/api.ts reads the session token from the page when it loads. The components import it, so they load under this stub.
 const g = globalThis as { document?: unknown };
@@ -60,19 +60,46 @@ describe("a click in Review runs", () => {
   });
 });
 
-describe("a cancelled review (ux-review-2026-11-27.md N3)", () => {
-  const html = (o: Partial<RunDto>, starting = false) => {
+describe("a cancelled run (ux-review-2026-11-27.md N3)", () => {
+  const html = (o: Partial<RunDto>, starting: ComponentProps<typeof RunRecord>["starting"] = {}, taskPr = false) => {
     const r = run({ kind: "review", status: "cancelled", ...o });
-    const props = { meta: { runner: { name: "Claude" } }, now: 3, starting } as unknown as ComponentProps<typeof RunRecord>;
+    const props = { meta: { runner: { name: "Claude" } }, now: 3, starting, taskPr } as unknown as ComponentProps<typeof RunRecord>;
     const row = { run: r, state: runLine(r, undefined, []), stale: null, ledger: null, refuted: null, risks: null, context: "" };
     return renderToStaticMarkup(<RunRecord {...props} part="review" rows={[row]} answered={new Set()} />);
   };
 
-  test("only a cancelled review offers Start again, and not while a start is on its way", () => {
-    expect(html({})).toContain(">Start again<");
-    expect(html({}, true)).toMatch(/disabled="">Starting…</);
-    for (const o of [{ kind: "ask" }, { kind: "reply" }, { status: "failed" }, { status: "running", finishedAt: null }] as const)
+  const again = { threads: [101], findings: [] };
+
+  test("a cancelled review, ask, reply, or fix run offers Start again, and not while a start of its kind is on its way", () => {
+    for (const o of [{}, { kind: "ask", question: "Q?" }, { kind: "reply", again }, { kind: "fix", again }] as const) {
+      const kind = (o as Partial<RunDto>).kind ?? "review";
+      expect(html(o)).toContain(">Start again<");
+      expect(html(o, { [kind]: true })).toMatch(/disabled="">Starting…</);
+      expect(html(o, { describe: true })).toContain(">Start again<");
+    }
+    for (const o of [
+      // An old run that did not store its inputs, the other kinds, and the runs that you did not cancel.
+      { kind: "reply" },
+      { kind: "fix" },
+      { kind: "explain" },
+      { status: "failed" },
+      { kind: "ask", question: "Q?", status: "failed" },
+      { status: "running", finishedAt: null },
+    ] as const)
       expect(html(o)).not.toContain("Start again");
+  });
+
+  test("on the PR of a live task, the Task view handles the comments, so a reply or fix run offers no Start again", () => {
+    for (const kind of ["reply", "fix"] as const) expect(html({ kind, again }, {}, true)).not.toContain("Start again");
+    expect(html({}, {}, true)).toContain(">Start again<");
+    expect(html({ kind: "ask", question: "Q?" }, {}, true)).toContain(">Start again<");
+  });
+
+  test("a follow-up fix run keeps its text, and names itself as the source of its pasted output", () => {
+    const tell = { text: "The build fails.", output: 0, threads: [101], findings: [], anyway: false };
+    expect(againTell(run({ kind: "fix", tell }))).toEqual({ text: "The build fails." });
+    expect(againTell(run({ kind: "fix", tell: { ...tell, output: 12 } }))).toEqual({ text: "The build fails.", outputOf: 4 });
+    expect(againTell(run({ kind: "fix" }))).toBeUndefined();
   });
 
   test("the new start keeps the kind, the profile, and the choices of the run", () => {

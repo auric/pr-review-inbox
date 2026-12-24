@@ -82,8 +82,12 @@ export type RunRow = {
   consult_json: string | null;
   // An ask run only: the ask run that it follows (docs/plans/review-v2/spec.md section 2.15).
   parent_run: number | null;
+  // The run key. The parts after the profile revision name the threads and findings of a reply or fix run (againOf).
+  idem_key: string;
   // A step of a Judge comments chain: RunDto.judge. null: no chain step, or a run from before migration 072 (summary_json has it).
   judge_json: string | null;
+  // The option "Then propose fixes" of the chain that the run belongs to. null: no chain step.
+  chain_fix: number | null;
   // A follow-up fix run only: FixInput. null: any other run, or a run from before migration 073.
   fix_input_json: string | null;
   // A fix run only: the fix_commit row that it read (docs/plans/judge-feedback.md section 4.3). null: the PR head.
@@ -192,7 +196,8 @@ export const SQL = {
   run: `SELECT r.id, r.pr, r.kind, r.profile, r.profile_name, r.explain, r.note, r.source_head, r.target_head, r.merge_base, r.fetch_via, r.status, r.error_kind, r.error_text,
       r.session_id, r.cli_version, r.model, r.effort, r.effort_default, r.usage_json, r.summary_json, r.raw_output IS NOT NULL AS has_raw, r.log_cleared_at, r.started_at, r.finished_at,
       p.source_head AS pr_source, p.target_head AS pr_target, r.since_head, r.range_base, r.question, r.answer, r.fix_json, r.tasks_json, r.instructions_json, r.skills_json,
-      r.consult_json, r.related_json, r.parent_run, r.judge_json, r.fix_input_json, r.fix_base, r.setup_json,
+      r.consult_json, r.related_json, r.parent_run, r.judge_json, r.fix_input_json, r.fix_base, r.setup_json, r.idem_key,
+      (SELECT json_extract(j.judge_json, '$.chain.fix') FROM review_run j WHERE j.id = json_extract(r.judge_json, '$.root')) AS chain_fix,
       ${OPEN_FINDINGS} AS findings
     FROM review_run r JOIN pull_request p ON p.id = r.pr`,
   workspace: "UPDATE review_run SET merge_base = $base, range_base = $range, fetch_via = $via WHERE id = $id",
@@ -213,6 +218,7 @@ export const SQL = {
       (SELECT MAX(c.id) FROM review_item c WHERE c.kind = 'finding' AND json_extract(c.payload_json, '$.carried.from') = i.id) AS copy
     FROM review_item i JOIN review_run r ON r.id = i.run WHERE i.id = $id`,
   fixCommits: "SELECT c.*, p.pr_id FROM fix_commit c JOIN pull_request p ON p.id = c.pr WHERE c.run = $run ORDER BY c.id",
+  fixInputOf: "SELECT fix_input_json FROM review_run WHERE id = $id AND pr = $pr AND kind = 'fix' AND fix_input_json IS NOT NULL",
   fixBase: "UPDATE review_run SET fix_base = $base WHERE id = $id",
   // The follow-ups do not count, so they never push the fix that they are about out of view. A run with a live commit always stays: its
   // fix card has the Undo.
@@ -403,6 +409,21 @@ export function effortsNow() {
   };
 }
 
+// RunDto.again, from the key that jobs.ts startReplies and startFix write: pull request, kind, two heads, profile, profile revision, then
+// "<thread>@<message>" and "finding<item>" for each target. "all" and "anyway" are the bulk and anyway options.
+function againOf(r: RunRow): RunDto["again"] {
+  if (r.status !== "cancelled" || (r.kind !== "reply" && r.kind !== "fix") || r.consult_json !== null) return undefined;
+  const parts = r.idem_key.split(":").slice(6);
+  const ids = (re: RegExp) => parts.flatMap((x) => re.exec(x)?.[1] ?? []).map(Number);
+  const threads = ids(/^(\d+)@\d+$/);
+  const findings = ids(/^finding(\d+)$/);
+  if (!threads.length && !findings.length) return undefined;
+  if (r.kind === "fix") return { threads, findings, ...(parts.includes("anyway") && { anyway: true as const }) };
+  // A judge run from before migration 072 has no chain record on its row.
+  if (parts.includes("judge")) return r.chain_fix === null ? undefined : { threads, findings, judge: { fix: r.chain_fix === 1 } };
+  return { threads, findings, ...(parts.includes("all") && { bulk: true as const }) };
+}
+
 // A run without --effort and without a stored default (for example, from before migration 019) gets the default effort of now.
 // A run from before migration 018 has effort null and ran without --effort.
 export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
@@ -413,6 +434,7 @@ export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
   const summary = r.summary_json ? (JSON.parse(r.summary_json) as RunSummary) : null;
   const judge = r.judge_json ? (JSON.parse(r.judge_json) as NonNullable<RunDto["judge"]>) : summary?.judge;
   const tell = r.fix_input_json ? (JSON.parse(r.fix_input_json) as FixInput) : null;
+  const again = againOf(r);
   return {
     id: r.id,
     pr: r.pr,
@@ -450,6 +472,7 @@ export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
     ...(r.related_json !== null && { related: JSON.parse(r.related_json) as NonNullable<RunDto["related"]> }),
     findings: r.findings,
     ...(judge && { judge }),
+    ...(again && { again }),
     ...(tell && {
       tell: { text: tell.text, output: textBytes(tell.output), threads: tell.threads, findings: tell.findings, anyway: tell.anyway },
     }),

@@ -15,6 +15,8 @@ The brief holds the task, your note, the checks, and the volume. A change of a c
 
 A cancelled review shows "Start again". It starts the same kind of review with the same profile and the same choices, and with your newest note.
 
+The row of a cancelled Ask, reply drafts, Judge comments, or Fix run has "Start again" too. See [Start a cancelled run again](fix-and-consult.md#start-a-cancelled-run-again).
+
 | Volume | Main list | Fold "More" |
 |---|---|---|
 | Only what matters | Blockers and majors | Everything else |

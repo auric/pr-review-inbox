@@ -303,6 +303,8 @@ describe("the run chain (design section 5)", () => {
       await h.review.wait();
       expect((await h.run(fixRun)).status).toBe("cancelled");
       expect((await h.chain(r.body.id)).state).toBe("done");
+      // "Start again": the fix step is a plain fix run of its threads.
+      expect((await h.run(fixRun)).again).toEqual({ threads: [101], findings: [] });
       expect(await h.verdicts()).toEqual({ 101: "valid" });
       expect(h.kinds()).toEqual(["reply", "fix"]);
     },
@@ -325,8 +327,15 @@ describe("the run chain (design section 5)", () => {
         notJudged: [{ thread: 201, reason: "the second run was cancelled." }],
         runs: { second, fix: null },
       });
+      // "Start again": a judge run of the threads of the second pass, with the fix option of the chain.
+      expect((await h.run(second)).again).toEqual({ threads: [201], findings: [], judge: { fix: true } });
+      h.scenario({ hang: true });
+      const alone = await h.judge([101, 201], false);
+      await h.json(`/api/runs/${alone.body.id}/cancel`, { method: "POST" });
+      await h.review.wait();
+      expect((await h.run(alone.body.id)).again).toEqual({ threads: [101, 201], findings: [], judge: { fix: false } });
       expect(await h.verdicts()).toEqual({ 101: "valid" });
-      expect(h.kinds()).toEqual(["reply", "reply"]);
+      expect(h.kinds().slice(0, 2)).toEqual(["reply", "reply"]);
     },
     SLOW,
   );

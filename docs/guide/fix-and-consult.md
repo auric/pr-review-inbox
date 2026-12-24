@@ -157,6 +157,22 @@ Near the limit of 4,000 characters, the box counts the characters. When a paste 
 - The draft shows in Drafts with "From Ask" and waits for you. It posts only after you accept it and post it, as every draft.
 - An answer from an older head offers "Ask again" instead, because its draft could not post.
 
+## Start a cancelled run again
+
+The row of a cancelled run in the pull request has "Start again". It starts the same kind of run at the newest commit, with the same profile. It posts, pushes, and applies nothing.
+
+| Cancelled run | What the new run gets |
+|---|---|
+| Ask | The same question, as the next turn of its conversation. |
+| Reply drafts | The same comments and your newest note. After "Draft replies", the run leaves out a comment that no longer waits for you. |
+| Judge comments | The comments of the cancelled step, your newest note, and the same choice for "Then propose fixes". |
+| Fix | The same comments and findings. After "Tell Claude", also your text and the pasted output. |
+
+- When Fix can no longer take one of the comments or findings, such as a resolved comment, the run does not start. A message names the reason.
+- When you deleted the profile, the run does not start.
+- A Judge comments run cancelled before an update from an old version can have no stored choices. Its row then has no "Start again".
+- On the pull request of a running task, the Task view handles the comments. The row of a reply or fix run has no "Start again" there.
+
 ## Consult your session
 
 You wrote the code with Claude Code, so your session knows why. Two ways use it.

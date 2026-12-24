@@ -73,12 +73,15 @@ export class MovedOn extends Error {
 }
 
 // POST /api/prs/:id/ask. 202 starts a run. 200 gives the running run of the same question. The new run shows at once.
-// parent: the ask run that the question follows. Absent: a new conversation.
+// parent: the ask run that the question follows. Absent: a new conversation. profile: absent, a follow-up keeps the profile of its parent.
 // A sent question leaves the storage, also when the page left the PR before the answer came. A refused one stays.
 export function useStartAsk(pr: number) {
   const qc = useQueryClient();
-  return useStart(pr, async ({ question, parent }: { question: string; parent?: number }) => {
-    const res = await api.api.prs[":id"].ask.$post({ ...param(pr), json: { question, ...(parent && { parent }) } });
+  return useStart(pr, async ({ question, parent, profile }: { question: string; parent?: number; profile?: string }) => {
+    const res = await api.api.prs[":id"].ask.$post({
+      ...param(pr),
+      json: { question, ...(parent && { parent }), ...(profile && { profile }) },
+    });
     if (res.status === 409) {
       const body = (await res
         .clone()

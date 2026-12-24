@@ -9,7 +9,7 @@ import { Braces, Check, ChevronRight, CircleAlert, CircleStop, LoaderCircle, Scr
 import { Fragment, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { MetaDto, ReviewItemDto, RunDto } from "../../shared/dto";
+import type { MetaDto, ReviewItemDto, RunDto, RunKind } from "../../shared/dto";
 import type { FindingPayload } from "../../shared/review";
 import { fullTime, useSettled } from "../pr/Thread";
 import { agoLong, mdSnippet } from "../pr/threads";
@@ -18,6 +18,7 @@ import { useNow } from "../shell/Sidebar";
 import { AiAvatar, Dotted, Dropped, Inline, Severity } from "./Drafts";
 import { LimitText, type OpenSettings } from "./LimitText";
 import {
+  againOffered,
   answeredQuestions,
   checkFailedText,
   checkText,
@@ -186,8 +187,9 @@ type RowProps = {
   cancelling: boolean;
   onLog: (run: number, raw?: boolean) => void;
   onCancel: (run: number) => void;
-  // "Start again" of a cancelled review. starting: a review start is on its way.
-  starting: boolean;
+  // "Start again" of a cancelled run (againOffered). starting: the run kinds with a start on its way.
+  starting: Partial<Record<RunKind, boolean>>;
+  taskPr: boolean;
   onAgain: (run: RunDto) => void;
   // A session run (docs/plans/session-consult.md part C): opens its answer in the preview.
   onAnswer: (run: number) => void;
@@ -304,6 +306,7 @@ function RunRow({
   onLog,
   onCancel,
   starting,
+  taskPr,
   onAgain,
   onAnswer,
   onAsk,
@@ -542,10 +545,10 @@ function RunRow({
               {cancelling ? "Cancelling…" : "Cancel"}
             </button>
           )}
-          {review && s.kind === "cancelled" && (
-            <button type="button" className={linkish} disabled={starting} onClick={() => onAgain(run)}>
-              {starting ? "Starting…" : "Start again"}
-              <span className="sr-only"> the cancelled review</span>
+          {againOffered(run, taskPr) && (
+            <button type="button" className={linkish} disabled={starting[run.kind]} onClick={() => onAgain(run)}>
+              {starting[run.kind] ? "Starting…" : "Start again"}
+              <span className="sr-only"> the cancelled {KIND_LABEL[run.kind].toLowerCase()} run</span>
             </button>
           )}
           <button type="button" className={linkish} aria-expanded={setup.on} aria-controls={setup.id} onClick={setup.flip}>

@@ -1129,3 +1129,57 @@ test("a reviewer PR has no Fix; f and F show why", async ({ page }) => {
   await expect(fixList(page)).toHaveCount(0);
   expect(await writes()).toEqual([]);
 });
+
+test("a cancelled ask, reply, fix, and judge run starts again from its row with the same inputs", async ({ page }) => {
+  await connect(page);
+  await expect(page.locator("#replies-btn")).toHaveAccessibleName(/^Draft replies, \d+ threads?$/);
+  await control("claude", { stream: "tree", hang: true });
+  const cancel = async (kind: string) => {
+    await expect(runRow(page, kind)).toHaveAttribute("data-run-state", "running");
+    await expect(runRow(page, kind)).toContainText("tool call", { timeout: RUN_MS });
+    await runRow(page, kind).getByRole("button", { name: "Cancel" }).click();
+    await expect(runRow(page, kind)).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
+  };
+  // The body of the start request, and the focus on the new row.
+  const again = async (kind: string, route: string) => {
+    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(route));
+    await runRow(page, kind).getByRole("button", { name: "Start again" }).click();
+    const body = (await sent).postDataJSON();
+    await expect(runRow(page, kind)).toHaveAttribute("data-run-state", "running");
+    await expect(page.locator("#runline-log")).toBeFocused();
+    return body;
+  };
+
+  await page.locator("#ask-btn").click();
+  await page.locator("#ask-q").fill("Which callers hold the lock?");
+  await page.locator("#ask-q").press("Control+Enter");
+  await cancel("ask");
+  await page.locator("#ask").getByRole("button", { name: "Close", exact: true }).click();
+  const run = Number(await runRow(page, "ask").getAttribute("data-run-id"));
+  expect(await again("ask", "/ask")).toEqual({ question: "Which callers hold the lock?", parent: run, profile: "general" });
+  await cancel("ask");
+
+  await page.locator("#replies-btn").click();
+  await cancel("reply");
+  expect(await again("reply", "/reply-run")).toEqual({ threads: [LOCK, LOOP], bulk: true, profile: "general" });
+  await openThread(page, LOCK);
+  await expect(draft(page, LOCK)).toContainText("Claude is drafting a reply…");
+  await cancel("reply");
+
+  await startFix(page, [LOCK, LOOP]);
+  await cancel("fix");
+  expect(await again("fix", "/fix-run")).toEqual({ threads: [LOCK, LOOP], profile: "general" });
+  await expect(fixCard(page, LOCK)).toContainText("Claude is proposing a fix…");
+  await cancel("fix");
+
+  await page.locator("#fix-btn").click();
+  await fixList(page)
+    .getByRole("button", { name: /^Judge 2/ })
+    .click();
+  await page.keyboard.press("Escape");
+  await cancel("reply");
+  expect(await again("reply", "/reply-run")).toEqual({ threads: [LOCK, LOOP], profile: "general", judge: { fix: true } });
+  await cancel("reply");
+  // Nothing posts.
+  expect(await writes()).toEqual([]);
+});
