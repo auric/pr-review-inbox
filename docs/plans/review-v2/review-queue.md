@@ -1,6 +1,6 @@
 # Review all waiting, and a hint on your own PRs (design, 2026-12-24)
 
-Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. Nothing is built. No test, no paid run, and no probe ran. Section 14 lists what is not verified.
+Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 is built with its part of the rule texts (spec.md section 6.39). RQ2 to RQ4 and the rest of RQ0 are not built. No paid run and no probe ran. Section 14 lists what is not verified.
 
 ## 1. Answer
 

@@ -935,3 +935,105 @@ describe("PrRow.rereview (web/review/model.ts rereviewState)", () => {
     expect((await h.json<PrDetail>(`/api/prs/${p}`)).body.pr.rereview).toBeNull();
   });
 });
+
+describe("PrRow.toReview (review-queue.md D14 and D16)", () => {
+  type Run = { kind?: string; status?: string; head?: string; result?: boolean; explain?: number };
+  const FIRST = { kind: "review", taskReviewed: false } as const;
+  const AGAIN = { kind: "rereview", taskReviewed: false } as const;
+  const own = { my_role: "AUTHOR", my_status: null };
+  const failed: Run = { status: "failed", result: false };
+  const running: Run = { status: "running", result: false };
+  const cases: [string, Record<string, string | null>, Run[], PrRow["toReview"]][] = [
+    ["own PR without a run", own, [], FIRST],
+    ["own merged PR", { ...own, state: "MERGED" }, [], null],
+    ["own PR without a target head", { ...own, target_head: null }, [], null],
+    ["own PR with a running review", own, [running], null],
+    ["own PR with a failed review", own, [failed], FIRST],
+    ["own PR with a cancelled review", own, [{ status: "cancelled", result: false }], FIRST],
+    ["own PR with an Explain run and an Ask", own, [{ explain: 1 }, { kind: "ask" }], FIRST],
+    ["own PR with a review of this head", own, [{}], null],
+    ["own PR with an incomplete review of this head", own, [{ status: "incomplete" }], null],
+    ["a failed run after a result at this head", own, [{}, failed], null],
+    ["an Explain run after a result at this head", own, [{}, { explain: 1 }], null],
+    ["a push back to a reviewed head", own, [{}, { head: "head0" }], null],
+    ["own PR with new commits", own, [{ head: "head0" }], AGAIN],
+    ["a failed run after a result at an older head", own, [{ head: "head0" }, failed], AGAIN],
+    ["an Explain run after a result at an older head", own, [{ head: "head0" }, { explain: 1 }], AGAIN],
+    ["a running review of new commits", own, [{ head: "head0" }, running], null],
+    ["your first review is due", {}, [], FIRST],
+    ["your first review is due, and Claude reviewed it", {}, [{}], null],
+    ["you approved it", { my_status: "APPROVED", last_reviewed_commit: "head1" }, [], null],
+    ["new commits after your review", { my_status: "NEEDS_WORK", last_reviewed_commit: "head0" }, [{ head: "head0" }], AGAIN],
+    ["neither author nor reviewer", { my_role: null, my_status: null }, [], null],
+  ];
+  const addRun = (db: Database, pr: number | null, o: Run, task: number | null = null) =>
+    (
+      db
+        .query(`INSERT INTO review_run (pr, task, kind, profile, note, idem_key, source_head, target_head, status, started_at, summary_json, explain)
+          VALUES ($pr, $task, $kind, 'general', '', $key, $head, 't', $status, 1, $summary, $explain) RETURNING id`)
+        .get({
+          pr,
+          task,
+          kind: o.kind ?? "review",
+          key: crypto.randomUUID(),
+          head: o.head ?? "head1",
+          status: o.status ?? "completed",
+          summary: o.result === false ? null : "{}",
+          explain: o.explain ?? 0,
+        }) as { id: number }
+    ).id;
+  // The insert of setup() names no target head.
+  const add = (h: Awaited<ReturnType<typeof setup>>, { target_head = "t", ...o }: Record<string, string | null>) => {
+    const id = h.pr(o);
+    h.db.query("UPDATE pull_request SET target_head = $t WHERE id = $id").run({ id, t: target_head });
+    return id;
+  };
+
+  test("role, state, your status, and the newest runs decide it", async () => {
+    const h = await setup();
+    const ids = cases.map(([, pr, runs]) => {
+      const id = add(h, pr);
+      for (const r of runs) addRun(h.db, id, r);
+      return id;
+    });
+    const rows = new Map((await h.rows()).map((r) => [r.id, r.toReview]));
+    expect(cases.map(([name], i) => [name, rows.get(ids[i] as number)])).toEqual(cases.map(([name, , , want]) => [name, want]));
+  });
+
+  test("a thread that waits for you does not hide a due review", async () => {
+    const h = await setup();
+    const id = add(h, {});
+    h.comment(id, 1, { author_slug: ME });
+    h.comment(id, 2, { root_id: 1 });
+    expect(await h.row(id)).toMatchObject({ group: "your", toReview: FIRST });
+  });
+
+  test("taskReviewed: only the own review of the live task at the current head", async () => {
+    const h = await setup();
+    const id = add(h, own);
+    const { id: task } = h.db
+      .query(`INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+        VALUES ('PROJ1', 'repo', 'ABC-1', 'T', 'implementing', 'main', 's/', 1, 1) RETURNING id`)
+      .get() as { id: number };
+    const { id: part } = h.db
+      .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, pr, created_at, updated_at)
+        VALUES ($task, 1, 'part', 'P', 'feature/a', 'main', 'pr_open', $id, 1, 1) RETURNING id`)
+      .get({ task, id }) as { id: number };
+    const step = (item: string, run: Run) =>
+      h.db
+        .query(
+          `INSERT INTO task_step (task, part, ord, kind, item, run, state, started_at) VALUES ($task, $part, 1, 'review', $item, $run, 'ok', 1)`,
+        )
+        .run({ task, part, item, run: addRun(h.db, null, run, task) });
+    const reviewed = async () => (await h.row(id))?.toReview?.taskReviewed;
+    step("critic", {});
+    step("review", { head: "head0" });
+    step("review", failed);
+    expect(await reviewed()).toBe(false);
+    step("review", {});
+    expect(await reviewed()).toBe(true);
+    // A done task has no live PR.
+    h.db.query("UPDATE task SET state = 'done' WHERE id = $task").run({ task });
+    expect(await reviewed()).toBe(false);
+  });
+});

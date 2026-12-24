@@ -41,7 +41,9 @@ const LISTED = "p.archived_at IS NULL AND (p.followed = 1 OR p.on_dashboard = 1)
 const ARCHIVED = "p.archived_at IS NOT NULL OR (p.followed = 0 AND p.on_dashboard = 0)";
 // lr: web/review/model.ts latestReview. The condition is rereviewState without the brief checks: the run ended with a result, it was
 // no Explain run, and the source head moved since.
-const REREVIEW = `lr.status <> 'running' AND lr.summary_json IS NOT NULL AND COALESCE(lr.explain, lr.profile = 'explain') = 0
+const hasResult = (r: string) =>
+  `${r}.status <> 'running' AND ${r}.summary_json IS NOT NULL AND COALESCE(${r}.explain, ${r}.profile = 'explain') = 0`;
+const REREVIEW = `${hasResult("lr")}
       AND p.source_head IS NOT NULL AND p.source_head <> lr.source_head`;
 // prototype/v3 snippet(): the default length.
 const SNIPPET = 110;
@@ -56,7 +58,11 @@ function scoped(scope: string) {
       (SELECT COUNT(*) FROM comment c WHERE ${UNREAD}) AS unread,
       MAX(COALESCE(p.updated_date, 0), COALESCE((SELECT MAX(c.updated_at) FROM comment c WHERE c.pr = p.id), 0)) AS last_activity,
       k.scope IS NOT NULL AS has_checkpoint, k.last_complete_at, k.incomplete_reason, k.last_error, ${BUILD_COLUMNS},
-      ${REREVIEW} AS rereview, (SELECT NULLIF(pc.ord, 0) FROM pr_commit pc WHERE pc.pr = p.id AND pc.hash = lr.source_head) AS rereview_commits
+      ${REREVIEW} AS rereview, (SELECT NULLIF(pc.ord, 0) FROM pr_commit pc WHERE pc.pr = p.id AND pc.hash = lr.source_head) AS rereview_commits,
+      lr.status = 'running' AS reviewing, (SELECT MAX(r.source_head = p.source_head) FROM review_run r
+        WHERE r.pr = p.id AND r.kind = 'review' AND ${hasResult("r")}) AS reviewed_head,
+      EXISTS (SELECT 1 FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.kind = 'review' AND s.item = 'review'
+        AND r.source_head = p.source_head AND ${hasResult("r")}) AS task_reviewed
     FROM pull_request p LEFT JOIN sync_checkpoint k ON k.scope = 'pr:' || p.id LEFT JOIN pr_branch_link b ON b.pr = p.id
       LEFT JOIN pr_build pb ON pb.pr = p.id
       LEFT JOIN review_run lr ON lr.id = (SELECT r.id FROM review_run r WHERE r.pr = p.id AND r.kind = 'review'
@@ -167,6 +173,10 @@ type RawRow = RawBuild & {
   last_error: string | null;
   rereview: number | null;
   rereview_commits: number | null;
+  reviewing: number | null;
+  // null: no review result. 1: a result at the current head. 0: results at other heads only.
+  reviewed_head: number | null;
+  task_reviewed: number;
 };
 
 type TurnRow = {
@@ -217,14 +227,26 @@ function turnsOf(msgs: Msg[], me: string, prAuthor: boolean): Turns {
   };
 }
 
+// Your review of the PR of another person is due: the first one, or one for new commits.
+function dueOf(r: RawRow): "review" | "commits" | null {
+  if (r.state !== "OPEN" || r.my_role !== "REVIEWER") return null;
+  if (r.my_status === "UNAPPROVED" && !r.last_reviewed_commit) return "review";
+  return r.last_reviewed_commit && r.last_reviewed_commit !== r.source_head ? "commits" : null;
+}
+
+function toReviewOf(r: RawRow, liveTask: boolean): PrRow["toReview"] {
+  const counts = r.state === "OPEN" && (r.my_role === "AUTHOR" || dueOf(r) !== null);
+  if (!counts || !r.source_head || !r.target_head || r.reviewing || r.reviewed_head) return null;
+  return { kind: r.reviewed_head === null ? "review" : "rereview", taskReviewed: liveTask && r.task_reviewed === 1 };
+}
+
 // prototype/v3 derive() p.group. D1: a closed PR keeps a your-turn or unread reason. "triage" needs review drafts (M2).
 function groupOf(r: RawRow, t: Turns): Group {
   const closed = r.state === "MERGED" || r.state === "DECLINED";
-  const reviewer = r.state === "OPEN" && r.my_role === "REVIEWER";
   if (t.yourTurn) return "your";
   if (closed) return r.unread ? "comments" : "closed";
-  if (reviewer && r.my_status === "UNAPPROVED" && !r.last_reviewed_commit) return "review";
-  if (reviewer && r.last_reviewed_commit && r.last_reviewed_commit !== r.source_head) return "commits";
+  const due = dueOf(r);
+  if (due) return due;
   if (r.unread) return "comments";
   // User decision 2026-11-26: my open PR is not done while it waits for review.
   return t.waitSince !== null || (r.state === "OPEN" && r.my_role === "AUTHOR") ? "waiting" : "quiet";
@@ -296,6 +318,7 @@ const toRow = (r: RawRow, t: Turns, tasks: PrTask[], counts: Counts, taskLine: P
   checkpoint: r.has_checkpoint ? toCheckpoint(r) : null,
   build: toBuild(r, r.source_head),
   rereview: r.rereview ? { commits: r.rereview_commits } : null,
+  toReview: toReviewOf(r, taskLine !== null),
 });
 
 function selectRows(db: Database, me: string, sql: Scope, id: number | null): PrRow[] {

@@ -66,8 +66,15 @@ export function useStart(
   const slotTaken = (c: RunConflict) => toast.add({ title: refused(c) });
 
   // A review runs the stored brief. Its profile becomes the last used one (decision D2).
-  const runNow = (from: ReviewStart = {}) =>
+  // sent: a double click comes before the render that shows isPending.
+  const sent = useRef(false);
+  const runNow = (from: ReviewStart = {}) => {
+    if (sent.current) return;
+    sent.current = true;
     start.mutate(from, {
+      onSettled: () => {
+        sent.current = false;
+      },
       onSuccess: (r) => {
         if ("conflict" in r) return slotTaken(r.conflict);
         saveLastProfile(r.run.profile);
@@ -76,6 +83,7 @@ export function useStart(
       },
       onError: (e) => toast.add({ title: "The review did not start", description: failText(e) }),
     });
+  };
 
   const rr = rereviewState(latest, brief.data, meta.profiles);
   const rereviewNow = (from: ReviewStart = {}) => {
@@ -114,10 +122,12 @@ export function useStart(
     if (composer) document.getElementById("brief-note")?.focus();
     setComposer(next);
   };
+  // A narrow layout can have Review in More (Header.tsx MoreMenu).
+  const focusReview = () =>
+    focusAfter({ id: document.getElementById("review-btn") ? "review-btn" : "more-btn", block: "nearest", flash: false });
   const closeBrief = () => {
     setComposer(null);
-    // A narrow layout can have Review in More (Header.tsx MoreMenu).
-    focusAfter({ id: document.getElementById("review-btn") ? "review-btn" : "more-btn", block: "nearest", flash: false });
+    focusReview();
   };
   // Key c, the button, and the list chip. A PR that the chip just opened is still loading, so the check waits for its runs and brief.
   const wantRereview = useRef(false);
@@ -151,6 +161,7 @@ export function useStart(
     rereviewPending: startRereview.isPending,
     // setup: the checks and the volume that the user picked for this run only.
     startNow: (setup: RunSetup) => (mode.kind === "rereview" ? rereviewNow({ setup }) : runNow({ setup })),
+    reviewWith: (profile: string) => runNow({ profile }),
     startAgain: (r: RunDto) => {
       if (r.again) return draftReplies(r.again.threads, !!r.again.bulk, r.profile);
       const { rereview, from } = againStart(r);
@@ -161,6 +172,7 @@ export function useStart(
     composer,
     openBrief,
     closeBrief,
+    focusReview,
     rereview,
     mode,
     blocked,

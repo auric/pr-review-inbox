@@ -30,6 +30,7 @@ import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
 import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
 import { DraftRepliesButton, type Held, heldText, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
+import { ReviewHint } from "./ReviewNote";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
 import { TaskChips } from "./TaskChips";
@@ -42,7 +43,7 @@ import { NO_ITEMS, useTriage } from "./useTriage";
 export type Focus = { id: string; block: ScrollLogicalPosition; flash: boolean };
 
 export type ReviewApi = {
-  // Keys r and Shift+R: open the brief. Every review starts from it.
+  // Keys r and Shift+R: open the brief.
   rerun(): void;
   // Key c (plan r2 UI-RR): open the brief for a review of the commits since the newest review run.
   rereview(): void;
@@ -82,6 +83,8 @@ export type ReviewUi = {
   // Draft replies for the More menu of a narrow layout, where the action bar leaves out its button. null: the PR has no thread.
   replies: RepliesMenu | null;
   brief: ReactNode;
+  // Above the first section: the hint on your own PR without a review.
+  hint: ReactNode;
   // The review row, and the rows of the other run kinds. Without a review row, run holds every row and runs shows nothing.
   run: ReactNode;
   runs: ReactNode;
@@ -637,6 +640,22 @@ export function useReview(
         compact
         announce={o.announce}
         onSettings={o.onSettings}
+      />
+    ),
+    // The brief has its own Start, with a note that can still be unsaved.
+    hint: !st.composer && !st.brief.isLoadingError && (
+      <ReviewHint
+        pr={pr}
+        meta={meta}
+        runs={prRuns}
+        threads={o.threads}
+        brief={st.brief.data}
+        starting={st.starting}
+        onStart={st.reviewWith}
+        onDismissed={() => {
+          announce("Hint dismissed.");
+          st.focusReview();
+        }}
       />
     ),
     run: record("review"),

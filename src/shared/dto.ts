@@ -545,6 +545,10 @@ export type PrRow = {
   // The newest review run ended with a result and the source head moved since (web/review/model.ts rereviewState). null: no re-review.
   // commits: the PR commits after the head of that run. null: the stored commit list does not hold that head.
   rereview: { commits: number | null } | null;
+  // review-queue.md D14: the PR is open and has both heads, and no review runs or has a result at the current head. For the PR of another
+  // person, your review must be due too. kind: "review" when no review run has a result, else "rereview". The re-review route can still
+  // refuse (rereview). taskReviewed: the own review of the live task of the PR ended with a result at the current head.
+  toReview: { kind: "review" | "rereview"; taskReviewed: boolean } | null;
 };
 
 // WP4 fills the optional forge fields below. The detail renders each part only when its field is present.

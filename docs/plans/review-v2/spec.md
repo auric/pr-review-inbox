@@ -4178,6 +4178,17 @@ The guards G1 to G10 are those of pr-grant.md section 3. They are not the Bitbuc
 31. AC-PRG31. While only G10 stops the opening, the Task view shows "No checks ran in <repo>. Look at the change, then open the PR." with the normal button. Several repositories show as one list in place of <repo>. The plan screen shows "A PR waits for your click when no checks ran in one of its repositories." beside the tick.
 32. AC-PRG32. After the line end repair and before the first push, the app compares the head of each row with the head before the repair. The main head must also equal the head of the last green checks. On a difference, the opening pushes no repository and creates no PR. It writes a failed push step, so the part waits for the click and AC-PRG16 allows no second try. The sentence is "The app changed line endings after the checks. Look at the change, then open the PR.". A normal click makes the same repair and pushes it, as today.
 
+### 6.39 Hint on your own PR without a review (docs/plans/review-v2/review-queue.md, approved on 2026-12-24)
+
+The design file holds the waiting list too. Only its package RQ1 is built: `PrRow.toReview` and the hint.
+
+1. AC-B543. `toReview` is set only on an open PR with both heads, without a running review and without a review result at the current head. For the PR of another person, your review must be due too. An Explain run and a failed or cancelled run are no result.
+2. AC-B544. `taskReviewed` is true only when the PR belongs to a live task whose own review ended with a result at the current head. A critic run does not count.
+3. AC-B545. The hint shows only on an own open PR that Claude never reviewed. It does not show on an archived PR, while the brief is open, or when `taskReviewed` is true.
+4. AC-B546. The hint names the profile that the brief preselects. An Explain profile gives way to the first review profile. "Review now" starts one review with that profile, also after a double click. Nothing starts without the click.
+5. AC-B547. "Dismiss for this pull request" hides the hint for that PR in this browser, also after new commits.
+6. AC-B548. The hint shows with the first data of the PR and keeps its height while the brief loads.
+
 ## 7. UX rules check
 
 ### 7.1 Acceptance criteria per rule

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pull request: on your own open pull request that Claude never reviewed, a hint offers "Review now". One click starts the review with the named profile. "Dismiss for this pull request" hides the hint.
 - Build a Jira task: after a push of fixes, the Task view shows again that the pull request of a submodule or of an added repository merged or was declined. After a submodule merge it offers "Point <repository> at the merged commit". Tasks that missed a merge correct themselves at the next sync. "Update from <base>" now leaves out a repository whose pull request merged.
 - Post: as a reviewer, you can pick "Approve" or "Needs work" in the post confirm, for example "Post 3 and set Needs work". The status goes out after all comments are posted. When a comment fails or the pull request has new commits, the status waits for your click, and a line says why.
 - Review quality: a new table counts what you did with the findings: shown, posted, discarded or withdrawn, and not decided. You split it by the check result, the severity, the file kind, or the topic, for the last 30 days or for all time.

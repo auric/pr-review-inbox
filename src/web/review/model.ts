@@ -623,7 +623,7 @@ export type BriefState = {
   hint: string;
 };
 
-// Every review start opens the brief first. The review starts only from its Start button. The brief holds the profile pick.
+// Every Review button and key opens the brief first. It holds the profile pick. Only "Start again" and the review hint start without it.
 export function briefState(brief: BriefDto | undefined, profiles: ProfileDto[]): BriefState {
   const p = profileOf(profiles, brief?.profile ?? "general");
   const note = brief?.note.trim() ? " with your note" : "";

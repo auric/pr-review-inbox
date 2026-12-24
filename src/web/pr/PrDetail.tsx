@@ -814,6 +814,7 @@ export function PrDetail({
           {archived(pr) && <ArchiveNotice pr={pr} now={now} onRestore={() => onRestore(pr)} />}
           {data ? (
             <>
+              {review.hint}
               {/* The keys move the sections, so an open editor in one keeps its text when the first review starts. */}
               {sectionOrder(review.reviewed).map((k) => (
                 <Fragment key={k}>

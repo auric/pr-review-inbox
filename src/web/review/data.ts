@@ -50,6 +50,21 @@ export function saveLastProfile(id: string) {
   } catch {}
 }
 
+// review-queue.md section 6: "Dismiss for this pull request" on the review hint, per browser. Without storage it lasts until the PR closes.
+const hintKey = (pr: number) => `rl:review-hint:${pr}`;
+export function reviewHintDismissed(pr: number): boolean {
+  try {
+    return localStorage.getItem(hintKey(pr)) !== null;
+  } catch {
+    return false;
+  }
+}
+export function dismissReviewHint(pr: number) {
+  try {
+    localStorage.setItem(hintKey(pr), "1");
+  } catch {}
+}
+
 // docs/plans/review-v2/spec.md section 1.1: "Save to the <name> profile" in the brief. The cache shows the change at once. The saves go out one after the other, and a queued save that a newer one replaces is skipped, so the last request
 // carries every change.
 export function useSaveProfile() {
