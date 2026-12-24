@@ -7,7 +7,8 @@ Nothing goes to Bitbucket until you click. The app posts your accepted drafts. C
 1. Accept or edit each draft (`a`, `e`).
 2. Press `p`, or click "Post to Bitbucket", to post the accepted items.
 3. Check the post confirm. It shows the exact text.
-4. Click Post.
+4. As a reviewer, you can also pick [Approve or Needs work](#approve-or-needs-work) for the same click.
+5. Click Post.
 
 "Post to Bitbucket" is in the bottom bar while a draft still waits for your decision. When no draft waits, it is the main button in the header. It only opens the confirm.
 
@@ -190,3 +191,12 @@ When you are a reviewer, the pull request header has Approve and Needs work.
 - A second click on the pressed button clears your status.
 - The header shows your current status.
 - The app sends the status only on your click.
+
+You can set the status together with your comments. The post confirm shows "Your review status" when you are a reviewer of an open pull request:
+
+- "No status" is the default. When you have a status already, "Keep Approved" or "Keep Needs work" is the default.
+- The button then says what it does, for example "Post 3 and set Needs work".
+- The status goes out last, and only when every comment is posted. The app first checks that the pull request has no commits that you did not see.
+- When a comment fails or its outcome is unknown, the status does not go out. A line at the bottom says why, and its button sets the status.
+- When Bitbucket refuses the status, your comments stay posted.
+- Keep the page open until the status shows in the header. After a page reload, the line tells you that the status did not go out. After you close the page, no line tells you.

@@ -46,6 +46,8 @@ export function Confirm(props: {
   off?: string;
   onPost: () => void;
   onCancel: () => void;
+  // The words of the post button. Absent: Post.
+  postLabel?: string;
   // A choice that goes with the post, above the buttons.
   extra?: ReactNode;
   className?: string;
@@ -182,7 +184,7 @@ export function Confirm(props: {
           <>
             <Button ref={post} size="sm" disabled={!props.canPost} aria-describedby={off} onClick={props.onPost}>
               <Send aria-hidden data-icon="inline-start" />
-              Post
+              {props.postLabel ?? "Post"}
             </Button>
             <Button ref={cancel} size="sm" variant="outline" title="Key: Esc" aria-describedby={off} onClick={props.onCancel}>
               Cancel

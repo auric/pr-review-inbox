@@ -39,6 +39,7 @@ function Places({ lead }: { lead: Lead }) {
   const bar = usePostBar(pr, {
     comments: [],
     forge: "Forge",
+    head: null,
     onPosted: () => {},
     announce: () => {},
     jump: () => {},

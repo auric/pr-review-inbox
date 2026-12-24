@@ -1156,6 +1156,8 @@ export type ThreadResolveError = ApiError & { reason: "messages" | "changed" | "
 
 // warning: the target branch moved after the review (D2). The comments stay on the reviewed commits.
 export type ConfirmDto = { posts: PostDto[]; warning: string | null };
+// GET /api/prs/:id/live-head: the source head on the forge now. The page compares it before it sets a review status after a post.
+export type LiveHeadDto = { head: string };
 
 // POST /api/prs/:id/reply-run. Absent threads: every thread where it is my turn. A thread is the ID of its root comment.
 // bulk: threads holds the threads of Draft replies that need a reply draft. The run then keeps the rules of a run without a list:

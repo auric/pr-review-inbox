@@ -138,12 +138,14 @@ export function useFollow() {
 
 export type ReviewStatus = z.infer<typeof reviewStatusInput>["status"];
 
+export const sendReviewStatus = async (id: number, status: ReviewStatus) =>
+  read<ReviewStatusResult>(await api.api.prs[":id"]["review-status"].$post({ param: { id: String(id) }, json: { status } }));
+
 // BRIEF section 9 backlog: Approve, Needs work, and their clear. The server answers after the forge confirms the status.
 export function useReviewStatus() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, status }: { id: number; status: ReviewStatus }) =>
-      read<ReviewStatusResult>(await api.api.prs[":id"]["review-status"].$post({ param: { id: String(id) }, json: { status } })),
+    mutationFn: ({ id, status }: { id: number; status: ReviewStatus }) => sendReviewStatus(id, status),
     onError: (e) => toast.add({ title: "Review status failed", description: failText(e) }),
     onSettled: (_, __, { id }) => {
       qc.invalidateQueries({ queryKey: ["prs"] });

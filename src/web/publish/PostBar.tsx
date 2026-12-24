@@ -6,7 +6,7 @@
 // server gives 409 and a new plan. While Post is the main button of the pull request, the header has the button (pr/lead.ts).
 import { useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { BlockedDraft, CommentDto, PostDto, PostPlanDto, PrRow } from "../../shared/dto";
@@ -15,6 +15,7 @@ import { itemsSettled, sendItem, usePrRuns } from "../review/data";
 import { plural, shortHash } from "../review/model";
 import { ApiError } from "../shell/data";
 import { failText, prKey } from "../shell/model";
+import { postLabel, type StatusPick, setStatusAfter, useAfterPost } from "./afterPost";
 import { type BlockedGroup, Confirm, type ConfirmEntry } from "./Confirm";
 import { confirmPosts, fetchPlan, planKey, postsKey, type ResolveOutcome, usePostPlan } from "./data";
 import {
@@ -33,6 +34,7 @@ import {
   resolveLabel,
   resolveNote,
 } from "./model";
+import { AfterPostLine, canReview, StatusChoice } from "./StatusAfterPost";
 
 type Open = { plan: PostPlanDto | null; posting: boolean; error: string | null };
 
@@ -82,12 +84,13 @@ const blockedList = (
 
 // onPosted: the rows of the confirm, for the focus. announce: the live region of the detail. jump: show and focus a thread.
 // reopen: reopen a resolved thread now. "ask": another person started the thread, so its own Reopen button asks first
-// (Thread.tsx useResolve).
+// (Thread.tsx useResolve). head: the source head on screen, null while it loads.
 export function usePostBar(
   pr: PrRow,
   o: {
     comments: CommentDto[];
     forge: string;
+    head: string | null;
     onPosted: (rows: PostDto[]) => void;
     announce: (text: string) => void;
     jump: (thread: number) => void;
@@ -101,6 +104,11 @@ export function usePostBar(
   const posts = plan.data?.posts ?? [];
   const blocked = plan.data?.blocked ?? [];
   const older = blocked.filter((b) => b.reason === "older-commit");
+  // The review status of this post. Each open confirm starts with no choice. seen: the head on screen when the confirm opened.
+  const [pick, setPick] = useState<StatusPick | null>(null);
+  const seen = useRef<string | null>(null);
+  const status = canReview(pr) && seen.current && pick !== pr.status ? pick : null;
+  const after = useAfterPost(pr.id);
   const [discarding, setDiscarding] = useState(false);
   const key = prKey(pr);
   const nothing = pr.taskLine ? `Nothing is accepted here. The replies to reviewers post from task ${pr.taskLine.key}.` : NOTHING;
@@ -237,6 +245,8 @@ export function usePostBar(
   // The cached plan can miss a triage request that is still out. Only a plan read after those requests end decides.
   const open = () => {
     if (c) return;
+    setPick(null);
+    seen.current = o.head;
     setC({ plan: null, posting: false, error: null });
     void itemsSettled().then(() => load(null));
   };
@@ -255,6 +265,7 @@ export function usePostBar(
       if (r.existing) toast.add({ title: "These comments were posted from another page already. Nothing was posted again." });
       if (r.warning) toast.add({ title: r.warning });
       o.onPosted(r.posts);
+      if (status) void setStatusAfter(qc, pr, { ids: r.posts.map((p) => p.id), status, head: seen.current });
     } catch (e) {
       const msg = (e as Error).message;
       // 409: the plan or the source branch changed. The dialog shows the new plan and the reason.
@@ -322,6 +333,8 @@ export function usePostBar(
           {!inHeader && button(at, "ml-auto")}
         </span>
       ),
+    // The user can set the same status in the header, and then the line has nothing more to say.
+    after: after && (after.state === "waiting" || after.status !== pr.status) && <AfterPostLine pr={pr} a={after} />,
     confirm: c && (
       <Confirm
         id="post-confirm"
@@ -332,6 +345,14 @@ export function usePostBar(
         posting={c.posting}
         error={c.error}
         canPost={!!c.plan && c.plan.posts.length > 0}
+        postLabel={postLabel(c.plan?.posts.length ?? 0, status)}
+        extra={
+          c.plan &&
+          c.plan.posts.length > 0 &&
+          canReview(pr) &&
+          seen.current &&
+          after?.state !== "waiting" && <StatusChoice current={pr.status} value={status} onChange={setPick} />
+        }
         off="Post is off: no accepted draft can post now."
         onPost={() => void post()}
         onCancel={close}

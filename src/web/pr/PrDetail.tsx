@@ -417,6 +417,7 @@ export function PrDetail({
   const bar = usePostBar(pr, {
     comments,
     forge,
+    head: head ?? null,
     announce: ctx.announce,
     jump,
     reopen: async (tid) => {
@@ -884,7 +885,7 @@ export function PrDetail({
           )}
         </div>
         {/* Plan pr-view-v4 2.11: one bar at the bottom of the pane for the fix run and the post. The post confirm opens in it. */}
-        {data && (fixPart || postPart || bar.confirm) && (
+        {data && (fixPart || postPart || bar.after || bar.confirm) && (
           <div data-postbar className="sticky bottom-0 z-[2] border-t border-rule-strong bg-pane px-6 text-sm max-[759px]:px-4">
             {(fixPart || postPart) && (
               // A wide pane keeps the parts in one row, with a rule between them. A narrow pane wraps them without the rule.
@@ -893,6 +894,7 @@ export function PrDetail({
                 {postPart}
               </div>
             )}
+            {bar.after}
             {bar.confirm}
           </div>
         )}

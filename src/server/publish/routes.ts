@@ -9,6 +9,7 @@ import {
   type ApiError,
   type ConfirmDto,
   confirmInput,
+  type LiveHeadDto,
   type PostPlanDto,
   replyPostInput,
   type ThreadResolveError,
@@ -161,6 +162,14 @@ export function createPublishRoutes(opts: { review: ReviewJobs; settings: Settin
         return r.status === 409 ? c.json(body, 409) : c.json(body, 502);
       },
     )
+    .get("/prs/:id/live-head", prParam, async (c) => {
+      const db = outbox.open();
+      if (!db) return c.json(unconfigured, 409);
+      const live = await outbox.livePr(db, c.req.valid("param").id);
+      if ("error" in live) return live.status === 409 ? c.json({ error: live.error }, 409) : c.json({ error: live.error }, 502);
+      c.header("Cache-Control", "no-store");
+      return c.json({ head: live.sourceHead } satisfies LiveHeadDto, 200);
+    })
     .get("/prs/:id/posts", prParam, (c) => {
       const db = outbox.open();
       const posts = db && outbox.posts(db, c.req.valid("param").id);

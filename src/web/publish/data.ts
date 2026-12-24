@@ -28,8 +28,9 @@ export const fetchPlan = async (pr: number, task = false) =>
 
 export const usePostPlan = (pr: number) => useQuery({ queryKey: planKey(pr), queryFn: () => fetchPlan(pr) });
 
-export const usePosts = (pr: number) =>
-  useQuery({ queryKey: postsKey(pr), queryFn: async () => read<PostDto[]>(await api.api.prs[":id"].posts.$get(param(pr))) });
+export const fetchPosts = async (pr: number) => read<PostDto[]>(await api.api.prs[":id"].posts.$get(param(pr)));
+
+export const usePosts = (pr: number) => useQuery({ queryKey: postsKey(pr), queryFn: () => fetchPosts(pr) });
 
 // existing: an earlier confirm with the same items made the rows, for example in another page (A14).
 export async function confirmPosts(pr: number, items: { id: number; revision: number }[], task = false) {

@@ -50,6 +50,8 @@ import { archived } from "../../shared/views";
 import type { ConsultUi } from "../consult/Consult";
 import { useNarrow } from "../lib/media";
 import { useMeta } from "../meta";
+import { useAfterPost } from "../publish/afterPost";
+import { canReview } from "../publish/StatusAfterPost";
 import { repliesButton } from "../review/model";
 import type { RepliesMenu } from "../review/ReplyDraft";
 import { type ReviewStatus, useArchive, useFollow, useMarkUnread, useReviewStatus } from "../shell/data";
@@ -373,8 +375,10 @@ function MovedItems({ moved }: { moved: Moved }) {
 // No key: a single-letter key must never approve. A pressed Approve is no filled button, so it does not look like the main button.
 function ReviewButtons({ pr, forge }: { pr: PrRow; forge: string }) {
   const review = useReviewStatus();
-  if (pr.role !== "REVIEWER" || pr.state !== "OPEN") return null;
-  const sending = review.isPending ? review.variables.status : null;
+  // A status that waits for the comments of a post must not overwrite a later click here.
+  const after = useAfterPost(pr.id);
+  if (!canReview(pr)) return null;
+  const sending = review.isPending ? review.variables.status : after?.state === "waiting" ? after.status : null;
   const button = (status: Exclude<ReviewStatus, "UNAPPROVED">, word: string, hint: { off: string; on: string }, Icon: typeof Check) => {
     const pressed = pr.status === status;
     const next = pressed ? "UNAPPROVED" : status;

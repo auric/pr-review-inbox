@@ -575,6 +575,16 @@ describe("confirm", () => {
     expect(detail.comments.filter((c) => c.posted === "run").map((c) => c.id)).toEqual([FIRST_ID, FIRST_ID + 1]);
   });
 
+  test("live-head gives the source head on the forge, not the stored one, and an error when the read fails", async () => {
+    const s = await setup();
+    const at = `/api/prs/${s.pr}/live-head`;
+    s.world.pr.fromRef.latestCommit = "f".repeat(40);
+    expect(await s.call<unknown>(at)).toEqual({ status: 200, body: { head: "f".repeat(40) } });
+    s.fake.routes[key("GET", PR_PATH)] = () => refuse(403);
+    expect((await s.call<unknown>(at)).status).toBe(502);
+    expect((await s.call<unknown>("/api/prs/999/live-head")).status).toBe(409);
+  });
+
   test("a new source head blocks the post; a moved target head warns (D2)", async () => {
     const s = await setup();
     const { item } = seedRun(s);

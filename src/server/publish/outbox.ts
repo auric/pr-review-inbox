@@ -540,16 +540,20 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
   });
 
   // The source head must equal the reviewed head of every run. A moved target head only warns (D2).
-  async function headCheck(db: Database, pr: number, runs: number[]): Promise<HeadCheck> {
+  async function livePr(db: Database, pr: number) {
     const ref = refOf(db, pr);
     const forge = await provider();
-    if (!ref || !forge) return { status: 409, error: UNCONFIGURED };
-    let live: Awaited<ReturnType<ForgeProvider["getPullRequest"]>>;
+    if (!ref || !forge) return { status: 409 as const, error: UNCONFIGURED };
     try {
-      live = await forge.getPullRequest(ref);
+      return await forge.getPullRequest(ref);
     } catch (e) {
-      return { status: 502, error: `Could not read the pull request on Bitbucket (${reason(e)}).` };
+      return { status: 502 as const, error: `Could not read the pull request on Bitbucket (${reason(e)}).` };
     }
+  }
+
+  async function headCheck(db: Database, pr: number, runs: number[]): Promise<HeadCheck> {
+    const live = await livePr(db, pr);
+    if ("error" in live) return live;
     const heads = runs.map((run) => db.query(SQL.heads).get({ run }) as { source_head: string; target_head: string } | null);
     if (heads.some((h) => h?.source_head !== live.sourceHead))
       return { status: 409, error: "The source branch has new commits since the review. Review it again." };
@@ -584,6 +588,7 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
     },
     // Resolves when the sender is idle.
     wait: () => busy ?? Promise.resolve(),
+    livePr,
     headCheck,
     existing,
 
