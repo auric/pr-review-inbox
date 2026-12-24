@@ -40,7 +40,6 @@ export const part = (o: Partial<TaskPartDto> = {}): TaskPartDto => ({
   comments: null,
   ci: null,
   descriptionStale: null,
-  noChecks: [],
   ...o,
 });
 

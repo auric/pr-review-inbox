@@ -263,9 +263,10 @@ export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
     };
   }
   if (p.planReady && r.state !== "spec_draft") return { text: "Needs you: approve the changed plan", needsYou: true };
-  const [first, ...rest] = p.waits;
+  const [first, ...rest] = p.waits.filter((w) => !w.auto);
   if (first)
     return { text: `Needs you: ${PART_NEEDS[first.kind](first.n ?? 0)}${rest.length ? `, and ${rest.length} more` : ""}`, needsYou: true };
+  if (p.waits.length && !p.building.length) return { text: "Opening the PR", needsYou: false };
   // ps5-plan.md D6: held lives in the part rows only.
   if (p.held > 0) return { text: "On hold", needsYou: false };
   if (r.state === "interview") return { text: "Reading the task", needsYou: false };

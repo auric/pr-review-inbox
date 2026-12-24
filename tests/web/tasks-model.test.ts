@@ -14,6 +14,7 @@ import type {
   BranchCheckDto,
   BuildDto,
   PartCommentsDto,
+  PartWait,
   SubtaskDto,
   TaskDto,
   TaskPartDto,
@@ -1495,6 +1496,16 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
         }),
       ).text,
     ).toBe("Needs you: push and open the PR");
+    // AC-PRG38: the PR grant opens the PR of part 1 by itself.
+    const auto = { part: 1, kind: "open-pr", n: null, head: null, auto: true } as const;
+    const granted = (waits: PartWait[], building: number[] = []) =>
+      rowStatus(row({ state: "implementing", progress: progress({ part: 1, parts: 2, waits, building }) }));
+    expect(granted([auto])).toEqual({ text: "Opening the PR", needsYou: false });
+    expect(granted([auto], [2])).toEqual({ text: "Building part 2 of 2", needsYou: false });
+    expect(granted([auto, { part: 2, kind: "base", n: null, head: null }])).toEqual({
+      text: "Needs you: update from the base branch",
+      needsYou: true,
+    });
     expect(rowStatus(row({ state: "implementing", blocked: { kind: "red", step: 1, text: "x" } })).text).toBe("Needs you: tests stay red");
     expect(rowStatus(row({ state: "implementing", blocked: { kind: "slot", step: 1, text: "x" } }))).toEqual({
       text: "Waiting for a free run slot",

@@ -118,7 +118,7 @@ const ROUTES: Route[] = [
   // The seeded change comes from a talk, and no send and no run took it. A final task has no Undo, and a driver refuses it.
   // comments.test.ts tests the merged and the declined part.
   { name: "plan-change undo", method: "DELETE", pattern: "plan-changes/:ask", body: {} },
-  // spec.md section 6.38: "Stop opening PRs by itself".
+  // spec.md section 6.38: "Stop opening PRs by itself". No seeded task has the grant, so it changes nothing and answers 200 in each state.
   { name: "auto-open end", method: "DELETE", pattern: "auto-open", body: {} },
   // The note applies from the next step, so only a final task refuses it.
   { name: "note", method: "PUT", pattern: "note", body: { note: "Name the flag." } },
@@ -133,7 +133,16 @@ const ROUTES: Route[] = [
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
 // attachment. task-commands.md section 3.3: the command list of a task saves in implementing and ready while no driver runs.
-const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200, cancel: 404, "plan-change undo": 200 };
+const READS = {
+  "jira-check": 200,
+  "base-check": 200,
+  file: 404,
+  external: 200,
+  note: 200,
+  cancel: 404,
+  "plan-change undo": 200,
+  "auto-open end": 200,
+};
 const LIST = { "task commands": 200 };
 const FIND = { "find-commands": 202 };
 const NOT_409: Record<State, Record<string, number>> = {

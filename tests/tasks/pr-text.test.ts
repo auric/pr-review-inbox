@@ -467,7 +467,7 @@ describe("the PR grant of the approval (spec.md section 6.38)", () => {
   );
 
   test(
-    "AC-PRG31: a part without a check that ran stays with the user, and the task names its repository",
+    "AC-PRG31: a part without a check that ran stays with the user, and the task says why",
     async () => {
       const s = await built([]);
       s.db
@@ -478,14 +478,14 @@ describe("the PR grant of the approval (spec.md section 6.38)", () => {
         .run();
       s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true'))").run();
       expect((await s.json(`/api/tasks/${s.task}/note`, { version: (await s.get()).version, note: "Go on." }, "PUT")).status).toBe(200);
-      const named = async () => (await s.get()).parts[0]?.noChecks;
-      await until(async () => (await named())?.length === 1);
-      expect(await named()).toEqual(["PROJ/repo"]);
+      const named = async () => (await s.get()).parts[0]?.grantHold;
+      await until(async () => !!(await named()));
+      expect(await named()).toBe("No checks ran in PROJ/repo. Look at the change, then open the PR.");
       expect([s.writes.writes.length, s.runs().length]).toEqual([0, 0]);
       expect((await s.get()).steps.filter((x) => x.kind === "push" || x.kind === "pr")).toEqual([]);
       // Without the grant, the text has no use.
       await s.json(`/api/tasks/${s.task}/auto-open`, { version: (await s.get()).version }, "DELETE");
-      expect(await named()).toEqual([]);
+      expect((await s.get()).parts[0]).not.toHaveProperty("grantHold");
     },
     SLOW,
   );

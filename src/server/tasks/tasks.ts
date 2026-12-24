@@ -1373,6 +1373,26 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
   });
 }
 
+// spec.md section 6.38: the parts that the PR grant leaves to the user's click, per database, at the head that it checked. text: the
+// sentence of TaskPartDto.grantHold, null for a wait that needs none. The grant finds them again after a restart. Returns true for a change.
+type GrantHold = { head: string | null; text: string | null };
+const grantHolds = new WeakMap<Database, Map<number, GrantHold>>();
+export function setGrantHold(db: Database, part: number, hold: GrantHold | null): boolean {
+  const all = grantHolds.get(db) ?? new Map<number, GrantHold>();
+  grantHolds.set(db, all);
+  const old = all.get(part) ?? null;
+  if (hold) all.set(part, hold);
+  else all.delete(part);
+  return !Bun.deepEquals(old, hold);
+}
+export function grantHoldOf(db: Database, p: { id: number; head: string | null; state: string }): GrantHold | null {
+  const h = grantHolds.get(db)?.get(p.id);
+  return h && p.state === "self_reviewed" && h.head === p.head ? h : null;
+}
+// The one rule for the Tasks row, the counter, the notices, and the Task view: the app still opens the PRs of this part by itself.
+export const opensItself = (db: Database, t: TaskRow, p: Parameters<typeof grantHoldOf>[1]) =>
+  t.state === "implementing" && settingsOf(t).autoOpen === true && p.state === "self_reviewed" && grantHoldOf(db, p) === null;
+
 // The rows of the Tasks view. One query reads the parts of every task. on: the loop works on a task now.
 export function rowDtos(
   db: Database,
@@ -1399,7 +1419,9 @@ export function rowDtos(
         checking,
         part: code.find((p) => !merged(p) && p.state !== "abandoned")?.ord ?? 0,
         parts: code.length,
-        waits: partWaits(facts),
+        waits: partWaits(facts).map((w) =>
+          w.kind === "open-pr" && all.some((p) => p.id === w.part && opensItself(db, t, p)) ? { ...w, auto: true as const } : w,
+        ),
         working: all.some((p) => p.working === 1) || on(t.id) || facts.some((f) => sortRuns(f.comments ?? [])),
         merged: code.length > 0 && code.every((p) => merged(p) || p.state === "abandoned"),
         building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
@@ -2103,12 +2125,11 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       gate: partGate(db, p, approvals),
       wait: schedule?.waits.get(p.id) ?? null,
       blocked: parseBlocked(p.blocked_json),
-      // The routes set three: instructRun from the loop, comments with the user slug, and noChecks from the PR grant.
+      // The routes set three: instructRun from the loop, comments with the user slug, and grantHold from the PR grant.
       instructRun: null,
       comments: null,
       ci: partCi(db, p.id),
       descriptionStale: synced && descriptionStale(synced),
-      noChecks: [],
     };
   });
   const docs = docsOf(t);

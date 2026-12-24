@@ -412,9 +412,11 @@ export type OpenPrDeps = {
 type PointerMove = { commit: string; leave: PointerLeave };
 
 // spec.md section 6.38: an opening by the PR grant, without a click. heads: per task_repo ID, the commit that the checks and the own review
-// saw. Another commit is never pushed. holds: false when the task moved since the guards passed.
-export type GrantedOpen = { heads: ReadonlyMap<number, string>; holds: () => boolean };
+// saw. Another commit is never pushed. holds: false when the task moved since the guards passed. stopped: the user stopped the task since
+// then, also when it works again.
+export type GrantedOpen = { heads: ReadonlyMap<number, string>; holds: () => boolean; stopped: () => boolean };
 export const EOL_AFTER_CHECKS = "The app changed line endings after the checks. Look at the change, then open the PR.";
+export const STOPPED_OPENING = "You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest.";
 
 export function createPrOpener(deps: OpenPrDeps) {
   const now = deps.now ?? Date.now;
@@ -684,8 +686,14 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // The pushes of the changed rows of a part in the list, deepest first, each with its step. Returns the first failure. git: the push
-  // itself failed, not a refusal.
-  async function pushRows(db: Database, id: number, partId: number, want: number[]): Promise<{ error: string; git: boolean } | null> {
+  // itself failed, not a refusal. halted: true before a push that must not start, and it ends the list.
+  async function pushRows(
+    db: Database,
+    id: number,
+    partId: number,
+    want: number[],
+    halted: () => boolean = () => false,
+  ): Promise<{ error: string; git: boolean } | null> {
     let first: { error: string; git: boolean } | null = null;
     const order = fresh(db, id, partId)
       .rows.filter((r) => want.includes(r.taskRepo))
@@ -694,6 +702,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
       if (r.head && r.pushed === r.head) continue;
+      if (halted()) break;
       const step = insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now());
       changed(id);
       // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push.
@@ -739,13 +748,20 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (grant && !grant.holds()) return;
     const listed = rows.filter((r) => want.includes(r.taskRepo));
     const kids = childPushes(rows, listed).filter((r) => r.remotePr !== null);
-    await pushRows(db, id, partId, [...want, ...kids.map((r) => r.taskRepo)]);
+    // AC-PRG36: under the grant, no push and no create follows a Stop, and none sends another commit than the checked one.
+    const halted = () => !!grant && (grant.stopped() || fresh(db, id, partId).rows.some((r) => r.head !== grant.heads.get(r.taskRepo)));
+    await pushRows(db, id, partId, [...want, ...kids.map((r) => r.taskRepo)], halted);
     const provider = await deps.settings.provider().catch(() => null);
     const urls = new Map<number, string>();
     let opened = 0;
     for (const taskRepo of order) {
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
+      if (halted()) {
+        refuse(db, id, partId, STOPPED_OPENING);
+        if (opened) void deps.syncNow();
+        return;
+      }
       if (r.remotePr !== null || !r.head || r.pushed !== r.head) continue;
       const step = insertStep(db, { task: id, part: partId, kind: "pr", item: nameOf(r) }, now());
       changed(id);

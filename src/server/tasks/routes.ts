@@ -88,6 +88,7 @@ import { partComments } from "./task-pr";
 import {
   createTaskService,
   findKey,
+  grantHoldOf,
   preselectProfile,
   repoSettings,
   rowDto,
@@ -206,17 +207,23 @@ export function createTaskRoutes(opts: {
     const db = openDb();
     const me = slug();
     const row = db && taskRow(db, t.id);
+    const progress = db && row ? rowDto(db, row, me, loop.running).progress : null;
+    // AC-PRG31: a part at work, or with its PR, has no wait for the click.
+    const holdOf = (p: TaskDto["parts"][number]) =>
+      db && t.settings.autoOpen && progress?.waits.some((w) => w.part === p.id && (w.kind === "open-pr" || w.kind === "open-failed"))
+        ? grantHoldOf(db, p)?.text
+        : null;
     const parts = db
       ? t.parts.map((p) => ({
           ...p,
           instructRun: working ? loop.instructRun(db, t.id, p.id) : null,
           comments: partComments(db, p, me),
-          noChecks: t.settings.autoOpen ? grant.noChecks(p.id, p.head) : [],
+          grantHold: holdOf(p) ?? undefined,
         }))
       : t.parts;
     return {
       ...t,
-      ...(row && { progress: rowDto(db, row, me, loop.running).progress }),
+      ...(progress && { progress }),
       parts,
       working,
       canInstruct: t.canInstruct && !working,

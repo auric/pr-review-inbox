@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/spec.md section 6.38, the PR grant "Open the PRs when they are ready": the guards G1 to G10 of tasks/grant.ts and
+// docs/plans/review-v2/spec.md section 6.38, the PR grant "Open the PRs when they are ready": the guards G1 to G13 of tasks/grant.ts and
 // the opening without a click. Temp bare remotes, the fake Bitbucket, and the fake CLI. The loop writes the check and review rows. No
 // test reaches a forge or starts the real CLI. The route tests are in pr-text.test.ts.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { createGrant } from "../../src/server/tasks/grant";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
-import { claimTaskEvents } from "../../src/server/tasks/notify";
-import { createPrOpener, EOL_AFTER_CHECKS } from "../../src/server/tasks/pr";
-import { createTaskService, taskDto } from "../../src/server/tasks/tasks";
+import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
+import { createPrOpener, EOL_AFTER_CHECKS, STOPPED_OPENING } from "../../src/server/tasks/pr";
+import { createTaskService, grantHoldOf, rowDto, setGrantHold, taskDto } from "../../src/server/tasks/tasks";
+import { rowStatus } from "../../src/shared/task-status";
 import { key } from "../support/fake-bitbucket";
-import { addedTask, BRANCH, cleanup, KEY, multiTask, SLOW, until } from "./update-fixture";
+import { point, review } from "./loop-fixture";
+import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until } from "./update-fixture";
 
 for (const m of ["tasks/grant", "tasks/pr", "tasks/notify", "tasks/loop", "live"])
   console.log(`grant.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -93,6 +97,19 @@ const setGrant = (s: S, on: boolean) =>
 const poke = (s: S) => s.live.broadcast("changed", { tasks: [s.task] });
 const creates = (s: S) => s.fake.requests.filter((r) => /^POST \/rest\/api\/1\.0\/projects\/PROJ\/repos\/\w+\/pull-requests$/.test(r));
 const opening = (s: S) => s.flow().filter((f) => /^(push|pr):/.test(f));
+// The sentence of TaskPartDto.grantHold.
+const held = (s: S) => grantHoldOf(s.db, s.part())?.text ?? undefined;
+// The words of the Tasks row. The counter counts needsYou.
+const words = (s: S) => rowStatus(rowDto(s.db, s.t(), null));
+const NEEDS = { text: "Needs you: push and open the PR", needsYou: true };
+const OPENS = { text: "Opening the PR", needsYou: false };
+const texts = (s: S) => claimTaskEvents(s.db, Date.now(), null).map((e) => e.text);
+// The user's click on "Open the PRs". No hold of the grant stops it.
+async function click(s: S, w: ReturnType<typeof wire>) {
+  const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+  await w.prs.idle(s.task);
+  expect([r.status, s.part().state, creates(s).length]).toEqual([202, "pr_open", 2]);
+}
 const events = (db: Database) => db.query("SELECT kind, ref FROM task_event ORDER BY id").all() as { kind: string; ref: string }[];
 const remoteHead = (r: { remote: string; env: Record<string, string> }) =>
   git(["--git-dir", r.remote, "rev-parse", "--verify", "-q", `refs/heads/${BRANCH}`], { env: r.env }).then(
@@ -114,7 +131,7 @@ const spyPush = () => {
 
 describe("the PR grant (spec.md section 6.38)", () => {
   test(
-    "each guard alone stops the opening, and without it the app opens (AC-PRG4 to AC-PRG12, AC-PRG30)",
+    "each guard alone stops the opening, and without it the app opens (AC-PRG4 to AC-PRG12, AC-PRG30, AC-PRG33 to AC-PRG35)",
     async () => {
       const s = await reviewed(await multiTask({ forge: true }));
       const part = s.part().id;
@@ -153,7 +170,19 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const { head } = s.part();
       const { commands } = s.db.query("SELECT commands_json AS commands FROM repo_task_settings").get() as { commands: string };
       const setup = { id: "s", name: "install", kind: "setup", argv: [process.execPath, "--version"], timeoutSec: 60 };
-      const guards: [string, () => void, () => void][] = [
+      // G12: an item of the own review of the main repository.
+      const mainRun = `(SELECT id FROM review_run WHERE kind = 'review' AND idem_key LIKE '%:review:${head}:%')`;
+      const item = (payload: object, status = "new") =>
+        run(`INSERT INTO review_item (run, kind, payload_json, body, status) VALUES (${mainRun}, 'finding', $p, 'x', $status)`, {
+          p: JSON.stringify({ ...point("blocker"), ...payload }),
+          status,
+        });
+      const dropItems = () => run("DELETE FROM review_item");
+      const lost = join((await s.wt()).repo, "src/gen.ts");
+      const write = () => writeFileSync(lost, "export {};\n");
+      const incomplete = "The own review of this part is not complete. Look at the change, then open the PR.";
+      // The last value: the sentence of TaskPartDto.grantHold.
+      const guards: [string, () => void, () => void, string?][] = [
         ["G1 grant", () => setGrant(s, false), () => setGrant(s, true)],
         ["G1 task state", () => run("UPDATE task SET state = 'ready'"), () => run("UPDATE task SET state = 'implementing'")],
         ["G1 task reason", () => run("UPDATE task SET blocked_json = $r", { r: reason }), () => run("UPDATE task SET blocked_json = NULL")],
@@ -189,8 +218,56 @@ describe("the PR grant (spec.md section 6.38)", () => {
           () => run("UPDATE task_part SET head = $h", { h: "1".repeat(40) }),
           () => run("UPDATE task_part SET head = $h", { h: head }),
         ],
-        ["G6 assumed", () => assume("loop", part), () => run("DELETE FROM task_question")],
-        ["G7 newer base", () => step("implement", "ok", { needsBase: { reason: "It needs the new API." } }), dropSteps],
+        [
+          "G6 assumed",
+          () => assume("loop", part),
+          () => run("DELETE FROM task_question"),
+          "Claude made a decision during the build. Look at it, then open the PR.",
+        ],
+        [
+          "G7 newer base",
+          () => step("implement", "ok", { needsBase: { reason: "It needs the new API." } }),
+          dropSteps,
+          "Claude asked for a newer base. Update from the base branch, or open the PR.",
+        ],
+        [
+          "G11 moved plan task",
+          () =>
+            run(
+              `INSERT INTO task_external (task, part, ord, kind, title, plan_task, state, created_at)
+              VALUES ($t, (SELECT ord FROM task_part), 1, 'manual', 'Set the secret', 'T1.1', 'done', 1)`,
+              { t: s.task },
+            ),
+          () => run("DELETE FROM task_external"),
+          "Claude moved a plan task to your checklist. Look at it, then open the PR.",
+        ],
+        // The review of the main repository ran at another commit. GO starts no review for it.
+        [
+          "G12 head without a review",
+          () =>
+            run(`UPDATE review_run SET idem_key = replace(idem_key, $h, $x) WHERE id = ${mainRun}`, { h: `${head}`, x: "2".repeat(40) }),
+          () => run("UPDATE review_run SET idem_key = replace(idem_key, $x, $h)", { h: `${head}`, x: "2".repeat(40) }),
+          "No own review covers the newest commit. Look at the change, then open the PR.",
+        ],
+        [
+          "G12 incomplete run",
+          () => run("UPDATE review_run SET status = 'incomplete' WHERE kind = 'review'"),
+          () => run("UPDATE review_run SET status = 'completed' WHERE kind = 'review'"),
+          incomplete,
+        ],
+        ["G12 no verdict", () => item({ severity: "major" }), dropItems, incomplete],
+        [
+          "G12 without fixes",
+          () => item({ verify: { verdict: "confirmed" }, skipFix: true }),
+          dropItems,
+          "You went on without fixes for some review points. Look at them, then open the PR.",
+        ],
+        [
+          "G13 file outside the commit",
+          write,
+          () => rmSync(lost),
+          "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.",
+        ],
         ["G8 main pushed", () => run("UPDATE task_part SET pushed = head"), () => run("UPDATE task_part SET pushed = NULL")],
         ["G8 submodule pushed", () => run(lib, { v: "0".repeat(40), p: part }), () => run(lib, { v: null, p: part })],
         [
@@ -205,26 +282,34 @@ describe("the PR grant (spec.md section 6.38)", () => {
             setGate(JSON.stringify({ ...d, commands: d.commands.map((c: object) => ({ ...c, skipped: true })) }));
           },
           () => setGate(gate.d),
+          "No checks ran in PROJ/lib and PROJ/app. Look at the change, then open the PR.",
         ],
       ];
-      for (const [name, on, off] of guards) {
+      for (const [name, on, off, hold] of guards) {
         now = name;
         setGrant(s, true);
         on();
         poke(s);
         await w.rest();
-        if (name.startsWith("G10")) expect(w.grant.noChecks(part, s.part().head)).toEqual(["PROJ/lib", "PROJ/app"]);
+        expect([name, held(s)]).toEqual([name, hold]);
+        // AC-PRG38: a hold is "Needs you" in the Tasks row, the counter, and the notices.
+        if (hold) expect([name, words(s)]).toEqual([name, NEEDS]);
         off();
       }
       expect(through).toEqual([]);
 
-      // Control: without a guard the call goes through, and no reason stays. AC-PRG9: a decision of the interview does not count.
+      // Control: without a guard the call goes through, and no reason stays. AC-PRG9: a decision of the interview does not count. The same
+      // for a minor point without a verdict, a blocker that the user discarded, and a new file of the checks.
       assume("interview", null);
+      item({ severity: "minor" });
+      item({}, "discarded");
+      write();
+      setGate(JSON.stringify({ ...JSON.parse(gate.d), madeNew: ["src/gen.ts"] }));
       now = "control";
       poke(s);
       await w.rest(() => through.includes("control"));
       expect(through).toContain("control");
-      expect(w.grant.noChecks(part, s.part().head)).toEqual([]);
+      expect(held(s)).toBeUndefined();
 
       // G9: a text run of the head works again.
       through.length = 0;
@@ -233,6 +318,11 @@ describe("the PR grant (spec.md section 6.38)", () => {
       poke(s);
       await w.grant.idle(s.task);
       expect(through).toEqual([]);
+      expect(words(s)).toEqual(OPENS);
+      // The end of the grant gives the wait back.
+      setGrant(s, false);
+      expect(words(s)).toEqual(NEEDS);
+      setGrant(s, true);
       run(text, { s: "failed" });
 
       // G3: the driver of the loop.
@@ -376,12 +466,13 @@ describe("the PR grant (spec.md section 6.38)", () => {
   test(
     "a branch with a foreign commit refuses with a failed push step and no second try; our own commit counts as pushed after a restart",
     async () => {
-      const s = await reviewed(await multiTask({ forge: true }));
+      const s = await multiTask({ forge: true });
+      setGrant(s, true);
+      await reviewed(s);
       const w = wire(s);
       const { lib, app } = s.m;
       const ref = (r: typeof lib, args: string[]) => git(["--git-dir", r.remote, "update-ref", ...args], { env: r.env });
       await ref(app, [`refs/heads/${BRANCH}`, app.base]);
-      setGrant(s, true);
       poke(s);
       await w.rest(() => opening(s).includes("push:PROJ/app:failed"));
       expect(opening(s)).toEqual(["push:PROJ/app:failed"]);
@@ -389,15 +480,22 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(row?.error).toContain(BRANCH);
       expect(row?.error).not.toContain("Needs you");
       expect([await remoteHead(app), await remoteHead(lib), creates(s)]).toEqual([app.base, null, []]);
-      // AC-PRG28: the part waits for the user again, and the failed opening has its own notice.
-      expect(events(s.db).map((e) => e.ref.replace(/@\d{13}$/, ""))).toEqual([
-        `${s.part().id}@${s.part().head}`,
-        `pr|${s.part().id}:open-failed`,
-      ]);
+      // AC-PRG28: one notice, and the row has the sentence.
+      expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
+      expect(held(s)).toBeUndefined();
+      expect(words(s)).toEqual({ text: "Needs you: a PR did not open", needsYou: true });
       // AC-PRG16: the button is the only way after the one try.
       poke(s);
       await w.rest();
       expect(opening(s)).toHaveLength(1);
+      // A restart and the end of the grant add no notice for this head.
+      const again = w.make();
+      again.recover(s.db);
+      await w.rest(undefined, again);
+      setGrant(s, false);
+      noteTaskWaits(s.db, [s.task], Date.now(), { me: null });
+      expect(events(s.db).map((e) => e.ref)).toEqual([`failed|${s.part().id}@${s.part().head}`]);
+      setGrant(s, true);
 
       // The app stopped after the server took both pushes, before it wrote a step.
       s.db.query("DELETE FROM task_step WHERE kind = 'push'").run();
@@ -413,6 +511,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const spy = spyPush();
       const next = w.make();
       try {
+        setGrantHold(s.db, s.part().id, null);
         next.recover(s.db);
         await w.rest(() => s.part().state === "pr_open", next);
       } finally {
@@ -428,12 +527,13 @@ describe("the PR grant (spec.md section 6.38)", () => {
   test(
     "a create that the server refuses is one try; the click then opens the PR (AC-PRG16)",
     async () => {
-      const s = await reviewed(await multiTask({ forge: true }));
+      const s = await multiTask({ forge: true });
+      setGrant(s, true);
+      await reviewed(s);
       const w = wire(s);
       const url = "/rest/api/1.0/projects/PROJ/repos/app/pull-requests";
       const post = s.fake.routes[key("POST", url)];
       s.fake.routes[key("POST", url)] = { status: 400, body: { errors: [{ message: "No." }] } };
-      setGrant(s, true);
       for (let i = 0; i < 3; i++) {
         poke(s);
         await w.rest(() => opening(s).includes("pr:PROJ/app:failed"));
@@ -441,7 +541,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(creates(s).filter((c) => c.includes("/app/"))).toHaveLength(1);
       expect(opening(s).at(-1)).toBe("pr:PROJ/app:failed");
       // The task waits for the click again.
-      expect(events(s.db).map((e) => e.ref)).toContain(`${s.part().id}@${s.part().head}`);
+      expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
 
       if (post) s.fake.routes[key("POST", url)] = post;
       const rows = allRows(s);
@@ -472,6 +572,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(s.part().head).not.toBe(checked);
       expect(opening(s)).toEqual(["push:PROJ/app:failed"]);
       expect(taskDto(s.db, s.t()).prs.find((r) => r.repo === "app")?.error).toBe(EOL_AFTER_CHECKS);
+      expect(held(s)).toBe(EOL_AFTER_CHECKS);
       expect([await remoteHead(s.m.lib), await remoteHead(s.m.app), creates(s), repairs]).toEqual([null, null, [], 1]);
 
       const rows = allRows(s);
@@ -494,13 +595,224 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const w = wire(s);
       for (let i = 0; i < 2; i++) {
         poke(s);
-        await w.rest(() => w.grant.noChecks(s.part().id, s.part().head).length > 0);
+        await w.rest(() => held(s) !== undefined);
       }
       expect([creates(s), opening(s)]).toEqual([[], []]);
       expect(await remoteHead(s.lib)).toBeNull();
-      expect(w.grant.noChecks(s.part().id, s.part().head)).toEqual(["PROJ/lib"]);
-      expect(w.grant.noChecks(s.part().id, "0".repeat(40))).toEqual([]);
+      expect(held(s)).toBe("No checks ran in PROJ/lib. Look at the change, then open the PR.");
+      expect(grantHoldOf(s.db, { ...s.part(), head: "0".repeat(40) })).toBeNull();
+      expect(grantHoldOf(s.db, { ...s.part(), state: "pr_open" })).toBeNull();
       expect(events(s.db)).toEqual([{ kind: "part_ready", ref: `${s.part().id}@${s.part().head}` }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a Stop during the pushes ends the opening, also with a Continue before the next push; the reason survives a restart (AC-PRG36)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const did: number[] = [];
+      const real = s.jobs.taskRemote;
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        const version = () => ({ version: s.t().version });
+        // The push of app reads its remote. The next one is its create.
+        if (!did.length && opening(s).includes("push:PROJ/lib:ok"))
+          did.push(s.loop.stop(s.db, s.task, version()).status, s.loop.resume(s.db, s.task, version()).status);
+        return real(p, r);
+      }) as typeof real;
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => did.length === 2 && opening(s).length > 2);
+      await s.loop.idle(s.task);
+      await w.rest();
+      expect(did).toEqual([200, 200]);
+      expect([creates(s), opening(s)]).toEqual([[], ["push:PROJ/lib:ok", "push:PROJ/app:ok", "push:PROJ/app:failed"]]);
+      expect([s.t().state, s.part().state]).toEqual(["implementing", "self_reviewed"]);
+      expect(held(s)).toBe(STOPPED_OPENING);
+      const next = w.make();
+      setGrantHold(s.db, s.part().id, null);
+      next.recover(s.db);
+      await w.rest(undefined, next);
+      expect(held(s)).toBe(STOPPED_OPENING);
+      expect(creates(s)).toEqual([]);
+      await click(s, w);
+      expect(held(s)).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "a Stop before the next push pushes nothing more (AC-PRG36)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      let status = 0;
+      // The end of the step of the first push sends a change notice before the second push starts.
+      s.live.onTasks(() => {
+        if (!status && opening(s).includes("push:PROJ/lib:ok")) status = s.loop.stop(s.db, s.task, { version: s.t().version }).status;
+      });
+      const w = wire(s);
+      const spy = spyPush();
+      try {
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => status !== 0 && opening(s).length > 1);
+      } finally {
+        spy.restore();
+      }
+      expect([status, s.t().state, spy.calls.length]).toEqual([200, "stopped", 1]);
+      expect([await remoteHead(s.m.app), creates(s)]).toEqual([null, []]);
+      expect(opening(s)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:failed"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a commit during the pushes ends the opening before the first create (AC-PRG36)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const checked = s.part().head;
+      let done = false;
+      const real = s.jobs.taskRemote;
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (!done && opening(s).includes("push:PROJ/lib:ok")) {
+          done = true;
+          await s.commitMore({ "src/feature.ts": "export const feature = 'works again';\n" });
+        }
+        return real(p, r);
+      }) as typeof real;
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 2);
+      expect(s.part().head).not.toBe(checked);
+      expect(await remoteHead(s.m.app)).toBe(checked);
+      expect([creates(s), opening(s)]).toEqual([[], ["push:PROJ/lib:ok", "push:PROJ/app:ok", "push:PROJ/app:failed"]]);
+      expect(held(s)).toBe(STOPPED_OPENING);
+    },
+    SLOW,
+  );
+
+  test(
+    "a file of Claude's Bash that no commit holds stops the opening, also after a restart; the click opens the PR (AC-PRG33)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      writeFileSync(
+        join(s.root, "check.ts"),
+        `import { existsSync } from "node:fs";
+        const ok = existsSync("src/gen.ts");
+        console.log(ok ? "1 pass" : "FAIL no src/gen.ts");
+        process.exit(ok ? 0 : 1);`,
+      );
+      s.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
+      const files = [{ path: "repo/src/gen.ts", text: "export {};\n" }];
+      const writes = [{ path: "repo/src/feature.ts", text: "import './gen';\nexport const feature = 'works';\n" }];
+      s.scenario({ "implement:instruct": [{ bash: [{ command: "bun gen.ts", files }], writes }] });
+      const r = s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Generate it." } as Parameters<typeof s.loop.instruct>[2]);
+      expect(r.status).toBe(202);
+      await s.loop.idle(s.task);
+      // The checks were green, and nothing of the loop is left to do.
+      expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+      const w = wire(s);
+      setGrant(s, true);
+      const hold = "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.";
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect([opening(s), held(s)]).toEqual([[], hold]);
+      const next = w.make();
+      setGrantHold(s.db, s.part().id, null);
+      next.recover(s.db);
+      await w.rest(() => held(s) !== undefined, next);
+      expect([opening(s), held(s)]).toEqual([[], hold]);
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "an own review whose check step gave no verdict stops the opening and starts no new review (AC-PRG34)",
+    async () => {
+      const found = [{ review: review([point("blocker")]) }, { review: review([]) }];
+      const s = await reviewed(await multiTask({ forge: true, seq: { review: found, verify: [{ verify: { nothing: true } }] } }));
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect(opening(s)).toEqual([]);
+      expect(held(s)).toBe("The own review of this part is not complete. Look at the change, then open the PR.");
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "Go on without these fixes releases the build, not the PR (AC-PRG34)",
+    async () => {
+      const found = [{ review: review([point("blocker")]) }, { review: review([]) }];
+      const s = await multiTask({ forge: true, seq: { review: found } });
+      s.db.query("UPDATE task_part SET state = 'implementing'").run();
+      s.loop.build(s.db, s.task);
+      await s.loop.idle(s.task);
+      expect(s.blocked()?.kind).toBe("blocker");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "without" }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect(opening(s)).toEqual([]);
+      expect(held(s)).toBe("You went on without fixes for some review points. Look at them, then open the PR.");
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "a clean update from the base has no own review at its commit, so the part waits for the click (AC-PRG35)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      await remoteCommit(s.m.app, "main", { "src/other.ts": "export const other = 1;\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect(opening(s)).toEqual([]);
+      expect(held(s)).toBe("No own review covers the newest commit. Look at the change, then open the PR.");
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "a failed own review of a submodule runs again after Continue, and a reviewed submodule gets no second review (AC-PRG7)",
+    async () => {
+      const seq = { review: [{ review: review([]) }, { exitCode: 3, stderr: "boom" }, { review: review([]) }] };
+      const s = await multiTask({ forge: true, seq });
+      s.db.query("UPDATE task_part SET state = 'implementing'").run();
+      s.loop.build(s.db, s.task);
+      await s.loop.idle(s.task);
+      expect(s.blocked()?.text).toContain("the own review of part 1 failed");
+      const reviews = () => s.flow().filter((f) => f.startsWith("review:review:"));
+      expect(reviews()).toEqual(["review:review:ok", "review:review:failed"]);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      const all = ["review:review:ok", "review:review:failed", "review:review:ok"];
+      expect([reviews(), s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual([all, "self_reviewed", false]);
+      const lib = s.db.query("SELECT id FROM task_repo WHERE role = 'submodule'").get() as { id: number };
+      const last = s.db.query("SELECT idem_key AS k FROM review_run WHERE kind = 'review' ORDER BY id DESC").get() as { k: string };
+      expect(last.k).toContain(`:review:${lib.id}:`);
+
+      // A new commit of the main repository leaves the submodule as it is.
+      const writes = [{ path: "repo/src/feature.ts", text: "export const feature = 'works again';\n" }];
+      s.scenario({ "implement:instruct": [{ writes }], review: [{ review: review([]) }] });
+      const r = s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Again." } as Parameters<typeof s.loop.instruct>[2]);
+      expect(r.status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([reviews().length, s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual([4, "self_reviewed", false]);
     },
     SLOW,
   );

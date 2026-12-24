@@ -9,7 +9,7 @@ import type { Database } from "bun:sqlite";
 import type { ClaimedTaskEvent, PartWaitKind, TaskRowDto } from "../../shared/dto";
 import { type PartKind, RUN_CANCELLED, type TaskEventKind } from "../../shared/task";
 import { rowStatus } from "../../shared/task-status";
-import { baseCheckOf, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
+import { baseCheckOf, opensItself, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
 
 const SQL = {
   last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref NOT LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
@@ -30,12 +30,17 @@ const SQL = {
     AND json_extract(blocked_json, '$.kind') IS NOT 'held' ORDER BY ord`,
   // A part waits for its PR only while its task builds, neither the part nor the task holds a reason, and no step of it waits or runs,
   // such as "Fix these too" or an update. spec-pr-path.md section 4.2: the spec part waits for its spec PR too.
-  ready: `SELECT p.id, p.ord, p.head, p.kind FROM task_part p JOIN task t ON t.id = p.task AND t.state = 'implementing'
+  ready: `SELECT p.id, p.ord, p.head, p.kind, p.state FROM task_part p JOIN task t ON t.id = p.task AND t.state = 'implementing'
     WHERE p.task = $task AND p.state = 'self_reviewed' AND p.blocked_json IS NULL AND t.blocked_json IS NULL
     AND NOT EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')) ORDER BY p.ord`,
   // spec-pr-path.md section 4.4: the spec part after the spec gate passed.
   spec: "SELECT head FROM task_part WHERE task = $task AND kind = 'spec' AND state = 'approved' ORDER BY ord LIMIT 1",
   opened: "SELECT ord, kind FROM task_part WHERE id = $part AND remote_pr IS NOT NULL",
+  part: "SELECT id, ord, head, kind, state FROM task_part WHERE id = $part",
+  told: "SELECT 1 FROM task_event WHERE task = $task AND kind = 'part_ready' AND ref = $ref",
+  // An opening after the newest commit of the part.
+  tried: `SELECT 1 FROM task_step WHERE part = $part AND kind IN ('push', 'pr') AND id > (SELECT COALESCE(MAX(id), 0) FROM task_step
+    WHERE part = $part AND kind IN ('commit', 'update') AND state = 'ok') LIMIT 1`,
 };
 
 export const RESTART_TEXT = "The app restarted and stopped this task. Continue goes on from there.";
@@ -43,23 +48,31 @@ export const RESTART_TEXT = "The app restarted and stopped this task. Continue g
 export const specApprovedText = (key: string) => `Colleagues approved the plan of ${key}. Part 1 starts.`;
 export const specReadyText = (key: string) => `The plan of ${key} is ready for its spec PR.`;
 
-type Ready = { id: number; ord: number; head: string | null; kind: PartKind };
+type Ready = { id: number; ord: number; head: string | null; kind: PartKind; state: string };
 // parts: the count of the code parts.
 const readyText = (key: string, p: Ready, parts: number) =>
   p.kind === "spec" ? specReadyText(key) : `Part ${p.ord} of ${parts} is ready for its PR.`;
 // spec.md section 6.13: the ref of part_ready is the part ID and its head, so a new head after a fix notifies again.
-const readyRef = (p: Ready) => `${p.id}@${p.head ?? ""}`;
+const readyRef = (p: Pick<Ready, "id" | "head">) => `${p.id}@${p.head ?? ""}`;
 
-// spec.md section 6.38, AC-PRG28: the part heads that the PR grant handed back to the user, per database. While the grant is on, only
-// such a head gives part_ready, because the app can still open the PR of another one by itself.
-const handed = new WeakMap<Database, Map<number, string | null>>();
-export function handBack(db: Database, part: number, head: string | null) {
-  handed.set(db, (handed.get(db) ?? new Map()).set(part, head));
-}
 // AC-PRG3: the ref of the part_ready event of an opened PR. The kind stays, so the CHECK of the table needs no migration.
 const OPENED = "opened|";
 export const noteOpened = (db: Database, task: number, part: number, now: number) =>
   insert(db, task, "part_ready", `${OPENED}${part}`, now);
+// AC-PRG28: the ref of the one event of an opening that failed or that the app refused, by the part head. It takes the place of part_ready
+// and of the "open-failed" wait. openingFailed: only for a part that is not done with its PRs.
+const UNOPENED = "failed|";
+export const openingFailed = (db: Database, part: number) => db.query(SQL.tried).get({ part }) !== null;
+const unopenedRef = (p: { id: number; head: string | null }) => `${UNOPENED}${readyRef(p)}`;
+const told = (db: Database, task: number, p: { id: number; head: string | null }) =>
+  db.query(SQL.told).get({ task, ref: unopenedRef(p) }) !== null;
+export const noteUnopened = (db: Database, task: number, part: number, now: number) =>
+  insert(db, task, "part_ready", unopenedRef(db.query(SQL.part).get({ part }) as Ready), now);
+// The grant tells of the failed opening of this part itself.
+function grantTells(db: Database, task: number, part: number, grant: boolean) {
+  const p = db.query(SQL.part).get({ part }) as Ready | null;
+  return p !== null && (told(db, task, p) || (grant && p.state === "self_reviewed" && openingFailed(db, part)));
+}
 
 // The spec part of a task that colleagues approved, with the head of its PR, the ref of spec_approved.
 const approvedSpec = (db: Database, id: number) => db.query(SQL.spec).get({ task: id }) as { head: string | null } | null;
@@ -148,10 +161,11 @@ export function noteTaskWaits(
   let added = false;
   for (const id of ids) {
     const t = taskRow(db, id);
+    const grant = t !== null && taskSettingsOf(t).autoOpen === true;
     if (t && t.closed_at === null) {
-      const grant = taskSettingsOf(t).autoOpen === true;
+      // AC-PRG28: no notice while the app can still open the PR by itself.
       for (const p of db.query(SQL.ready).all({ task: id }) as Ready[])
-        if ((!grant || handed.get(db)?.get(p.id) === p.head) && insert(db, id, "part_ready", readyRef(p), now)) added = true;
+        if (!opensItself(db, t, p) && !told(db, id, p) && insert(db, id, "part_ready", readyRef(p), now)) added = true;
       const spec = approvedSpec(db, id);
       if (spec && insert(db, id, "spec_approved", spec.head ?? "", now)) added = true;
     }
@@ -161,7 +175,9 @@ export function noteTaskWaits(
       const last = s.prs.get(id) ?? lastRef(db, SQL.lastPr, id)?.slice(PR.length).split(",") ?? [];
       const keys = prKeys(db, id, pr.keys, last);
       s.prs.set(id, keys);
-      if (keys.some((k) => !last.includes(k)) && insert(db, id, "needs_you", `${PR}${keys.join(",")}@${now}`, now)) added = true;
+      const mine = (k: string) => k.endsWith(":open-failed") && grantTells(db, id, Number(k.slice(0, k.indexOf(":"))), grant);
+      if (keys.some((k) => !last.includes(k) && !mine(k)) && insert(db, id, "needs_you", `${PR}${keys.join(",")}@${now}`, now))
+        added = true;
     }
     // After a restart, the newest event gives the last wait, so a wait that goes on does not notify again.
     if (!m.has(id)) m.set(id, lastRef(db, SQL.last, id));
@@ -189,6 +205,16 @@ function eventText(db: Database, t: TaskRow, r: EventRow, me: string | null): st
     return p.kind === "spec"
       ? `The app opened the spec PR of ${t.key}.`
       : `The app opened the PR of part ${p.ord} of ${rowDto(db, t, me).progress.parts}.`;
+  }
+  if (r.ref.startsWith(UNOPENED)) {
+    const part = Number(r.ref.slice(UNOPENED.length, r.ref.indexOf("@")));
+    const p = db.query(SQL.part).get({ part }) as Ready | null;
+    const { waits, parts } = rowDto(db, t, me).progress;
+    if (!p || unopenedRef(p) !== r.ref || !waits.some((w) => w.part === part && (w.kind === "open-pr" || w.kind === "open-failed")))
+      return null;
+    return p.kind === "spec"
+      ? `The app could not open the spec PR of ${t.key}.`
+      : `The app could not open a PR of part ${p.ord} of ${parts}.`;
   }
   if (r.kind === "part_ready") {
     const p = (db.query(SQL.ready).all({ task: t.id }) as Ready[]).find((x) => readyRef(x) === r.ref);

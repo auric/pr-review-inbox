@@ -2509,9 +2509,10 @@ export type TaskPartDto = {
   // running, stopped, failed, or red checks).
   ci: { step: number; head: string; cause: CiCause | null; quote: string | null; found: boolean; changed: boolean | null } | null; // The PR of the part: "Description may be out of date". null: no PR or no chip.
   descriptionStale: DescriptionStale | null;
-  // spec.md section 6.38, AC-PRG31: the changed repositories ("PROJ/repo") for which no check ran, while only that stops the app from
-  // opening the PRs of the part. Else []. The routes set it from the PR grant (tasks/grant.ts).
-  noChecks: string[];
+  // spec.md section 6.38, AC-PRG31: why the app waits for the user's click on this part and what to look at, as ready sentences. Absent:
+  // the PR grant is off, the app still works, the part has its PR, or the wait needs no reason. A failed push has its text in the error of
+  // its row (TaskDto.prs). The routes set it from tasks/grant.ts.
+  grantHold?: string;
 };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a
@@ -2626,7 +2627,8 @@ export type PartWaitKind =
   | "build"
   | "changes";
 // part: the task_part ID. n: the count of open-failed, late-pr, replies, sorted, and comments. head: the commit of a failed build.
-export type PartWait = { part: number; kind: PartWaitKind; n: number | null; head: string | null };
+// auto (spec.md section 6.38, AC-PRG38): only for open-pr. The PR grant still opens the PRs of the part by itself, so the user does nothing.
+export type PartWait = { part: number; kind: PartWaitKind; n: number | null; head: string | null; auto?: true };
 
 // GET /api/tasks. A row of the Tasks view. progress: the facts of the status line (spec.md section 6.12, Inbox). part: the ordinal of
 // the first code part that did not merge, 0 before the build. waits: the parts that wait for the

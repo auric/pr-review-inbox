@@ -1035,6 +1035,9 @@ const Q = {
     AND s.id > ${MARK} ORDER BY i.id`,
   reviewAt: `SELECT s.id, s.run FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.kind = 'review'
     AND s.state = 'ok' AND r.idem_key LIKE $key ORDER BY s.id DESC LIMIT 1`,
+  // An own review of one changed repository that ended ok, after the work commit at any head, or at the head of at.
+  subReviewed: `SELECT 1 FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.kind = 'review' AND s.item = 'review'
+    AND s.state = 'ok' AND ((s.id > $after AND r.idem_key LIKE $row) OR r.idem_key LIKE $at) LIMIT 1`,
   redBeforeSeen: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'check' AND item = $item
     AND json_extract(detail_json, '$.redBefore') = 1 AND id > ${MARK} LIMIT 1`,
   rerun: `SELECT id FROM task_step WHERE part = $part AND json_extract(detail_json, '$.rerun') = 1 AND id > ${MARK}`,
@@ -1096,10 +1099,13 @@ const refusedOf = (db: Database, task: number) =>
     ),
   );
 
+// The step of the newest commit of Claude's work, 0 for none.
+const workCommit = (db: Database, part: number) =>
+  Math.max(...[Q.workCommit, Q.resolvedUpdate].map((q) => (db.query(q).get({ part }) as { id: number | null }).id ?? 0));
+
 // part-session.md section 9.3.3, guard review: the own review runs of a part after the newest commit of Claude's work. null: the part
 // has no such commit.
-function reviewsAfterWork(db: Database, part: number): number[] | null {
-  const after = Math.max(...[Q.workCommit, Q.resolvedUpdate].map((q) => (db.query(q).get({ part }) as { id: number | null }).id ?? 0));
+function reviewsAfterWork(db: Database, part: number, after = workCommit(db, part)): number[] | null {
   return after ? (db.query(Q.reviewsAfter).all({ part, after }) as { run: number }[]).map((r) => r.run) : null;
 }
 
@@ -2164,10 +2170,18 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // part-session.md section 9.3.3, guard review: a commit of Claude's work has no own review yet, or an own review after it holds a
-  // confirmed blocker or major point.
-  function reviewDue(c: Ctx) {
-    const runs = reviewsAfterWork(c.db, c.part.id);
-    return runs !== null && (!runs.length || runs.some((run) => mustFix(pointsOf(c, run)).length > 0));
+  // confirmed blocker or major point. Each changed submodule and added repository needs its own review too. An unchanged head keeps its
+  // stored review and writes no row, so a review at the current head also counts.
+  async function reviewDue(c: Ctx) {
+    const part = c.part.id;
+    const after = workCommit(c.db, part);
+    const runs = reviewsAfterWork(c.db, part, after);
+    if (runs === null) return false;
+    if (!runs.length || runs.some((run) => mustFix(pointsOf(c, run)).length > 0)) return true;
+    return (await changedSubs(c)).some((s) => {
+      const row = `task:${c.id}:part:${part}:review:${s.tree.row.id}:`;
+      return c.db.query(Q.subReviewed).get({ part, after, row: `${row}%`, at: `${row}${s.head}:%` }) === null;
+    });
   }
 
   // spec.md section 6.7, Line endings, Repair (AC-B171): a part with line-ending-only changes from before the line end rule gets one
@@ -3102,7 +3116,7 @@ export function createLoop(opts: LoopOptions) {
   // The own review after an update with a resolve run (part-session.md section 9.3.3, Q57): GO with the guard review, round by round,
   // while the review is due. GO picks no other phase here, so the update adds no setup or baseline step.
   async function ownReview(c: Ctx) {
-    while (reviewDue(c)) {
+    while (await reviewDue(c)) {
       send(c, { type: "GO" }, { review: true });
       // A stored review at an unchanged head writes no row, so CLEAN ends the rounds.
       if (!(await reviewRound(c))) return;
@@ -3496,7 +3510,7 @@ export function createLoop(opts: LoopOptions) {
         c.part.state === "implementing" &&
         c.db.query(Q.buildCommit).get({ part: c.part.id }) !== null &&
         c.db.query(Q.criticRan).get({ part: c.part.id }) === null,
-      review: reviewDue(c),
+      review: await reviewDue(c),
     };
   }
 
@@ -6198,6 +6212,14 @@ export function createLoop(opts: LoopOptions) {
       if (!t || !part || part.adopted) return true;
       const facts = await factsOf(await context(db, t, part));
       return phaseMachine.resolveState({ value: "idle", context: facts }).can({ type: "GO" });
+    },
+
+    // spec.md section 6.38, AC-PRG33: the untracked files on disk that no commit holds, less the files of the app and of the setup and check
+    // commands. The checks saw them, and a push does not send them.
+    async leftFiles(db: Database, id: number, partId: number): Promise<string[]> {
+      const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow);
+      const own = appFiles(c);
+      return (await dirty(c.trees, true)).filter((p) => !own.has(p)).sort();
     },
 
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.
