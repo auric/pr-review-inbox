@@ -52,8 +52,8 @@ import {
 
 export { GOALS, type Goal, SWAP_FLAGS, type Swap } from "./verdict";
 
-export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--slice <n>=<slice>]... [--optional <n>]... [--control <c.json>[,<more.json>] [--control-range "<reason>"]] [--v-from <control.json>] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
-       bun run eval:measure -- --control <c.json>[,<more.json>] --extend --blocks N --results <folder> [--model <id>] [--effort <effort>] [--control-range "<reason>"] [--real]
+export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--advisor off] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--slice <n>=<slice>]... [--optional <n>]... [--control <c.json>[,<more.json>] [--control-range "<reason>"]] [--v-from <control.json>] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
+       bun run eval:measure -- --control <c.json>[,<more.json>] --extend --blocks N --results <folder> [--model <id>] [--effort <effort>] [--advisor off] [--control-range "<reason>"] [--real]
        bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--goal <goal>] [--slice <slice>] [--optional] [--final]
        bun run eval:measure -- record <wave folder> [--control <c.json>[,<more.json>]] | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
 An arm is <variant>[+<variant>]@<subset>, or @<subset> for a swap arm: the shipped profile without a variant, with the --swap changes of the arm. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set, without each dev case and each PR group of that file), large (the cases with the large field), or all. With --design, a dev case in a subset blocks a pass: use out:<the --design file>.
@@ -62,11 +62,13 @@ The control is the shipped profile without a variant. It runs the cases of all a
 --swap: a model, effort, or advisor change of swap arm n with goal gain or cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). advisor and verifier-advisor take only the value off: no advisor in the whole review, or none in the check. plan.json keeps it, and the runs of the arm apply it. At most 2 swap arms per phase (main, reviewer, verify); with 2, their final verdicts read the 95% interval (C2). A swap arm with only verifier swaps, or with none, replays the finder calls of the control.
 --slice: the case slice of arm n with goal target: ${SLICES.join(", ")} (C3). plan.json keeps it.
 --optional: arm n is an optional switch, so c has no limit, and the report gives c beside d. Without it, the arm is a change of the default, and the limit of c applies. plan.json keeps it.
---control: finished control files of an earlier wave. The arms compare with their pooled runs, and no new control run starts. A replay or rescore arm uses the first file only. The set, prompt version, profile, model, effort, and CLI version must be the same, and so must the files that a review run executes.
+--control: finished control files of an earlier wave. The arms compare with their pooled runs, and no new control run starts. A replay or rescore arm uses the first file only. The set, prompt version, profile, model, effort, advisor, and CLI version must be the same, and so must the files that a review run executes.
 --control-range: the reason why the control still counts when those files differ. The output and plan.json keep it.
 --extend: no arms. Each block adds one control run on each case of --control with a counted must-find, in a new result file. Give the old and the new file with --control to the next arms.
 --v-from: a stored control result with 2 repeats or more. The A/A of its repeats 1 and 2 gives V. A gain arm of class arms does not start when 1.645 × SE_B is above 6 points (C5). Without it, the check is skipped.
---effort: the effort of all runs. Default: medium. --design: the result file of the design set. A compared case in it refuses a pass.
+--effort: the effort of all runs. Default: medium.
+--advisor off: the control and each arm run without the advisor. Give it for a --control file that ran with --advisor off. Without it, all runs have the advisor of the measured profile. plan.json keeps it. An advisor swap changes nothing then, so it is refused.
+--design: the result file of the design set. A compared case in it refuses a pass.
 --no-design-waiver: the reason to run without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no arm passes.
 A result file of verdict can end in #<repeat> to keep one repeat, for example r6.json#2.
 Without --real, the plan and the open label work print. Nothing runs and nothing changes. --real needs --model.
@@ -91,6 +93,8 @@ export type Wave = {
   blocks: number;
   model: string | null;
   effort: Effort;
+  // --advisor of all runs. null: the advisor of the profile.
+  advisor: "off" | null;
   real: boolean;
   runner: string[] | null;
   arms: WaveArm[];
@@ -255,6 +259,8 @@ type PlanKey = {
   blocks: number;
   model: string | null;
   effort: string;
+  // Absent: the advisor of the profile.
+  advisor?: "off";
   design: string | null;
   control: { cases: string; count: number };
   arms: {
@@ -291,6 +297,7 @@ const planKey = (w: Wave): PlanKey => ({
   blocks: w.blocks,
   model: w.model,
   effort: w.effort,
+  ...(w.advisor && { advisor: w.advisor }),
   design: w.design && casesHash(w.design),
   control: { cases: casesHash(w.control), count: w.control.length },
   arms: w.arms.map((a) => ({
@@ -315,6 +322,8 @@ export function planRefusal(p: PlanKey, now: PlanKey): string | null {
   if (p.blocks !== now.blocks) return `${it} --blocks ${p.blocks}, but this command has --blocks ${now.blocks}.`;
   if (now.model !== null && p.model !== now.model) return `${it} --model ${p.model}, but this command has --model ${now.model}.`;
   if (p.effort !== now.effort) return `${it} --effort ${p.effort}, but this command has --effort ${now.effort}.`;
+  const advisor = (x: PlanKey) => (x.advisor ? `--advisor ${x.advisor}` : "no --advisor");
+  if (p.advisor !== now.advisor) return `${it} ${advisor(p)}, but this command has ${advisor(now)}.`;
   if (p.design !== now.design) return `${it} another --design set.`;
   if (p.stored !== now.stored) return `${it} another stored control. Give the same --control files, without new runs in them.`;
   // A plan.json made before the goal field: its arms had goal gain and no swap.
@@ -370,11 +379,14 @@ export function foreignRefusal(w: Wave, since: string | null): string | null {
     : null;
 }
 
+// The run.ts flag of a wave without the advisor.
+const advisorArgs = (x: Pick<Wave, "advisor">) => (x.advisor ? ["--advisor", x.advisor] : []);
+
 // bug-set.md WP-BS4: the control files of --control. Throws when a setting of a file differs from the control that this command would run.
 // run.ts resumeRefusal holds the rule, so a stored control fits exactly when run.ts could continue it. The model has its own check,
 // because resumeRefusal leaves it to the run. wave() checks the CLI version and the code.
 function storedControl(o: Options, all: EvalCase[]): Stored {
-  const p = parseOptions(["--set", "local", ...(o.model ? ["--model", o.model] : []), "--effort", o.effort]);
+  const p = parseOptions(["--set", "local", ...(o.model ? ["--model", o.model] : []), "--effort", o.effort, ...advisorArgs(o)]);
   if ("error" in p) throw new Error(p.error);
   const e = evalProfile(p);
   if ("error" in e) throw new Error(e.error);
@@ -406,6 +418,7 @@ function storedControl(o: Options, all: EvalCase[]): Stored {
         verifier: profile.verifier.mode,
         verifierEffort: verifierEffort(profile),
         ...(profile.verifier.model && { verifierModel: profile.verifier.model }),
+        ...(o.advisor && { advisor: o.advisor }),
         reviewerMode: profile.reviewer.mode,
         recheck: RECHECK_POSTED,
       },
@@ -480,6 +493,7 @@ export function resolveWave(o: Options): Wave {
     blocks: o.blocks,
     model: o.model,
     effort: o.effort,
+    advisor: o.advisor,
     real: o.real,
     runner: o.runner,
     arms,
@@ -580,7 +594,7 @@ export function planText(w: Wave): string {
       }),
   ];
   return [
-    `eval:measure plan: ${many(w.blocks, "block")}, model ${w.model ?? "not given (--real needs it)"}, effort ${w.effort}.`,
+    `eval:measure plan: ${many(w.blocks, "block")}, model ${w.model ?? "not given (--real needs it)"}, effort ${w.effort}${w.advisor ? ", no advisor" : ""}.`,
     w.extend
       ? `Control: ${w.blocks} more runs on ${many(w.control.length, "case")} with a counted must-find. The stored control has ${many(w.stored?.pooled.cases.length ?? 0, "case")}.`
       : w.stored
@@ -703,6 +717,8 @@ export type Options = {
   blocks: number;
   model: string | null;
   effort: Effort;
+  // --advisor of all runs. null: the advisor of the profile.
+  advisor: "off" | null;
   results: string;
   design: string | null;
   waiver: string | null;
@@ -786,6 +802,7 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
     blocks?: string;
     model?: string;
     effort?: string;
+    advisor?: string;
     results?: string;
     design?: string;
     "no-design-waiver"?: string;
@@ -809,6 +826,7 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
         blocks: { type: "string" },
         model: { type: "string" },
         effort: { type: "string", default: "medium" },
+        advisor: { type: "string" },
         results: { type: "string" },
         design: { type: "string" },
         "no-design-waiver": { type: "string" },
@@ -838,11 +856,17 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
   if (model && !model.success) return { error: "--model must be a model alias such as opus, or a full model ID such as claude-opus-5-5." };
   const effort = v.effort ?? "medium";
   if (!(EFFORTS as readonly string[]).includes(effort)) return { error: `--effort must be one of ${EFFORTS.join(", ")}.` };
+  if (v.advisor !== undefined && v.advisor !== "off") return { error: "--advisor takes only the value off." };
   const real = v.real === true || runner !== null;
   if (real && !model) return { error: "--real needs --model, so each run pins the same model." };
   const arms = v.arms?.split(",") ?? [];
   const g = parseGoals(v.goal ?? [], v.swap ?? [], arms.length, v.slice ?? []);
   if ("error" in g) return g;
+  const idle = v.advisor ? g.swaps.flatMap((s, k) => s.filter((x) => x.flag.endsWith("advisor")).map((x) => ({ k, x })))[0] : undefined;
+  if (idle)
+    return {
+      error: `--swap ${idle.k + 1}=${idle.x.flag}:off changes nothing: --advisor off runs each arm without the advisor. Leave out the swap.`,
+    };
   const named = (v.optional ?? []).map(Number);
   const bad = named.findIndex((n) => !Number.isInteger(n) || n < 1 || n > arms.length);
   if (bad >= 0) return { error: `--optional ${v.optional?.[bad]}: give the arm number 1 to ${arms.length}.` };
@@ -861,6 +885,7 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
     blocks: repeat.repeat,
     model: model?.data ?? null,
     effort: effort as Effort,
+    advisor: v.advisor ? "off" : null,
     results: resolve(v.results),
     design: v.design === undefined ? null : resolve(v.design),
     waiver: v["no-design-waiver"]?.trim() ?? null,
@@ -888,6 +913,7 @@ function runArgs(w: Wave, part: string, b: number, file: string | null): string[
     ...(a?.variants.length ? ["--variants", a.variants.join(",")] : []),
     ...(model ? ["--model", model] : []),
     ...["--effort", swap("effort") ?? w.effort],
+    ...advisorArgs(w),
     ...phase,
     // run.ts recorder: repeat b replays <case>-<b>-<k>.json, so the control must have run repeat b first.
     ...(a?.cls === "replay" && control ? ["--replay-find", control] : []),
@@ -1030,7 +1056,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
     }
     if (at.dirty) console.log("Warning: the checkout has uncommitted changes. A later change of them is not detected.");
     console.log(
-      `Wave: ${many(w.blocks, "block")}, ${many(w.arms.length, "arm")}, model ${p.model}, effort ${p.effort}, commit ${p.commit}, CLI ${p.cliVersion}.`,
+      `Wave: ${many(w.blocks, "block")}, ${many(w.arms.length, "arm")}, model ${p.model}, effort ${p.effort}${p.advisor ? ", no advisor" : ""}, commit ${p.commit}, CLI ${p.cliVersion}.`,
     );
   }
   const cli = w.runner ? ["--runner", ...w.runner] : ["--real"];

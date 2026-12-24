@@ -270,9 +270,12 @@ function standIns(s: Script = {}) {
         // As run.ts evalProfile and its requested field: the model and verifier flags reach the profile, and a replay names its recording.
         const verifier = { ...(p.verifierModel && { model: p.verifierModel }), ...(p.verifierEffort && { effort: p.verifierEffort }) };
         r.profile = { ...r.profile, ...(p.model && { model: p.model }), ...(Object.keys(verifier).length && { verifier }) };
+        if (p.advisor) r.profile.advisor = null;
+        if (p.effort) r.profile.effort = p.effort;
         r.requested = {
           model: p.model ?? "default",
           effort: p.effort ?? "default",
+          ...(p.advisor && { advisor: p.advisor }),
           ...(p.replayFind && { replayOf: basename(p.replayFind) }),
         };
       }
@@ -415,7 +418,12 @@ describe("arms and classes (measurement.md B1)", () => {
       error: "--blocks must be 1 to 10.",
     });
     expect(parseMeasure([...base, "--effort", "huge"])).toMatchObject({ error: expect.stringContaining("--effort must be one of") });
-    expect(parseMeasure(base)).toMatchObject({ real: false, model: null, effort: "medium", blocks: 2, waiver: null });
+    expect(parseMeasure([...base, "--advisor", "on"])).toEqual({ error: "--advisor takes only the value off." });
+    for (const flag of ["advisor", "verifier-advisor"])
+      expect(parseMeasure(["--arms", "@all", "--blocks", "1", "--results", "r", "--advisor", "off", "--swap", `1=${flag}:off`])).toEqual({
+        error: `--swap 1=${flag}:off changes nothing: --advisor off runs each arm without the advisor. Leave out the swap.`,
+      });
+    expect(parseMeasure(base)).toMatchObject({ advisor: null, real: false, model: null, effort: "medium", blocks: 2, waiver: null });
     expect(parseMeasure([...base, "--no-design-waiver", " A free pilot. "])).toMatchObject({ waiver: "A free pilot.", design: null });
     for (const bad of [[" "], ["A free pilot.", "--design", "d.json"]])
       expect(parseMeasure([...base, "--no-design-waiver", ...bad])).toEqual({
@@ -537,6 +545,9 @@ describe("block order and arm states (measurement.md B2)", () => {
     );
     expect(planRefusal(key, { ...key, model: "sonnet" })).toContain("--model opus");
     expect(planRefusal(key, { ...key, effort: "high" })).toContain("--effort medium");
+    expect(planRefusal({ ...key, advisor: "off" }, key)).toBe(
+      "Refused: the wave in this folder ran --advisor off, but this command has no --advisor.",
+    );
     expect(planRefusal(key, { ...key, design: "d" })).toContain("another --design set");
     expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: architecture@all");
     // C0.1: a plan.json made before the goal field reads as goal gain with no swap.
@@ -1649,6 +1660,60 @@ describe("a stored control (--control and --extend)", () => {
     const two = await capture(() => main([...base, "--blocks", "2"], standIns().deps));
     expect(two.text).toContain("replays the first stored control file, which has 1 repeat.");
   });
+
+  test(
+    "--advisor off: a control without the advisor is accepted, each run gets the flag, and the verdict names only the effort swap",
+    async () => {
+      const like = stored(1, ids, {
+        profile: { ...stored().profile, advisor: null },
+        requested: { ...stored().requested, advisor: "off" } as EvalResult["requested"],
+      });
+      const control = save("control", like);
+      const swap = ["--arms", "@all", "--swap", "1=effort:high", "--control", control];
+      const bare = await capture(() => main(cmd(folder("no-flag"), 1, swap), standIns().deps));
+      expect(bare.code).toBe(2);
+      expect(bare.text).toContain("Refused: the stored control ran requested advisor off, but this run has none.");
+      const other = save("control", stored(1));
+      const wrong = await capture(() =>
+        main(cmd(folder("with"), 1, ["--arms", "@all", "--control", other, "--advisor", "off"]), standIns().deps),
+      );
+      expect(wrong.code).toBe(2);
+      expect(wrong.text).toContain("Refused: the stored control ran requested advisor none, but this run has off.");
+
+      const results = folder("no-advisor");
+      const s = standIns({ like });
+      const args = cmd(results, 1, [...swap, "--advisor", "off"]);
+      const { code, text } = await capture(() => main(args, s.deps));
+      expect(code).toBe(0);
+      expect(text).toContain("effort medium, no advisor, commit abc123");
+      expect(text).toContain("effort:high");
+      expect(text).not.toContain("advisor:off");
+      expect(text).not.toContain("different advisors");
+      const [run] = runs(s.calls);
+      expect(runs(s.calls)).toHaveLength(1);
+      expect(argvAfter(run?.args ?? [], "--effort")).toBe("high");
+      expect(run?.args?.join(" ")).toContain("--advisor off");
+      expect(read<Plan>(join(results, "plan.json"))).toMatchObject({ advisor: "off", effort: "medium" });
+      // A continue without the option, on a control that ran in the wave, so only plan.json can refuse it.
+      const live = folder("live");
+      const wave = ["--arms", "@all", "--swap", "1=effort:high"];
+      const s2 = standIns({ like, labelCode: () => 1 });
+      expect((await capture(() => main(cmd(live, 1, [...wave, "--advisor", "off"]), s2.deps))).code).toBe(1);
+      expect(runs(s2.calls).map((c) => [c.part, argvAfter(c.args ?? [], "--effort"), argvAfter(c.args ?? [], "--advisor")])).toEqual([
+        ["control", "medium", "off"],
+        ["arm1-base", "high", "off"],
+      ]);
+      const next = await capture(() => main(cmd(live, 1, wave), standIns().deps));
+      expect(next.code).toBe(2);
+      expect(next.text).toContain("ran --advisor off, but this command has no --advisor.");
+      const grown = standIns({ like });
+      expect(
+        (await capture(() => main(cmd(folder("grown"), 1, ["--control", control, "--extend", "--advisor", "off"]), grown.deps))).code,
+      ).toBe(0);
+      expect(argvAfter(runs(grown.calls)[0]?.args ?? [], "--advisor")).toBe("off");
+    },
+    SLOW,
+  );
 
   test(
     "--control-range: a written reason lets an arm run when the code differs, and plan.json and the output keep it",
