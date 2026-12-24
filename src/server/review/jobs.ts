@@ -660,6 +660,8 @@ export type ImplementRunStart = {
   readOnly?: true;
   // A comment run of a task part: its result has the verdicts cannot and objection in place of pushback (shared/task.ts commentsResult).
   comments?: true;
+  // docs/plans/review-v2/add-repo.md section 4.1: the run may ask for another repository, so its schema has needsRepo.
+  askRepo?: true;
   // docs/plans/review-v2/writing-subagents.md R1: ImplementSpec agents, the pinned workflow agents of the run. Absent: none.
   agents?: Record<string, AgentDef>;
   started: (db: Database, run: number) => void;
@@ -2943,7 +2945,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 appDir: join(run, "app"),
                 mcpServers,
                 prompt: t.prompt(instructions, lines, note),
-                schema: implementJsonSchema(t.comments),
+                schema: implementJsonSchema(t.comments, t.askRepo),
                 maxTurns: t.maxTurns,
                 model: j.profile.model,
                 effort: j.profile.effort,

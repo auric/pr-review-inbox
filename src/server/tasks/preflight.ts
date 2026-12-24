@@ -58,6 +58,18 @@ async function heads(dataDir: string, remote: BranchRemote, names: string[]): Pr
 const reason = (e: unknown, config: [string, string][] = []) =>
   config.reduce((s, [, v]) => (v ? s.replaceAll(v, "[redacted]") : s), noUrl((e as Error).message));
 
+// true: a branch rule stops a push of branch. A token that cannot read the rules gives false (HTTP 401 for a plain token, Gate G15). Any
+// other failed read throws.
+export async function ruleStops(p: Pick<ForgeProvider, "restrictions">, project: string, repo: string, branch: string): Promise<boolean> {
+  try {
+    const rules = await p.restrictions(project, repo);
+    return rules.some((x) => BLOCKING.has(x.type) && x.matcherType === "BRANCH" && x.matcherId === `refs/heads/${branch}`);
+  } catch (e) {
+    if (e instanceof ForgeError && (e.kind === "auth" || e.kind === "forbidden")) return false;
+    throw e;
+  }
+}
+
 // Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. A first-level
 // submodule without write gets access read with its reason.
@@ -102,15 +114,12 @@ export async function preflight(
       return blocked(`Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
     }
     if (!base || !found.has(base)) return { ...blocked(baseGoneText(base, name)), base: { taskRepo: r.id, branch: base } };
-    // Step 3: the branch rules, only when the token can read them (HTTP 401 for a plain token, Gate G15).
+    // Step 3: the branch rules, only when the token can read them.
     if (p) {
       try {
-        const rules = await p.restrictions(r.project as string, r.repo as string);
-        if (rules.some((x) => BLOCKING.has(x.type) && x.matcherType === "BRANCH" && x.matcherId === `refs/heads/${branch}`))
-          return blocked(ruleText(name, branch));
+        if (await ruleStops(p, r.project as string, r.repo as string, branch)) return blocked(ruleText(name, branch));
       } catch (e) {
-        if (!(e instanceof ForgeError && (e.kind === "auth" || e.kind === "forbidden")))
-          return blocked(`Needs you: the app cannot read the branch rules of ${name}. ${reason(e)}`);
+        return blocked(`Needs you: the app cannot read the branch rules of ${name}. ${reason(e)}`);
       }
     }
     // Step 4 (section 6.16.4): a branch that exists needs the lease of Continue; a lease needs the remote at that commit.

@@ -199,6 +199,7 @@ import {
   liveState,
   prRows,
   type RepoDeps,
+  repoAskLines,
   repoDtos,
   resolveTaskRepos,
   saveMainRepo,
@@ -2190,10 +2191,10 @@ export type TaskResult =
 export const taskFilesOf = (db: Database, dataDir: string, t: TaskRow, o: TaskFileOptions = {}) => taskFileContext(db, dataDir, t, o);
 
 // context/answers.md of a build step: the plan changes, the interview answers, the answered questions of the loop, and the answers of the
-// other tasks of the key (docs/plans/task-builder-v2.md section 7.5).
+// other tasks of the key (docs/plans/task-builder-v2.md section 7.5). The repository requests that the user decided come too.
 export function stepAnswers(db: Database, id: number): ContextFile | null {
   const t = taskRow(db, id);
-  return answersFile(answered(db, id), interviewOf(db, id), t && earlierOf(db, t), planChanges(db, id));
+  return answersFile(answered(db, id), interviewOf(db, id), t && earlierOf(db, t), planChanges(db, id), t ? repoAskLines(db, t) : []);
 }
 const answered = (db: Database, id: number) =>
   (db.query(Q.questions).all({ id }) as FullQuestionRow[]).filter(
@@ -2210,6 +2211,13 @@ function earlierOf(db: Database, t: TaskRow) {
   const rows = earlierAnswers(db, t);
   return { key: t.key, rows, changes: [...new Set(rows.map((r) => r.task))].flatMap((id) => planChanges(db, id)) };
 }
+
+// The last base branch that the user picked for a repository (spec.md section 6.16.3).
+export const lastBaseOf = (db: Database, project: string, repo: string) =>
+  (db.query(Q.lastBase).get({ project, repo }) as { last_base: string | null } | null)?.last_base ?? null;
+export const saveLastBase = (db: Database, project: string, repo: string, base: string, now: number) => {
+  db.query(Q.lastBasePick).run({ project, repo, base, now });
+};
 
 // spec.md section 6.16.3, base preselection: the last pick when the branch search still finds exactly that name, else the default
 // branch of Bitbucket (Gate G13), else the remote HEAD of `git ls-remote --symref`. A failed read goes on to the next source.
@@ -2880,9 +2888,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     let branch: string;
     try {
       branch = await preselectBase({
-        last:
-          (db.query(Q.lastBase).get({ project: input.project, repo: input.repo }) as { last_base: string | null } | null)?.last_base ??
-          null,
+        last: lastBaseOf(db, input.project, input.repo),
         provider: await settings.provider().catch(() => null),
         project: input.project,
         repo: input.repo,
@@ -3382,7 +3388,7 @@ export function createTaskService(opts: TaskServiceOptions) {
         if (merged && adds) saveAllow(db, t.project, t.repo, merged, input.shellWarning ? at : null);
         for (const b of picks) {
           const r = rows.find((x) => x.id === b.taskRepo) as (typeof rows)[number];
-          if (r.role !== "main") db.query(Q.lastBasePick).run({ project: r.project, repo: r.repo, base: b.branch, now: at });
+          if (r.role !== "main") saveLastBase(db, r.project as string, r.repo as string, b.branch, at);
         }
         // spec.md section 6.16: the branch prefix and the existing-branch pick go with the approval. Section 6.20.8: maxOpen and
         // buildsAtOnce too.
@@ -3731,9 +3737,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     }
     let base: string;
     try {
-      const last = (db.query(Q.lastBase).get({ project, repo }) as { last_base: string | null } | null)?.last_base ?? null;
       base = await preselectBase({
-        last,
+        last: lastBaseOf(db, project, repo),
         provider: await settings.provider(),
         project,
         repo,

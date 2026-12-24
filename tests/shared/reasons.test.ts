@@ -19,8 +19,7 @@ const ROUTES = new Set(
   ),
 );
 // part-session.md section 9.3.6: the new routes, and the package that adds each. ps4-plan.md WP-4 built hold, skip, and restart.
-// add-repo.md: WAR-2 adds repo-ask, and then removes this entry and both planned marks.
-const NEW_ROUTES: Record<string, string> = { "POST /tasks/:id/repo-ask": "WAR-2" };
+const NEW_ROUTES: Record<string, string> = {};
 // The kinds that have a cause in the table of section 9.4.
 const CAUSED = ["question", "red", "denied_path", "error", "budget", "size", "stuck"];
 
@@ -69,9 +68,9 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     }
   });
 
-  test("AC-B354: no exit is planned but the exits of repo; each option of an exit parses in taskResumeInput", () => {
+  test("AC-B354: no exit is planned; each option of an exit parses in taskResumeInput", () => {
     const exits = entries.flatMap(([, x]) => [x.primary, ...x.other]);
-    expect(exits.filter((e) => "planned" in e && e.planned)).toEqual([REASON_EXITS.repo.primary, ...REASON_EXITS.repo.other.slice(0, 1)]);
+    expect(exits.filter((e) => "planned" in e && e.planned)).toEqual([]);
     const options = new Set(exits.flatMap((e) => ("option" in e && e.option ? [e.option] : [])));
     // fix-setup-checks.md section 5.3: repair is "Let Claude find a fix", built with WP-FS4, so it is no planned exit.
     // CHECK_STOPS: checks is "Run the checks again", which starts no fix run.

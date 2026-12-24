@@ -3391,7 +3391,7 @@ Check agent (`planCheckAgent(p, budget, subtasks)`; description "Read-only check
 
 ### 6.24 Add a repository to a running task (docs/plans/review-v2/add-repo.md, user answers of 2026-12-23)
 
-The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: WAR-0, WAR-5, and the first part of WAR-4, the button for the PR of a late repository (section 6.12, row k1). The request of sections 6.24.1 to 6.24.3 is approved and not built (WAR-1 to WAR-3).
+The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: WAR-0, WAR-1, WAR-2, WAR-5, and the first part of WAR-4, the button for the PR of a late repository (section 6.12, row k1). The server side of the request of sections 6.24.1 to 6.24.3 is built (WAR-2). Its form on the page is approved and not built (WAR-3).
 
 #### 6.24.1 Decisions
 
@@ -3401,7 +3401,7 @@ The design file holds the transition tables, the checks of the add, and the cont
 - No checks run in the added repository at first, and the app says so (Q14). The commands of the task run in the main repository.
 - A task takes at most 10 added repositories. A part asks at most 10 times.
 
-#### 6.24.2 Behavior (planned)
+#### 6.24.2 Behavior (server built, page planned)
 
 - An implement, fix, or instruct run of a code part can end with `needsRepo`: a repository name and a reason. A repair run cannot ask.
 - The task then waits with the blocked kind `repo`. The changes of the run stay in the worktree. The request stays open after an app restart.
@@ -3411,13 +3411,13 @@ The design file holds the transition tables, the checks of the add, and the cont
 - A failed check writes nothing, and the request stays open. The answer gives one sentence (add-repo.md section 4.2).
 - After the add, Claude goes on in a new session with the kept changes. It can edit both repositories.
 - "Go on without it" refuses the request, and the same session goes on. The app drops a later request for the same repository.
-- "Stop" ends the request. After "Continue", Claude can ask again.
+- "Stop" ends the request, and it ends a running add at once. After "Continue", Claude can ask again.
 - The route is POST /api/tasks/:id/repo-ask with `{version, step, choice: "add" | "refuse"}`. The choice add also takes `project`, `repo`, and an optional `base`.
 - The PR dialog shows one row per changed repository. The row of an added repository says "No checks ran in this repository."
-- Claude's reason never goes into a file that Claude trusts. The app writes its own lines into `step.md` and `answers.md`.
+- Claude's reason never goes into a file that Claude trusts. The app writes its own lines into `step.md` and `answers.md`, and into the plan that the own review reads.
 - No migration is necessary.
 
-#### 6.24.3 Acceptance criteria (planned)
+#### 6.24.3 Acceptance criteria (tests/tasks/repo-ask.test.ts)
 
 - AC-WAR1. A run with `needsRepo` in a small or medium code part without a PR makes the task wait. Its changes stay.
 - AC-WAR2. A run that may not ask makes no request. The Log says why.

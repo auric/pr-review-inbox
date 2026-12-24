@@ -6,7 +6,10 @@
 // per repository, and the task_repo rows. The app never runs `git submodule` and never reads .gitmodules from disk.
 import type { Database } from "bun:sqlite";
 import type { TaskPrDto, TaskRepoDto } from "../../shared/dto";
-import { type PartState, REPO_REASON, type RepoAccess, type RepoRole } from "../../shared/task";
+import { REPO_NAME } from "../../shared/dto";
+import { foldCase } from "../../shared/me";
+import { sameRepo } from "../../shared/noted-pr";
+import { type PartState, REPO_REASON, type RepoAccess, type RepoRole, stepDetail } from "../../shared/task";
 import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider, RepoInfo } from "../bitbucket/provider";
 import { git } from "../review/git";
@@ -240,6 +243,13 @@ const Q = {
     VALUES ($task, 'submodule', $project, $repo, $url, $parent, $path, $depth, $access, $reason, $base, $commit, $pinned, $source, $now)
     RETURNING id`,
   access: "UPDATE task_repo SET access = $access, reason = $reason WHERE id = $id",
+  asks: `SELECT s.part, s.detail_json, p.branch FROM task_step s JOIN task_part p ON p.id = s.part
+    WHERE s.task = $task AND json_type(s.detail_json, '$.repoAsk') = 'object' ORDER BY s.id`,
+  // add-repo.md section 4.2: a proposed or skipped row of the repository becomes the added row.
+  join: `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, base_commit, proposal, created_at)
+    VALUES ($task, 'added', $project, $repo, 0, 'edit', $base, $commit, 'added', $now)
+    ON CONFLICT (task, project, repo) WHERE project IS NOT NULL DO UPDATE SET access = 'edit', base_branch = excluded.base_branch,
+      base_commit = excluded.base_commit, proposal = 'added' WHERE role = 'added' AND proposal <> 'added'`,
 };
 
 type TaskRef = { id: number; project: string; repo: string; target_branch: string; base_commit: string | null; created_at: number };
@@ -322,6 +332,60 @@ export function repoDtos(db: Database, t: TaskRef): TaskRepoDto[] {
     proposalReason: r.proposal_reason,
   }));
 }
+
+// ---------- The repository requests (docs/plans/review-v2/add-repo.md) ----------
+
+// Two names of one repository: "PROJECT/repo", or the slug alone, which is how Claude can write it.
+const sameName = (a: string, b: string) => {
+  const [x, y] = [foldCase(a), foldCase(b)];
+  return x === y || (!x.includes("/") && y.endsWith(`/${x}`)) || (!y.includes("/") && x.endsWith(`/${y}`));
+};
+export const inTask = (rows: readonly TaskRepoRow[], name: string) =>
+  rows.some((r) => r.project !== null && r.repo !== null && sameName(name, `${r.project}/${r.repo}`));
+
+// The requests of a task, oldest first.
+const repoAsks = (db: Database, task: number) =>
+  (db.query(Q.asks).all({ task }) as { part: number; detail_json: string; branch: string }[]).flatMap((r) => {
+    const ask = stepDetail.parse(JSON.parse(r.detail_json)).repoAsk;
+    return ask ? [{ part: r.part, branch: r.branch, ask }] : [];
+  });
+export const refusedRepo = (db: Database, task: number, name: string) =>
+  repoAsks(db, task).some((r) => r.ask.state === "refused" && sameName(r.ask.repo, name));
+export const repoAskCount = (db: Database, task: number, part: number) => repoAsks(db, task).filter((r) => r.part === part).length;
+
+// add-repo.md section 5.5: the lines of the decided requests for step.md and answers.md. Claude trusts both files, so the reason of
+// Claude never goes in, and its name goes in only as a valid repository name.
+export function repoAskLines(db: Database, t: TaskRef): string[] {
+  const rows = taskRepos(db, t);
+  const out = repoAsks(db, t.id).flatMap(({ branch, ask }): string[] => {
+    if (ask.state === "added") {
+      const r = rows.find(
+        (x) =>
+          x.role === "added" &&
+          sameRepo({ project: x.project ?? "", repo: x.repo ?? "" }, { project: ask.project ?? "", repo: ask.slug ?? "" }),
+      );
+      const name = r && `${r.project}/${r.repo}`;
+      return r
+        ? [
+            `The user added ${name} to the task. Its folder is ./${ADDED_ROOT}/${name}, with access edit, on the branch ${branch} from ${r.base_branch}.`,
+          ]
+        : [];
+    }
+    if (ask.state !== "refused" || inTask(rows, ask.repo)) return [];
+    const segments = ask.repo.split("/");
+    const name = segments.length <= 2 && segments.every((s) => REPO_NAME.test(s)) ? ask.repo : "the repository that you asked for";
+    return [`The user refused ${name}. Go on without it, and say in summary what stays open.`];
+  });
+  return [...new Set(out)];
+}
+
+// Writes the row of an added repository. false: the task has a row of this repository that is no proposal.
+export const joinRepo = (
+  db: Database,
+  task: number,
+  r: { project: string; repo: string; base: string; commit: string },
+  now: number,
+): boolean => db.query(Q.join).run({ task, ...r, now }).changes === 1;
 
 // ---------- The code PRs of a part (spec.md section 6.16.8) ----------
 

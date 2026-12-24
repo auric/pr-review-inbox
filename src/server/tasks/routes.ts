@@ -56,6 +56,7 @@ import {
   taskPrInput,
   taskProfileInput,
   taskPrsInput,
+  taskRepoAskInput,
   taskRepoChoiceInput,
   taskRepoListInput,
   taskResumeInput,
@@ -351,6 +352,19 @@ export function createTaskRoutes(opts: {
           const { id } = c.req.valid("param");
           await loop.settle(id);
           return answer(c, loop.allow(db, id, c.req.valid("json")));
+        },
+      )
+      // docs/plans/review-v2/add-repo.md section 5.3: the user adds or refuses the repository that a step asks for.
+      .post(
+        "/tasks/:id/repo-ask",
+        idParam,
+        body(taskRepoAskInput, "Give the task version, the step, and the choice, with the project and the repository to add."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, await loop.repoAsk(db, id, c.req.valid("json")));
         },
       )
       // fix-setup-checks.md section 5.4: Approve or Discard for each command change of a repair run.

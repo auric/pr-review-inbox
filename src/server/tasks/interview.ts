@@ -104,16 +104,17 @@ export function answerHolding(rows: readonly QuestionRow[], quote: string): numb
 // context/answers.md of a task run: the changes of the user (verdict-talk.md section 3), the newest summary of Claude, its unknowns, every
 // answer, and the answers of the earlier tasks of the same Jira key (task-builder-v2.md section 7.5). The user picked or wrote each
 // answer, so the file has no UNTRUSTED banner. An open assumption is no answer of the user, so it stays out. earlier.changes: the changes
-// of those tasks. They only mark an answer, because the plan of another task is not here.
+// of those tasks. They only mark an answer, because the plan of another task is not here. repos: the lines of repoAskLines (repos.ts).
 export function answersFile(
   rows: QuestionRow[],
   interview: TaskInterviewDto | null,
   earlier: { key: string; rows: QuestionRow[]; changes?: PlanChangeRow[] } | null = null,
   changes: readonly PlanChangeRow[] = [],
+  repos: readonly string[] = [],
 ): ContextFile | null {
   const own = rows.filter((q) => q.state !== "assumed");
   const old = earlier?.rows ?? [];
-  if (!own.length && !interview && !old.length && !changes.length) return null;
+  if (!own.length && !interview && !old.length && !changes.length && !repos.length) return null;
   const replaced = [...changes, ...(earlier?.changes ?? [])];
   const answer = (q: QuestionRow, head: string) => {
     const by = replaced.find((c) => c.ask === q.id);
@@ -122,6 +123,7 @@ export function answersFile(
   };
   const out = ["# Answers", "", "The user picked or wrote each answer. An earlier interview run wrote the questions.", ""];
   if (changes.length) out.push(changesText(changes), "");
+  if (repos.length) out.push("## Repositories", "", ...repos.map((l) => `- ${l}`), "");
   if (interview) {
     out.push("## Your summary of the task", "", indentBlock(interview.summary.trim() || "(none)"), "");
     if (interview.unknowns.length) out.push("## Unknowns", "", ...interview.unknowns.map((u) => `- ${oneLine(u)}`), "");

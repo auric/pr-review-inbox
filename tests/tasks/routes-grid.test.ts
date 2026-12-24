@@ -11,7 +11,7 @@ import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { storeTalk } from "../../src/server/tasks/plan-changes";
 import { repoSettings, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
-import type { TaskBlocked, TaskCommand } from "../../src/shared/task";
+import { repoAskText, type TaskBlocked, type TaskCommand } from "../../src/shared/task";
 import { cleanupAll, setup } from "./loop-fixture";
 
 for (const m of ["tasks/routes", "tasks/loop", "tasks/tasks"])
@@ -36,6 +36,8 @@ const STATES = [
   "allow",
   // fix-setup-checks.md section 6.4: a repair run proposes a change of the test command.
   "command",
+  // add-repo.md section 4.1: a build run asks for another repository.
+  "repo",
   "usage",
   "usage_armed",
   "ready",
@@ -55,6 +57,7 @@ const ROUTES: Route[] = [
   { name: "answers", method: "POST", pattern: "answers", body: { answers: [] } },
   { name: "answer", method: "POST", pattern: "answers", body: { answers: [{ question: ":question", text: "Use fast." }] } },
   { name: "allow", method: "POST", pattern: "allow", body: { step: ":step", decisions: [{ pattern: "make build", choice: "once" }] } },
+  { name: "repo-ask", method: "POST", pattern: "repo-ask", body: { step: ":step", choice: "refuse" } },
   { name: "commands", method: "POST", pattern: "commands/:step", body: { decisions: [{ n: 0, choice: "approve" }] } },
   // task-commands.md R3: the command list of the task.
   {
@@ -145,6 +148,8 @@ const NOT_409: Record<State, Record<string, number>> = {
   allow: { ...READS, ...LIST, ...FIND, allow: 202, stop: 200, limit: 200, restart: 200 },
   // Approve writes the command and starts the part. Continue gets 409 with the form sentence.
   command: { ...READS, ...LIST, commands: 202, stop: 200, limit: 200, restart: 200 },
+  // Continue and Tell Claude get 409: the user adds or refuses the repository first.
+  repo: { ...READS, ...LIST, ...FIND, "repo-ask": 202, stop: 200, limit: 200, restart: 200 },
   // Continue before resumeAt arms the reason and starts nothing. disarm needs an armed reason.
   usage: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200 },
   usage_armed: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
@@ -262,6 +267,7 @@ function seed(s: S, st: State): Ids {
     question: "implementing",
     allow: "implementing",
     command: "implementing",
+    repo: "implementing",
     usage: "implementing",
     usage_armed: "implementing",
     ready: "pr_open",
@@ -293,7 +299,7 @@ function seed(s: S, st: State): Ids {
     ? row("check", "failed")
     : st === "usage" || st === "usage_armed"
       ? row("implement", "failed")
-      : st === "question" || st === "allow"
+      : st === "question" || st === "allow" || st === "repo"
         ? row("implement", "ok")
         : st === "command"
           ? row("fix", "ok")
@@ -310,6 +316,7 @@ function seed(s: S, st: State): Ids {
     patchStep(s.db, step, {
       allowAsk: { requests: [{ pattern: "make build", command: "make build", reason: "The step runs make build." }], decisions: [] },
     });
+  if (st === "repo") patchStep(s.db, step, { repoAsk: { repo: "PROJ/lib", why: "The client lives there.", state: "open" } });
   if (st === "command") {
     // The repair row of a red gate, with one open change of the approved test command.
     const check = row("check", "failed");
@@ -348,9 +355,11 @@ function seed(s: S, st: State): Ids {
         ? { kind: "allow", step, text: "Needs you: Claude asks to allow a command." }
         : st === "command"
           ? { kind: "command", step, text: "Needs you: Claude proposes a command change." }
-          : st === "usage" || st === "usage_armed"
-            ? usage(st === "usage_armed")
-            : null;
+          : st === "repo"
+            ? { kind: "repo", step, text: repoAskText("PROJ/lib") }
+            : st === "usage" || st === "usage_armed"
+              ? usage(st === "usage_armed")
+              : null;
   if (st === "held") {
     const held: TaskBlocked = { kind: "held", step: null, part, text: "Part 1 is on hold. Its work is kept." };
     s.db.query("UPDATE task_part SET blocked_json = $b WHERE id = $id").run({ id: part, b: JSON.stringify(held) });
@@ -365,6 +374,7 @@ function seed(s: S, st: State): Ids {
     question: "implementing",
     allow: "implementing",
     command: "implementing",
+    repo: "implementing",
     usage: "implementing",
     usage_armed: "implementing",
     ready: "ready",

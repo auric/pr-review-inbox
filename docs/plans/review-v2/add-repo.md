@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-2 and WAR-3 are approved and not built. WAR-D, WAR-0, WAR-1, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-3 is approved and not built. WAR-D, WAR-0, WAR-1, WAR-2, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -106,7 +106,7 @@ A run may ask when all of these are true:
 | open | app restart or crash | - | open | Nothing (`tasks.ts:247-252`) |
 | adding | every check passes and the request is still live | - | added | One transaction: row, decision, last base pick, reason cleared; then the run goes on |
 | adding | a check or the fetch fails | - | open | 409 or 502 with the sentence |
-| adding | Stop | - | lapsed | Aborts the fetch; the transaction writes nothing |
+| adding | Stop | - | lapsed | Aborts the reads and the fetch; the transaction writes nothing |
 | adding | Close | task ready (from WAR-4) | open | The transaction finds the task closed and writes nothing |
 | adding | a second Add or Go on without it | - | adding | 409 |
 | adding | app restart or crash | - | open | A partly fetched copy is harmless; the next fetch completes it |
@@ -132,7 +132,7 @@ In code, `repoAskMachine` (`machine.ts`) holds open, added, and refused with the
 | Branch rules, when the token can read them | rule forbids it | 409 "A branch rule in PROJ/lib forbids pushes to <branch>." |
 | Fetch the base branch into the app copy | failed | 502 "Cannot fetch PROJ/lib. <reason>" |
 | Fetch | stopped by the user | 409 "Stopped. The repository was not added." |
-| Task branch in the app copy | left from an earlier task | 409 "The app copy of PROJ/lib still has the branch <branch> of an earlier task." |
+| Task branch in the app copy | left from an earlier task, or an old branch blocks the name | 409 "The app copy of PROJ/lib still has the branch <branch> of an earlier task." |
 | Transaction: task still implementing, same live request | no | 409 "The task changed on another page. Check it again." |
 
 - The first row uses the existing sentences: the changed page has TASK_CHANGED (`tasks.ts`), and the busy task has BUSY (`loop.ts`). No live request gives "No repository request waits for your choice."
@@ -190,13 +190,14 @@ The state comes from task_repo, task_pr, and the worktree. No new column stores 
 - After Add, the Continue rule keeps the uncommitted changes, as after a command choice.
 - The next run is a new session with `context/continue.md` and `context/continue-diff.md`.
 - After "Go on without it", the same session goes on, because no head changed.
+- After Add, Claude always runs again, also when every task of the plan has its tick or the run was a fix run. Else the checks would commit the part without the change that Claude asked for. After "Go on without it", a build run with every tick also runs again.
 - An app restart during a run with several repositories does not keep the changes of that run. This limit exists today, and it applies from the moment of the add.
 
 ## 5. Contracts
 
 ### 5.1 Migration
 
-None. The next free number is 075. The CHECKs of 035 allow the row, and blocked_json and detail_json are JSON.
+None. The CHECKs of 035 allow the row, and blocked_json and detail_json are JSON.
 
 ### 5.2 Schemas (`src/shared/task.ts`, `src/shared/dto.ts`)
 
@@ -219,9 +220,8 @@ ADDED_REPOS_MAX = 10   // per task
 REPO_ASKS_MAX = 10     // requests per part
 ```
 
-- `implementJsonSchema(comments, askRepo)` gives Claude the field needsRepo only when askRepo is true. WAR-2 sets it for a run that may ask. So the schema of every other run stays the same.
+- `implementJsonSchema(comments, askRepo)` gives Claude the field needsRepo only when askRepo is true. The loop sets it for a run that may ask. So the schema of every other run stays the same.
 - `project` and `slug` of the step detail name the repository that the user added. It can differ from the name that Claude gave.
-- The two exits in REASON_EXITS have the mark `planned: "WAR-2"`. WAR-2 adds the route, removes both marks, and removes the entry in NEW_ROUTES of `tests/shared/reasons.test.ts`.
 
 BLOCKED_KINDS gets `repo`. Its REASON_EXITS row has the primary "Add the repository" and the others "Go on without it" and Stop.
 
@@ -261,11 +261,11 @@ z.discriminatedUnion("choice", [
 
 ### 5.5 What Claude reads
 
-- One function gives app-written lines for `step.md` and, through `stepAnswers`, for `answers.md`. The own review reads `answers.md` too (`jobs.ts:1348`), so it knows about the add.
+- One function gives app-written lines for `step.md` and, through `stepAnswers`, for `answers.md`. The own review of a part gets no `answers.md`, so the app writes the lines into the plan in its `task.md`. A run on the open PR reads them through `stepAnswers` (`jobs.ts`, `taskPlan`).
 - Added: "The user added PROJ/lib to the task. Its folder is ./repos/PROJ/lib, with access edit, on the branch <branch> from <base>."
 - Refused: "The user refused PROJ/lib. Go on without it, and say in summary what stays open."
 - These files are trusted. Claude's reason never goes into them. The refused name goes in only when it passes REPO_NAME. Otherwise the line says "the repository that you asked for".
-- `context/repos.md` lists the new repository with no code change.
+- `context/repos.md` lists the new repository. A run that may ask gets this file also when the task has one repository, because the prompt line names it.
 - The prompt line shows only for runs that may ask: "When the task cannot be done without a change in a repository that ./context/repos.md does not list, set needsRepo and set done to false. Do not copy its code."
 
 ## 6. How it meets the other features
@@ -325,6 +325,7 @@ Decisions of the build:
 - Risk: several tables must list every reason kind. The type check and `reasons.test.ts` find a missing row.
 
 ### WAR-2. Server
+- Status: built.
 - `loop.ts`: `askRepo` directly after `askAllow` in `claude()`, the async `repoAsk` action, the `formOf` sentence, and the app-written lines.
 - `implement.ts`: the prompt line. `interview.ts` and `tasks.ts`: the lines in `answers.md`. `routes.ts`: the route.
 - `preflight.ts`: move the checks of one repository into a function that the pre-flight and the add both call. The behavior of the pre-flight does not change.
@@ -333,6 +334,19 @@ Decisions of the build:
 - Tests: the next run is a new session, keeps the changes, and can edit both folders. Both PRs open. A request with instructions in its reason leaves `step.md` and `answers.md` without that text.
 - Control mutation: remove the live-request check from the transaction. The Stop test must turn red.
 - Risk: a race between the add, Stop, and restart. The placeholder driver and the second check cover it.
+
+Decisions of the build:
+- The checks of section 4.2 are in the new file `src/server/tasks/repo-ask.ts`. It sends reads only and writes no row, so a failed or stopped add leaves the request as it was.
+- The pre-flight and the add share `canWrite`, `remoteBranches`, `pathBlock`, and the new `ruleStops`. One function for all checks would change the order or the sentences of the pre-flight.
+- The abort signal also ends the REST reads, the wait for the lock of the app copy, and `git ls-remote` (`worktree.ts`). `fetchInto` took a signal already, so `update.ts` and `workspace.ts` did not change.
+- Claude can write the slug alone or another case. So "PROJ/lib", "lib", and "proj/Lib" count as one repository when the app looks for one that is in the task or was refused.
+- When one run asks for a command and for a repository, the command form shows first. Claude must ask for the repository again.
+- **When only PROJ/lib changed**, "Open PR" with both rows pushes both branches and creates both PRs, and the task moves to ready. This is the result with the fake server. A real Bitbucket can refuse the PR without commits.
+
+Limits:
+- The app cannot remove an old task branch from its copy. "Go on without it" is the way out.
+- Two tasks with the same branch name can both pass the checks when they add the same repository at the same moment.
+- The fetch has the time limit of every app fetch, 10 minutes.
 
 ### WAR-3. Web
 - Files: new `RepoAsk.tsx`, `TaskView.tsx`, `LogTab.tsx`, `data.ts`, `OpenPrDialog.tsx`, the demo, one e2e file, `docs/guide/tasks-multi-part.md`, CHANGELOG.md, screenshots.
@@ -430,7 +444,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 | The task keeps one row per repository | unique index `task_repo_one` | repo-ask: skipped row becomes added |
 | The pre-flight without leases does not see an existing branch | `preflight.ts:122` | repo-ask: existing branch |
 | A late row has a button since the first part of WAR-4 | `latePrs` and `partWait` in `task-status.ts` | `row-waits.test.ts`, `multi-pr.test.ts` |
-| The own review reads `answers.md` | `jobs.ts:1348` | repo-ask: review input |
+| The own review reads the lines in `task.md` | `loop.ts`, `repoAskLines` | repo-ask: add |
 
 ## 10. Not verified
 

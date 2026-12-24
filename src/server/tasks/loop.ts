@@ -22,6 +22,7 @@ import type {
   TaskCommandsInput,
   TaskCommentsInput,
   TaskPlanChangeInput,
+  TaskRepoAskInput,
   TaskResumeInput,
 } from "../../shared/dto";
 import { replyVerdict, shortHash } from "../../shared/outcome";
@@ -54,9 +55,11 @@ import {
   type PartState,
   REPAIR_MAX,
   REPAIR_REASONS,
+  REPO_ASKS_MAX,
   RESOLVE_STOPS,
   RUN_LIMITS,
   refusedLine,
+  repoAskText,
   runLimitsOf,
   type SessionPurpose,
   SHELL_WARNING_FIRST,
@@ -127,7 +130,7 @@ import {
   stepDetailOf,
 } from "./implement";
 import { type Answer, answerHolding, answerProblem, type QuestionRow } from "./interview";
-import { PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine } from "./machine";
+import { PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine, repoAskMachine } from "./machine";
 import { noteTaskWaits } from "./notify";
 import {
   closedTask,
@@ -159,11 +162,17 @@ import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { buildRecord } from "./record";
+import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, rowsRefuse } from "./repo-ask";
 import {
   editRows,
   fullPath,
+  inTask,
+  joinRepo,
   liveState,
   pinsAt,
+  refusedRepo,
+  repoAskCount,
+  repoAskLines,
   saveMainRepo,
   sourceOf,
   type TaskRepoRow,
@@ -190,6 +199,7 @@ import {
   instructTarget,
   keysOf,
   type LowerPart,
+  lastBaseOf,
   lowerHowOf,
   lowerOf,
   moveHeads,
@@ -208,6 +218,7 @@ import {
   type SessionHeads,
   SPEC_CI,
   saveAllow,
+  saveLastBase,
   saveToDefaults,
   scheduleOf,
   sessionRunning,
@@ -957,6 +968,10 @@ const Q = {
     WHERE s.part = $part AND s.id > COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit'), 0) ORDER BY s.id`,
   allowBlocks: "SELECT COUNT(*) AS n FROM task_step WHERE part = $part AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
   allowAsks: "SELECT detail_json FROM task_step WHERE task = $task AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
+  // add-repo.md section 4.1: a part whose runs may ask for a repository. WAR-4 and WAR-6 lift the PR and the sub-task limits.
+  mayAskRepo: `SELECT 1 FROM task_part p JOIN task t ON t.id = p.task WHERE p.id = $part AND t.size IN ('small', 'medium')
+    AND t.subtasks = 0 AND p.kind <> 'spec' AND p.remote_pr IS NULL
+    AND NOT EXISTS (SELECT 1 FROM task_pr r WHERE r.part = p.id AND r.remote_pr IS NOT NULL)`,
   // spec.md section 6.7, Baseline: the checks on the part base, and whether the part ran them or a Claude step already.
   baseline: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'check' AND item = 'base' AND state IN ('ok', 'failed')
     ORDER BY id DESC LIMIT 1`,
@@ -1687,6 +1702,7 @@ export function createLoop(opts: LoopOptions) {
       const kept = mode === "fix" && !repair && c.db.query(Q.undrafted).get({ part: c.part.id }) !== null;
       const extra = [
         ...refused,
+        ...(SESSION_MODES.has(mode) ? repoAskLines(c.db, c.t) : []),
         ...rejectedLines(c, item),
         ...(kept ? [ORDER_KEPT] : []),
         ...(userChanges(c.db, c.id).length ? [planChanged(c.part.kind === "spec")] : []),
@@ -1739,6 +1755,7 @@ export function createLoop(opts: LoopOptions) {
         ...(o.points && { points: true }),
         ...(o.tries && { tries: o.tries }),
         ...(repair && { repair: true as const }),
+        ...(mayAskRepo(c, mode, repair) && { askRepo: true as const }),
         // spec-pr-path.md section 4.5: a follow-up of the spec part is a plan edit. A resolve run takes the merge of the target.
         ...(c.part.kind === "spec" && mode === "instruct" && { only: c.specDir }),
         dirtyBefore: before,
@@ -1810,6 +1827,31 @@ export function createLoop(opts: LoopOptions) {
     if (n >= ALLOW_BLOCKS_MAX) block(c, { kind: "error", step: r.step, text: TOO_MANY_ASKS });
     patchStep(c.db, r.step, { allowAsk: { requests: asks, decisions: [] } });
     block(c, { kind: "allow", step: r.step, text: ASK_TEXT });
+  }
+
+  const mayAskRepo = (c: Ctx, mode: StepMode, repair: boolean) =>
+    !repair && SESSION_MODES.has(mode) && c.db.query(Q.mayAskRepo).get({ part: c.part.id }) !== null;
+  // add-repo.md section 4.1: the repository request of a run end. The worktree keeps the changes of the step, and the task waits with
+  // kind repo. A dropped request leaves a Log note, and the run counts as without it. The name and the reason are text of Claude.
+  function askRepo(c: Ctx, step: number, ask: NonNullable<ImplementResult["needsRepo"]>, may: boolean) {
+    const repo = oneLine(ask.repo) || "a repository";
+    const cause = !may
+      ? "this run may not ask for a repository"
+      : inTask(taskRepos(c.db, c.t), repo)
+        ? "it is already in the task"
+        : refusedRepo(c.db, c.id, repo)
+          ? "you refused it before"
+          : repoAskCount(c.db, c.id, c.part.id) >= REPO_ASKS_MAX
+            ? `this part asked ${REPO_ASKS_MAX} times`
+            : null;
+    if (cause) {
+      const note = `Claude asked for ${repo}. The app did not ask you, because ${cause}.`;
+      patchStep(c.db, step, { notes: [...stepDetailOf(c.db, step).notes, note] });
+      return;
+    }
+    if (held(c) && !keeps(c, step)) halt(c, step);
+    patchStep(c.db, step, { repoAsk: { repo, why: oneLine(ask.why), state: initialTransition(repoAskMachine)[0].value as "open" } });
+    block(c, { kind: "repo", step, text: repoAskText(repo) });
   }
 
   // part-session.md section 9.4: the reason of a run that ended with no result, no denied path, and no stop (Q-SM1).
@@ -1901,6 +1943,7 @@ export function createLoop(opts: LoopOptions) {
       const purpose = mode === "implement" && extra.length ? "continue" : o.purpose;
       const { r, shell, unchanged } = await runStep(c, mode, item, { ...o, row, purpose, extra, again });
       if (r && (r.ask || r.result?.allowRequest.length)) await askAllow(c, r, shell);
+      if (r?.result?.needsRepo) askRepo(c, r.step, r.result.needsRepo, mayAskRepo(c, mode, o.purpose === "repair"));
       // No outcome: restart recovery ended the run first.
       if (!r) throw new Halt();
       if (!r.result) {
@@ -2809,6 +2852,9 @@ export function createLoop(opts: LoopOptions) {
       // verdict-talk.md section 3: without the changes, the review reports a fix that the user chose as a break of the plan.
       const changes = changesText(userChanges(c.db, c.id));
       if (changes) plans.unshift(changes);
+      // add-repo.md section 5.5: without the lines, the review reports the change of an added repository as outside the plan.
+      const asks = repoAskLines(c.db, c.t);
+      if (asks.length) plans.unshift(`## Repositories\n\n${asks.map((l) => `- ${l}`).join("\n")}`);
       const goals = c.plan.parts.map((x) => `- Part ${x.n}: ${oneLine(x.title)}. ${oneLine(x.goal)}`);
       type Ended = {
         step: number;
@@ -3431,6 +3477,14 @@ export function createLoop(opts: LoopOptions) {
     patchStep(c.db, last, { notes: [...stepDetailOf(c.db, last).notes, NO_TEST_FILE] });
   }
 
+  // add-repo.md section 4.4: the newest run asked for a repository, and the user decided. Claude runs again, also when every task has its
+  // tick, or the checks would commit the part without the change that it asked for. After a refusal, a fix run needs no new run.
+  const repoDecided = (c: Ctx) => {
+    const w = workOf(c.db, c.part.id).all.at(-1);
+    const state = w?.detail.repoAsk?.state;
+    return state === "added" || (state === "refused" && w?.kind === "implement");
+  };
+
   // part-session.md section 9.3.3, Context: the facts of GO from the rows and the worktree. ps4-plan.md section 2.2: follow is a waiting
   // follow-up row. run needs an implementing part.
   async function factsOf(c: Ctx): Promise<PhaseContext> {
@@ -3444,7 +3498,7 @@ export function createLoop(opts: LoopOptions) {
       setup: readSetupMark(c.wt)?.hash !== setupHash(setups),
       baseline: !c.db.query(Q.started).get({ part: c.part.id }) || (await baseAgain(c)),
       follow,
-      run: c.part.state === "implementing" && openTasks(c).length > 0,
+      run: c.part.state === "implementing" && (openTasks(c).length > 0 || repoDecided(c)),
       checks: !(await gateDone(c)),
       // ps4-plan.md section 2.2, guard critic: once per build, after the restart mark.
       critic:
@@ -4647,13 +4701,15 @@ export function createLoop(opts: LoopOptions) {
         ? "Pick a choice for each command first."
         : b?.kind === "command"
           ? "Approve or discard each command change first."
-          : b?.kind === "question" && (db.query(Q.openLoop).all({ task: id }) as unknown[]).length
-            ? "Answer the question first."
-            : b?.kind === "error" && b.cause === "plan_parts"
-              ? parts(db, id).find((p) => p.id === b.part)?.state === "merged"
-                ? PLAN_MERGED_GO
-                : PLAN_MOVED_GO
-              : null;
+          : b?.kind === "repo"
+            ? "Add or refuse the repository first."
+            : b?.kind === "question" && (db.query(Q.openLoop).all({ task: id }) as unknown[]).length
+              ? "Answer the question first."
+              : b?.kind === "error" && b.cause === "plan_parts"
+                ? parts(db, id).find((p) => p.id === b.part)?.state === "merged"
+                  ? PLAN_MERGED_GO
+                  : PLAN_MOVED_GO
+                : null;
 
   // spec.md section 6.18.2: a reason that the newest send left gives back the reason of the task before the send, once. Else the reason
   // clears. The next driver applies the Continue rule to the changes of the step first (settle). first: a write in the same transaction.
@@ -5428,6 +5484,81 @@ export function createLoop(opts: LoopOptions) {
         return true;
       })();
       if (go) goOn(db, id, asked?.part ?? null, true);
+      changed(id);
+      return { status: 202, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/repo-ask (docs/plans/review-v2/add-repo.md sections 4.1 and 4.2): the user adds a repository or goes on without
+    // it. The add checks and fetches first, under a placeholder driver, and then writes in one transaction. That transaction checks the
+    // request and not the version, so a note that the user saves during a long fetch does not lose the fetch. Nothing goes to the server.
+    async repoAsk(db: Database, id: number, input: TaskRepoAskInput): Promise<TaskResult> {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      const waits = (x: TaskRow | null) => {
+        const b = x?.state === "implementing" ? blockedOf(x) : null;
+        const ask = b?.kind === "repo" && b.step === input.step ? stepDetailOf(db, input.step).repoAsk : null;
+        return ask?.state === "open" ? ask : null;
+      };
+      const ask = waits(t);
+      if (!ask) return conflict(db, id, NO_REPO_ASK);
+      if (drivers.has(id) || closing) return conflict(db, id, BUSY);
+      const asked = db.query(Q.step).get({ id: input.step, task: id }) as StepRow;
+      const partId = asked.part as number;
+      const decide = (add: Addition | null) =>
+        db.transaction(() => {
+          const cur = taskRow(db, id) as TaskRow;
+          const refusal = add && rowsRefuse(taskRepos(db, cur), `${add.project}/${add.repo}`);
+          if (refusal) return refusal;
+          const state = decideRepoAsk(ask.state, add ? "ADD" : "REFUSE", { live: waits(cur) !== null, ready: add !== null });
+          if (state === null) return { status: 409 as const, error: TASK_CHANGED };
+          const at = now();
+          if (add) {
+            if (!joinRepo(db, id, add, at)) throw new Error(`Task ${id} has a row of ${add.project}/${add.repo} already.`);
+            saveLastBase(db, add.project, add.repo, add.base, at);
+          }
+          patchStep(db, input.step, { repoAsk: { ...ask, state, ...(add && { project: add.project, slug: add.repo }) } });
+          setBlocked(db, { task: id, version: cur.version }, null, at);
+          if (!free(db, id)) return { go: false };
+          // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
+          if (isFollow(asked)) requeue(db, id, asked.id, at);
+          return { go: true };
+        })();
+      let out: ReturnType<typeof decide>;
+      if (input.choice === "refuse") out = decide(null);
+      else {
+        // Stop and the app stop abort it.
+        const ac = new AbortController();
+        enter(aborts, id, ac);
+        try {
+          out = await partWork(id, partId, async () => {
+            const r = await checkAdd(
+              {
+                dataDir,
+                provider: () => settings.provider().catch(() => null),
+                remote: (project, repo) => review.taskRemote(project, repo),
+                now,
+              },
+              {
+                task: id,
+                step: input.step,
+                rows: taskRepos(db, t),
+                branch: (parts(db, id).find((p) => p.id === partId) as PartRow).branch,
+                project: input.project,
+                repo: input.repo,
+                base: input.base,
+                last: (project, repo) => lastBaseOf(db, project, repo),
+                signal: ac.signal,
+              },
+            );
+            return "error" in r ? r : decide(r);
+          });
+        } finally {
+          leave(aborts, id, ac);
+          changed(id);
+        }
+      }
+      if ("error" in out) return out.status === 409 ? conflict(db, id, out.error) : out;
+      if (out.go) goOn(db, id, partId, true);
       changed(id);
       return { status: 202, task: dto(db, id) };
     },

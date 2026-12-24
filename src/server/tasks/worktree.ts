@@ -105,6 +105,7 @@ export async function remoteBranches(
   remote: BranchRemote,
   names: string | readonly string[],
   paths = false,
+  signal?: AbortSignal,
 ): Promise<Map<string, string>> {
   const { empty, env } = gitSetup(longPath(dataDir));
   const list = typeof names === "string" ? [names] : names;
@@ -122,6 +123,7 @@ export async function remoteBranches(
     out = await git(["ls-remote", "--heads", "--end-of-options", remote.url, ...new Set(refs)], {
       env: gitEnv(empty, remote.config),
       timeoutMs: LS_REMOTE_MS,
+      ...(signal && { signal }),
     });
   } catch (e) {
     throw lsError(e, remote);

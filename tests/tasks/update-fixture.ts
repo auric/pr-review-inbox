@@ -135,7 +135,7 @@ export const until = async (f: () => boolean, ms = 60_000) => {
 
 // The app side: the fake CLI, the settings, the review jobs, the loop, the test command, the user's identity, and the task row. forge:
 // the fake Bitbucket becomes the configured server with its token. gates: the gates of Gate B37; absent: SESSION_GATES. phases: each
-// send of the phase helper. prTexts: the switch "Write the PR texts when the build ends" is on.
+// send of the phase helper. prTexts: the switch "Write the PR texts when the build ends" is on. file: the stream of each run.
 async function app(
   root: string,
   remote: (project: string, repo: string) => Promise<Remote>,
@@ -144,9 +144,10 @@ async function app(
   forge?: string,
   gates?: typeof SESSION_GATES,
   prTexts?: boolean,
+  file = "review-flat",
 ) {
   const runner = fakeRunner(root);
-  const stream = claudeStream(root, "tu1", "claude-synthetic/review-flat.jsonl");
+  const stream = claudeStream(root, "tu1", `claude-synthetic/${file}.jsonl`);
   const scenario = (s: FakeScenario["seq"]) => runner.write({ fixture: stream, seq: { review: [{ review: CLEAN }], ...s } });
   scenario(seq);
   const dataDir = join(root, "data");
@@ -379,8 +380,17 @@ export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string
 
 // PROJ/app with the added repository PROJ/lib (spec.md section 6.16.5, Proposals: the user clicked Add), and the fake Bitbucket as the
 // configured server. The spec-run resolve fetched the base of lib. built: one part with one commit in app and lib; else no part, so the
-// loop builds it.
-export async function addedTask(o: { seq?: FakeScenario["seq"]; built?: boolean; prTexts?: boolean } = {}) {
+// loop builds it. alone: lib is on the server but not in the task, libRow is 0, and a run can resume the last session. asked: runs before each remote lookup, and a URL
+// that it returns replaces the remote.
+export async function addedTask(
+  o: {
+    seq?: FakeScenario["seq"];
+    built?: boolean;
+    prTexts?: boolean;
+    alone?: boolean;
+    asked?: (repo: string) => Promise<string | undefined>;
+  } = {},
+) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-mr2a-")));
   dirs.push(root);
   const fake = startFakeBitbucket();
@@ -392,20 +402,22 @@ export async function addedTask(o: { seq?: FakeScenario["seq"]; built?: boolean;
   const remote = async (project: string, repo: string) => {
     const url = remotes[repo];
     if (project !== "PROJ" || !url) throw new Error(`No remote for ${project}/${repo}.`);
-    return { url, config: [] as [string, string][] };
+    return { url: (await o.asked?.(repo)) ?? url, config: [] as [string, string][] };
   };
-  const a = await app(root, remote, "app", o.seq, fake.url, undefined, o.prTexts);
+  const a = await app(root, remote, "app", o.seq, fake.url, undefined, o.prTexts, o.alone ? "session-usage" : undefined);
   const { db, dataDir } = a;
   const { id: task, plan } = a.addTask(appRepo.base, "main");
   await fetchInto(dataDir, "PROJ", "app", { url: appRepo.remote, config: [] }, ["+refs/heads/main:refs/rl/task/1/target"]);
-  const libRow = (
-    db
-      .query(
-        `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, proposal, proposal_reason, created_at)
-        VALUES ($task, 'added', 'PROJ', 'lib', 0, 'edit', 'main', 'added', 'The client lives there.', 1) RETURNING id`,
-      )
-      .get({ task }) as { id: number }
-  ).id;
+  const libRow = o.alone
+    ? 0
+    : (
+        db
+          .query(
+            `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, proposal, proposal_reason, created_at)
+            VALUES ($task, 'added', 'PROJ', 'lib', 0, 'edit', 'main', 'added', 'The client lives there.', 1) RETURNING id`,
+          )
+          .get({ task }) as { id: number }
+      ).id;
   const deps: RepoDeps = { dataDir, provider: async () => createBitbucketProvider({ baseUrl: fake.url, token: FAKE_TOKEN }), remote };
   const t = () => taskRow(db, task) as NonNullable<ReturnType<typeof taskRow>>;
   const snapshot = await resolveTaskRepos(db, deps, t(), appRepo.base);

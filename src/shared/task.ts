@@ -652,8 +652,8 @@ export const REASON_EXITS = {
   command: { primary: CONTINUE_COMMANDS, other: [SEE_WHY, STOP] },
   // add-repo.md section 5.2: Continue answers 409.
   repo: {
-    primary: exit("Add the repository", "POST /tasks/:id/repo-ask", { planned: "WAR-2" }),
-    other: [exit("Go on without it", "POST /tasks/:id/repo-ask", { planned: "WAR-2" }), STOP],
+    primary: exit("Add the repository", "POST /tasks/:id/repo-ask"),
+    other: [exit("Go on without it", "POST /tasks/:id/repo-ask"), STOP],
   },
   "denied_path/path": PATH,
   "denied_path/git_state": PATH,

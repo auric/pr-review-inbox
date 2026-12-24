@@ -601,7 +601,7 @@ Claude can ask for another repository during a build, and the user adds it with 
 - WAR-D. Docs (implementer): add-repo.md status and answers, spec.md 6.24, these rows, BRIEF.md part 6 and 3.6, linked-repos.md LD1, CLAUDE.md status, smoke-task.md part AR. Done.
 - WAR-0. Branch names and write check (implementer). add-repo.md holds its state.
 - WAR-1. Contracts (implementer): the schemas, the blocked kind `repo`, its texts, and the request machine. Built.
-- WAR-2. Server (implementer-high): the request, the checks of the add, the route, and the lines for Claude. AC-WAR1 to AC-WAR10. Control mutation: remove the live-request check from the transaction; the Stop test (AC-WAR6) fails. Approved, not built.
+- WAR-2. Server (implementer-high): the request, the checks of the add, the route, and the lines for Claude. AC-WAR1 to AC-WAR10. Control mutation: remove the live-request check from the transaction; the Stop test (AC-WAR6) fails. Built. add-repo.md holds the decisions of the build.
 - WAR-3. Web (implementer): the request form, the Log lines, the PR dialog line, the guide, the changelog, and screenshots. Approved, not built.
 - WAR-4. PR of a late repository (implementer). The first part is built: the wait `late-pr`, the button, the dialog, and the push order. The last step lets a run with an open PR ask. It comes later and needs WAR-2.
 - WAR-5. "Add to plan" keeps the rows (implementer-high). add-repo.md holds its state.
