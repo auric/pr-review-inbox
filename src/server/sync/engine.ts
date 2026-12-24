@@ -62,10 +62,10 @@ const SQL = {
   mergeResult: `INSERT INTO pr_merge_result (pr, merge_result) VALUES ($pr, $result)
     ON CONFLICT (pr) DO UPDATE SET merge_result = excluded.merge_result`,
   // docs/plans/review-v2/spec.md section 6.16.8: the code PR of a task repository follows its synced PR. Bitbucket cannot reopen a
-  // merged PR, so merged stays.
-  taskPr: `UPDATE task_pr SET state = CASE $state WHEN 'MERGED' THEN 'merged' WHEN 'DECLINED' THEN 'declined' ELSE 'pr_open' END
-    WHERE pr = $pr AND state IN ('pr_open', 'declined')
-      AND state IS NOT (CASE $state WHEN 'MERGED' THEN 'merged' WHEN 'DECLINED' THEN 'declined' ELSE 'pr_open' END)
+  // merged PR, so merged stays. A followed PR without a sync has no state yet.
+  taskPrs: `UPDATE task_pr SET state = CASE p.state WHEN 'MERGED' THEN 'merged' WHEN 'DECLINED' THEN 'declined' ELSE 'pr_open' END
+    FROM pull_request p WHERE p.id = task_pr.pr AND p.state IS NOT NULL AND task_pr.state <> 'merged'
+      AND task_pr.state <> CASE p.state WHEN 'MERGED' THEN 'merged' WHEN 'DECLINED' THEN 'declined' ELSE 'pr_open' END
     RETURNING part`,
   partTask: "SELECT task FROM task_part WHERE id = $part",
   offDashboard:
@@ -191,6 +191,12 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
       for (const e of list) added += run(SQL.event, { pr, kind: e.kind, ref: e.ref, now: now(), digest }).changes;
       return added;
     };
+    const followTaskPrs = () => {
+      for (const r of db.query(SQL.taskPrs).all({}) as { part: number }[]) {
+        const t = db.query(SQL.partTask).get({ part: r.part }) as { task: number } | null;
+        if (t) tally.tasks.add(t.task);
+      }
+    };
     const savePr = (pr: PullRequest, onDashboard: boolean, dashboardSeen: boolean, tasks: TaskPlan | null | undefined) => {
       const key = { project: pr.ref.project, repo: pr.ref.repo, pr_id: pr.ref.id };
       const row = db.query(SQL.prBefore).get(key) as {
@@ -233,10 +239,7 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
       }) as { id: number };
       run(SQL.branchLink, { pr: id, source: pr.sourceBranchUrl ?? null, target: pr.targetBranchUrl ?? null, author: pr.authorUrl ?? null });
       run(SQL.mergeResult, { pr: id, result: pr.mergeResult ? JSON.stringify(pr.mergeResult) : null });
-      for (const r of db.query(SQL.taskPr).all({ pr: id, state: pr.state }) as { part: number }[]) {
-        const t = db.query(SQL.partTask).get({ part: r.part }) as { task: number } | null;
-        if (t) tally.tasks.add(t.task);
-      }
+      followTaskPrs();
       settings.applyTasks(db, id, tasks);
       const before = row && {
         role: row.my_role,
@@ -248,7 +251,11 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
     };
 
     // Archive and unfollow stop polling, so a later follow must import the missed history silently.
-    tx(() => run(SQL.forget, {}));
+    // A row whose PR merged before can have an old state, and a stored MERGED PR gets no read. So the rows follow the stored states first.
+    tx(() => {
+      run(SQL.forget, {});
+      followTaskPrs();
+    });
 
     // Step 1: the dashboard. Its transaction also writes commits_pushed and reviewer_added.
     const lists = await Promise.all([forge.listDashboard("REVIEWER"), forge.listDashboard("AUTHOR")]);

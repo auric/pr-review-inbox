@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { createSyncEngine } from "../../src/server/sync/engine";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
 import { createPrOpener } from "../../src/server/tasks/pr";
@@ -16,9 +17,10 @@ import { gitlinkAt } from "../../src/server/tasks/update";
 import { headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
+import { key } from "../support/fake-bitbucket";
 import { BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, WHO } from "./update-fixture";
 
-for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "bitbucket/provider"])
+for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "tasks/repos", "sync/engine", "bitbucket/provider"])
   console.log(`pointer.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -28,17 +30,21 @@ type S = Awaited<ReturnType<typeof multiTask>>;
 const dto = (s: S): TaskDto => taskDto(s.db, s.t());
 const rowOf = (t: TaskDto, repo: string) => t.prs.find((r) => r.repo === repo) as TaskDto["prs"][number];
 
-// Both PRs open, then Bitbucket merges the lib PR into main with a merge commit, and the sync marks the row merged.
-async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogus"; other?: "late"; squash?: true } = {}) {
-  const s = await multiTask({ forge: true, ...(o.other && { other: o.other }) });
+// Both PRs open.
+async function opened(o: { other?: "late"; appBase?: string } = {}) {
+  const s = await multiTask({ forge: true, ...o });
   const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
   const t = dto(s);
   const rows = t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] }));
   expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).status).toBe(202);
   await op.idle(s.task);
-  const open = dto(s);
-  const lib = rowOf(open, "lib");
-  expect(lib.state).toBe("pr_open");
+  expect(rowOf(dto(s), "lib").state).toBe("pr_open");
+  return { s, op };
+}
+
+// Bitbucket merges the lib PR into main with a merge commit. Returns it.
+async function mergeLib(s: S, o: { activity?: "merge" | null; property?: "merge" | "bogus"; squash?: true } = {}) {
+  const lib = rowOf(dto(s), "lib");
   const g = (args: string[]) => git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env }).then((x) => x.trim());
   const main = await g(["rev-parse", "refs/heads/main"]);
   const tree = await g(["rev-parse", `${lib.head}^{tree}`]);
@@ -50,10 +56,36 @@ async function merged(o: { activity?: "merge" | null; property?: "merge" | "bogu
   await g(["update-ref", "refs/heads/main", merge]);
   const pick = (x: "merge" | "bogus" | null | undefined) => (x === "merge" ? merge : x === "bogus" ? "f".repeat(40) : x);
   s.m.forges.lib?.merge(101, { activity: o.activity === undefined ? merge : pick(o.activity), property: pick(o.property) ?? undefined });
-  // The sync engine does this on its next cycle (tests/sync/engine.test.ts covers it).
+  return merge;
+}
+
+// Both PRs open, then Bitbucket merges the lib PR, and the row is merged as after the next sync cycle.
+async function merged({ other, ...o }: Parameters<typeof mergeLib>[1] & { other?: "late" } = {}) {
+  const { s, op } = await opened(other && { other });
+  const open = dto(s);
+  const lib = rowOf(open, "lib");
+  const merge = await mergeLib(s, o);
   s.db.query("UPDATE task_pr SET state = 'merged' WHERE id = $id").run({ id: lib.id });
   return { s, op, lib, merge, appHead: rowOf(open, "app").head as string };
 }
+
+// The real sync engine on the fake Bitbucket. tasks: the tasks that its change notices name.
+function syncOf(s: S) {
+  s.fake.routes[key("GET", "/rest/api/1.0/dashboard/pull-requests")] = {
+    status: 200,
+    body: { size: 0, limit: 100, start: 0, isLastPage: true, values: [] },
+  };
+  const tasks: number[] = [];
+  const live = {
+    ...s.live,
+    broadcast: (event: string, data: unknown) => {
+      if (event === "changed") tasks.push(...((data as { tasks?: number[] }).tasks ?? []));
+    },
+  } as typeof s.live;
+  return { sync: createSyncEngine({ settings: s.settings, live }), tasks };
+}
+const primaryOf = (s: S) => taskView(dto(s), { runner: "Claude", forge: "Bitbucket", now: 1 }).primary?.label;
+const POINT = "Point PROJ/app at the merged commit";
 
 const appRemoteHead = (s: S) => git(["--git-dir", s.m.app.remote, "rev-parse", `refs/heads/${BRANCH}`], { env: s.m.app.env });
 
@@ -394,6 +426,129 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       s.db.query("UPDATE task_pr SET state = 'pr_open' WHERE id = $id").run({ id: lib.id });
       const r = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
       expect([r.status, "error" in r && r.error]).toEqual([409, "The PROJ/lib PR is not merged yet."]);
+    },
+    SLOW,
+  );
+});
+
+describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
+  test(
+    "a push of a fix keeps the submodule row at its open PR, so the merge after it offers the pointer move, and the click moves it",
+    async () => {
+      const { s, op } = await opened();
+      const { sync, tasks } = syncOf(s);
+      await sync.syncNow();
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      const pushed = rowOf(dto(s), "lib");
+      expect(pushed).toMatchObject({ state: "pr_open", pushed: pushed.head, error: null });
+      const merge = await mergeLib(s);
+      tasks.length = 0;
+      await sync.syncNow();
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "merged", pointer: "task_branch" });
+      expect(tasks).toEqual([s.task]);
+      expect(primaryOf(s)).toBe(POINT);
+      expect((await op.pointer(s.db, s.task, pushed.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "merged", pointer: "merged_commit", head: merge });
+      expect(await gitlinkAt(await s.wt(), "HEAD", "lib")).toBe(merge);
+      expect((await appRemoteHead(s)).trim()).toBe(rowOf(dto(s), "app").head as string);
+      expect(primaryOf(s)).not.toBe(POINT);
+    },
+    SLOW,
+  );
+
+  test(
+    "a row with an old state follows the stored state of its PR at the start of a cycle, before any answer about the PR",
+    async () => {
+      const { s } = await opened();
+      const { sync, tasks } = syncOf(s);
+      await sync.syncNow();
+      const row = rowOf(dto(s), "lib");
+      // The cycle ends at the dashboard, so only the stored state can move the row.
+      s.fake.routes[key("GET", "/rest/api/1.0/dashboard/pull-requests")] = { status: 503, body: {} };
+      for (const [stored, old, state] of [
+        ["OPEN", "pushed", "pr_open"],
+        ["DECLINED", "failed", "declined"],
+        ["MERGED", "pushed", "merged"],
+        // Merged is final.
+        ["OPEN", "merged", "merged"],
+      ] as const) {
+        s.db.query("UPDATE pull_request SET state = $stored WHERE id = $pr").run({ stored, pr: row.pr });
+        s.db.query("UPDATE task_pr SET state = $old WHERE id = $id").run({ old, id: row.id });
+        tasks.length = 0;
+        const from = s.fake.requests.length;
+        await sync.syncNow();
+        expect(rowOf(dto(s), "lib").state).toBe(state);
+        expect(tasks).toEqual(old === "merged" ? [] : [s.task]);
+        expect(s.fake.requests.slice(from).filter((r) => r.includes("/repos/"))).toEqual([]);
+        expect(primaryOf(s) === POINT).toBe(state === "merged");
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "a failed push keeps the open PR of the row and its error, and a decline after it shows",
+    async () => {
+      const { s, op } = await opened();
+      const { sync } = syncOf(s);
+      await sync.syncNow();
+      const hooks = join(s.m.lib.remote, "hooks");
+      mkdirSync(hooks, { recursive: true });
+      writeFileSync(join(hooks, "pre-receive"), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(hooks, "pre-receive"), 0o755);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(502);
+      const error = expect.stringContaining(`The push of ${BRANCH} failed.`);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "pr_open", error });
+      const pr = s.m.forges.lib?.prs.get(101);
+      if (pr) pr.state = "DECLINED";
+      await sync.syncNow();
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "declined", error });
+    },
+    SLOW,
+  );
+
+  test(
+    "the update leaves a merged submodule out until the pointer move: its branch and its pointer keep their commit",
+    async () => {
+      const { s, op } = await opened({ appBase: "develop" });
+      const { sync } = syncOf(s);
+      const merge = await mergeLib(s);
+      await sync.syncNow();
+      const lib = rowOf(dto(s), "lib");
+      await remoteCommit(s.m.app, "develop", { "base.txt": "base\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      expect(dto(s).bases.map((b) => b.branch)).toEqual(["develop"]);
+      const step = s.steps().findLast((x) => x.kind === "update");
+      expect(step?.detail.update).toMatchObject({ result: "green", repos: [{ base: "develop" }] });
+      expect(step?.detail.update?.repos).toHaveLength(1);
+      const libHead = async () => headOf((await s.tree("lib")).wt as Worktree);
+      expect([rowOf(dto(s), "lib").head, await libHead(), await gitlinkAt(await s.wt(), "HEAD", "lib")]).toEqual([
+        lib.head,
+        lib.head,
+        lib.head,
+      ]);
+
+      // The base of the parent points at the merge commit already. The row, the worktree, and the pointer still agree after the update.
+      const pre = s.part().head;
+      await remoteCommit(s.m.app, "develop", { lib: { gitlink: merge } });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      console.log("SECOND", s.blocked()?.text, pre === s.part().head);
+      expect([rowOf(dto(s), "lib").head, await libHead(), await gitlinkAt(await s.wt(), "HEAD", "lib")]).toEqual([
+        lib.head,
+        lib.head,
+        lib.head,
+      ]);
+      s.db.query("UPDATE task SET blocked_json = NULL WHERE id = $id").run({ id: s.task });
+      expect(primaryOf(s)).toBe(POINT);
+      expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      expect(await gitlinkAt(await s.wt(), "HEAD", "lib")).toBe(merge);
     },
     SLOW,
   );

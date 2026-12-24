@@ -913,6 +913,8 @@ const Q = {
     ORDER BY id`,
   prHeads: "SELECT id, project, repo, pr_id, my_role, source_head FROM pull_request WHERE id = $id",
   partPr: "SELECT pr FROM task_part WHERE id = $id",
+  // The merged submodules whose parent still points at the task branch commit.
+  mergedPins: "SELECT task_repo FROM task_pr WHERE part = $part AND state = 'merged' AND head IS NOT base_commit",
   // build-record.md section 15.4: the PR of a changed repository of a part. The main repository has its PR in task_part.pr.
   repoPr: "SELECT pr FROM task_pr WHERE part = $part AND task_repo = $repo",
   stepPart: "SELECT part FROM task_step WHERE id = $id",
@@ -4407,7 +4409,9 @@ export function createLoop(opts: LoopOptions) {
       // spec.md section 6.20.10: a part whose lower part merged updates from the task base.
       const lower = lowerOf(db, t, part);
       const repos = updateRepos(db, t, updateBase(db, t, part));
-      const changedIds = new Set(repos.filter((r) => r.row.role !== "main").map((r) => r.row.id));
+      // A merged submodule takes no update, but it keeps its commit and its pointer until the pointer move.
+      const pins = db.query(Q.mergedPins).all({ part: part.id }) as { task_repo: number }[];
+      const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
       label = baseLabel(repos.map((r) => r.base));
       // Step 1: the heads of every repository before any git command that changes one.
       pre = await headsOf(c.trees, baseOf(t, part));

@@ -530,7 +530,8 @@ export type UpdateRepo = {
 };
 
 // The repositories of a part that the update can change, deepest first and the main repository last. A part with its own base commit
-// (spec.md section 6.20.6) takes its base branch and commit in the main repository, else the task base.
+// (spec.md section 6.20.6) takes its base branch and commit in the main repository, else the task base. A repository whose PR merged is
+// not in the list: a merge commit on its branch is in no PR.
 export function updateRepos(
   db: Database,
   t: TaskRef & { target_branch: string },
@@ -541,13 +542,14 @@ export function updateRepos(
   for (const row of [...rows].sort((a, b) => b.depth - a.depth)) {
     if (row.role === "main" || row.access !== "edit" || !row.project || !row.repo || !row.base_branch) continue;
     const pr = db
-      .query("SELECT head, pushed FROM task_pr WHERE part = $part AND task_repo = $repo")
+      .query("SELECT head, pushed, state FROM task_pr WHERE part = $part AND task_repo = $repo")
       .get({ part: part.id, repo: row.id }) as {
       head: string | null;
       pushed: string | null;
+      state: string;
     } | null;
     const baseCommit = row.base_commit ?? row.pinned;
-    if (!pr?.head || !baseCommit || pr.head === baseCommit) continue;
+    if (!pr?.head || pr.state === "merged" || !baseCommit || pr.head === baseCommit) continue;
     out.push({
       row,
       project: row.project,

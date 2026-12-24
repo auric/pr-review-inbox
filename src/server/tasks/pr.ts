@@ -127,9 +127,11 @@ const Q = {
   live: "SELECT 1 FROM task_part WHERE task = $task AND state NOT IN ('merged', 'abandoned')",
   busy: "SELECT 1 FROM task_step WHERE task = $id AND state IN ('waiting', 'running')",
   // spec.md section 6.16.9: the task_pr row of a repository other than the main one.
-  subPushed: `UPDATE task_pr SET pushed = $commit, state = iif(state = 'merged', 'merged', 'pushed'), error = NULL
+  // A row with a PR keeps the state of its PR (sync/engine.ts taskPrs).
+  subPushed: `UPDATE task_pr SET pushed = $commit, state = iif(remote_pr IS NULL, 'pushed', state), error = NULL
     WHERE part = $part AND task_repo = $repo`,
-  subFailed: "UPDATE task_pr SET state = 'failed', error = $error WHERE part = $part AND task_repo = $repo",
+  subFailed: `UPDATE task_pr SET state = iif(remote_pr IS NULL, 'failed', state), error = $error
+    WHERE part = $part AND task_repo = $repo`,
   subLinked: `UPDATE task_pr SET pr = $pr, remote_pr = $remote, state = 'pr_open', error = NULL, pointer_state = 'task_branch'
     WHERE part = $part AND task_repo = $repo`,
   pointerRow: `SELECT p.id, p.part, p.task_repo, p.base_branch, p.remote_pr, p.state, p.pointer_state FROM task_pr p

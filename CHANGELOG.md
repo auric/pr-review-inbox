@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: after a push of fixes, the Task view shows again that the pull request of a submodule or of an added repository merged or was declined. After a submodule merge it offers "Point <repository> at the merged commit". Tasks that missed a merge correct themselves at the next sync. "Update from <base>" now leaves out a repository whose pull request merged.
 - Pull request: when several builds failed, the build line names each one with its own link, for example "Build failed: app build, QA tests (2 failed)". The hint of the list row and the build line of a task name them too.
 - Settings, CI server: the field "User name" is now "Jenkins user ID", and a hint says where to find it. The message for a rejected login names it too.
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
