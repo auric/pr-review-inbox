@@ -391,6 +391,14 @@ describe("errors", () => {
     expect((await caught(p.getPullRequest(PR_REF))).kind).toBe("auth");
   });
 
+  test("401 AuthorisationException gives forbidden, but auth on the dashboard, which needs no permission (G15)", async () => {
+    const denied = { status: 401, body: { errors: [{ message: "No.", exceptionName: "com.atlassian.bitbucket.AuthorisationException" }] } };
+    const p = setup({ [key("GET", PR_PATH)]: denied, [key("GET", DASHBOARD_PATH)]: denied });
+    expect(await caught(p.getPullRequest(PR_REF))).toMatchObject({ kind: "forbidden", status: 401 });
+    expect((await caught(p.currentUser())).kind).toBe("auth");
+    expect(await p.listDashboard("REVIEWER")).toMatchObject({ complete: false, reason: "auth" });
+  });
+
   test("status codes map to kinds and keep Retry-After", async () => {
     const at = (s: number, headers?: Record<string, string>) => ({ [key("GET", PR_PATH)]: { status: s, body: {}, headers } });
     expect((await caught(setup(at(403)).getPullRequest(PR_REF))).kind).toBe("forbidden");

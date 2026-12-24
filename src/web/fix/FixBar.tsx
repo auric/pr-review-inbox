@@ -16,6 +16,7 @@ import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
 import type { FixCommitDto, FixDto, FixTellInput, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto } from "../../shared/dto";
 import { type Choice, tells } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
+import { draftStore } from "../ask/data";
 import { savePicked, useSessions, useStartSession } from "../consult/data";
 import type { LeadAttrs } from "../pr/lead";
 import type { PromptCopy } from "../pr/Thread";
@@ -291,10 +292,14 @@ export function useFix(
   // The threads with an open talk. They outlive the closed panel.
   const [talks, setTalks] = useState<ReadonlySet<number>>(new Set());
   const [accepting, setAccepting] = useState(false);
-  // The typed "Why not fix it?" text per thread.
-  const reasons = useRef(new Map<number, string>());
-  // The typed text and pasted output of each "Tell …" field, and the output that each follow-up of this page took.
-  const told = useRef({ drafts: new Map<string, string>(), outputs: new Map<string, string>(), sent: new Map<number, string>() });
+  // The typed "Why not fix it?" text, and the typed text and pasted output of each "Tell …" field, by cardKey. The browser keeps them.
+  const [reasons] = useState(() => draftStore(`rl:why:${pr.id}`));
+  // sent: the output that each follow-up of this page took.
+  const told = useRef({
+    drafts: draftStore(`rl:tell:${pr.id}`),
+    outputs: draftStore(`rl:tell-output:${pr.id}`),
+    sent: new Map<number, string>(),
+  });
   const sessionsOn = useSettings().data?.sessions === true;
   // Criterion 11: the app reads the transcript list only with the opt-in on, while screen 1 shows.
   const sessionList = useSessions(pr.id, author && sessionsOn && sheet?.view === "pick").data;
@@ -611,7 +616,10 @@ export function useFix(
     const at = t.kind === "thread" ? { run, thread: t.id } : { run, finding: t.id };
     try {
       if (reason === null) await undeclineFix(at);
-      else await declineFix({ ...at, reason });
+      else {
+        await declineFix({ ...at, reason });
+        reasons.delete(key);
+      }
       announce(
         reason === null
           ? "Undone. The proposal is back."
@@ -693,9 +701,10 @@ export function useFix(
       onAgain: (t, anyway) => acts.current.again(t, anyway),
       onPrompt: (thread) => acts.current.copyPrompt(thread),
       onDraft: (item) => focusAfter({ id: `rd-${item}`, block: "nearest", flash: true }),
+      reasons,
       tell: tellActs((t) => (t ? `fx-${cardKey(t)}` : "")),
     }),
-    [meta, hints, announce, focusAfter, tellActs],
+    [meta, hints, announce, focusAfter, tellActs, reasons],
   );
 
   const { replies } = o;
@@ -905,10 +914,9 @@ export function useFix(
     onDecline: (r: { thread: number }, run: number, reason: string) =>
       void decline({ kind: "thread", id: r.thread }, run, reason, `jr-${r.thread}-head`).then((ok) => {
         if (!ok) return;
-        reasons.current.delete(r.thread);
         unpick([r.thread]);
       }),
-    reasons: reasons.current,
+    reasons,
     tell: panelTell,
     onShow: (r: { thread: number }) => {
       closeSheet();

@@ -7,7 +7,9 @@ import { join, resolve } from "node:path";
 import { serveStatic } from "hono/bun";
 import { type AppOptions, createApp } from "./app";
 import { BUILD_COMMIT } from "./build";
+import { dataDir } from "./config";
 import { RETENTION_MS, sweep } from "./context/attachments";
+import { lockDataDir } from "./data-lock";
 import { createLive } from "./live";
 import { log } from "./log";
 import { createOutbox } from "./publish/outbox";
@@ -81,6 +83,15 @@ if (import.meta.main && codegraphMcpAt >= 0) {
     indexHtml = readFileSync(index, "utf8");
   }
 
+  // Before anything reads the data folder: the database, its migrations, and the cleanup of the runs belong to one copy.
+  const lock = lockDataDir(dataDir());
+  if (!lock.ok) {
+    console.error(
+      `PR Review Inbox already runs with this data folder. ${lock.url ? `Open ${lock.url}, or stop` : "Stop"} that copy first.\nData folder: ${dataDir()}`,
+    );
+    process.exit(1);
+  }
+
   const live = createLive();
   const settings = createSettings();
   const sync = createSyncEngine({ settings, live });
@@ -113,7 +124,9 @@ if (import.meta.main && codegraphMcpAt >= 0) {
       indexHtml,
       assets: indexHtml === undefined ? undefined : serveStatic({ root: WEB_DIR }),
     });
-    console.log(`PR Review Inbox (${BUILD_COMMIT ?? "source"}): http://127.0.0.1:${server.port}/`);
+    const url = `http://127.0.0.1:${server.port}/`;
+    lock.setUrl(url);
+    console.log(`PR Review Inbox (${BUILD_COMMIT ?? "source"}): ${url}`);
     stopOnSignals(() => review.stop());
     sync.start();
     void review.start();

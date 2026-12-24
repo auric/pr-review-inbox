@@ -19,7 +19,7 @@ import {
   type Role,
   type User,
 } from "../../shared/types";
-import { type ClientOptions, createClient, ForgeError } from "./client";
+import { type ClientOptions, createClient, DASHBOARD, ForgeError } from "./client";
 import { NoCloneLink, NotReviewer } from "./errors";
 import {
   activity,
@@ -41,7 +41,6 @@ import {
 } from "./schemas";
 
 const API = "/rest/api/1.0";
-const DASHBOARD = `${API}/dashboard/pull-requests`;
 // spec.md section 2.8 (S20) and Gate G9: one page of open PRs.
 const OPEN_PR_LIMIT = 50;
 const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -550,6 +549,7 @@ export function createBitbucketProvider(opts: ClientOptions) {
             updatedAt: c.updatedDate,
             severity: c.severity,
             state: c.state,
+            ...(c.state === "RESOLVED" && c.resolver && { taskResolver: toUser(c.resolver) }),
             ...(excerpt && { excerpt }),
           });
         }

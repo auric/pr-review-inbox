@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import type { MetaDto, NoteConflict, NoteDto, NoteUpdateInput } from "../../shared/dto";
 import { foldCase } from "../../shared/me";
 import { api } from "../api";
+import { loadFields, saveDraft } from "../ask/data";
 import { useMeta } from "../meta";
 import { replyKey } from "../review/data";
 import type { Focus } from "../review/useReview";
@@ -91,6 +92,10 @@ const linkButton =
   "-mx-1 inline-flex min-h-6 cursor-pointer items-center gap-1 rounded px-1 text-sm font-medium text-pen hover:underline disabled:cursor-default disabled:opacity-50";
 const h2 = "m-0 flex items-baseline gap-2 text-[15px] font-bold tracking-[-0.005em]";
 
+// base: the text of the note when the user started. touched: the user typed the PR link.
+type NoteDraft = { text: string; waits: string; base: string; touched: boolean };
+const noteDraftKey = (pr: number, id: number | "new") => `rl:note:${pr}:${id}`;
+
 type Edit = { id: number | "new"; opener: string };
 
 // pr, own: the PR and its repository. threads: the threads of the PR, for the "From the thread of" line. jump: opens and focuses a thread.
@@ -138,6 +143,7 @@ export function Notes(props: {
   };
 
   const close = (e: Edit) => {
+    saveDraft(noteDraftKey(pr, e.id), "");
     setEdit(null);
     focusAfter({ id: document.getElementById(e.opener) ? e.opener : "notes-add", block: "nearest", flash: false });
   };
@@ -217,6 +223,7 @@ export function Notes(props: {
             )
           : null;
     if (!note) return;
+    saveDraft(noteDraftKey(pr, e.id), "");
     announce(cur?.state === "proposed" ? "Note kept." : "Note saved.");
     setEdit(null);
     focusAfter({ id: e.id === "new" ? "notes-add" : `note-edit-${note.id}`, block: "nearest", flash: false });
@@ -230,6 +237,7 @@ export function Notes(props: {
     edit?.id === id && (
       <NoteBox
         key={id}
+        draftKey={noteDraftKey(pr, id)}
         text={n?.text ?? ""}
         waits={waitsText(n?.ref ?? null, own)}
         own={own}
@@ -397,6 +405,7 @@ function Deleted(props: { n: NoteDto; busy: boolean; undo: () => void; error: Re
 
 // The inline box of "Add a note" and "Edit": the text, an optional PR link, Save (Ctrl+Enter), Cancel (Esc).
 function NoteBox(props: {
+  draftKey: string;
   text: string;
   waits: string;
   own: { project: string; repo: string; prId: number };
@@ -408,9 +417,16 @@ function NoteBox(props: {
 }) {
   const id = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(props.text);
-  const [pr, setPr] = useState(props.waits);
-  const touched = useRef(false);
+  const [kept] = useState(() => loadFields<NoteDraft>(props.draftKey));
+  const [text, setText] = useState(kept?.text ?? props.text);
+  const [pr, setPr] = useState(kept?.waits ?? props.waits);
+  const touched = useRef(kept?.touched ?? false);
+  const [base] = useState(kept?.base ?? props.text);
+  const change = (text: string, waits: string) => {
+    setText(text);
+    setPr(waits);
+    saveDraft(props.draftKey, JSON.stringify({ text, waits, base, touched: touched.current } satisfies NoteDraft));
+  };
   useEffect(() => {
     const ta = ref.current;
     ta?.focus();
@@ -447,11 +463,16 @@ function NoteBox(props: {
         value={text}
         className="field-sizing-fixed min-h-[5em] resize-y bg-pane leading-normal"
         onChange={(e) => {
-          setText(e.target.value);
-          setPr(waitsFill(pr, e.target.value, { text: props.text, waits: props.waits }, touched.current, props.own, props.baseUrl));
+          const first = { text: props.text, waits: props.waits };
+          change(e.target.value, waitsFill(pr, e.target.value, first, touched.current, props.own, props.baseUrl));
         }}
         onKeyDown={keys}
       />
+      {props.text !== base && !props.busy && (
+        <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+          The note changed after you started this text. It now says: {props.text}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={`${id}-pr`} className="text-sm">
           Waits for PR
@@ -468,7 +489,7 @@ function NoteBox(props: {
           aria-describedby={bad ? `${id}-help ${id}-bad` : `${id}-help`}
           onChange={(e) => {
             touched.current = true;
-            setPr(e.target.value);
+            change(text, e.target.value);
           }}
           onKeyDown={keys}
         />

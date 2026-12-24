@@ -23,6 +23,9 @@ const comment = (id: number, rootId: number, author: string, version = 0): Comme
   updatedAt: 1,
 });
 
+// The fields of a stored row that only the task rule reads.
+const plain = { read: true, text: "", severity: null, state: null };
+
 const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   ref: { project: "PROJ1", repo: "repo", id: 1 },
   version: 3,
@@ -55,7 +58,7 @@ describe("current user by username", () => {
   test("role, acknowledgement, events, and stored threads match the username or the slug, ignoring case", () => {
     expect(roleOf(pr({ author: user, reviewers: [] }), LOGIN)).toBe("AUTHOR");
     expect(roleOf(pr({ reviewers: [{ ...user, status: "UNAPPROVED" }] }), "JDOE")).toBe("REVIEWER");
-    const stored = [{ id: 1, rootId: 1, author: "jdoe", login: "j.doe", live: false }];
+    const stored = [{ id: 1, rootId: 1, author: "jdoe", login: "j.doe", live: false, ...plain }];
     const fetched = [comment(2, 1, OTHER), own(3, 3), comment(4, 3, OTHER)];
     const r = reconcile({ me: LOGIN, role: "REVIEWER", initialized: true, stored, fetched });
     expect(r.rows.map((c) => c.ackVersion)).toEqual([null, 0, null]);
@@ -79,18 +82,18 @@ describe("reconcile", () => {
 
   test("delete candidates are live stored comments absent from the fetch", () => {
     const stored = [
-      { id: 1, rootId: 1, author: OTHER, login: null, live: true },
-      { id: 2, rootId: 1, author: OTHER, login: null, live: true },
-      { id: 3, rootId: 3, author: OTHER, login: null, live: false },
+      { id: 1, rootId: 1, author: OTHER, login: null, live: true, ...plain },
+      { id: 2, rootId: 1, author: OTHER, login: null, live: true, ...plain },
+      { id: 3, rootId: 3, author: OTHER, login: null, live: false, ...plain },
     ];
     expect(reconcile({ ...base, initialized: true, stored, fetched: [comment(1, 1, OTHER)] }).candidates).toEqual([2]);
   });
 
   test("on a reviewed PR a new comment notifies only in a thread that holds my comment", () => {
     const stored = [
-      { id: 1, rootId: 1, author: OTHER, login: null, live: true },
-      { id: 2, rootId: 1, author: ME, login: null, live: true },
-      { id: 5, rootId: 5, author: OTHER, login: null, live: true },
+      { id: 1, rootId: 1, author: OTHER, login: null, live: true, ...plain },
+      { id: 2, rootId: 1, author: ME, login: null, live: true, ...plain },
+      { id: 5, rootId: 5, author: OTHER, login: null, live: true, ...plain },
     ];
     const fetched = [
       comment(1, 1, OTHER),
@@ -113,7 +116,7 @@ describe("reconcile", () => {
   });
 
   test("a known ID never notifies again, also after a tombstone", () => {
-    const stored = [{ id: 1, rootId: 1, author: OTHER, login: null, live: false }];
+    const stored = [{ id: 1, rootId: 1, author: OTHER, login: null, live: false, ...plain }];
     const r = reconcile({ me: ME, role: "AUTHOR", initialized: true, stored, fetched: [comment(1, 1, OTHER, 1)] });
     expect(r.newCommentIds).toEqual([]);
   });

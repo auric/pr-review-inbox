@@ -19,6 +19,13 @@
 - Review: Claude now sees the findings that you discarded in all earlier reviews of the pull request, also in "Review changes". It raises them again only when the code at that place changed.
 - Fix: when you commit a staged fix yourself, for example after a hook stopped the commit, the card finds your commit and drafts the "Fixed in" reply. For a changed fix, Close ends it and leaves your clone alone.
 - Fix: Undo no longer removes a commit that also changes files outside the fix.
+- Inbox: a pull request that you may no longer read no longer stops the check of all the others. Its row and its page say that you have no access.
+- Pull request: your unsent text stays when you open another pull request or restart the app. This applies to the proposed description, a note, "Why not fix it?", and "Tell Claude". Discard, Cancel, or a successful send clears it.
+- Notes: when a note changed after you started to edit it, the box shows its new text.
+- Notifications: an open tab now says "The service restarted. Reload the page." after a restart of the app. Before, it showed no more desktop notifications and did not tell you.
+- App: a second copy of the app on the same data folder no longer starts, also on another port. Before, it ended the running reviews of the first copy. The message gives the address of the copy that runs.
+- Inbox: a task that you resolve no longer makes the comment of the other person unread.
+- Inbox: "Mark unread" no longer picks your own message when your Bitbucket user name differs from your profile name.
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.

@@ -77,6 +77,7 @@ export type RawComment = {
   severity?: string;
   state?: string;
   resolvedDate?: number;
+  resolver?: z.infer<typeof user> | null;
 };
 
 export const comment: z.ZodType<RawComment> = z.object({
@@ -93,10 +94,11 @@ export const comment: z.ZodType<RawComment> = z.object({
   threadResolver: user.nullish().catch(undefined),
   anchor: anchor.optional(),
   comments: z.array(z.lazy(() => comment)).optional(),
-  // Gate v3 U14: a task has severity BLOCKER. A resolve sets state RESOLVED and resolvedDate, raises the version, and adds no activity.
+  // Gate v3 U14: a task has severity BLOCKER. A resolve sets state RESOLVED, resolvedDate, and resolver, raises the version, and adds no activity.
   severity: z.string().optional(),
   state: z.string().optional(),
   resolvedDate: z.number().optional(),
+  resolver: user.nullish().catch(undefined),
 });
 
 // POST .../comments returns the new comment with HTTP 201 (Gate 0). The outbox keeps only its ID and version.

@@ -16,23 +16,48 @@ export function roleOf(pr: PullRequest, me: string): Role | null {
 }
 
 // Every stored row of the PR, tombstoned ones included.
-// author: the slug. login: null for rows stored before the column existed.
-export type StoredComment = { id: number; rootId: number; author: string; login: string | null; live: boolean };
+// author: the slug. login: null for rows stored before the column existed. read: the user acknowledged the stored version.
+export type StoredComment = {
+  id: number;
+  rootId: number;
+  author: string;
+  login: string | null;
+  live: boolean;
+  read: boolean;
+  text: string;
+  severity: string | null;
+  state: string | null;
+};
 
 export type CommentRow = Comment & { ackVersion: number | null };
+
+// The new version of a read task is my own resolve and nothing else. A reopen names no user, so it stays unread.
+const onlyMyResolve = (c: Comment, s: StoredComment | undefined, me: string) =>
+  !!s?.read &&
+  s.state !== "RESOLVED" &&
+  c.state === "RESOLVED" &&
+  !!c.taskResolver &&
+  isMe(c.taskResolver, me) &&
+  s.text === c.text &&
+  s.severity === (c.severity ?? null);
 
 // `fetched` must come from a complete activities fetch.
 export function reconcile(input: { stored: StoredComment[]; fetched: Comment[]; me: string; initialized: boolean; role: string | null }) {
   const { stored, fetched, me, initialized, role } = input;
   const ids = new Set(fetched.map((c) => c.id));
-  const known = new Set(stored.map((s) => s.id));
+  const known = new Map(stored.map((s) => [s.id, s]));
   const myThreads = new Set([
     ...stored.filter((s) => isMe({ slug: s.author, login: s.login }, me)).map((s) => s.rootId),
     ...fetched.filter((c) => isMe(c.author, me)).map((c) => c.rootId),
   ]);
   return {
-    // The first sync and own comments are read at once.
-    rows: fetched.map((c): CommentRow => ({ ...c, ackVersion: !initialized || isMe(c.author, me) ? c.version : null })),
+    // The first sync, own comments, and own task resolves are read at once.
+    rows: fetched.map(
+      (c): CommentRow => ({
+        ...c,
+        ackVersion: !initialized || isMe(c.author, me) || onlyMyResolve(c, known.get(c.id), me) ? c.version : null,
+      }),
+    ),
     // A candidate is deleted only after its GET returns 404.
     candidates: stored.filter((s) => s.live && !ids.has(s.id)).map((s) => s.id),
     // US3: a reply in a thread that I started or joined, or any comment on my PR.

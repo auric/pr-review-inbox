@@ -111,6 +111,8 @@ export type Comment = {
   // Open forge values. A task is severity BLOCKER. Done is state RESOLVED (Gate v3 U14).
   severity?: string;
   state?: string;
+  // Tasks with state RESOLVED only.
+  taskResolver?: User;
   // Inline root comments with a diff only.
   excerpt?: ExcerptLine[];
 };

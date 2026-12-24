@@ -103,6 +103,7 @@ To add a note:
 
 When the note text holds such a link, the app fills the empty field with it. You can clear it.
 
+- Your unsaved text stays when you open another pull request or restart the app. "Add a note" or "Edit" shows it again. Cancel or Esc drops it.
 - A note has no length limit, and a pull request can hold any number of notes.
 - A linked PR shows a chip with its state: open, merged, declined, or not found.
 - Delete asks no confirm and offers Undo for 10 seconds.

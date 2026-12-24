@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { ReviewItemDto } from "../../shared/dto";
 import { type Choice, MARKER, plural, rowNext } from "../../shared/outcome";
+import type { DraftStore } from "../ask/data";
 import { ChoiceToggle } from "../components/ChoiceToggle";
 import { FindingRevision, Talk, type TalkCtx, TalkLink, talkKeyDown } from "../review/Discuss";
 import { useCancelRun, useRun } from "../review/data";
@@ -59,8 +60,8 @@ export type RowActs = {
   onDecline?: (r: JudgeRow, run: number, reason: string) => void;
   onShow?: (r: JudgeRow) => void;
   declining?: boolean;
-  // The typed text of each "Why not fix it?" field, by thread. It outlives the closed panel.
-  reasons?: Map<number, string>;
+  // The typed text of each "Why not fix it?" field, by thread. It outlives the closed panel and the page.
+  reasons?: DraftStore;
   tell?: TellActs;
   talk?: TalkActs;
 };
@@ -216,14 +217,12 @@ export function VerdictRow({
               finding={false}
               busy={!!acts.declining}
               onCancel={() => {
-                acts.reasons?.delete(r.thread);
+                acts.reasons?.delete(String(r.thread));
                 onChoice(r.choice);
               }}
-              keep={{
-                text: acts.reasons?.get(r.thread) ?? "",
-                onText: (text) => acts.reasons?.set(r.thread, text),
-                onLeave: () => document.getElementById(`${id}-head`)?.focus({ preventScroll: true }),
-              }}
+              text={acts.reasons?.get(String(r.thread))}
+              onText={(text) => acts.reasons?.set(String(r.thread), text)}
+              onLeave={() => document.getElementById(`${id}-head`)?.focus({ preventScroll: true })}
               onSubmit={(text) => acts.onDecline?.(r, r.fix as number, text)}
             />
           </div>

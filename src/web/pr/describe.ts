@@ -5,12 +5,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DescribeDto, DescribeUpdateInput, DescriptionConflict, DescriptionStale } from "../../shared/dto";
 import { api } from "../api";
+import { saveDraft } from "../ask/data";
 import { started, useStart } from "../review/data";
 import { ApiError, read } from "../shell/data";
 
 const param = (id: number) => ({ param: { id: String(id) } });
 
 export const describeKey = (pr: number) => ["pr", pr, "describe"] as const;
+
+// The edited proposal. run: the run that proposed it. A draft of an earlier run never covers a newer proposal. version: the PR version that
+// the form opened on.
+export type DescribeDraft = { run: number; title: string; description: string; version: number | null };
+export const describeDraftKey = (pr: number) => `rl:describe:${pr}`;
 
 // GET /api/prs/:id/describe: the newest describe run with its open proposal, or null. Reading starts no run.
 export const useDescribe = (pr: number) =>
@@ -31,6 +37,7 @@ export function useDiscardDescribe(pr: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (run: number) => read<{ ok: true }>(await api.api.prs[":id"].describe.discard.$post({ ...param(pr), json: { run } })),
+    onSuccess: () => saveDraft(describeDraftKey(pr), ""),
     onSettled: () => qc.invalidateQueries({ queryKey: describeKey(pr) }),
   });
 }
@@ -56,6 +63,7 @@ export function useUpdateDescription(pr: number) {
       const { error = "Someone changed this pull request after the app read it.", ...current } = body;
       throw new StaleDescription(error, current.version === undefined ? undefined : (current as Omit<DescriptionConflict, "error">));
     },
+    onSuccess: () => saveDraft(describeDraftKey(pr), ""),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: describeKey(pr) });
       void qc.invalidateQueries({ queryKey: ["pr", pr] });

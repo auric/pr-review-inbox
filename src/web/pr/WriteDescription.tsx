@@ -13,10 +13,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import type { DescribeDto, DescriptionStale, RunDto } from "../../shared/dto";
 import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
+import { loadFields, saveDraft } from "../ask/data";
 import { useCancelRun } from "../review/data";
 import { useSlots } from "../review/useSlots";
 import { failText } from "../shell/model";
 import {
+  type DescribeDraft,
+  describeDraftKey,
   STALE_LABEL,
   StaleDescription,
   staleWhy,
@@ -130,13 +133,19 @@ function DescribeForm(props: {
   announce: (text: string) => void;
 }) {
   const { pr, d, forge, announce } = props;
-  const [title, setTitle] = useState(d.result.title);
-  const [description, setDescription] = useState(d.result.description);
+  const [kept] = useState(() => {
+    const k = loadFields<DescribeDraft>(describeDraftKey(pr));
+    return k?.run === d.run.id ? k : null;
+  });
+  const [title, setTitle] = useState(kept?.title ?? d.result.title);
+  const [description, setDescription] = useState(kept?.description ?? d.result.description);
   const [stale, setStale] = useState<string | null>(null);
   // The version of the PR text that the form opened on. A sync must not move it, else the PUT overwrites a newer text without a 409.
-  const [version, setVersion] = useState(d.version);
+  const [version, setVersion] = useState(kept?.version ?? d.version);
   const update = useUpdateDescription(pr);
   const discard = useDiscardDescribe(pr);
+  const keep = (change: Partial<DescribeDraft>) =>
+    saveDraft(describeDraftKey(pr), JSON.stringify({ run: d.run.id, title, description, version, ...change } satisfies DescribeDraft));
   const empty = !title.trim();
   const busy = update.isPending || discard.isPending;
   const send = () => {
@@ -172,7 +181,10 @@ function DescribeForm(props: {
             id="describe-title"
             value={title}
             maxLength={MAX_PR_TITLE}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              keep({ title: e.target.value });
+            }}
             aria-invalid={empty}
           />
         </Field>
@@ -184,7 +196,10 @@ function DescribeForm(props: {
             maxLength={MAX_PR_DESCRIPTION}
             rows={12}
             className="font-mono text-sm"
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              keep({ description: e.target.value });
+            }}
           />
         </Field>
       </FieldGroup>

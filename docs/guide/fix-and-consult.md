@@ -113,7 +113,7 @@ Use "Tell Claude…" when a fix is wrong, or when the build or a test fails afte
 - On a row of the Verdicts screen: for a proposed fix, a fix commit, or a result without a fix.
 - Above the rows, as "Something does not work…". It sends one message about all proposed and committed fixes.
 
-Write what does not work. "Paste output" takes build or test output, and the app sends its last 32 KB. Ctrl+Enter sends the message. Esc closes the field and keeps the text.
+Write what does not work. "Paste output" takes build or test output, and the app sends its last 32 KB. Ctrl+Enter sends the message. Esc closes the field and keeps the text. The text also stays when you open another pull request or restart the app.
 
 A new read-only run gets your message, the pasted output, and the earlier results. It also reads the fix commits that you did not push yet. The rows read "Reworking…" until it ends. Claude checks your message against the code, and each point gets one of these results:
 

@@ -61,6 +61,27 @@ export function saveDraft(key: string, text: string) {
   } catch {}
 }
 
+// A draft with several fields. null: no draft, or a text that is no object.
+export function loadFields<T extends object>(key: string): Partial<T> | null {
+  try {
+    const v: unknown = JSON.parse(loadDraft(key));
+    return v !== null && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// The drafts of one kind of field, by the key of its object. The memory copy serves a storage that is blocked or full.
+export type DraftStore = { get: (k: string) => string; set: (k: string, text: string) => void; delete: (k: string) => void };
+export function draftStore(prefix: string): DraftStore {
+  const typed = new Map<string, string>();
+  const set = (k: string, text: string) => {
+    typed.set(k, text);
+    saveDraft(`${prefix}:${k}`, text);
+  };
+  return { get: (k) => typed.get(k) ?? loadDraft(`${prefix}:${k}`), set, delete: (k) => set(k, "") };
+}
+
 // GET /api/prs/:id/asks: the 20 newest ask runs of the PR with their answers, newest first.
 export const useAsks = (pr: number) =>
   useQuery({ queryKey: askKey(pr), queryFn: async () => read<AskDto[]>(await api.api.prs[":id"].asks.$get(param(pr))) });

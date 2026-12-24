@@ -105,7 +105,8 @@ const SQL = {
   // the messages of the last visit. The sync acks your own messages (reconcile.ts), so they never count. lower() folds A to Z, as isMe.
   unreadNewest: `UPDATE comment SET ack_version = NULL WHERE pr = $id AND comment_id = (
     SELECT c.comment_id FROM comment c JOIN pull_request p ON p.id = c.pr
-    WHERE c.pr = $id AND p.followed = 1 AND c.tombstoned_at IS NULL AND lower(c.author_slug) <> lower($me) ORDER BY c.updated_at DESC, c.comment_id DESC LIMIT 1)`,
+    WHERE c.pr = $id AND p.followed = 1 AND c.tombstoned_at IS NULL AND lower(c.author_slug) <> lower($me)
+      AND lower(COALESCE(c.author_login, '')) <> lower($me) ORDER BY c.updated_at DESC, c.comment_id DESC LIMIT 1)`,
   unseen: "UPDATE pull_request SET seen_at = NULL WHERE id = $id",
   prExists: "SELECT followed FROM pull_request WHERE id = $id",
   followKey: `INSERT INTO pull_request (project, repo, pr_id, followed, archived_at, initialized_at) VALUES ($project, $repo, $pr_id, 1, NULL, NULL)

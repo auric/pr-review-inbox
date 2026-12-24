@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
-import { listPrs, prDetail } from "../../src/server/inbox/queries";
+import { listPrs, markUnread, prDetail } from "../../src/server/inbox/queries";
 import { createLive, type LiveEvent } from "../../src/server/live";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings, type Settings } from "../../src/server/settings";
@@ -1126,6 +1126,54 @@ describe("scheduling", () => {
     expect(h.engine.status().state).toBe("ok");
   });
 
+  // integration-check.md G15: Bitbucket answers 401 AuthorisationException to a valid token without the permission.
+  const DENIED: Reply = {
+    status: 401,
+    body: {
+      errors: [
+        { message: "You are not permitted to access this resource", exceptionName: "com.atlassian.bitbucket.AuthorisationException" },
+      ],
+    },
+  };
+
+  test("a PR that the user may no longer read shows forbidden, and the other PRs and the timer go on", async () => {
+    world.reviewer = [reviewPr()];
+    world.own = inline();
+    const h = await setup();
+    h.engine.start();
+    await h.timers.fire();
+    // The PR leaves the dashboard with the permission.
+    world.reviewer = [];
+    fake.routes[key("GET", REVIEW_PR_PATH)] = DENIED;
+    world.own = addReply(inline(), 1000003, 1000010, OTHER);
+    await h.timers.fire();
+    expect(h.engine.status()).toMatchObject({ state: "ok", error: null });
+    expect(h.timers.pending.size).toBe(1);
+    expect(h.comment(1000010)).toMatchObject({ parent_id: 1000003 });
+    // CheckBanner (src/web/states.tsx) shows "No access to this pull request" for this reason.
+    const denied = listPrs(h.db(), FAKE_USER).find((p) => p.prId === 1001);
+    expect(denied).toBeDefined();
+    expect(h.checkpoint(1001)).toMatchObject({ incomplete_reason: "forbidden" });
+    // Still on the dashboard, but its comments answer 401.
+    world.reviewer = [reviewPr()];
+    fake.routes[key("GET", REVIEW_ACTIVITIES)] = DENIED;
+    await h.timers.fire();
+    expect(h.engine.status().state).toBe("ok");
+    expect(h.checkpoint(1001)).toMatchObject({ incomplete_reason: "forbidden" });
+  });
+
+  test("a 401 on the dashboard is about the token, whatever its code", async () => {
+    const h = await setup();
+    h.engine.start();
+    await h.timers.fire();
+    fake.routes[key("GET", DASHBOARD_PATH)] = DENIED;
+    await h.timers.fire();
+    expect(h.engine.status()).toMatchObject({ state: "auth", nextAt: null });
+    const res = await put(h.settings, { baseUrl: fake.url, token: "wrong-token" });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Bitbucket rejected the token.");
+  });
+
   test("a settings change mid-cycle stops the old cycle before its database closes", async () => {
     world.own = inline();
     const h = await setup();
@@ -1331,11 +1379,22 @@ describe("forge data", () => {
     expect(h.checkpoint(2)).toMatchObject({ incomplete_reason: null });
   });
 
-  test("U14: a resolve raises the version with no new activity, and the task turns done", async () => {
+  // BRIEF.md: own events never create unread markers. The fixture task is of ME; here another person wrote it.
+  const taskCase = (o: { resolver?: typeof OTHER; openText?: string } = {}) => {
     const resolved = byUser(v3(), 1000008, OTHER);
+    if (o.resolver) Object.assign(findComment(resolved, 1000008), { resolver: o.resolver });
     const open = clone(resolved);
     const task = findComment(open, 1000008);
-    Object.assign(task, { version: 0, state: "OPEN", resolvedDate: undefined, resolver: undefined });
+    Object.assign(task, { version: 0, state: "OPEN", resolvedDate: undefined, resolver: undefined }, o.openText && { text: o.openText });
+    return { open, resolved };
+  };
+
+  test.each([
+    ["my resolve keeps the task read", {}, false],
+    ["the resolve of another person makes it unread", { resolver: OTHER }, true],
+    ["my resolve does not hide a new text of the author", { openText: "The text before the edit." }, true],
+  ])("U14: a resolve raises the version with no new activity: %s", async (_name, o, unread) => {
+    const { open, resolved } = taskCase(o);
     world.own = open;
     const h = await setup();
     await h.cycle();
@@ -1343,8 +1402,29 @@ describe("forge data", () => {
     expect(at()).toMatchObject({ task: "open", version: 0, unread: false });
     world.own = resolved;
     await h.cycle();
-    expect(at()).toMatchObject({ task: "done", version: 1, unread: true });
+    expect(at()).toMatchObject({ task: "done", version: 1, unread });
     expect(h.events()).toEqual([]);
+  });
+
+  test("my resolve leaves a message unread that I did not read", async () => {
+    const { open, resolved } = taskCase();
+    world.own = open;
+    const h = await setup();
+    await h.cycle();
+    h.db().run("UPDATE comment SET ack_version = NULL WHERE comment_id = 1000008");
+    world.own = resolved;
+    await h.cycle();
+    expect(detail(h)?.comments.find((c) => c.id === 1000008)).toMatchObject({ task: "done", unread: true });
+  });
+
+  test("Mark unread skips my message when my user name differs from the slug", async () => {
+    const login = "jane.doe@example.test";
+    world.own = byUser(asUsername(inline(), "jdoe", login), 1000001, OTHER);
+    const h = await setup(undefined, { user: login });
+    await h.cycle();
+    h.db().run("UPDATE comment SET updated_at = IIF(comment_id = 1000003, 2, 1)");
+    markUnread(h.db(), h.pr(2).id as number, login);
+    expect(h.db().query("SELECT comment_id FROM comment WHERE ack_version IS NULL").all()).toEqual([{ comment_id: 1000001 }]);
   });
 
   test("the detail holds the excerpt of an inline root, and no reply holds an anchor (U16)", async () => {

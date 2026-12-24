@@ -150,7 +150,7 @@ The environment variables keep the `REVIEW_LOOP_` prefix of the first name, Revi
 | Variable | Effect |
 |---|---|
 | `REVIEW_LOOP_PORT` | The port on 127.0.0.1. Default: 7317. |
-| `REVIEW_LOOP_DATA_DIR` | The data folder. Default: `%LOCALAPPDATA%\review-loop` on Windows, `$XDG_DATA_HOME/review-loop` or `~/.local/share/review-loop` on Linux. |
+| `REVIEW_LOOP_DATA_DIR` | The data folder. Default: `%LOCALAPPDATA%\review-loop` on Windows, `$XDG_DATA_HOME/review-loop` or `~/.local/share/review-loop` on Linux. Only one copy of the app can use a data folder. |
 | `REVIEW_LOOP_SECRETS` | `memory` keeps the tokens out of the OS secret store. You then enter them again after each restart. |
 
 If the OS secret store fails, the app keeps the token in memory only and tells you in Settings.

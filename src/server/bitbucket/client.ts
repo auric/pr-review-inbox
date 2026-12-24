@@ -41,8 +41,12 @@ function exceptionOf(text: string): string | undefined {
 
 export type ClientOptions = { baseUrl: string; token: string; caFile?: string; timeoutMs?: number };
 
-function kindOf(status: number): ForgeErrorKind {
-  if (status === 401) return "auth";
+// The PRs of the token user. The read needs a valid token and no permission.
+export const DASHBOARD = "/rest/api/1.0/dashboard/pull-requests";
+
+// Bitbucket also answers 401 to a valid token without the permission (integration-check.md G15). Only the code tells the two apart.
+function kindOf(status: number, endpoint: string, code?: string): ForgeErrorKind {
+  if (status === 401) return code === "AuthorisationException" && endpoint !== DASHBOARD ? "forbidden" : "auth";
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
   if (status === 429 || status === 503) return "rate";
@@ -106,13 +110,9 @@ export function createClient(opts: ClientOptions) {
         throw new ForgeError((e as Error).name === "TimeoutError" ? "timeout" : "network", endpoint, undefined, undefined, safe);
       }
       if (res.status < 200 || res.status > 299) {
-        throw new ForgeError(
-          kindOf(res.status),
-          endpoint,
-          res.status,
-          kindOf(res.status) === "rate" ? (res.headers.get("retry-after") ?? undefined) : undefined,
-          res.status >= 400 && res.status < 500 ? exceptionOf(text) : undefined,
-        );
+        const code = res.status >= 400 && res.status < 500 ? exceptionOf(text) : undefined;
+        const kind = kindOf(res.status, endpoint, code);
+        throw new ForgeError(kind, endpoint, res.status, kind === "rate" ? (res.headers.get("retry-after") ?? undefined) : undefined, code);
       }
       let json: unknown;
       try {

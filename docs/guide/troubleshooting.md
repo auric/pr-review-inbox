@@ -79,6 +79,20 @@ Cause: every run slot is in use, or another run holds this pull request. See [Ru
 
 To fix it: wait until a run ends, or raise "Runs at once" in Settings, App, Run limits.
 
+## "PR Review Inbox already runs with this data folder"
+
+Cause: another copy of the app uses the same data folder. Two copies would stop the runs of each other, so the second one does not start, also on another port.
+
+To fix it: open the address in the message, or stop the other copy first. After a crash or a power loss, the next start needs no cleanup.
+
+For a second copy with its own data, set `REVIEW_LOOP_DATA_DIR` to another folder and `REVIEW_LOOP_PORT` to another port.
+
+## "No access to this pull request"
+
+Cause: Bitbucket no longer lets your token read this pull request, for example after a change of the repository permissions. The page shows the data of the last complete check, and the app goes on to check the other pull requests.
+
+To fix it: ask for the permission in Bitbucket, or archive the pull request.
+
 ## The token is gone after a restart
 
 Cause: the OS secret store failed, or `REVIEW_LOOP_SECRETS=memory` is set. The app then keeps the token in memory only and tells you in Settings.

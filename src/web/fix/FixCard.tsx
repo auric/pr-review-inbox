@@ -25,6 +25,7 @@ import { toast } from "@/components/ui/toast";
 import { copyText, useCopied } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { type FixCommitDto, type FixEditDto, MAX_NOTE, type MetaDto, type ReviewItemDto } from "../../shared/dto";
+import type { DraftStore } from "../ask/data";
 import { Rows } from "../diff/FileDiff";
 import { type PromptCopy, PromptNote, Text } from "../pr/Thread";
 import { AiAvatar, Inline } from "../review/Drafts";
@@ -52,6 +53,8 @@ export type FixCtx = {
   onPrompt: (thread: number) => Promise<PromptCopy | null>;
   // Moves the focus to the reply draft card of this review item.
   onDraft: (item: number) => void;
+  // The typed text of each "Why not fix it?" field, by cardKey. The Judge comments panel shares it.
+  reasons: DraftStore;
   tell: TellActs;
 };
 
@@ -235,9 +238,11 @@ export function DeclineField(props: {
   busy: boolean;
   onCancel: () => void;
   onSubmit: (reason: string) => void;
-  // The Judge comments panel: Esc leaves the field and keeps its text, so the next Esc can close the panel. text: the typed text, which
-  // outlives the field. Absent: Esc cancels.
-  keep?: { text: string; onText: (text: string) => void; onLeave: () => void };
+  // The typed text, which outlives the field.
+  text?: string;
+  onText?: (text: string) => void;
+  // The Judge comments panel: Esc leaves the field and keeps its text, so the next Esc can close the panel. Absent: Esc cancels.
+  onLeave?: () => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [empty, setEmpty] = useState(false);
@@ -258,11 +263,11 @@ export function DeclineField(props: {
         ref={ref}
         id={props.id}
         rows={2}
-        defaultValue={props.keep?.text}
+        defaultValue={props.text}
         aria-invalid={empty || undefined}
         onChange={(e) => {
           if (empty) setEmpty(false);
-          props.keep?.onText(e.target.value);
+          props.onText?.(e.target.value);
         }}
         maxLength={MAX_NOTE - WONT_FIX.length}
         spellCheck
@@ -271,7 +276,7 @@ export function DeclineField(props: {
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            (props.keep?.onLeave ?? props.onCancel)();
+            (props.onLeave ?? props.onCancel)();
           } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
             submit();
@@ -293,11 +298,11 @@ export function DeclineField(props: {
           )}
           Don't fix
         </Button>
-        <Button size="sm" variant="outline" title={props.keep ? undefined : "Key: Esc"} onClick={props.onCancel}>
+        <Button size="sm" variant="outline" title={props.onLeave ? undefined : "Key: Esc"} onClick={props.onCancel}>
           Cancel
         </Button>
         <span className="ml-1 text-xs text-muted-foreground">
-          Ctrl+Enter declines. {props.keep ? "Esc leaves the field." : "Esc cancels."}
+          Ctrl+Enter declines. {props.onLeave ? "Esc leaves the field." : "Esc cancels."}
         </span>
       </div>
     </Field>
@@ -380,6 +385,7 @@ export const FixCard = memo(function FixCard(props: {
   // session-consult.md part D: the fix run of a session import. Its log is the log of the session run.
   const session = fix.run.consult?.run;
   const closeField = () => {
+    ctx.reasons.delete(key);
     setAsking(false);
     opener.current?.focus();
   };
@@ -513,6 +519,8 @@ export const FixCard = memo(function FixCard(props: {
             id={`fxd-${key}-reason`}
             finding={target.kind === "finding"}
             busy={props.busy}
+            text={ctx.reasons.get(key)}
+            onText={(text) => ctx.reasons.set(key, text)}
             onCancel={closeField}
             onSubmit={decline}
           />

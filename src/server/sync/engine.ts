@@ -72,8 +72,8 @@ const SQL = {
     "UPDATE pull_request SET on_dashboard = 0 WHERE on_dashboard = 1 AND id NOT IN (SELECT value FROM json_each($ids)) RETURNING id",
   prState: "SELECT my_role, initialized_at, source_head, target_head, meta_head, state FROM pull_request WHERE id = $id",
   watched: "SELECT id FROM pull_request WHERE id = $id AND followed = 1 AND archived_at IS NULL",
-  stored:
-    "SELECT comment_id AS id, root_id AS rootId, author_slug AS author, author_login AS login, tombstoned_at IS NULL AS live FROM comment WHERE pr = $pr",
+  stored: `SELECT comment_id AS id, root_id AS rootId, author_slug AS author, author_login AS login, tombstoned_at IS NULL AS live,
+      ack_version IS NOT NULL AND ack_version >= version AS read, text, severity, task_state AS state FROM comment WHERE pr = $pr`,
   // A3: a lower or equal version never overwrites. ack_version stays unless this write acknowledges the new version.
   // commentMeta writes the anchor, the resolved flag and its resolver, the task fields, and the excerpt.
   commentUpsert: `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, author_login, text, anchor_json,
@@ -349,10 +349,13 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
       };
       const { pr, stored } = tx(() => ({
         pr: db.query(SQL.prState).get({ id: row.id }) as State,
-        stored: (db.query(SQL.stored).all({ pr: row.id }) as (Omit<StoredComment, "live"> & { live: number })[]).map((s) => ({
-          ...s,
-          live: s.live === 1,
-        })),
+        stored: (db.query(SQL.stored).all({ pr: row.id }) as (Omit<StoredComment, "live" | "read"> & { live: number; read: number })[]).map(
+          (s) => ({
+            ...s,
+            live: s.live === 1,
+            read: s.read === 1,
+          }),
+        ),
       }));
       const plan = reconcile({ stored, fetched: r.items, me, initialized: pr.initialized_at !== null, role: pr.my_role });
 

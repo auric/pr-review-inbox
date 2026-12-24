@@ -8,7 +8,7 @@ Report bugs and ideas in the issues: https://github.com/auric/pr-review-inbox/is
 
 1. Install Bun 1.x, Node 22 or later, and `git`.
 2. Clone https://github.com/auric/pr-review-inbox and run `bun install`.
-3. Run `bun run dev`. It starts Hono with `--watch` on 127.0.0.1:7317 and Vite on 127.0.0.1:5173. Open the Vite URL, http://127.0.0.1:5173.
+3. Run `bun run dev`. It starts Hono with `--watch` on 127.0.0.1:7317 and Vite on 127.0.0.1:5173. Open the Vite URL, http://127.0.0.1:5173. Only one copy of the app can use a data folder: stop your installed app first, or set `REVIEW_LOOP_DATA_DIR` to another folder.
 
 You do not need a Bitbucket server or the `claude` CLI for development. `bun run demo` serves the built UI on 127.0.0.1:7399 with a fake Bitbucket, a fake Jira, a fake CLI, and synthetic data. Run `bun run build` first.
 

@@ -270,6 +270,9 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
           d.close();
         }
       };
+      // Two copies never use one data folder, so the first one ends here. This is the last test of the file.
+      proc?.kill();
+      if (proc) await Promise.race([proc.exited, Bun.sleep(5_000)]);
       const second = await launch();
       try {
         const end = Date.now() + 5_000;

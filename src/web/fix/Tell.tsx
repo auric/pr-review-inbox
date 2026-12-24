@@ -10,14 +10,15 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { MAX_QUESTION } from "../../shared/review";
+import type { DraftStore } from "../ask/data";
 import { Inline } from "../review/Drafts";
 import { type FixTarget, kb, outputTail, type TellTurn } from "./model";
 
 export type TellActs = {
   short: string;
-  // The typed text and the pasted output of each field, by its key. They outlive the closed panel and a failed start.
-  drafts: Map<string, string>;
-  outputs: Map<string, string>;
+  // The typed text and the pasted output of each field, by its key. They outlive the closed panel, a failed start, and the page.
+  drafts: DraftStore;
+  outputs: DraftStore;
   // The pasted output of each follow-up that this page started, by run. The server sends only its size.
   sent: Map<number, string>;
   // Resolves to null when the run started, else to the reason.
@@ -44,13 +45,13 @@ function TellField(props: {
   }, []);
   const submit = async () => {
     if (sending) return;
-    const text = acts.drafts.get(k)?.trim() ?? "";
+    const text = acts.drafts.get(k).trim();
     if (!text) {
       setError("Type what does not work first.");
       return ref.current?.focus();
     }
     setSending(true);
-    const why = await acts.send(props.targets, text, outputTail(acts.outputs.get(k) ?? ""));
+    const why = await acts.send(props.targets, text, acts.outputs.get(k));
     setSending(false);
     setError(why);
     if (why !== null) return ref.current?.focus();
@@ -102,7 +103,7 @@ function TellField(props: {
           defaultValue={acts.outputs.get(k)}
           spellCheck={false}
           className="mt-1 field-sizing-fixed resize-y bg-pane font-mono text-xs leading-normal"
-          onChange={(e) => acts.outputs.set(k, e.target.value)}
+          onChange={(e) => acts.outputs.set(k, outputTail(e.target.value))}
         />
         <p className="m-0 mt-1 text-xs text-muted-foreground">Build or test output. The app sends its last 32 KB.</p>
       </details>

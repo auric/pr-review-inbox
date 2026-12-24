@@ -161,7 +161,7 @@ On your own open pull request:
 
 1. Click "Write description" beside the Description heading.
 2. Edit the proposed title and text in the form under the description.
-3. Click "Update on Bitbucket" to write both to the pull request, or "Discard" to post nothing.
+3. Click "Update on Bitbucket" to write both to the pull request, or "Discard" to post nothing. Your edits stay until then, also when you open another pull request or restart the app. A new "Write description" run replaces them.
 
 Claude runs on a sanitized snapshot with read-only tools. It reads the diff, the commit messages, the linked Jira task, and your current description. It proposes a title and a Markdown description.
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { Archive, ArrowLeft, Send, Terminal } from "lucide-react";
 import {
   type CSSProperties,
@@ -493,7 +493,9 @@ function Shell({ stale }: { stale: boolean }) {
   useWatched(current && detailShown && !showSettings && !tasksView ? current.id : null);
   const offer = useNotifyOffer(s, runs);
   // A notification click opens its PR in a view that holds it, or its task. A digest opens Needs you.
-  useClaims(claimEvents, !!s?.baseUrl, !!s?.notifications, ({ pr: id, task: taskId, review, judge }) => {
+  // A mutation, so a stale session reaches the "service restarted" banner through the mutation cache.
+  const claim = useMutation({ mutationFn: claimEvents });
+  useClaims(claim.mutateAsync, !!s?.baseUrl, !!s?.notifications, ({ pr: id, task: taskId, review, judge }) => {
     if (taskId !== undefined) return openTask(taskId);
     const pr = id === null ? undefined : all.find((p) => p.id === id);
     const v = pr ? ((Object.keys(VIEWS) as View[]).find((x) => VIEWS[x](pr)) ?? "following") : "needs";
