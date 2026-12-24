@@ -775,8 +775,27 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
   test("the file kind: a document by its extension, then a test by the default test globs, else product code", () => {
     const kinds = {
       document: ["README.md", "docs/guide/a.mdx", "docs/a.rst", "a/b.adoc", "spec/T-1/design.md", "tests/README.md"],
-      test: ["tests/x.py", "pkg/test_parser.py", "src/x.test.ts", "src/parser_test.go", "src/ParserTest.java", "spec/a.rb"],
-      product: ["src/a.ts", "src/latest.go", "src/inspect.ts", "docs/conf.py", "CMakeLists.txt", "requirements.txt", "a.md.ts"],
+      test: [
+        "tests/x.py",
+        "pkg/test_parser.py",
+        "src/x.test.ts",
+        "src/parser_test.go",
+        "src/ParserTest.java",
+        "spec/a.rb",
+        "tests_unit/a.py",
+        "x/test-data/b.c",
+      ],
+      product: [
+        "src/a.ts",
+        "src/latest.go",
+        "src/latest_x/a.go",
+        "src/inspect.ts",
+        "src/test_plan",
+        "docs/conf.py",
+        "CMakeLists.txt",
+        "requirements.txt",
+        "a.md.ts",
+      ],
     };
     for (const [kind, paths] of Object.entries(kinds)) for (const p of paths) expect([p, fileKind(p)]).toEqual([p, kind]);
   });
