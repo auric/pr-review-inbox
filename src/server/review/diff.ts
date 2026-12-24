@@ -3,7 +3,8 @@
 
 // The PR diff of the diff viewer (plan r2 S-DIFF). It reads the cache clone that the review runs share.
 import type { Database } from "bun:sqlite";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ApiError,
@@ -12,14 +13,18 @@ import {
   type DiffFileDto,
   type DiffIndexDto,
   type DiffPageDto,
+  type DiffSinceDto,
 } from "../../shared/dto";
 import type { PrRef } from "../../shared/types";
+import { log } from "../log";
 import { type DiffFile, parseDiff } from "./diffmap";
 import { git } from "./git";
-import { cachePath, diffArgs, type GitRemote, gitSetup, noUrl, syncCache, WorkspaceError } from "./workspace";
+import { cachePath, diffArgs, fetchInto, type GitRemote, gitSetup, noUrl, STACK_FETCH_MS, syncCache, WorkspaceError } from "./workspace";
 
 const MAX_DIFF_BYTES = 32 * 1024 * 1024;
 const MAX_LINE = 2000;
+// A full commit or tree hash.
+export const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MEMO_SIZE = 4;
 // The parsed rows take more memory than the text, so the cap counts text characters.
 const MEMO_CHARS = 64 * 1024 * 1024;
@@ -190,15 +195,91 @@ const toFile = (f: DiffFile): DiffFileDto => {
   return { path: f.path, oldPath: f.oldPath, binary: f.binary, added, removed, rows: f.rows.length };
 };
 
-async function index(c: Cache, pr: Pr): Promise<DiffResult<DiffIndexDto>> {
-  const files = await filesOf(c, pr.sourceHead);
+// One merge of `git merge-tree --stdin`. It exits 0 on a conflict too (git-merge-tree docs, "INPUT FORMAT"). Output: "<1 clean, 0
+// conflict>\0<tree>\0", then one "<mode> <hash> <stage>\t<path>\0" for each unmerged stage. conflicts: the paths of these.
+async function mergeTree(c: Cache, from: string, since: string, options: string[]) {
+  const out = await git([`--git-dir=${c.cache}`, "merge-tree", "--stdin", "--no-messages", ...options], {
+    env: c.env,
+    stdin: `${from} -- ${since} ${c.mergeBase}\n`,
+  });
+  const [clean, tree = "", ...stages] = out.split("\0");
+  if ((clean !== "0" && clean !== "1") || !HASH.test(tree)) throw new Error("git merge-tree gave no tree.");
+  const conflicts = new Set(stages.filter((s) => /^\d+ [0-9a-f]+ [123]\t/.test(s)).map((s) => s.slice(s.indexOf("\t") + 1)));
+  return { clean: clean === "1", tree, conflicts };
+}
+
+// The left side of the view "since your review" (docs/plans/diff-since-review.md section 4): the reviewed commit moved onto the merge base
+// of the PR. A conflict takes the text of the base, so the view shows the whole change of the author there.
+async function sinceBase(c: Cache, pr: Pr, since: string): Promise<{ base: string; conflict: boolean }> {
+  const g = (args: string[], extra?: Record<string, string>, stdin?: string) =>
+    git([`--git-dir=${c.cache}`, ...args], { env: { ...c.env, ...extra }, stdin });
+  const from = (await g(["merge-base", pr.targetHead, since])).trim();
+  if (from === c.mergeBase) return { base: since, conflict: false };
+  const plain = await mergeTree(c, from, since, []);
+  if (plain.clean) return { base: plain.tree, conflict: false };
+  const { tree, conflicts } = await mergeTree(c, from, since, ["-X", "theirs"]);
+  if (!conflicts.size) return { base: tree, conflict: true };
+  // -X theirs decides only text and binary content. For a delete against a change and for a submodule pointer, git keeps the reviewed
+  // version, which would hide the solution of the author. These paths take the version of the base.
+  const entries = async (commit: string) =>
+    new Map((await g(["ls-tree", "-r", "-z", commit])).split("\0").map((e) => [e.slice(e.indexOf("\t") + 1), e.split(/[ \t]/, 3)]));
+  const [old, now] = [await entries(since), await entries(c.mergeBase)];
+  // git invented such a path, for example "a~<commit>" for a file against a folder, or the name is not UTF-8. The real path is not known, so
+  // the full diff is the safe view.
+  if ([...conflicts].some((p) => p.includes("\uFFFD") || (!old.has(p) && !now.has(p)))) return { base: c.mergeBase, conflict: true };
+  const lines = [...conflicts].map((p) => {
+    const [mode = "0", , hash = "0".repeat(tree.length)] = now.get(p) ?? [];
+    return `${mode} ${hash}\t${p}\0`;
+  });
+  const tmp = mkdtempSync(join(tmpdir(), "rl-since-"));
+  try {
+    const own = { GIT_INDEX_FILE: join(tmp, "index") };
+    await g(["read-tree", tree], own);
+    await g(["update-index", "-z", "--index-info"], own, lines.join(""));
+    return { base: (await g(["write-tree"], own)).trim(), conflict: true };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+const hasObject = (c: Cache, object: string) =>
+  git([`--git-dir=${c.cache}`, "cat-file", "-e", object], { env: c.env }).then(
+    () => true,
+    () => false,
+  );
+
+// Never throws: the full diff stays usable without the range.
+async function sinceOf(c: Cache, pr: Pr, head: string): Promise<DiffSinceDto> {
+  if (!(await hasObject(c, `${head}^{commit}`))) return { head, state: "missing" };
+  const failed = (what: string) => (e: unknown) => log(`Pull request ${pr.ref.id}: ${what} ${noUrl((e as Error).message)}`);
+  try {
+    const { base, conflict } = await sinceBase(c, pr, head);
+    const files = await indexFiles({ ...c, mergeBase: base }, pr.sourceHead);
+    // The ref keeps the commit from gc after a force push. pruneRefs removes it with the PR.
+    await git([`--git-dir=${c.cache}`, "update-ref", `refs/rl/${pr.ref.id}/since`, head], { env: c.env }).catch(
+      failed("the app could not keep the reviewed commit."),
+    );
+    return { head, state: "ready", base, conflict, files };
+  } catch (e) {
+    failed("no diff since the last review.")(e);
+    return { head, state: "failed" };
+  }
+}
+
+async function indexFiles(c: Cache, head: string): Promise<DiffFileDto[]> {
+  const files = await filesOf(c, head);
+  return files ? files.map(toFile) : await listOf(c, head);
+}
+
+async function index(c: Cache, pr: Pr, since?: string): Promise<DiffResult<DiffIndexDto>> {
   return {
     status: 200,
     body: {
       sourceHead: pr.sourceHead,
       targetHead: pr.targetHead,
       mergeBase: c.mergeBase,
-      files: files ? files.map(toFile) : await listOf(c, pr.sourceHead),
+      files: await indexFiles(c, pr.sourceHead),
+      ...(since && { since: await sinceOf(c, pr, since) }),
     },
   };
 }
@@ -206,16 +287,29 @@ async function index(c: Cache, pr: Pr): Promise<DiffResult<DiffIndexDto>> {
 // Git errors name the remote URL. The fetch already replaced the token.
 const gitFailure = (e: unknown) => fail(502, noUrl((e as Error).message));
 
-// GET /prs/:id/diff. Reads only the cache.
-export async function readDiff(db: Database, dataDir: string, id: number): Promise<DiffResult<DiffIndexDto>> {
+// GET /prs/:id/diff. No fetch. since: a full commit hash.
+export async function readDiff(db: Database, dataDir: string, id: number, since?: string): Promise<DiffResult<DiffIndexDto>> {
   const pr = prOf(db, id);
   if ("status" in pr) return pr;
   try {
     const c = await cachedHeads(dataDir, pr);
-    return c ? await index(c, pr) : fetchNeeded;
+    return c ? await index(c, pr, since) : fetchNeeded;
   } catch (e) {
     return gitFailure(e);
   }
+}
+
+// Fetches one commit by its hash, for example after a force push. A server can refuse that, so a failure is only logged. A fork PR can have
+// the commit only in its source repository.
+async function fetchCommit(dataDir: string, ref: PrRef, r: GitRemote, commit: string) {
+  for (const url of new Set([r.url, r.sourceUrl]))
+    try {
+      const spec = `+${commit}:refs/rl/${ref.id}/since`;
+      await fetchInto(dataDir, ref.project, ref.repo, { url, config: r.fetchConfig }, [spec], { timeoutMs: STACK_FETCH_MS });
+      return;
+    } catch (e) {
+      log(`Pull request ${ref.id}: the server did not give the reviewed commit. ${(e as Error).message}`);
+    }
 }
 
 // POST /prs/:id/diff/fetch. syncCache holds the cache lock, so a review run can fetch at the same time.
@@ -224,6 +318,7 @@ export async function fetchDiff(
   dataDir: string,
   remote: (ref: PrRef) => Promise<GitRemote>,
   id: number,
+  since?: string,
 ): Promise<DiffResult<DiffIndexDto>> {
   const pr = prOf(db, id);
   if ("status" in pr) return pr;
@@ -235,28 +330,34 @@ export async function fetchDiff(
   }
   try {
     const { cache, env, mergeBase } = await syncCache({ dataDir, pr, remote: r });
-    return await index({ cache, env, mergeBase }, pr);
+    const c = { cache, env, mergeBase };
+    if (since && !(await hasObject(c, `${since}^{commit}`))) await fetchCommit(dataDir, pr.ref, r, since);
+    return await index(c, pr, since);
   } catch (e) {
     if (e instanceof WorkspaceError && MOVED.test(e.message)) return fail(409, "The pull request has new commits. Sync first.");
     return gitFailure(e);
   }
 }
 
-// GET /prs/:id/diff/file. path: the new path, or the old path of a deleted file.
+// GET /prs/:id/diff/file. path: the new path, or the old path of a deleted file. base: DiffSinceDto.base, a full hash.
 export async function readDiffPage(
   db: Database,
   dataDir: string,
   id: number,
   path: string,
   start: number,
+  base?: string,
 ): Promise<DiffResult<DiffPageDto>> {
   const pr = prOf(db, id);
   if ("status" in pr) return pr;
   const named = (x: { path: string | null; oldPath: string | null }) => (x.path ?? x.oldPath) === path;
   let f: DiffFile | undefined;
   try {
-    const c = await cachedHeads(dataDir, pr);
-    if (!c) return fetchNeeded;
+    const heads = await cachedHeads(dataDir, pr);
+    if (!heads) return fetchNeeded;
+    // git gc can delete an old result tree. GET /diff?since= writes it again.
+    if (base && !(await hasObject(heads, `${base}^{tree}`))) return fail(409, "This view is out of date. Reload the page.");
+    const c = base ? { ...heads, mergeBase: base } : heads;
     const files = await filesOf(c, pr.sourceHead);
     if (files) f = files.find(named);
     else {

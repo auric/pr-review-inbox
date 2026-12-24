@@ -136,6 +136,13 @@ const SQL = {
   description: `SELECT p.description, ${DESCRIPTION_COLUMNS} FROM pull_request p WHERE p.id = $id`,
   // Plan v3 WP13: confirmed outbox rows link a remote comment to its source.
   posted: "SELECT remote_id, run IS NOT NULL AS run, kind FROM post WHERE pr = $pr AND state = 'confirmed' AND remote_id IS NOT NULL",
+  // docs/plans/diff-since-review.md section 3. The outbox checks the heads of a run post, but not of a reply (outbox.ts D14), so a reply
+  // proves no reviewed head. ord 0 is the newest commit.
+  reviewedHead: `SELECT h.head FROM (
+      SELECT * FROM (SELECT r.source_head AS head, 0 AS pick FROM post o JOIN review_run r ON r.id = o.run
+        WHERE o.pr = $pr AND o.state = 'confirmed' AND o.kind <> 'reply' AND r.kind IN ('review', 'explain') ORDER BY o.id DESC LIMIT 1)
+      UNION ALL SELECT last_reviewed_commit, 1 FROM pull_request WHERE id = $pr AND last_reviewed_commit IS NOT NULL
+    ) h LEFT JOIN pr_commit c ON c.pr = $pr AND c.hash = h.head ORDER BY c.ord IS NULL, c.ord, h.pick LIMIT 1`,
   checkpoint: "SELECT last_complete_at, incomplete_reason, last_error FROM sync_checkpoint WHERE scope = $scope",
   part: "SELECT ord, kind FROM task_part WHERE id = $id",
 };
@@ -434,10 +441,12 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
   const takes = taken && { threads: [...taken.threads], waits: taken.waits };
   const task = live && { id: live.task, key: live.key, part: live.part, takes };
   const read = prReadRepos(db, { id, project: pr.project, repo: pr.repo });
+  const reviewed = pr.role === "AUTHOR" ? null : (db.query(SQL.reviewedHead).get({ pr: id }) as { head: string } | null);
   return {
     pr,
     description: d.description,
     sourceHead: d.source_head,
+    reviewedHead: reviewed?.head ?? null,
     descriptionStale: descriptionStale(d),
     comments,
     files,

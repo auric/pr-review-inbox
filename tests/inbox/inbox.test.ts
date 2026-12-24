@@ -1037,3 +1037,65 @@ describe("PrRow.toReview (review-queue.md D14 and D16)", () => {
     expect(await reviewed()).toBe(false);
   });
 });
+
+// docs/plans/diff-since-review.md section 3.
+describe("PrDetail.reviewedHead", () => {
+  test("the nearer one of the last posted review comment and the last verdict wins", async () => {
+    const h = await setup();
+    const make = (o: { verdict?: string; role?: string; commits?: string[] }) => {
+      const p = h.pr({ source_head: "c4", last_reviewed_commit: o.verdict ?? null, my_role: o.role ?? "REVIEWER" });
+      for (const [ord, hash] of (o.commits ?? ["c4", "c3", "c2", "c1"]).entries())
+        h.db
+          .query("INSERT INTO pr_commit (pr, hash, ord, message, author_name, ts) VALUES ($p, $hash, $ord, 'm', 'A', 1)")
+          .run({ p, hash, ord });
+      return p;
+    };
+    const post = (p: number, head: string, o: { kind?: string; state?: string; run?: string } = {}) => {
+      const { id: run } = h.db
+        .query(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+          VALUES ($p, $kind, 'general', '', $key, $head, 't', 'completed', 1) RETURNING id`)
+        .get({ p, kind: o.run ?? "review", key: crypto.randomUUID(), head }) as { id: number };
+      if (o.state !== "none")
+        h.db
+          .query(`INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, created_at, updated_at)
+            VALUES ($p, $run, $kind, $key, 'b', '{}', '[]', $state, 1, 1)`)
+          .run({ p, run, kind: o.kind ?? "inline", key: crypto.randomUUID(), state: o.state ?? "confirmed" });
+    };
+    const head = async (p: number) => (await h.json<PrDetail>(`/api/prs/${p}`)).body.reviewedHead;
+
+    // A review by Claude without a post, a failed post, a reply, and a post of another run kind do not count.
+    const none = make({});
+    post(none, "c3", { state: "none" });
+    post(none, "c3", { state: "failed" });
+    post(none, "c3", { kind: "reply" });
+    post(none, "c3", { kind: "general", run: "reply" });
+    expect(await head(none)).toBeNull();
+
+    const posts = make({});
+    post(posts, "c1");
+    post(posts, "c2", { kind: "general", run: "explain" });
+    expect(await head(posts)).toBe("c2");
+    expect(await head(make({ verdict: "c3" }))).toBe("c3");
+
+    const newVerdict = make({ verdict: "c3" });
+    post(newVerdict, "c1");
+    expect(await head(newVerdict)).toBe("c3");
+    const newPost = make({ verdict: "c1" });
+    post(newPost, "c3");
+    expect(await head(newPost)).toBe("c3");
+
+    // A force push removed one of them, then both.
+    const oneGone = make({ verdict: "c1" });
+    post(oneGone, "gone");
+    expect(await head(oneGone)).toBe("c1");
+    const bothGone = make({ verdict: "gone1" });
+    post(bothGone, "gone2");
+    expect(await head(bothGone)).toBe("gone2");
+
+    // Your own pull request, and a post on another pull request.
+    const own = make({ verdict: "c3", role: "AUTHOR" });
+    post(own, "c3");
+    expect(await head(own)).toBeNull();
+    expect(await head(make({}))).toBeNull();
+  });
+});

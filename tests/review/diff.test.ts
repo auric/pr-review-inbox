@@ -38,7 +38,8 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 3 });
 });
 
-type Entry = string | Buffer | null;
+// link: the commit of a submodule.
+type Entry = string | Buffer | null | { link: string };
 
 // A bare remote. Commits go through a temp index. null removes a path.
 async function remoteRepo(root: string) {
@@ -57,20 +58,26 @@ async function remoteRepo(root: string) {
   const g = async (args: string[], stdin?: string) => (await git(["--git-dir", remote, ...args], { env, stdin })).trim();
   await git(["init", "-q", "--bare", "--template=", remote], { env });
   let n = 0;
-  async function commit(parent: string | null, files: Record<string, Entry>) {
-    await g(parent ? ["read-tree", parent] : ["read-tree", "--empty"]);
+  async function commit(parent: string | string[] | null, files: Record<string, Entry>) {
+    // A merge starts from the tree of its first parent.
+    const parents = parent ? [parent].flat() : [];
+    await g(["read-tree", parents[0] ?? "--empty"]);
     const info: string[] = [];
     for (const [path, v] of Object.entries(files)) {
       if (v === null) {
         info.push(`0 ${"0".repeat(40)}\t${path}`);
         continue;
       }
+      if (typeof v === "object" && "link" in v) {
+        info.push(`160000 ${v.link}\t${path}`);
+        continue;
+      }
       const f = join(root, `blob-${n++}`);
       writeFileSync(f, v);
       info.push(`100644 ${await g(["hash-object", "-w", "--no-filters", f])}\t${path}`);
     }
-    await g(["update-index", "--index-info"], `${info.join("\n")}\n`);
-    return g(["commit-tree", await g(["write-tree"]), ...(parent ? ["-p", parent] : []), "-m", "change"]);
+    if (info.length) await g(["update-index", "--index-info"], `${info.join("\n")}\n`);
+    return g(["commit-tree", await g(["write-tree"]), ...parents.flatMap((p) => ["-p", p]), "-m", "change"]);
   }
   const base = await commit(null, {
     "src/app.ts": APP,
@@ -95,7 +102,7 @@ async function remoteRepo(root: string) {
     ["refs/pull-requests/2/from", source],
   ] as const)
     await g(["update-ref", ref, sha]);
-  return { remote, base, target, source, huge, g };
+  return { remote, base, target, source, huge, g, commit };
 }
 
 async function setup() {
@@ -308,6 +315,203 @@ describe("diff API", () => {
       expect(r.status).toBe(502);
       expect(r.body.error).not.toContain(TOKEN);
       expect(r.body.error).not.toContain("http://");
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/diff-since-review.md section 4.
+describe("the diff since a reviewed commit", () => {
+  // src/app.ts with some lines replaced.
+  const app = (lines: Record<number, string>) => APP.replace(/^line (\d+)$/gm, (l, n) => lines[Number(n)] ?? l);
+
+  async function since() {
+    const h = await setup();
+    const { base, commit, g } = h.repo;
+    const head = async (source: string, target: string) => {
+      await g(["update-ref", "refs/pull-requests/2/from", source]);
+      await g(["update-ref", "refs/heads/main", target]);
+      h.setHeads(source, target);
+    };
+    // The view as "<path>: <changed rows>", read through the page API.
+    const view = async (reviewed: string) => {
+      const { status, body } = await h.json<DiffIndexDto>(`/diff/fetch?since=${reviewed}`, "POST");
+      expect(status).toBe(200);
+      const s = body.since;
+      if (s?.state !== "ready") throw new Error(`No range: ${JSON.stringify(s)}`);
+      const rows: string[] = [];
+      for (const f of s.files) {
+        const path = (f.path ?? f.oldPath) as string;
+        const page = await h.json<DiffPageDto>(`/diff/file?path=${encodeURIComponent(path)}&base=${s.base}`);
+        expect(page.status).toBe(200);
+        const changed = page.body.rows.filter((r) => r.kind !== "ctx").map((r) => (r.kind === "add" ? "+" : "-") + r.text);
+        expect([f.added, f.removed]).toEqual([changed.filter((r) => r[0] === "+").length, changed.filter((r) => r[0] === "-").length]);
+        rows.push(`${f.path ? "" : "deleted "}${path}: ${changed.join(" ")}`);
+      }
+      return { body, base: s.base, conflict: s.conflict, rows };
+    };
+    return { ...h, base, commit, head, view };
+  }
+
+  test(
+    "a normal push shows the new commits only, and the full list stays",
+    async () => {
+      const h = await since();
+      const old = await h.commit(h.base, { "src/app.ts": app({ 3: "mine" }), "new.txt": "new\n" });
+      const now = await h.commit(old, { "src/app.ts": app({ 3: "mine", 10: "later" }) });
+      await h.head(now, h.repo.target);
+      const v = await h.view(old);
+      expect(v).toMatchObject({ base: old, conflict: false, rows: ["src/app.ts: -line 10 +later"] });
+      expect(v.body.files.map((f) => f.path).sort()).toEqual(["new.txt", "src/app.ts"]);
+      // The old side of the page is the reviewed commit.
+      const page = (await h.json<DiffPageDto>(`/diff/file?path=src/app.ts&base=${old}`)).body;
+      expect(page.rows.find((r) => r.text === "line 9")).toMatchObject({ old: 9, new: 9 });
+      expect(await h.json(`/diff?since=${old}`)).toEqual({ status: 200, body: v.body });
+
+      // Without since and base, nothing changes.
+      const { since: _, ...plain } = v.body;
+      const res = await h.json<DiffIndexDto>("/diff");
+      expect(res.body).toEqual(plain);
+      expect("since" in res.body).toBe(false);
+      expect((await h.json<DiffPageDto>("/diff/file?path=src/app.ts")).body.rows.filter((r) => r.kind === "add")).toHaveLength(2);
+      expect((await h.json<ApiError>(`/diff/file?path=new.txt&base=${old}`)).status).toBe(404);
+
+      // The ref keeps the reviewed commit for gc.
+      const cache = join(h.dir, "git", "PROJ", "repo.git");
+      const env = gitEnv(join(h.root, "remote", "author.gitconfig"));
+      expect((await git([`--git-dir=${cache}`, "rev-parse", "refs/rl/2/since"], { env })).trim()).toBe(old);
+    },
+    SLOW,
+  );
+
+  test(
+    "a base merge, a rebase, and a rebase onto an older base leave the base changes out",
+    async () => {
+      const h = await since();
+      const target = await h.commit(h.repo.target, { "src/app.ts": app({ 30: "base" }), "base.txt": "base\n" });
+      const old = await h.commit(h.base, { "src/app.ts": app({ 3: "mine" }), "new.txt": "new\n" });
+      const both = { "src/app.ts": app({ 3: "mine", 30: "base" }), "base.txt": "base\n", "docs/main.md": "main\n" };
+      const later = { "src/app.ts": app({ 3: "mine", 10: "later", 30: "base" }) };
+      const want = { conflict: false, rows: ["src/app.ts: -line 10 +later"] };
+
+      const merge = await h.commit([old, target], both);
+      await h.head(merge, target);
+      expect(await h.view(old)).toMatchObject({ conflict: false, rows: [] });
+      await h.head(await h.commit(merge, later), target);
+      expect(await h.view(old)).toMatchObject(want);
+
+      const rebased = await h.commit(target, { "src/app.ts": app({ 3: "mine", 30: "base" }), "new.txt": "new\n" });
+      await h.head(rebased, target);
+      expect(await h.view(old)).toMatchObject({ conflict: false, rows: [] });
+      await h.head(await h.commit(rebased, later), target);
+      expect(await h.view(old)).toMatchObject(want);
+
+      await h.head(await h.commit(h.base, { "src/app.ts": app({ 3: "mine", 10: "later" }), "new.txt": "new\n" }), target);
+      expect(await h.view(rebased)).toMatchObject(want);
+    },
+    SLOW,
+  );
+
+  test(
+    "a conflicting block takes the text of the base, and the other changes stay out",
+    async () => {
+      const h = await since();
+      const target = await h.commit(h.base, { "src/app.ts": app({ 3: "base" }), "img.bin": Buffer.from([0, 7]) });
+      const old = await h.commit(h.base, { "src/app.ts": app({ 3: "mine", 20: "seen" }), "img.bin": Buffer.from([0, 8]) });
+      await h.head(await h.commit([old, target], { "src/app.ts": app({ 3: "solved", 20: "seen" }) }), target);
+      expect(await h.view(old)).toMatchObject({ conflict: true, rows: ["img.bin: ", "src/app.ts: -base +solved"] });
+    },
+    SLOW,
+  );
+
+  test(
+    "a delete against a change and a submodule pointer that both sides moved show the version of the base",
+    async () => {
+      const h = await since();
+      const [a, b, c] = ["a", "b", "c"].map((x) => ({ link: x.repeat(40) })) as [{ link: string }, { link: string }, { link: string }];
+      const start = await h.commit(h.base, { "x.txt": "x\n", sub: a, "two words.txt": "1\n" });
+      const target = await h.commit(start, { "gone.txt": "base\n", "x.txt": null, sub: b, "two words.txt": null });
+      const old = await h.commit(start, { "gone.txt": null, "x.txt": "mine\n", sub: c, "two words.txt": "2\n", "seen.txt": "seen\n" });
+      // The author keeps the reviewed side of each conflict. git alone hides that.
+      await h.head(await h.commit([old, target], {}), target);
+      expect(await h.view(old)).toMatchObject({
+        conflict: true,
+        rows: [
+          "deleted gone.txt: -base",
+          `sub: -Subproject commit ${b.link} +Subproject commit ${c.link}`,
+          "two words.txt: +2",
+          "x.txt: +mine",
+        ],
+      });
+      // The author takes the side of the base.
+      await h.head(await h.commit([target, old], { "seen.txt": "seen\n" }), target);
+      expect(await h.view(old)).toMatchObject({ conflict: true, rows: [] });
+      // No conflict: one row from the old pointer to the new pointer.
+      await h.head(await h.commit(old, { sub: a }), target);
+      expect(await h.view(old)).toMatchObject({ base: old, rows: [`sub: -Subproject commit ${c.link} +Subproject commit ${a.link}`] });
+    },
+    SLOW,
+  );
+
+  test(
+    "a conflict with a path that git invents shows all changes",
+    async () => {
+      const h = await since();
+      const target = await h.commit(h.base, { "gone.txt": "base\n" });
+      const old = await h.commit(h.base, { "gone.txt": null, "gone.txt/a": "in\n" });
+      await h.head(await h.commit([old, target], {}), target);
+      expect(await h.view(old)).toMatchObject({ base: target, conflict: true, rows: ["deleted gone.txt: -base", "gone.txt/a: +in"] });
+    },
+    SLOW,
+  );
+
+  test(
+    "a missing commit, a refused fetch, and a commit without a common base are states, not errors",
+    async () => {
+      const h = await since();
+      await h.json("/diff/fetch", "POST");
+      // A force push removed the commit, and the cache never had it.
+      const old = await h.commit(h.base, { "src/app.ts": app({ 3: "old" }) });
+      const missing = await h.json<DiffIndexDto>(`/diff?since=${old}`);
+      expect(missing).toMatchObject({ status: 200, body: { since: { head: old, state: "missing" } } });
+      expect(missing.body.files).toHaveLength(5);
+      const got = await h.json<DiffIndexDto>(`/diff/fetch?since=${old}`, "POST");
+      expect(got.body.since).toMatchObject({ head: old, state: "ready", base: old });
+
+      const none = "f".repeat(40);
+      const refused = await h.json<DiffIndexDto>(`/diff/fetch?since=${none}`, "POST");
+      expect(refused.status).toBe(200);
+      expect(refused.body).toEqual({ ...missing.body, since: { head: none, state: "missing" } });
+
+      const foreign = await h.commit(null, { "a.txt": "a\n" });
+      const failed = await h.json<DiffIndexDto>(`/diff/fetch?since=${foreign}`, "POST");
+      expect(failed.status).toBe(200);
+      expect(failed.body).toEqual({ ...missing.body, since: { head: foreign, state: "failed" } });
+      // A result tree that gc deleted.
+      expect((await h.json<ApiError>(`/diff/file?path=src/app.ts&base=${none}`)).status).toBe(409);
+    },
+    SLOW,
+  );
+
+  test(
+    "since and base take full lowercase hashes only",
+    async () => {
+      const h = await since();
+      await h.json("/diff/fetch", "POST");
+      for (const bad of [
+        "",
+        "HEAD",
+        "a1b2c3d",
+        "A".repeat(40),
+        "a".repeat(41),
+        "--output=x",
+        `${"a".repeat(40)}%0A`,
+        `-${"a".repeat(39)}`,
+      ]) {
+        expect((await h.json<ApiError>(`/diff?since=${bad}`)).status).toBe(400);
+        expect((await h.json<ApiError>(`/diff/fetch?since=${bad}`, "POST")).status).toBe(400);
+        expect((await h.json<ApiError>(`/diff/file?path=src/app.ts&base=${bad}`)).status).toBe(400);
+      }
     },
     SLOW,
   );

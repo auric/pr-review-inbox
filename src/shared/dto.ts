@@ -589,6 +589,8 @@ export type CommentDto = {
 // sourceHead: the source head of the last sync. null before the first sync. task: the live task part of the PR (AC-B397), with the
 // task_part ID as part. null: no live task part. takes: the threads whose replies only the Task view edits and posts, and the count that
 // waits for you there (server/tasks/task-pr.ts takenThreads). null: the task takes no comment of this PR. read: the linked repositories (linked-repos.md section 8).
+// reviewedHead: the source head of your last review, from your posted review comments and your verdict (docs/plans/diff-since-review.md
+// section 3). null: an own PR, or no such review. The value can equal sourceHead.
 // "Description may be out of date" on an own open PR. commits: the source head moved past the head that the posted description was
 // written for; text is "". ask: a task comment run found a reviewer request about the PR text; text holds it.
 export type DescriptionStale = { why: "commits" | "ask"; text: string };
@@ -597,6 +599,7 @@ export type PrDetail = {
   pr: PrRow;
   description: string | null;
   sourceHead: string | null;
+  reviewedHead: string | null;
   descriptionStale: DescriptionStale | null;
   comments: CommentDto[];
   files?: ChangedFile[];
@@ -1469,9 +1472,17 @@ export type DiffFileDto = {
   removed: number;
   rows: number | null;
 };
-// GET /api/prs/:id/diff and POST /api/prs/:id/diff/fetch.
-export type DiffIndexDto = { sourceHead: string; targetHead: string; mergeBase: string; files: DiffFileDto[] };
-// GET /api/prs/:id/diff/file?path=&start=. next: the start of the next page, or null on the last page.
+// The changes since a reviewed commit (docs/plans/diff-since-review.md section 4). head: the requested commit.
+// ready: base is the left side: head itself, or the hash of a tree. Send it as base to /diff/file. No files: no net change.
+// conflict: the reviewed version conflicts with the new base, so files can hold changes that you saw.
+// missing: the cache does not hold the commit. After POST /diff/fetch: the server did not give it either. failed: git gave no range.
+export type DiffSinceDto =
+  | { head: string; state: "ready"; base: string; conflict: boolean; files: DiffFileDto[] }
+  | { head: string; state: "missing" | "failed" };
+// GET /api/prs/:id/diff and POST /api/prs/:id/diff/fetch. files: always the full diff. since: only for a request with ?since=<commit hash>.
+export type DiffIndexDto = { sourceHead: string; targetHead: string; mergeBase: string; files: DiffFileDto[]; since?: DiffSinceDto };
+// GET /api/prs/:id/diff/file?path=&start=&base=. next: the start of the next page, or null on the last page.
+// base: DiffSinceDto.base. Absent: the merge base. The old line numbers and the old text then belong to that base.
 export type DiffPageDto = {
   path: string | null;
   oldPath: string | null;
