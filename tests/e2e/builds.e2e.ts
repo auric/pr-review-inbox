@@ -99,6 +99,16 @@ test("failed and running builds show on the rows and in the header; a passed bui
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
 
+  // Two failed builds: the line names each one with its own link.
+  await setBuilds(1001, [
+    { key: "app", state: "FAILED", name: "app build", url: `${CI}app` },
+    { key: "qa", state: "FAILED", name: "QA tests", url: `${CI}qa` },
+  ]);
+  await control("state", {});
+  await expect(header(page)).toHaveText("Build failed: app build, QA tests (2 failed)");
+  await expect(header(page).getByRole("link", { name: "app build" })).toHaveAttribute("href", `${CI}app`);
+  await expect(header(page).getByRole("link", { name: "QA tests" })).toHaveAttribute("href", `${CI}qa`);
+
   // The running build passes: the row meta goes, the header says so, and your own PR notifies. The failed review 1001 never does.
   await setBuilds(1004, [{ key: "deploy", state: "SUCCESSFUL", name: "deploy check" }]);
   await control("state", {});

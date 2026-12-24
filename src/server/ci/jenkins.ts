@@ -19,6 +19,7 @@ export type JenkinsErrorKind =
   | "redirect"
   | "server"
   | "origin"
+  | "link"
   | "login"
   | "shape"
   | "timeout"
@@ -38,8 +39,9 @@ export class JenkinsError extends Error {
 
 export type JenkinsOptions = { baseUrl: string; user: string; token: string; caFile?: string; timeoutMs?: number; maxLogBytes?: number };
 
-// text: the log tail, at most maxLogBytes bytes. size: X-Text-Size of the first answer. start: the byte offset of text in the log.
-export type BuildLog = { text: string; size: number; start: number };
+// text: the log tail, at most maxLogBytes bytes. size: X-Text-Size of the first answer. start: the bytes left out before text, 0 for the
+// whole log. It is not an exact offset, because Jenkins can change the line ends after it counts. more: Jenkins still writes the log.
+export type BuildLog = { text: string; size: number; start: number; more: boolean };
 
 // Throws a plain Error for a bad URL scheme, and an fs error with a `code` for an unreadable CA file.
 export function createJenkinsClient(opts: JenkinsOptions) {
@@ -64,7 +66,7 @@ export function createJenkinsClient(opts: JenkinsOptions) {
     if (status === 401)
       return new JenkinsError(
         "auth",
-        "Jenkins rejected the user name or API token. Make a new token in Jenkins and save it again.",
+        "Jenkins rejected the login. Enter your Jenkins user ID, which is not always your email address, and an API token of that user.",
         status,
       );
     if (status === 403)
@@ -142,7 +144,9 @@ export function createJenkinsClient(opts: JenkinsOptions) {
 
     // GET <build URL>logText/progressiveText (ci-builds.md Layer C, integration-check.md CI12, not verified).
     // The first GET uses start=0 and gives X-Text-Size. A log within the cap is that answer. A larger log takes a second GET with
-    // start = X-Text-Size - cap. The build URL must lie below the configured base URL.
+    // start = X-Text-Size - cap. The build URL must lie below the configured base URL and end in a build number: a moving name such as
+    // lastBuild can give the log of another branch with HTTP 200. The display URL <build URL>display/redirect counts as the build URL
+    // (integration-check.md CI13).
     async readLog(buildUrl: string): Promise<BuildLog> {
       let build: URL;
       try {
@@ -152,7 +156,13 @@ export function createJenkinsClient(opts: JenkinsOptions) {
       }
       if (build.origin !== base.origin || !`${build.pathname}/`.startsWith(basePath) || build.username || build.password)
         throw new JenkinsError("origin", "The build URL is not on the configured CI server. The app reads logs only from there.");
-      const path = `${build.pathname.replace(/\/+$/, "")}/logText/progressiveText`;
+      const page = build.pathname.replace(/\/+$/, "").replace(/(\/\d+)\/display\/redirect$/, "$1");
+      if (!/\/\d+$/.test(page))
+        throw new JenkinsError(
+          "link",
+          "The link of this build does not end in a build number, so it can open the log of another build. The app did not read it.",
+        );
+      const path = `${page}/logText/progressiveText`;
       const signal = AbortSignal.timeout(timeoutMs);
       const read = async (start: number) => {
         const target = new URL(path, base.origin);
@@ -176,10 +186,17 @@ export function createJenkinsClient(opts: JenkinsOptions) {
         await res.body?.cancel();
         res = (await read(start)).res;
       }
-      // A server that ignores start sends more than the cap. Its text would be the head of the log, not the tail.
-      const bytes = await readCapped(res, cap);
+      // Jenkins sends more bytes than it announced when it writes LF as CRLF, at most twice as many. A larger answer comes from a server
+      // that ignores start.
+      const bytes = await readCapped(res, 2 * cap);
       if (bytes === null) throw new JenkinsError("shape", "Jenkins sent more log text than asked for. The app cannot read this build log.");
-      return { text: new TextDecoder().decode(bytes), size: first.size, start };
+      const cut = Math.max(0, bytes.length - cap);
+      return {
+        text: new TextDecoder().decode(bytes.subarray(cut)),
+        size: first.size,
+        start: start + cut,
+        more: res.headers.get("X-More-Data") === "true",
+      };
     },
   };
 }

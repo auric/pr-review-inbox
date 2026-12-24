@@ -4,7 +4,7 @@
 // docs/plans/ci-builds.md, Layer A, UI: the words of a build status.
 import { describe, expect, test } from "bun:test";
 import type { BuildDto } from "../../src/shared/dto";
-import { buildHint, countsText, namedBuild } from "../../src/web/pr/build";
+import { buildHint, countsText, namedBuild, namedBuilds } from "../../src/web/pr/build";
 
 console.log(`build.test.ts imported from ${Bun.resolveSync("../../src/web/pr/build", import.meta.dir)}`);
 
@@ -35,6 +35,22 @@ describe("build words", () => {
     expect(namedBuild(dto({ state: "passed" }))).toBeNull();
     expect(namedBuild(dto({ state: "passed", builds: [{ name: "lint", state: "SUCCESSFUL", url: null }] }))?.name).toBe("lint");
     expect(namedBuild(dto({ builds: null }))).toBeNull();
+  });
+
+  test("two failed builds: each one by name with its own link, also from a stored row without keys", () => {
+    const two = dto({
+      counts: { successful: 1, inProgress: 0, failed: 2, cancelled: 0, unknown: 0 },
+      builds: [
+        { key: "app", name: "app build", state: "FAILED", url: "https://ci.example.test/job/app/7/" },
+        { name: "QA tests", state: "FAILED", url: "https://ci.example.test/job/qa/12/" },
+        { key: "lint", name: "lint", state: "SUCCESSFUL", url: null },
+      ],
+    });
+    expect(namedBuilds(two).map((s) => [s.name, s.url])).toEqual([
+      ["app build", "https://ci.example.test/job/app/7/"],
+      ["QA tests", "https://ci.example.test/job/qa/12/"],
+    ]);
+    expect(buildHint(two)).toBe("Build failed: app build, QA tests. 2 failed, 1 passed.");
   });
 
   test("buildHint: the state, the name, and the counts", () => {

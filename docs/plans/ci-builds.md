@@ -4,7 +4,7 @@ Status (2026-10-29): Layer A is code complete. Layer B and Layer C are ON HOLD. 
 
 Update (2026-11-12): docs/plans/review-v2/part-session.md section 2.15 replaces Layer C. Package PS7a gives "Let Claude fix the build" with a pasted log. Package PS7b reads the failed log from Jenkins and adds the red-build fixes, a tick per part that allows up to N fix pushes (user approval of 2026-11-12). The CI server card and the log client of PS7b are built. Probe fact CI12 (the log read) PASS: HTTP 200, text/plain, X-Text-Size present, X-More-Data absent on a finished build (integration-check.md). Layer B stays on hold.
 
-Probe fact CI13 is NOT RUN. It reads the log at the Bitbucket status URL of a failed build with the app client `readLog`. If it fails, the app cannot read logs from status URLs.
+Probe fact CI13 passed on 2026-12-24 (integration-check.md). The app client `readLog` read the log at the Bitbucket status URL of a failed build.
 
 - Layer A reads the build status that the CI server already posts to Bitbucket. It uses the existing Bitbucket token and sends GET only.
 - Layer B starts a Jenkins build. The probe showed that the plan's multibranch design does not fit the user's Jenkins. Layer B needs a new design before it resumes.
@@ -64,7 +64,7 @@ Commits: 2734de5 (server), 58013cb (UI).
 
 **UI**
 - List row meta: an icon with text for "Build failed" and "Build running" only.
-- PR header: a build line with the counts and the first failed name, linked through `webLink`.
+- PR header: a build line with the counts and each failed name, each linked through `webLink`.
 - Task view: the rows above. Each PR row of a multi-repository task shows its build text.
 - `notify.ts`: "build failed" and "build passed".
 
@@ -106,11 +106,11 @@ Commits: 2734de5 (server), 58013cb (UI).
 Layer B must be redesigned for one job with a branch parameter per repository before it resumes. The parts below still apply to that design.
 
 **Settings**
-- A Jenkins card in Settings holds the base URL (https, or http on loopback only; a context path is allowed), the user name, the CA file, and the API token.
+- A Jenkins card in Settings holds the base URL (https, or http on loopback only; a context path is allowed), the Jenkins user ID, the CA file, and the API token.
 - The token goes only into the OS store under `jenkins-token`. URL, user, and CA file go into the config file as `jenkins: {baseUrl, user, caFile}`, as for Jira.
 - Save checks the token with `GET /whoAmI/api/json` (200, `authenticated` true, `anonymous` false). A "Test" button runs the same check without a save.
 - A new origin needs a new token, because a token works only on its own server.
-- Messages: 401 "Jenkins rejected the user name or API token. Make a new token in Jenkins and save it again." 403 "Jenkins accepted the login, but user <u> may not <action> <path>. Ask a Jenkins admin for Job/Read and Job/Build." 404 "Jenkins has no job at <path>." 3xx "Jenkins answered with a redirect. Use the Jenkins URL that the browser shows after login."
+- Messages: 401 "Jenkins rejected the login. Enter your Jenkins user ID, which is not always your email address, and an API token of that user." 403 "Jenkins accepted the login, but user <u> may not <action> <path>. Ask a Jenkins admin for Job/Read and Job/Build." 404 "Jenkins has no job at <path>." 3xx "Jenkins answered with a redirect. Use the Jenkins URL that the browser shows after login."
 
 **Job mapping (to redesign)**
 - One row per repository: the job path and the name of the branch parameter. The user enters both. The app makes no name guess.

@@ -83,10 +83,10 @@ Turn this switch on only when your team alone creates the issues. Anyone who can
 Open Settings, CI server.
 
 1. Enter the Jenkins URL that the browser shows after login.
-2. Enter your user name and an API token from your Jenkins user page.
+2. Enter your Jenkins user ID and an API token from your Jenkins user page. The ID is often not your email address. The page `<Jenkins URL>/me` shows it.
 3. Click Save or Test. Both check the login first.
 
-A token works only on the Jenkins server that made it. Use https. Plain http works only on localhost. The URL, the user name, and the CA file stay in `config.json`. The token goes into the OS secret store. No feature reads build logs yet.
+A token works only on the Jenkins server that made it. Use https. Plain http works only on localhost. The URL, the user ID, and the CA file stay in `config.json`. The token goes into the OS secret store. No feature reads build logs yet.
 
 ## Settings
 
@@ -137,7 +137,7 @@ A click opens the pull request or the task.
 
 ### Build status
 
-The app shows the Bitbucket build status of each open pull request. A row says "Build failed" or "Build running". The pull request header names the failed build, links to its build page, and shows the counts.
+The app shows the Bitbucket build status of each open pull request. A row says "Build failed" or "Build running". The pull request header names each failed build, such as "Build failed: app build, QA tests (2 failed, 1 passed)". Each name links to its own build page.
 
 ### New commits
 

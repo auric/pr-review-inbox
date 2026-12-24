@@ -40,7 +40,7 @@ describe("whoAmI", () => {
     const wrong = await failure(fake().client({ token: "wrong-token" }).whoAmI());
     expect([wrong.kind, wrong.message]).toEqual([
       "auth",
-      "Jenkins rejected the user name or API token. Make a new token in Jenkins and save it again.",
+      "Jenkins rejected the login. Enter your Jenkins user ID, which is not always your email address, and an API token of that user.",
     ]);
     const denied = await failure(fake({ whoAmIStatus: 403 }).client().whoAmI());
     expect([denied.kind, denied.message]).toEqual([
@@ -72,7 +72,7 @@ describe("readLog", () => {
   test("a log within the cap takes one GET from start 0", async () => {
     const { f, client, build } = fake();
     const size = new TextEncoder().encode(JENKINS_LOG).length;
-    expect(await client().readLog(build)).toEqual({ text: JENKINS_LOG, size, start: 0 });
+    expect(await client().readLog(build)).toEqual({ text: JENKINS_LOG, size, start: 0, more: false });
     expect(f.requests).toEqual(["GET /jenkins/job/team/job/sample-ci/job/main/1/logText/progressiveText?start=0"]);
   });
 
@@ -80,14 +80,78 @@ describe("readLog", () => {
     const log = `${"a".repeat(100)}TAIL-0123456789`;
     const { f, client, build } = fake({ log });
     const r = await client({ maxLogBytes: 15 }).readLog(build.replace(/\/$/, ""));
-    expect(r).toEqual({ text: "TAIL-0123456789", size: 115, start: 100 });
+    expect(r).toEqual({ text: "TAIL-0123456789", size: 115, start: 100, more: false });
     expect(f.requests).toEqual([
       "GET /jenkins/job/team/job/sample-ci/job/main/1/logText/progressiveText?start=0",
       "GET /jenkins/job/team/job/sample-ci/job/main/1/logText/progressiveText?start=100",
     ]);
   });
 
-  test("a server that ignores start and sends more than the cap gives an error, not the head of the log", async () => {
+  test("a log over the cap whose LF becomes CRLF gives the last cap bytes", async () => {
+    const line = "0123456\n";
+    const log = `${line.repeat(20)}LASTEND\n`;
+    const { f, client, build } = fake({ log, crlf: true });
+    // The second answer has 18 bytes for the 16 asked for.
+    const r = await client({ maxLogBytes: 16 }).readLog(build);
+    expect(r).toEqual({ text: "23456\r\nLASTEND\r\n", size: 168, start: 154, more: false });
+    expect(f.requests).toHaveLength(2);
+    // The announced size is within the cap, and the sent bytes are not.
+    const small = fake({ log: "\n".repeat(16), crlf: true });
+    expect(await small.client({ maxLogBytes: 16 }).readLog(small.build)).toEqual({
+      text: "\r\n".repeat(8),
+      size: 16,
+      start: 16,
+      more: false,
+    });
+  });
+
+  test("a build that runs says that Jenkins still writes the log, within the cap and over it", async () => {
+    const { client, build } = fake({ running: true });
+    expect((await client().readLog(build)).more).toBe(true);
+    expect((await client({ maxLogBytes: 60 }).readLog(build)).more).toBe(true);
+  });
+
+  test("a build link of a plain job and its display/redirect link read the same numbered build", async () => {
+    const seen: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => {
+        seen.push(new URL(req.url).pathname);
+        return new Response("log text", { headers: { "X-Text-Size": "8" } });
+      },
+    });
+    started.push({ stop: () => server.stop(true) });
+    const base = `http://127.0.0.1:${server.port}`;
+    const client = createJenkinsClient({ baseUrl: base, user: "u", token: "t" });
+    for (const end of ["7", "7/", "7/display/redirect", "7/display/redirect/"])
+      expect((await client.readLog(`${base}/job/x/${end}`)).text).toBe("log text");
+    expect(seen).toEqual(Array(4).fill("/job/x/7/logText/progressiveText"));
+  });
+
+  test("a link that does not end in a build number gets no request", async () => {
+    const { f, client, build } = fake();
+    const job = build.replace(/1\/$/, "");
+    for (const url of [
+      `${job}lastBuild/`,
+      `${job}lastBuild`,
+      job,
+      `${job}display/redirect`,
+      `${build}display/redirect/x`,
+      `${build}console`,
+      `${job}1a/`,
+      `${job}lastBuild/?n=/1`,
+    ]) {
+      const e = await failure(client().readLog(url));
+      expect([e.kind, e.message]).toEqual([
+        "link",
+        "The link of this build does not end in a build number, so it can open the log of another build. The app did not read it.",
+      ]);
+    }
+    expect(f.requests).toEqual([]);
+  });
+
+  test("a server that ignores start and sends more than twice the cap gives an error, not the head of the log", async () => {
     const { client, build } = fake({ log: "x".repeat(100), ignoreStart: true });
     expect((await failure(client({ maxLogBytes: 10 }).readLog(build))).message).toBe(
       "Jenkins sent more log text than asked for. The app cannot read this build log.",

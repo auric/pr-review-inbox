@@ -28,6 +28,9 @@ export type FakeJenkinsOptions = {
   // log: the console log of every build, in place of JENKINS_LOG. ignoreStart: the log route sends the whole log for any start.
   log?: string;
   ignoreStart?: boolean;
+  // crlf: the log route counts LF and sends CRLF, as Jenkins does. running: the build still writes its log.
+  crlf?: boolean;
+  running?: boolean;
   // whoAmIStatus: whoAmI answers this status with no body. anonymous: whoAmI reports an anonymous user.
   whoAmIStatus?: number;
   anonymous?: boolean;
@@ -140,13 +143,19 @@ export function startFakeJenkins(o: FakeJenkinsOptions = {}) {
       const name = names[2] ?? "";
       const job = names.length === 3 ? jobs.get(name) : undefined;
       if (!job) return reply(404);
-      // The log of a done build from byte start. X-Text-Size is the end offset. Jenkins sends X-More-Data only while a build runs.
+      // The log of the build from byte start. X-Text-Size is the end offset. Jenkins sends X-More-Data only while a build runs.
       if (/^\d+\/logText\/progressiveText$/.test(rest) && req.method === "GET") {
         if (o.logRedirect) return reply(302, undefined, { Location: o.logRedirect });
         const bytes = new TextEncoder().encode(o.log ?? JENKINS_LOG);
         const start = o.ignoreStart ? 0 : Math.min(Number(url.searchParams.get("start")) || 0, bytes.length);
-        return new Response(bytes.slice(start), {
-          headers: { "X-Jenkins": JENKINS_VERSION, "Content-Type": "text/plain;charset=UTF-8", "X-Text-Size": String(bytes.length) },
+        const body = new TextDecoder().decode(bytes.slice(start));
+        return new Response(o.crlf ? body.replaceAll("\n", "\r\n") : body, {
+          headers: {
+            "X-Jenkins": JENKINS_VERSION,
+            "Content-Type": "text/plain;charset=UTF-8",
+            "X-Text-Size": String(bytes.length),
+            ...(o.running && { "X-More-Data": "true" }),
+          },
         });
       }
       if (rest === "api/json" && req.method === "GET")

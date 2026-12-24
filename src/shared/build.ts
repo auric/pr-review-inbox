@@ -7,7 +7,8 @@
 export type BuildCounts = { successful: number; inProgress: number; failed: number; cancelled: number; unknown: number };
 
 // One status of the commit. state: as Bitbucket sends it (CANCELLED, FAILED, INPROGRESS, SUCCESSFUL, UNKNOWN). url: http(s) only, else null.
-export type BuildStatus = { name: string; state: string; url: string | null };
+// key: the status key of Bitbucket, unique in the commit. Rows stored by an older version have none, so the name is the fallback.
+export type BuildStatus = { key?: string; name: string; state: string; url: string | null };
 
 export type BuildState = "failed" | "running" | "passed" | "none" | "other";
 

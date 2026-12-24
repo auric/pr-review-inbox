@@ -521,7 +521,7 @@ export function createBitbucketProvider(opts: ClientOptions) {
     async buildStatuses(commitId: string): Promise<BuildStatus[]> {
       if (!HASH.test(commitId)) throw new Error(`Invalid commit hash: ${commitId}`);
       const { data } = await client.get(`/rest/build-status/latest/commits/${commitId}?limit=${STATUS_LIMIT}`, buildStatuses);
-      return data.values.map((s) => ({ name: s.name || s.key, state: s.state, url: httpUrl(s.url) }));
+      return data.values.map((s) => ({ key: s.key, name: s.name || s.key, state: s.state, url: httpUrl(s.url) }));
     },
 
     // Replies have no activity of their own. They are nested in comment.comments[] of the root comment.

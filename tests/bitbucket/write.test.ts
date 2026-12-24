@@ -261,7 +261,7 @@ describe("buildStats", () => {
 
 // docs/plans/ci-builds.md, Layer A.
 describe("buildStatuses", () => {
-  test("reads one page of 25 and keeps the name, the state, and an http(s) link", async () => {
+  test("reads one page of 25 and keeps the key, the name, the state, and an http(s) link", async () => {
     const { provider } = setup();
     const statuses = buildStatuses(fake);
     statuses.set(HEAD, [
@@ -273,12 +273,12 @@ describe("buildStatuses", () => {
       { key: "none", name: "None", state: "CANCELLED" },
     ]);
     expect(await provider.buildStatuses(HEAD)).toEqual([
-      { name: "sample-ci » main #3", state: "FAILED", url: "https://ci.example.invalid/x/y/job/main/3/" },
-      { name: "lint", state: "SUCCESSFUL", url: "http://lint.example.invalid/r/1" },
-      { name: "Evil", state: "SUCCESSFUL", url: null },
-      { name: "File", state: "INPROGRESS", url: null },
-      { name: "Relative", state: "UNKNOWN", url: null },
-      { name: "None", state: "CANCELLED", url: null },
+      { key: "ci-main", name: "sample-ci » main #3", state: "FAILED", url: "https://ci.example.invalid/x/y/job/main/3/" },
+      { key: "lint", name: "lint", state: "SUCCESSFUL", url: "http://lint.example.invalid/r/1" },
+      { key: "evil", name: "Evil", state: "SUCCESSFUL", url: null },
+      { key: "file", name: "File", state: "INPROGRESS", url: null },
+      { key: "relative", name: "Relative", state: "UNKNOWN", url: null },
+      { key: "none", name: "None", state: "CANCELLED", url: null },
     ]);
     expect(fake.requests).toEqual([`GET /rest/build-status/latest/commits/${HEAD}?limit=25`]);
   });

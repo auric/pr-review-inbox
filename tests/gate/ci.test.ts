@@ -164,11 +164,23 @@ describe("gate:ci CI13", () => {
     const r = await ci13([{ state: "FAILED", key: "k", url: "<origin>/outside/job/other-job/3/" }]);
     expect(r.text).toContain("readLog refused or failed: kind=origin reason=base path");
   });
-  test("a display/redirect status URL gives FAIL with the HTTP status", async () => {
+  test("a status URL of a job that Jenkins does not have gives FAIL with the HTTP status", async () => {
+    const r = await ci13([{ state: "FAILED", key: "k", url: "<job>/other-job/3/" }]);
+    expect(r.text).toBe(
+      "FAIL first FAILED status: same origin as --jenkins=true shape=<ctx>/job/<s>/job/<s>/job/<s>/<n>/; readLog refused or failed: kind=not_found reason=HTTP 404 (not found)",
+    );
+  });
+  test("a display/redirect status URL gives PASS", async () => {
     const r = await ci13([{ state: "FAILED", key: "k", url: "<job>/feature%252FABC-1-fix/3/display/redirect" }]);
     expect(r.text).toBe(
-      "FAIL first FAILED status: same origin as --jenkins=true shape=<ctx>/job/<s>/job/<s>/job/<s>/<n>/display/redirect; readLog refused or failed: kind=not_found reason=HTTP 404 (not found)",
+      "PASS first FAILED status: same origin as --jenkins=true shape=<ctx>/job/<s>/job/<s>/job/<s>/<n>/display/redirect; readLog: HTTP 200 X-Text-Size=64 start=0 read=64 B",
     );
+  });
+  test("a status URL without a build number gives FAIL with the kind link and no log read", async () => {
+    const r = await ci13([{ state: "FAILED", key: "k", url: "<job>/feature%252FABC-1-fix/lastBuild/" }]);
+    expect(r.text).toStartWith("FAIL first FAILED status: same origin as --jenkins=true");
+    expect(r.text).toEndWith("readLog refused or failed: kind=link reason=link");
+    expect(r.logReads).toBe(1);
   });
   test("no FAILED status: the first status with the Jenkins origin, and the line says so", async () => {
     const r = await ci13([lint, { state: "SUCCESSFUL", key: "k", url: "<job>/feature%252FABC-1-fix/3/" }]);

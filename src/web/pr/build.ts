@@ -30,16 +30,19 @@ export function countsText(b: BuildDto): string {
     .join(", ");
 }
 
-// The status that the build line names: the first failed one, else the first running one. Other states name the only status, so one
-// name never stands for several builds.
-export function namedBuild(b: BuildDto): BuildStatus | null {
+// The statuses that the build line names: each failed one, else the first running one. Other states name the only status, so one name
+// never stands for several builds.
+export function namedBuilds(b: BuildDto): BuildStatus[] {
   const list = b.builds ?? [];
-  const want = b.state === "failed" ? "FAILED" : b.state === "running" ? "INPROGRESS" : null;
-  return (want ? list.find((s) => s.state === want) : list.length === 1 ? list[0] : undefined) ?? null;
+  if (b.state === "failed") return list.filter((s) => s.state === "FAILED");
+  if (b.state === "running") return list.filter((s) => s.state === "INPROGRESS").slice(0, 1);
+  return list.length === 1 ? list : [];
 }
 
-// "Build failed: unit tests. 1 failed, 2 passed." A hint of a list row.
+export const namedBuild = (b: BuildDto): BuildStatus | null => namedBuilds(b)[0] ?? null;
+
+// "Build failed: app build, QA tests. 2 failed, 1 passed." A hint of a list row.
 export function buildHint(b: BuildDto): string {
-  const s = namedBuild(b);
-  return `${BUILD_WORD[b.state] ?? "No build"}${s ? `: ${s.name}` : ""}. ${countsText(b)}.`;
+  const names = namedBuilds(b).map((s) => s.name);
+  return `${BUILD_WORD[b.state] ?? "No build"}${names.length ? `: ${names.join(", ")}` : ""}. ${countsText(b)}.`;
 }

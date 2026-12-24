@@ -127,7 +127,7 @@ describe("CI server settings", () => {
     expect(s.config().jenkins).toBeUndefined();
     expect((await s.call("GET", "")).body.jenkins).toEqual(NONE);
     expect((await s.call("POST", "/jenkins/test", { ...s.good, token: "wrong-token" })).body.error).toBe(
-      "Jenkins rejected the user name or API token. Make a new token in Jenkins and save it again.",
+      "Jenkins rejected the login. Enter your Jenkins user ID, which is not always your email address, and an API token of that user.",
     );
   });
 
@@ -140,7 +140,10 @@ describe("CI server settings", () => {
       const wrong = await s.call("PUT", "/jenkins", { ...s.good, token: "wrong-token-0123456789" });
       expect(wrong).toEqual({
         status: 400,
-        body: { error: "Jenkins rejected the user name or API token. Make a new token in Jenkins and save it again." } as never,
+        body: {
+          error:
+            "Jenkins rejected the login. Enter your Jenkins user ID, which is not always your email address, and an API token of that user.",
+        } as never,
       });
       jenkins.stop();
       jenkins = startFakeJenkins({ whoAmIStatus: 403 });

@@ -163,7 +163,7 @@ describe("build reads", () => {
     expect(h.row(2)).toEqual({
       head: OWN,
       stats_json: JSON.stringify(counts({ failed: 1 })),
-      builds_json: JSON.stringify([{ name: "sample-ci #3", state: "FAILED", url: URL_A }]),
+      builds_json: JSON.stringify([{ key: "a", name: "sample-ci #3", state: "FAILED", url: URL_A }]),
       read_at: h.clock.t,
     });
 
@@ -190,8 +190,8 @@ describe("build reads", () => {
     statuses.set(OWN, [a("FAILED"), b("FAILED")]);
     await h.cycle();
     expect(h.dto(2)?.builds).toEqual([
-      { name: "sample-ci #3", state: "FAILED", url: URL_A },
-      { name: "lint", state: "FAILED", url: null },
+      { key: "a", name: "sample-ci #3", state: "FAILED", url: URL_A },
+      { key: "b", name: "lint", state: "FAILED", url: null },
     ]);
   });
 
@@ -304,8 +304,8 @@ describe("build DTOs", () => {
       state: "failed",
       counts: counts({ failed: 1, successful: 1 }),
       builds: [
-        { name: "sample-ci #3", state: "FAILED", url: URL_A },
-        { name: "lint", state: "SUCCESSFUL", url: null },
+        { key: "a", name: "sample-ci #3", state: "FAILED", url: URL_A },
+        { key: "b", name: "lint", state: "SUCCESSFUL", url: null },
       ],
       readAt: h.clock.t,
     };

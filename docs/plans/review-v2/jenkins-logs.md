@@ -7,7 +7,7 @@ This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan
 ## Answer
 
 - **Most of it can be built now.** Naming each red build, finding the cause first, and the pasted log need no new Jenkins fact.
-- **Reading the log from Jenkins depends on one probe that you run.** The evidence so far says the simple way will probably not work on your Jenkins (section 1).
+- **Reading the log from Jenkins works.** Your probe of 2026-12-24 read the log of a red build through the link in its Bitbucket status (section 1).
 - **The flow has three clicks:** find the cause, fix it, push. The first run cannot change files. Nothing starts by itself.
 - **No migration is needed.** The new data goes into JSON columns that exist.
 
@@ -35,13 +35,15 @@ This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan
 | The status fields are key, name, state, url, dateAdded, description | Verified | There is no build number. The app drops `key` today (`provider.ts`, `buildStatuses`). |
 | Jenkins login (CI5) | Verified | The Settings card exists. |
 | Log read of a build page that you typed (CI12) | Verified, about 33 KB | A log over 2 MB is not verified. |
-| **The link in the Bitbucket status opens the log of that build (CI13)** | **Not run** | This decides the feature. |
-| Two statuses on one commit (build and QA) | Not seen. The probed PR had one status. | The app lists what it gets, by name. |
+| The link in the Bitbucket status names the build by its number (CI3) | Verified on 2026-12-24 | `/job/<s>/<n>/` for failed and green builds. One failed build had `/job/<s>/<n>/display/redirect`. `readLog` accepts both. |
+| The link in the Bitbucket status opens the log of that build (CI13) | Verified on 2026-12-24 for `/job/<s>/<n>/` on a red build: announced 476,407 bytes, received 481,585. The `/display/redirect` form is not verified. | JL-3 can be built as written. |
+| Jenkins login name | Verified on 2026-12-24: an email address gave HTTP 401, the Jenkins user ID works | The 401 message names the user ID. |
+| Several statuses on one commit | Verified on 2026-12-24: 2 or 3 at the same time, from different jobs, for example one FAILED and two SUCCESSFUL | The app names each failed build. |
 | Builds on the head of the target branch | Not seen | The app shows "no build status" when there is none. |
 
-**Why CI13 is in doubt.** The masked result shows the link shape `/<s>/<s>/job/<s>/<s>`. The probe prints `<n>` for a number (`scripts/gate/ci.ts:253`), so the last segment is not a build number. In Jenkins, the text after a job name is a number, a page, or a moving name such as `lastBuild` ([Job.java, getDynamic](https://github.com/jenkinsci/jenkins/blob/master/core/src/main/java/hudson/model/Job.java)). Your job builds all branches (CI7). So a moving name could return the log of another branch with HTTP 200. The sample was one green build, so a red one can differ.
+**The link shape is settled.** The probe of 2026-12-24 saw only links with a build number (`<n>`), on plain jobs with one job level. So JL-P is dropped. The run of 2026-10-29 saw another shape, `/<s>/<s>/job/<s>/<s>`, without a number. In Jenkins, the text after a job name is a number, a page, or a moving name such as `lastBuild` ([Job.java, getDynamic](https://github.com/jenkinsci/jenkins/blob/master/core/src/main/java/hudson/model/Job.java)). A moving name can return the log of another build with HTTP 200. So the app still refuses each link without a number.
 
-**Run this now.** Use a PR with a red build, best with a red QA build too. It only reads.
+**The probe passed.** To run it again, for example on a red build with a `/display/redirect` link, use this command. It only reads.
 
 ```powershell
 $env:GATE_JENKINS_TOKEN = Read-Host -MaskInput "Jenkins API token"
@@ -49,16 +51,17 @@ bun run gate:ci -- <PR URL> --jenkins <Jenkins URL> --jenkins-user <user>
 Remove-Item Env:GATE_JENKINS_TOKEN
 ```
 
+Use your Jenkins user ID, which is not always your email address, and an API token of that user.
+
 | CI13 shows | Next step |
 |---|---|
-| PASS, and the shape ends in `/<n>` or `/<n>/` | Build JL-3 as written. |
-| Any other shape | Build JL-P, then run the same command again. CI16 shows whether Jenkins can name the build by its commit. |
-| CI16 finds the PR commit in a build | JL-3 reads that numbered build. |
-| Nothing works | The paste stays. Your pipeline can post `BUILD_URL` as the link. Then the app can read it. |
+| PASS, and the shape ends in `/<n>`, `/<n>/`, or `/<n>/display/redirect` | Build JL-3 as written. |
+| HTTP 401 | Correct the login and run it again. |
+| Any other shape | The paste stays for that job. Your pipeline can post `BUILD_URL` as the link. Then the app can read it. |
 
-**Until then,** the app reads only a link that ends in a build number. For every other link it asks for the paste and says why.
+**The rule:** the app reads only a link that ends in a build number, or in a build number and `/display/redirect`. For every other link it asks for the paste and says why.
 
-**A bug in the log client.** `readLog` fails on a log over 2 MB when Jenkins sends more bytes than the size it announced (`jenkins.ts:180-181`). CI12 shows this: announced 33,596 bytes, received 33,714. Jenkins changes the line ends after it counts ([LargeText.java](https://github.com/jenkinsci/stapler/blob/master/core/src/main/java/org/kohsuke/stapler/framework/io/LargeText.java)). JL-0 fixes it.
+**A bug in the log client.** `readLog` fails on a log over 2 MB when Jenkins sends more bytes than the size it announced (`jenkins.ts:180-181`). CI12 shows this: announced 33,596 bytes, received 33,714. CI13 shows it on a red build too: announced 476,407, received 481,585. Jenkins changes the line ends after it counts ([LargeText.java](https://github.com/jenkinsci/stapler/blob/master/core/src/main/java/org/kohsuke/stapler/framework/io/LargeText.java)). JL-0 fixes it.
 
 ## 2. The flow
 
@@ -80,6 +83,7 @@ Remove-Item Env:GATE_JENKINS_TOKEN
 - **A finding needs proof.** "This PR broke it" counts only when the log holds at least one quoted line. Else the app shows "not clear". The repair run has the same rule (`loop.ts:3762`).
 - **Facts that the app adds to the log file,** on your click only:
   - the files that this PR changes;
+  - the names and states of all builds on the same commit of the PR. The app has them already. "Red on one platform, green on the others" is strong proof for the cause. The sync keeps at most 10 statuses per commit, the failed ones first (`src/server/sync/builds.ts`, `MAX_BUILDS`). When the list is cut, JL-1 must say so to Claude;
   - the build names and states on the head of the target branch (one Bitbucket GET);
   - the red builds of the other open PRs of the repository (from `pr_build`, no request).
 - The finding shows the target branch line too, for example "On main: app build passed, QA tests failed." The app draws no conclusion from it.
@@ -128,20 +132,21 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 | WP | Size, tier | Files | Start |
 |---|---|---|---|
 | **JL-0** Log client and names | S, `implementer` | `src/server/ci/jenkins.ts`, `src/shared/build.ts` (key), `src/server/bitbucket/provider.ts`, `src/web/pr/build.ts`, `src/web/pr/Header.tsx`, `tests/support/fake-jenkins.ts`, their tests | **Now.** It touches no file of the PR grant. |
-| **JL-P** Probe, only when CI13 needs it | S, `implementer` | `scripts/gate/ci.ts`, `tests/gate/ci.test.ts`, `integration-check.md` | Now |
+| **JL-P** Probe | – | – | Dropped on 2026-12-24. The links hold the build number. |
 | **JL-1** Cause first (server) | L, `implementer-high` | `loop.ts`, `implement.ts`, `plan.ts`, `machine.ts`, `tasks.ts`, `routes.ts`, `src/shared/task.ts`, `src/shared/dto.ts`, `fake-claude.ts`, tests | After the grant is on main |
 | **JL-2** Cause first (web) | M, `implementer` | `src/web/tasks/{model.ts,TaskView.tsx,CiLogDialog.tsx,LogTab.tsx,data.ts}`, tests, `task-ci.e2e.ts`, guide, screenshots, CHANGELOG | After JL-1 |
-| **JL-3** Read from Jenkins | M, `implementer` | `loop.ts`, `routes.ts`, a small `src/server/tasks/ci-log.ts`, `CiLogDialog.tsx`, `tests/e2e/serve.ts`, docs | After JL-2 and a usable CI13 or CI16 |
+| **JL-3** Read from Jenkins | M, `implementer` | `loop.ts`, `routes.ts`, a small `src/server/tasks/ci-log.ts`, `CiLogDialog.tsx`, `tests/e2e/serve.ts`, docs | After JL-2. CI13 passed on 2026-12-24. |
 
 **JL-0**
 - Read up to 2 times the cap and keep the last 2 MB. More than that is still an error.
-- Refuse a link whose last segment is not a number.
+- Refuse a link whose last segment is not a number. Cut the known suffix `/display/redirect` after a number first.
 - Return whether Jenkins still writes the log (`X-More-Data`).
 - Name each red build in the build line, with its own link.
 - Tests: a log over the cap with LF changed to CRLF, a `lastBuild` link gets no request, two red names. Control: put the old cap check back, and the CRLF test turns red.
 - Risk: old `pr_build` rows have no key, so `key` is optional and the name is the fallback.
 
 **JL-1**
+- The facts of section 2 include all builds on the same commit, by name and state. When the counts are higher than the list, the text says "Only <n> of <m> builds are listed."
 - `POST /tasks/:id/parts/:part/ci` takes `{version, pr, build, log}` and starts a look.
 - `POST /tasks/:id/parts/:part/ci/fix` takes `{version, step}` and starts the fix of that finding.
 - `implementResult.ci` becomes `{caused: change | other | unclear, why, lines}`. Old rows still parse.
@@ -160,7 +165,7 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 - Tests with the fake Jenkins: 401, 403, 404, redirect, other origin, green meanwhile, rebuilt with a new link, no CI server. The token is in no file, row, prompt, or log line. Control: skip the second status read, and the rebuild test turns red.
 - e2e: one click from the red build to the finding, with no request to Jenkins before the click.
 
-**JL-P** prints whether the last link segment is a number, a Jenkins moving name, or other. It adds two facts. CI14 and CI15 are taken by other plans.
+**JL-P** (dropped on 2026-12-24) prints whether the last link segment is a number, a Jenkins moving name, or other. It adds two facts. CI14 and CI15 are taken by other plans.
 - CI16: does the build at the link, or one of the last 20 builds of the job, name the PR commit?
 - CI17: the statuses on the head of the target branch.
 
@@ -190,6 +195,6 @@ If you say yes to question 2, that change is its own S package in `gates.ts`. It
 
 ## 8. Not verified
 
-- The link shape of a red build (CI13), a log over 2 MB, and a commit with two statuses.
+- The log read at a `/display/redirect` link with a working login, and a log over 2 MB.
 - The commit field in the Jenkins build data comes from the source of the Git plugin, not from your server.
 - A 2 MB context file in a task run.

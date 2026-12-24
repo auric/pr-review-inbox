@@ -9,7 +9,7 @@ The design does not hold together in four places. The plan settles each one from
 - Red-build mode is lost. `dropSessions` deletes the whole `task_part_session` row with `ci_fix_left` and `ci_fix_max`. Decision: clear only the session columns.
 - Mode machine. Section 9.3.5 says the red-build mode is not a machine. The user rule says every event is an edge in machine.ts. Decision: a two-state `ciMachine` with full tests.
 
-Two Jenkins facts are open: is the build status URL that Bitbucket stores a URL that the log read accepts (new probe fact CI13), and does a push start a build (CI14; if not, every red-build mode ends after 60 minutes).
+CI13 passed on 2026-12-24: the log read accepts the build status URL that Bitbucket stores. One Jenkins fact is open: does a push start a build (CI14; if not, every red-build mode ends after 60 minutes).
 
 ## 0. Baseline
 
@@ -191,7 +191,7 @@ PS7b acceptance criteria:
 |---|---|---|
 | Section 3 approval | Approved | The wording lands in PS7b-0 and PS8. |
 | CI12 log read | PASS (2026-11-13): text/plain, X-Text-Size, no X-More-Data, one call | `readLog` needs no change. A second GET for a log over 2 MB is not verified. |
-| CI13 (new) | Not run: is the Bitbucket status URL of a failed build readable by `readLog`? | If it fails, "Let Claude fix the build" stays paste-only, and the mode cannot read logs. |
+| CI13 (new) | PASS (2026-12-24): `readLog` reads the Bitbucket status URL of a failed build. | The app can read the log from the status URL (jenkins-logs.md, JL-3). |
 | CI14 (new, manual) | Not run: does a push to a task branch start a build that posts a status? | If not, each mode ends after BUILD_WAIT. |
 | CI7 to CI9 (job path) | CI7-CI9 skipped | Only Layer B needs them. PS7 starts no build. |
 | Gate B37 | PASS in full on CLI 2.1.323 (2026-11-13) | Comment and CI runs can resume the part session once SESSION_GATES turn on (PS4 WP-3). |

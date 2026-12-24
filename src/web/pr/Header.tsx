@@ -30,7 +30,7 @@ import {
   ScanSearch,
   Star,
 } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -55,7 +55,7 @@ import type { RepliesMenu } from "../review/ReplyDraft";
 import { type ReviewStatus, useArchive, useFollow, useMarkUnread, useReviewStatus } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { prKey, taskHint } from "../shell/model";
-import { BUILD_WORD, countsText, namedBuild } from "./build";
+import { BUILD_WORD, countsText, namedBuilds } from "./build";
 import { Avatar, NewMark } from "./Thread";
 import { visitText } from "./threads";
 
@@ -195,37 +195,45 @@ export const BUILD_ICON: Record<BuildState, typeof Check> = {
   none: CircleQuestionMark,
 };
 
-// docs/plans/ci-builds.md, Layer A: the state word, the named build, and the counts. The word carries the state, not only the color.
+// docs/plans/ci-builds.md, Layer A: the state word, the named builds, and the counts. The word carries the state, not only the color.
 // The build page opens only in the browser.
 export function BuildLine({ b, className }: { b: BuildDto | null; className?: string }) {
   const word = b && BUILD_WORD[b.state];
   if (!b || !word) return null;
-  const s = namedBuild(b);
-  const href = webLink(s?.url ?? null);
+  const named = namedBuilds(b);
   const Icon = BUILD_ICON[b.state];
   return (
     <span data-build={b.state} className={cn("inline-flex min-w-0 flex-wrap items-center gap-x-1.5", className)}>
       <span className={cn("inline-flex items-center gap-1.5 font-medium", b.state === "failed" && "text-destructive")}>
         <Icon aria-hidden className="size-[15px] shrink-0" />
         {word}
-        {s && ":"}
+        {named.length > 0 && ":"}
       </span>
       {/* A flex box drops the spaces from the layout, but the text keeps them. */}{" "}
-      {s &&
-        (href ? (
-          <Hint label="Open the build page">
-            <a
-              href={href}
-              {...external}
-              className="rl-hit inline-flex min-w-0 items-center gap-1 rounded underline decoration-rule-strong decoration-dotted underline-offset-3 [overflow-wrap:anywhere] hover:text-pen hover:decoration-current hover:decoration-solid"
-            >
-              {s.name}
-              <ExternalLink aria-hidden className="size-3 shrink-0" />
-            </a>
-          </Hint>
-        ) : (
-          <span className="[overflow-wrap:anywhere]">{s.name}</span>
-        ))}{" "}
+      {named.map((s, i) => {
+        const href = webLink(s.url);
+        return (
+          <Fragment key={`${s.key ?? s.name} ${s.url}`}>
+            <span className="inline-flex min-w-0 items-center">
+              {href ? (
+                <Hint label="Open the build page">
+                  <a
+                    href={href}
+                    {...external}
+                    className="rl-hit inline-flex min-w-0 items-center gap-1 rounded underline decoration-rule-strong decoration-dotted underline-offset-3 [overflow-wrap:anywhere] hover:text-pen hover:decoration-current hover:decoration-solid"
+                  >
+                    {s.name}
+                    <ExternalLink aria-hidden className="size-3 shrink-0" />
+                  </a>
+                </Hint>
+              ) : (
+                <span className="[overflow-wrap:anywhere]">{s.name}</span>
+              )}
+              {i < named.length - 1 && ","}
+            </span>{" "}
+          </Fragment>
+        );
+      })}
       <span className="text-muted-foreground">
         ({countsText(b)}
         {b.builds === null && "; details not available"})

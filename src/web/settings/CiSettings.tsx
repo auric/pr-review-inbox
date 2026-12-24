@@ -80,8 +80,15 @@ export function CiSettings({ settings }: { settings: SettingsDto }) {
             </FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor="ci-user">User name</FieldLabel>
+            <FieldLabel htmlFor="ci-user">Jenkins user ID</FieldLabel>
             <Input id="ci-user" name="user" type="text" required defaultValue={user ?? ""} autoComplete="username" spellCheck={false} />
+            <FieldDescription>
+              Often not your email address. The page{" "}
+              <code translate="no" className="font-mono text-xs">
+                {"<CI server URL>/me"}
+              </code>{" "}
+              shows it.
+            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="ci-token">API token</FieldLabel>
