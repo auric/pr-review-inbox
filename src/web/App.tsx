@@ -1004,7 +1004,7 @@ function Shell({ stale }: { stale: number | null }) {
                   <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
                     <p className="m-0">
                       {meta.data.runner.short} can build a task from your issue tracker: it asks a few questions, writes a short plan, and
-                      builds the code in its own copy of the repository. Nothing goes to {forge} before you click.
+                      builds the code in its own copy of the repository. Nothing goes to {forge} before you allow it.
                     </p>
                     <p className="m-0">Start with “Build a {trackerOf(meta.data)?.name ?? "issue"} task” in the list.</p>
                   </div>

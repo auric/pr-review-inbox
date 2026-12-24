@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), and G2 (server) are built. G3 (web) is not built, so no screen shows the tick yet, and no user can give the grant. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. The criteria are AC-PRG1 to AC-PRG38 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. The criteria are AC-PRG1 to AC-PRG38 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -159,7 +159,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | G0 Wording (built) | S, implementer | BRIEF, CLAUDE.md, `spec.md` section 6.38 (new criteria replace AC-TB23), `task-builder-v2.md`, `tasks.md`, smoke part PG | Starts only after your answers |
 | G1 Same commit (built) | S, implementer | `preflight.ts` `preflight`; its callers in `pr.ts` | A weaker branch check |
 | G2 Server (built) | M, implementer-high | new `grant.ts`; `tasks.ts` `approve`; `loop.ts` (export the GO check); `pr.ts` `openRows`; `notify.ts` `noteTaskWaits`; `src/server/live.ts` (listener); `routes.ts` (wiring, revoke); `src/shared/dto.ts` | A push while a guard should hold |
-| G3 Web | M, implementer | `PlanTab.tsx`, `plan-form.ts`, `TaskView.tsx`, `model.ts`, `data.ts`, e2e, screenshots, and the user documents of section 6 | A tick that is easy to miss |
+| G3 Web (built) | M, implementer | `PlanTab.tsx`, `plan-form.ts`, `TaskView.tsx`, `model.ts`, `data.ts`, e2e, screenshots, and the user documents of section 6 | A tick that is easy to miss |
 
 **Notices (G2).** Today "Part 1 is ready for its PR" would fire while the app still prepares the PR (`notify.ts:138`). The grant sends it only when it hands the part back. The "PR opened" notice reuses the kind `part_ready` with its own ref prefix, so the table needs no rebuild. A refused or failed opening has one notice in the same way: "The app could not open a PR of part k of n." It takes the place of the ready notice and of the notice "a PR did not open" for that head.
 
@@ -198,7 +198,6 @@ They run in this order, because G1 and G2 share `pr.ts`.
 
 **Other risks**
 - If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).
-- During the text run, the task list still says "Needs you: push and open the PR".
 - Small review points leave the "Fix these too" list when the PR opens (`tasks.ts:1114`).
 - The checks of the main repository can pass without a build of a changed submodule. The app cannot see that, and G10 counts the submodule as covered.
 
@@ -214,7 +213,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 
 ## 6. Texts for G3
 
-The feature is not built, so the user documents do not name it yet. G3 puts these texts into the files together with the code. "Old" is the sentence of today. "New" replaces it.
+G3 put these texts into the files together with the code. "Old" is the sentence before G3. "New" replaced it.
 
 **SECURITY.md, line 28**
 - Old: "PR Review Inbox pushes only on your click."
@@ -250,12 +249,22 @@ Tick "Open the PRs when they are ready" when you approve the plan. The app then 
 - The app waits until your commands pass and its own review of the last commit is clean. The pull request of a plan has no such checks.
 - The pull request gets the title and the description that Claude wrote, or the plan text when Claude could not write them. **It can go out with a text that you did not read.**
 - The app invites the reviewers of your newest pull request in that repository. Their names show beside the tick. The app reads the list again when it opens the pull request.
-- The app waits for your click when Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click "Push and open the PR…", or click Change.
-- The app waits for your click when no checks ran in a changed repository. The Task view then says "No checks ran in <repo>. Look at the change, then open the PR." This is always so for a repository that you added to the task, and for a task without a build, test, or lint command. The checks of the main repository also count for its submodules.
-- The app also waits when it had to correct line endings after the checks.
-- The app also waits when the part goes on with a branch that was already on the server.
 - The app tries once per part. If the pull request does not open, the Task view says "The app could not open this PR: <reason>" and shows the normal button.
 - In a task with several parts, an upper part still waits for the review of the part below it.
+
+While the app works on the pull request, the Tasks list says "Opening the PR", and you do nothing. Sometimes the app leaves the pull request to you. The list then says "Needs you: push and open the PR", and the Task view shows the reason and the normal button "Push and open the PR…". The app waits for your click in these cases:
+
+- Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click the button, or click Change.
+- Claude asked for a newer base branch, and you did not update yet.
+- Claude moved a planned step to your checklist.
+- The app's own review did not finish, or did not check a blocker or major point.
+- You clicked "Go on without these fixes".
+- No own review covers the last commit, for example after an update from the base branch.
+- The checks used a new file that is not in the commit.
+- No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
+- The app corrected line endings after the checks.
+- You stopped or changed the task while the app opened its pull requests.
+- The part goes on with a branch that was already on the server.
 
 To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.
 
@@ -283,10 +292,10 @@ The tick covers only the first push and the first pull requests of each part. Ne
 - New: "Nothing goes to Bitbucket before "Push and open PR" or "Push and open 2 PRs", unless you ticked "Open the PRs when they are ready" at the plan approval. The app then opens the first pull requests of each part by itself, once. You may not have read their text. "Stop opening PRs by itself" ends this."
 
 **CHANGELOG.md, "Unreleased"**
-- New: "Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. "Stop opening PRs by itself" ends it."
+- New: "Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. Sometimes a pull request still waits for your click, and the task then says why. "Stop opening PRs by itself" ends it."
 
 **Texts in the app**
-- Beside the tick, with the reviewers: "A PR waits for your click when no checks ran in one of its repositories."
-- Task view, when only G10 stops the opening: "No checks ran in <repo>. Look at the change, then open the PR."
-- Task view, after a line end repair: "The app could not open this PR: The app changed line endings after the checks. Look at the change, then open the PR."
+- Beside the tick, with the reviewers: "Sometimes a PR still waits for your click. The task then says why."
+- Task view and part row, while a part waits: the sentence of `grantHold` (section 3), without other words before it. This includes the line end repair and the Stop.
+- Task view and part row, after another refused opening: "The app could not open this PR: <error of the row>"
 - The form "Add a repository" keeps "Nothing goes to the server until you push." It stays true, because G10 keeps such a part for the click.

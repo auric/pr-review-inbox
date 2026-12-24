@@ -34,7 +34,7 @@ export function TellClaude(props: {
   const { runner } = props;
   // part-session.md section 2.9: a send during a session run of the part goes to it now (live) or waits for its end (queued).
   const hint = {
-    open: `${runner} gets your message in a run of this part. The app then runs the checks and its own review. Pushes and other git actions stay buttons.`,
+    open: `${runner} gets your message in a run of this part. The app then runs the checks and its own review. Your text never starts a push or another git action.`,
     live: `${runner} reads this now.`,
     queued: `${runner} reads this when the current run ends.`,
     busy: `${runner} or the checks are working. You can send when this run ends.`,

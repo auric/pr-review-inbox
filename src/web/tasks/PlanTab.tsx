@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The plan approval (docs/plans/review-v2/spec.md sections 6.1, 6.4, 6.8, 6.12, and 6.16): the size with its one-line meaning and the
-// rule lines, the branch (BranchSection.tsx), the repositories of a task with several (section 6.16.5), the approved commands, the
+// rule lines, the tick of the PR grant (section 6.38), the branch (BranchSection.tsx), the repositories of a task with several (section 6.16.5), the approved commands, the
 // commands that the runner may run (section 6.21.3), and the map check line. The header button "Approve the plan" submits this form. One
 // dialog then holds the first-use warnings.
 // PlanParts is the Plan tab: the contracts and risks, the plan check, and the app checks (section 6.22.9), then the parts with their state
@@ -52,6 +52,7 @@ import {
   firstStarts,
   foundBranch,
   inTask,
+  listText,
   livePlan,
   mergedPr,
   ON_TOP,
@@ -93,6 +94,7 @@ const SIZE_RULES = "task-size-rules";
 export type FormProblem = { text: string; field: string | null };
 const COMMAND = "plan-cmd";
 const ALLOW = "plan-allow";
+const GRANT = "plan-grant";
 
 // spec.md section 6.3: the build needs a test command to see red and green tests (loop.ts NO_TEST).
 export function planProblem(t: TaskDto, drafts: readonly CommandDraft[], picked: ReadonlySet<string>): FormProblem | null {
@@ -195,7 +197,7 @@ export function PlanApproval(
   const several = showRepos(t);
   const sub = t.subtasks !== null;
   const [form, set] = usePlanForm(t, onProblem);
-  const { starts, track, maxOpen, builds, picked, drafts, allowPicked, allowDrafts, review } = form;
+  const { starts, track, maxOpen, builds, picked, drafts, allowPicked, allowDrafts, review, autoOpen } = form;
   const pickless = (t.subtasks ?? []).find((x) => x.category !== "done" && openPrs(x).length > 1 && track[x.key] === undefined);
   const hold = sub ? (pickless ? `Pick the PR that the app tracks for ${pickless.key}.` : startCycle(starts, livePlan(t))) : null;
   const onHold = props.onHold;
@@ -265,6 +267,7 @@ export function PlanApproval(
             ...(plan.warning && { warning: true }),
             allow: shell.allow,
             ...(shellWarning && { shellWarning: true }),
+            autoOpen,
             ...branch,
             ...(several && { bases: basePicks(t) }),
             ...(sub && {
@@ -283,6 +286,7 @@ export function PlanApproval(
         else approve(false);
       }}
     >
+      <GrantBox reviewers={plan.grant.reviewers} on={autoOpen} disabled={props.busy} onChange={(on) => set(() => ({ autoOpen: on }))} />
       {sub && (
         <SubtaskPlan
           t={t}
@@ -444,6 +448,43 @@ export function PlanApproval(
   );
 }
 
+// spec.md section 6.38: the tick of the PR grant. It stands first, near "Approve the plan", because the user gives a consent here.
+function GrantBox(props: {
+  reviewers: NonNullable<TaskDto["plan"]>["grant"]["reviewers"];
+  on: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const none = props.reviewers.filter((r) => !r.logins.length).map((r) => `${r.project}/${r.repo}`);
+  return (
+    <div data-plan-grant className="grid gap-1.5 rounded-md border bg-card px-4 py-3">
+      <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm font-semibold">
+        <input
+          id={GRANT}
+          type="checkbox"
+          checked={props.on}
+          disabled={props.disabled}
+          aria-describedby={`${GRANT}-help`}
+          className="m-0 size-4 accent-foreground"
+          onChange={(e) => props.onChange(e.currentTarget.checked)}
+        />
+        Open the PRs when they are ready
+      </label>
+      <div id={`${GRANT}-help`} className="grid gap-1 pl-6 text-sm text-ink-2 [overflow-wrap:anywhere]">
+        <p className="m-0">
+          The app pushes each part and opens its first PRs by itself, after the checks and its own review pass.{" "}
+          <span className="font-medium text-foreground">A PR can go out with a text that you did not read.</span>
+        </p>
+        <p className="m-0">
+          {props.reviewers.filter((r) => r.logins.length > 0).map((r) => `Reviewers in ${r.project}/${r.repo}: ${r.logins.join(", ")}. `)}
+          {none.length > 0 && `No reviewers in ${listText(none)}.`}
+        </p>
+        <p className="m-0">Sometimes a PR still waits for your click. The task then says why.</p>
+      </div>
+    </div>
+  );
+}
+
 // spec.md section 6.20.14: the approval of the changed plan of "Add to plan". It shows the new sub-tasks only. A new part can start
 // on a part of the approved plan. The header button "Approve the changed plan" submits this form.
 export function AddApproval(
@@ -489,6 +530,9 @@ export function AddApproval(
       }}
     >
       <p className="m-0 text-sm text-ink-2">The parts of the approved plan stay as they are. The approval pushes nothing.</p>
+      {t.settings.autoOpen && (
+        <p className="m-0 text-sm text-ink-2">The app opens the PRs of the new parts by itself when they are ready.</p>
+      )}
       <SubtaskPlan
         t={t}
         runner={props.runner}

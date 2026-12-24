@@ -36,6 +36,7 @@
 - Inbox: a task that you resolve no longer makes the comment of the other person unread.
 - Inbox: "Mark unread" no longer picks your own message when your Bitbucket user name differs from your profile name.
 - Build a Jira task: a failed or running build of a part no longer holds the next part. The next part starts after the approvals, and a "Needs work" still holds it. You still get "Needs you: the PR build failed", and the row of an approved part names a failed or running build.
+- Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. Sometimes a pull request still waits for your click, and the task then says why. "Stop opening PRs by itself" ends it.
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.

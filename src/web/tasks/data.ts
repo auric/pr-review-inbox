@@ -388,6 +388,8 @@ export type TaskAction =
   | { kind: "move"; part: number; push?: true }
   | { kind: "start"; part: number }
   | { kind: "tracker-read"; source: TrackerId }
+  // spec.md section 6.38: "Stop opening PRs by itself".
+  | { kind: "end-grant" }
   // ps6-ps7-plan.md section 3: the threads of the Fix groups of the sorted PR comments.
   | { kind: "comments"; part: number; prs: { pr: number; threads: number[] }[] }
   // ps6-ps7-plan.md section 3: the pasted end of the log of the failed build.
@@ -410,6 +412,21 @@ async function saveNote(t: TaskDto, note: string): Promise<TaskDto> {
       const now = await read<TaskDto>(await tasks.$get({ param }));
       if (now.version === version || now.note !== t.note) throw e;
       version = now.version;
+    }
+}
+
+// spec.md section 6.38, AC-PRG20. A running step moves the version often, and the stop holds for each version, so a refused stop goes again
+// with the new one.
+async function endGrant(t: TaskDto): Promise<TaskDto> {
+  const tasks = api.api.tasks[":id"];
+  const param = id$(t.id);
+  let { version } = t;
+  for (let left = 3; ; left--)
+    try {
+      return await read<TaskDto>(await tasks["auto-open"].$delete({ param, json: { version } }));
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 409 || !left) throw e;
+      ({ version } = await read<TaskDto>(await tasks.$get({ param })));
     }
 }
 
@@ -462,6 +479,8 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.limit.$post({ param, json: { version, lineBudget: a.lineBudget } }));
     case "note":
       return saveNote(t, a.note);
+    case "end-grant":
+      return endGrant(t);
     case "change":
       return read(
         await tasks["spec-change"][":step"].$post({ param: { ...param, step: String(a.step) }, json: { version, accept: a.accept } }),

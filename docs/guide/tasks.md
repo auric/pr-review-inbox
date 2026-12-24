@@ -1,6 +1,6 @@
 # Build a Jira task
 
-Build a Jira task turns a Jira issue into a tested change and a pull request. Claude asks a few questions and writes a short plan. Then it builds the code with tests in a copy of the repository that the app owns. The pull request opens only when you click.
+Build a Jira task turns a Jira issue into a tested change and a pull request. Claude asks a few questions and writes a short plan. Then it builds the code with tests in a copy of the repository that the app owns. The pull request opens when you click, or by itself when you [allowed that at the plan approval](#let-the-app-open-the-pull-requests).
 
 This page covers a task in one repository and one pull request. For sub-tasks, several repositories, and large plans, see [Large and multi-part tasks](tasks-multi-part.md). For limits, commands, and rules, see the [Task reference](tasks-reference.md).
 
@@ -93,7 +93,7 @@ Then Claude writes the plan. Its form follows the size.
 | Medium | One short brief in `specs/<KEY>/brief.md`: the code to change with file and line, the pattern to copy, the tests to extend, and the tasks. | Goes into the pull request with the code. |
 | Large | `design.md`, `spec.md`, and `tasks.md`. | See [Large and multi-part tasks](tasks-multi-part.md#medium-and-large-plans). |
 
-The plan screen shows the size, the line count, the branch that the task will use, and the commands that the plan proposes.
+The plan screen shows the size, the line count, the branch that the task will use, and the commands that the plan proposes. With "Open the PRs when they are ready", the app [opens the pull requests by itself](#let-the-app-open-the-pull-requests).
 
 When the estimate is over your line limit, only large fits. "Change the limit" then sets a higher limit for this task, and the smaller sizes unlock.
 
@@ -249,7 +249,7 @@ Claude never plans a step that it cannot do in its sandbox. Examples are a merge
 Claude decides a small detail itself when the code, the plan, or your answers settle it. It also decides when a later change is cheap. It goes on and lists each such detail under "Decisions Claude made" on the Task view.
 
 - Each row shows Claude's reason and the other way.
-- Nothing waits for your answer.
+- Nothing waits for your answer. Only a pull request that the app [opens by itself](#let-the-app-open-the-pull-requests) then waits for your click.
 - To disagree, click Change. It opens the other options and a note, and sends your choice to Claude as a Tell Claude message.
 - Change works while Claude builds the task and when the task is ready.
 - Claude also lists each answer of an earlier task of the same key that it uses.
@@ -354,6 +354,34 @@ In My PRs, the row of a task pull request names the task status, the task, and t
 
 ![My PRs with the pull request of a task part: the row names the task status, the task, and the part](../screenshots/task-pr-row.webp)
 
+### Let the app open the pull requests
+
+Tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests without a click. The tick is off the first time. Later it starts with your last choice in the repository.
+
+- The app waits until your commands pass and its own review of the last commit is clean. The pull request of a plan has no such checks.
+- The pull request gets the title and the description that Claude wrote, or the plan text when Claude could not write them. **It can go out with a text that you did not read.**
+- The app invites the reviewers of your newest pull request in that repository. Their names show beside the tick. The app reads the list again when it opens the pull request.
+- The app tries once per part. If the pull request does not open, the Task view says "The app could not open this PR: <reason>" and shows the normal button.
+- In a task with several parts, an upper part still waits for the review of the part below it.
+
+While the app works on the pull request, the Tasks list says "Opening the PR", and you do nothing. Sometimes the app leaves the pull request to you. The list then says "Needs you: push and open the PR", and the Task view shows the reason and the normal button "Push and open the PR…". The app waits for your click in these cases:
+
+- Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click the button, or click Change.
+- Claude asked for a newer base branch, and you did not update yet.
+- Claude moved a planned step to your checklist.
+- The app's own review did not finish, or did not check a blocker or major point.
+- You clicked "Go on without these fixes".
+- No own review covers the last commit, for example after an update from the base branch.
+- The checks used a new file that is not in the commit.
+- No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
+- The app corrected line endings after the checks.
+- You stopped or changed the task while the app opened its pull requests.
+- The part goes on with a branch that was already on the server.
+
+To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.
+
+The tick covers only the first push and the first pull requests of each part. New commits, changes of a pull request, replies, Jira moves, and merges always wait for you.
+
 ## After the pull request opened
 
 The task list, the count in the sidebar, and the notification say what waits for you. The task view shows the button for it. The first match counts:
@@ -407,7 +435,7 @@ Claude makes one change step. The app then runs your commands, commits the chang
 - When you ask a question, Claude answers it in the Log tab and changes no file.
 - The box keeps your text and waits while a step runs.
 - Stop ends the step, puts the files back at the last commit, and puts your text back in the box.
-- The app never runs a command from the text, such as "push" or "rebase". Pushes and other git actions stay buttons. When you ask to rebase, merge, or update from the base, the box shows "Update from <base>" and "Send to Claude anyway".
+- The app never runs a command from the text, such as "push" or "rebase". Your text never starts a push or another git action. When you ask to rebase, merge, or update from the base, the box shows "Update from <base>" and "Send to Claude anyway".
 - The Log tab shows each send as one group "Your instructions" with your text, the result, and its steps.
 
 ### Comments of colleagues
@@ -516,4 +544,4 @@ The update moves only your commits onto the new branch, also when it is behind t
 
 ## Safety
 
-Claude edits files only in a worktree that the app owns, and the app pushes only on your click. See [Safety and privacy](safety-and-privacy.md#build-a-jira-task).
+Claude edits files only in a worktree that the app owns, and the app pushes only on your click, or once per part when you ticked "Open the PRs when they are ready". See [Safety and privacy](safety-and-privacy.md#build-a-jira-task).

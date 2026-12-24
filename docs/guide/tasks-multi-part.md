@@ -28,7 +28,7 @@ A medium or large plan shows "Plan review" under its size, with two choices.
 "Colleagues review the plan first, in a spec PR." first commits the plan files on the branch `<prefix><KEY>-spec`.
 
 1. The Task view lists it as "ABC-10 (plan)" above the code parts.
-2. "Open the spec PR…" pushes it and opens its pull request into the target branch.
+2. "Open the spec PR…" pushes it and opens its pull request into the target branch. With "Open the PRs when they are ready", the app does this by itself.
 3. Colleagues comment on the plan there. "Tell Claude" or the PR comments change only the plan files.
 4. The approvals that the repository needs start code part 1 on the spec branch. Its pull request targets that branch.
 
@@ -172,7 +172,7 @@ Claude can find during the build that the change also needs another repository. 
 2. Click "Add the repository". The app copies it and creates the task branch in its own copy. The first copy can take some minutes, and "Stop" stops it. Then Claude goes on and can change both repositories.
 3. Or click "Go on without it". Claude then finishes the change without that repository.
 
-- Nothing goes to the server until you push. The pull request dialog then has a row for each changed repository.
+- Nothing goes to the server until you push, also with "Open the PRs when they are ready": no checks run in an added repository. The pull request dialog then has a row for each changed repository.
 - No checks run in the added repository. The commands of the task run only in the main repository. The row of the added repository in the pull request dialog says "No checks ran in this repository."
 - Claude follows the instructions and skills of the added repository, so add only a repository that you trust.
 - The Log tab keeps the request, the reason, and your answer.

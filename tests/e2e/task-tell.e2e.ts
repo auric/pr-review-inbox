@@ -169,7 +169,7 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Push and open the PR…");
   await expect(sendButton).toBeDisabled();
-  await expect(box.getByText("Pushes and other git actions stay buttons.", { exact: false })).toBeVisible();
+  await expect(box.getByText("Your text never starts a push or another git action.", { exact: false })).toBeVisible();
   const before = await taskRemote();
 
   // 3. Ctrl+Enter sends. The step runs, the box clears and stays editable. While the run of the send works, a second message goes into

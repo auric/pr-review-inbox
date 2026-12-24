@@ -1227,9 +1227,19 @@ export const commentPr = (c: Pick<PartCommentsDto, "project" | "repo" | "prId">)
 // name: the focused part of a task with sub-tasks, such as "ABC-12 (2 of 4)" (spec.md section 6.20.13). The ready sentences use it.
 // picks: the choices of the user in the sorted comment groups (CommentGroups.tsx). Absent: the defaults of groupChoice.
 // part: the part of a narrow view (subtaskView) that codeParts leaves out, the spec part. Its PR reads no build (spec-pr-path.md Q7).
+// others: the loop works on another part of the task.
 export function taskView(
   t: TaskDto,
-  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: CommentPicks; part?: TaskPartDto },
+  o: {
+    runner: string;
+    forge: string;
+    now: number;
+    newest?: number | null;
+    name?: string;
+    picks?: CommentPicks;
+    part?: TaskPartDto;
+    others?: boolean;
+  },
 ): TaskView {
   const R = o.runner;
   const run = runningStep(t);
@@ -1484,10 +1494,12 @@ export function taskView(
   const rows = partRows(t, part);
   // The wait of the part decides the row below, and the Tasks row reads the same wait (shared/task-status.ts partWait).
   const wants = part && partWait({ ...partFacts(t, part, prBuild(t)), bases: t.bases })?.kind;
+  const auto = part && grantOf(t, part, o.others);
   if (rows.length > 1) {
     const failed = failedPrs(rows);
     const opened = rows.filter((r) => r.remotePr !== null).length;
-    const first = failed[0];
+    // spec.md section 6.38: a refused opening marks the main row only. While no PR is open, the normal button sends every row.
+    const first = auto && !opened ? undefined : failed[0];
     // A push goes out only on a click that names its repository (BRIEF 3.6).
     const kids = (parents: TaskPrDto[]) => childPushes(rows, parents);
     if (first) {
@@ -1538,9 +1550,10 @@ export function taskView(
   const update: Action | null = bases.length ? { kind: "update", label: `Update from ${baseLabel(bases.map((x) => x.branch))}` } : null;
   const asked = t.needsBase;
   const label = (list: TaskDto["bases"]) => (list.length ? baseLabel(list.map((x) => x.branch)) : t.targetBranch);
-  const detail =
+  const note =
     sendNote(t, part?.id ?? null, R) ??
     (asked && !moved ? `${R} asked for the newest ${label(t.bases)}. The branch already has it.` : null);
+  const detail = [note, auto && !auto.opens && auto.text].filter(Boolean).join(" ") || null;
   const why = asked?.reason.trim().replace(/[^.?!]$/, "$&.");
   const askedStatus = asked && `${R} says the branch needs the newest ${label(bases)}${why ? `: ${why}` : "."}`;
   const wait = (status: string, primary: Action | null, more: Action[], screen: Screen, needsYou: boolean): TaskView => ({
@@ -1564,6 +1577,12 @@ export function taskView(
     // The open-pr click opens the confirm dialog. Only its "Push and open PR" pushes (OpenPrDialog.tsx).
     const asIs: Action = { kind: "open-pr", label: "Push and open the PR as is…" };
     if (update && pickedStatus) return wait(pickedStatus, update, more, "ready", true);
+    // The app opens the PR also when the base only moved, so this row comes before the rows of the update.
+    if (auto?.opens) {
+      const who = rows.length > 1 ? `Your change in ${rows.length} repositories` : (o.name ?? (n > 1 ? `Part ${part.ord}` : "Your change"));
+      const own: Action = { kind: "open-pr", label: `Push and open the ${rows.length > 1 ? "PRs" : "PR"} yourself…` };
+      return { ...wait(`${readyText(t, part, who)} ${auto.text}`, null, [own, ...more], "ready", false), lines: [] };
+    }
     if (update && moved && askedStatus) return wait(askedStatus, update, [asIs, ...more], "ready", true);
     if (update && moved) return wait(`${baseNews(t)} since the branch point.`, update, [asIs, ...more], "ready", true);
     if (rows.length > 1)
@@ -1959,6 +1978,45 @@ export function leaveConfirm(name: string, leave: PointerLeave) {
     listName: "Commits",
     list: leave.commits.map((c) => ({ at: c.hash.slice(0, 12), text: c.subject, note: null })),
   };
+}
+
+// ---------- The PR grant (spec.md section 6.38) ----------
+
+// AC-PRG7, AC-PRG11: the one automatic try is used, or a branch of the part is on the server. The app then never opens the PRs by itself.
+const noTry = (t: Pick<TaskDto, "prs" | "steps">, p: TaskPartDto) =>
+  !unpushed(t, p) || t.steps.some((s) => s.part === p.id && (s.kind === "push" || s.kind === "pr"));
+
+// A part of a task with the grant that waits for its first PRs. opens: the app opens them by itself (PartWait.auto). Else text is the
+// sentence of the server that says why the part waits for the click (TaskPartDto.grantHold), or the error of the failed opening. The hold
+// comes first, because both can hold the same sentence. null: no grant, another wait, or nothing to say. others: the loop works on another
+// part, and the app opens nothing until that work ends.
+export function grantOf(t: TaskDto, p: TaskPartDto, others = false): { opens: boolean; text: string } | null {
+  const wait = t.progress.waits.find((w) => w.part === p.id);
+  if (t.settings.autoOpen !== true || (wait?.kind !== "open-pr" && wait?.kind !== "open-failed")) return null;
+  const rows = partRows(t, p);
+  if (wait.auto)
+    return {
+      opens: true,
+      text: `The app opens its ${rows.length > 1 ? "PRs" : "PR"} by itself${others ? " when the work on the other parts ends" : ""}.`,
+    };
+  if (p.grantHold) return { opens: false, text: p.grantHold };
+  const error = rows.find((r) => r.state === "failed")?.error;
+  return error ? { opens: false, text: `The app could not open this PR: ${error}` } : null;
+}
+
+// The line beside "Stop opening PRs by itself". null: no grant, or no part is left that the app can open by itself. Empty: the view of the
+// shown part already says that the app opens its PR, or why the only part waits, so only the button shows.
+export function grantLine(t: TaskDto, part: TaskPartDto | null): string | null {
+  if (t.settings.autoOpen !== true || (t.state !== "implementing" && t.state !== "ready" && t.state !== "stopped")) return null;
+  const left = t.parts.some(
+    (p) => !p.adopted && (p.state === "planned" || p.state === "implementing" || p.state === "self_reviewed") && !noTry(t, p),
+  );
+  if (!left && !t.plan?.adding) return null;
+  const auto = part && !t.working ? grantOf(t, part) : null;
+  if (auto && (auto.opens || t.parts.length === 1)) return "";
+  return t.parts.length > 1
+    ? "The app opens the first PR of each part by itself when the part is ready."
+    : "The app opens the PR by itself when your change is ready.";
 }
 
 // The state of one row in "Push and open PRs". sentAt: the newest step ID when the user sent this row in the open dialog, else null. A
@@ -2426,9 +2484,16 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       if (spec && !work) return { text: "The app adds the plan files.", actor: "The app", action: null };
       return { text: work || `${R} builds it.`, actor: s && work && APP_AT.has(rowPhase(s)) ? "The app" : R, action: null };
     }
-    case "self_reviewed":
-      if (spec) return { text: SPEC_READY, actor: "You", action: OPEN_SPEC };
-      return { text: "Ready. Push it and open its PR.", actor: "You", action: { kind: "open-pr", label: OPEN_PR } };
+    case "self_reviewed": {
+      const auto = grantOf(t, p, t.working);
+      const ready = spec ? SPEC_READY : "Ready.";
+      if (auto?.opens) return { text: `${ready} ${auto.text}`, actor: "The app", action: null };
+      return {
+        text: auto ? `${ready} ${auto.text}` : spec ? SPEC_READY : "Ready. Push it and open its PR.",
+        actor: "You",
+        action: spec ? OPEN_SPEC : { kind: "open-pr", label: OPEN_PR },
+      };
+    }
     case "pr_open":
       if (p.adopted) return { text: `In review outside the app: PR #${p.remotePr}.`, actor: who ?? "Reviewers", action: goPr };
       return { text: who ? `In review by ${who}.` : "In review.", actor: who ?? "Reviewers", action: goPr };
@@ -2667,6 +2732,11 @@ function specView(t: TaskDto, p: TaskPartDto, v: TaskView, forge: string): TaskV
     primary = OPEN_SPEC;
     status = SPEC_READY;
   }
+  // The app opens the spec PR by itself.
+  if (primary === null && more.some((a) => a.kind === "open-pr")) {
+    more = more.map((a) => (a.kind === "open-pr" ? OPEN_SPEC : a));
+    status = `${SPEC_READY} The app opens the spec PR by itself.`;
+  }
   const without = withoutSpec(p);
   // spec-pr-path.md SP-4: the target changed the parts of the plan. Continue answers 409 (loop.ts formOf). An open spec PR takes no
   // drop or skip (section 3.3), so the user declines it in the forge first.
@@ -2719,7 +2789,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     prs: t.prs.filter((r) => r.part === p.id),
   };
   // codeParts leaves out the spec part, so the view of the spec part names it as its part.
-  const own = { ...o, name, ...(p.kind === "spec" && { part: p }) };
+  const own = { ...o, name, others: t.working && !narrow.working, ...(p.kind === "spec" && { part: p }) };
   const base = { detail: null, lines: [], needsYou: false, running: false } satisfies Partial<TaskView>;
   const goPr: Action = { kind: "go-pr", label: "Go to the PR" };
   const drop = dropOf(t, p);

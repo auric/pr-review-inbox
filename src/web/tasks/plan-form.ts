@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The edits, ticks, and typed values of the plan approval, per task and plan (docs/plans/review-v2/spec.md section 6.12). They live as
-// long as the page: a reload reads the plan again. The form holds no consent.
+// long as the page: a reload reads the plan again. The one consent in it is the tick autoOpen: it counts only when the approval sends it.
 import type { TaskDto } from "../../shared/dto";
 import { BUILDS_AT_ONCE_DEFAULT, type PLAN_REVIEWS } from "../../shared/task";
 import { type AllowDraft, toAllowDraft } from "./allow";
@@ -20,6 +20,8 @@ export type PlanForm = {
   allowPicked: ReadonlySet<string>;
   allowDrafts: AllowDraft[];
   review: (typeof PLAN_REVIEWS)[number];
+  // spec.md section 6.38: "Open the PRs when they are ready".
+  autoOpen: boolean;
 };
 
 function firstForm(t: TaskDto): PlanForm {
@@ -37,6 +39,7 @@ function firstForm(t: TaskDto): PlanForm {
     allowDrafts: plan?.allow.map(toAllowDraft) ?? [],
     // spec-pr-path.md section 2: the stored pick, else the self review.
     review: t.settings.planReview ?? "self",
+    autoOpen: plan?.grant.on ?? false,
   };
 }
 
@@ -61,7 +64,8 @@ export const dropPlanForm = (task: number) => void kept.delete(task);
 export function loadPlanForm(t: TaskDto): PlanForm {
   const first = firstForm(t);
   const k = kept.get(t.id);
-  if (!k || k.run !== planRun(t)) return first;
+  // The last choice in the repository never ticks autoOpen again after the user cleared it for this task.
+  if (!k || k.run !== planRun(t)) return { ...first, autoOpen: first.autoOpen && k?.form.autoOpen !== false };
   const offer = offerOf(t);
   // A changed list starts again without its unticked entries: what the user took out never comes back ticked by itself.
   const noCommands = new Set(k.form.drafts.filter((d) => !k.form.picked.has(d.id)).map((d) => d.line));

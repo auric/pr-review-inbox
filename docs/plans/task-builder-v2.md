@@ -464,7 +464,7 @@ No state is final. The task's FINISHED guard reads the states.
 
 - The design is docs/plans/review-v2/pr-grant.md. The user took its three recommendations.
 - A PR may go out with a text that the user did not read. This answers open question 7 of section 17.
-- A part waits for the user's click while a decision that Claude made during its build stands.
+- A part waits for the user's click while a decision that Claude made during its build stands. The guards G10 to G13 of the design add more waits.
 - The app may invite the reviewers of the user's newest PR in the repository. Their names show beside the tick.
 
 ## 16. Work packages
@@ -485,7 +485,7 @@ One implementer at a time. The packages share loop.ts, tasks.ts, and shared/task
 | Gate U2 | user | docs/smoke-task.md part V2 | asks by cause; reuse of an earlier answer | all pass | TB-7W | none |
 | TB-8 Spec part | implementer-xhigh | tasks.ts (spec part at the approval); pr.ts (plan commit, push, PR on the click); loop.ts (plan-edit run from comments); schedule.ts (after the spec part) | tests/tasks/spec-part.test.ts (one push and one PR on the click; code parts wait; Start now; comment edit run touches only specs/; merge moves the stack); control mutation: count NEEDS_WORK as approval | AC-TB20, AC-TB21. Replaced by SP-1 and SP-2 (section 8 note) | Gate U2 | WP-B6 |
 | TB-8W Spec part web | implementer | PlanTab review choice for medium and large; spec part row; e2e | e2e spec PR flow | AC-TB22. Replaced by SP-3 (section 8 note) | TB-8 | WP-B7 |
-| TB-9 PR grant (D1) | G0, G1, G3: implementer; G2: implementer-high | packages G0 to G3 of docs/plans/review-v2/pr-grant.md section 5 (a new grant.ts opens the PRs, not loop.ts) | the test table of pr-grant.md section 5, with one control mutation per row | AC-PRG1 to AC-PRG32 of spec.md section 6.38 (they replace AC-TB23) | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none; G0 built, G1 to G3 open |
+| TB-9 PR grant (D1) | G0, G1, G3: implementer; G2: implementer-high | packages G0 to G3 of docs/plans/review-v2/pr-grant.md section 5 (a new grant.ts opens the PRs, not loop.ts) | the test table of pr-grant.md section 5, with one control mutation per row | AC-PRG1 to AC-PRG38 of spec.md section 6.38 (they replace AC-TB23) | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none; G0 built, G1 to G3 open |
 | PS7a-A, PS7a-B | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B400 to AC-B405 | nothing | kept; built 2026-12-11 |
 | PS7b-0, P, A, B, C | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B406 to AC-B416 | PS7a-B | kept |
 | TB-10 Rebuild (D3) | implementer-xhigh | src/server/ci/jenkins.ts (rebuild POST, crumb); loop.ts (infra cause inside the budget); scripts/gate/ci.ts (CI15); BRIEF and CLAUDE.md wording | tests/ci with the fake Jenkins: same parameters, one POST per click, budget cap, no other origin | AC-TB24 | PS7b-C and gates | Layer B (redesigned) |
@@ -524,7 +524,7 @@ Other packages:
 20. AC-TB20. The spec-pr approval gives one push and one PR create on that click. The code parts wait for the spec gate. Replaced by AC-SP6 of spec.md section 6.36 (user answer Q2 of 2026-12-11).
 21. AC-TB21. A comment run on the spec part changes only `specs/<KEY>/` files.
 22. AC-TB22. The review choice shows for medium and large only.
-23. AC-TB23. Replaced by AC-PRG1 to AC-PRG32 of spec.md section 6.38 (user answers of 2026-12-24).
+23. AC-TB23. Replaced by AC-PRG1 to AC-PRG38 of spec.md section 6.38 (user answers of 2026-12-24).
 24. AC-TB24. A rebuild sends one POST with the parameters of the failed build to the configured origin only.
 25. AC-TB25. A host shows in the manifest only when the mode lets ssh run.
 26. AC-TB26. A remote check copies the tree with no shell and runs the quoted command with the real HOME.

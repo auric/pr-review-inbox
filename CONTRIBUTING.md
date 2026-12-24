@@ -41,7 +41,7 @@ Run e2e only through `bun run test:e2e`. A plain `npx playwright` can use a glob
 
 - No company names, hosts, tokens, or other secrets in code, docs, or fixtures. Use synthetic data.
 - Tests never touch a real Bitbucket server, a real Jira server, the real `claude` CLI, or your data folder. Use the fakes in `tests/support/`. The test preload fails a test that looks up the real `claude` on the PATH.
-- Keep the safety model: 127.0.0.1 only, Host and Origin checks, the session token, no wildcard CORS, and no disabled TLS. The CLI runs only in the sanitized snapshot. The app posts only after a user action and never pushes.
+- Keep the safety model: 127.0.0.1 only, Host and Origin checks, the session token, no wildcard CORS, and no disabled TLS. The CLI runs only in the sanitized snapshot. The app posts only after a user action. It pushes only in Build a Jira task: on a click, or for the first pull requests that the user allowed at the plan approval.
 - Each new source file in `src/`, `scripts/`, and `tests/` starts with these two lines:
 
   ```ts

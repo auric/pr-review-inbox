@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The decisions of the runner (docs/plans/task-builder-v2.md sections 7.3 and 11.3, TB-5a): the details that the runner decided itself
-// and went on with. Nothing waits for the user. Change sends Tell <runner> with another option or a note, so it works only where Tell
+// and went on with. Only the PR grant waits for the user then (spec.md section 6.38). Change sends Tell <runner> with another option or a note, so it works only where Tell
 // <runner> works. A row that the removed Confirm answered stays "Confirmed".
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -41,6 +41,7 @@ export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
   const locked = act.isPending || final;
   const changeable = t.state === "implementing" || t.state === "ready";
   const open = !final && t.assumptions.some((a) => a.state === "assumed");
+  const held = t.parts.some((p) => p.grantHold);
   const folds = t.assumptions.length > DECISIONS_FOLDED;
   const shown = folds && !all ? t.assumptions.slice(0, DECISIONS_FOLDED) : t.assumptions;
   return (
@@ -50,7 +51,7 @@ export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
           Decisions {runner} made
         </h3>
         <p className="m-0 text-xs text-muted-foreground">
-          {runner} chose these to keep going. Nothing waits for you.
+          {runner} chose these to keep going. {held ? "The PR waits for your click." : "Nothing waits for you."}
           {open &&
             (changeable
               ? " Change one if you disagree."

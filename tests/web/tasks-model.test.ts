@@ -2809,7 +2809,7 @@ describe("ps5-plan.md section 4.10: the Tell box hint", () => {
 
   test("open: the message goes into a run of this part; busy: the send waits for the end of the run", () => {
     expect(html("open")).toContain(
-      "Claude gets your message in a run of this part. The app then runs the checks and its own review. Pushes and other git actions stay buttons.",
+      "Claude gets your message in a run of this part. The app then runs the checks and its own review. Your text never starts a push or another git action.",
     );
     expect(html("busy")).toContain("Claude or the checks are working. You can send when this run ends.");
     expect([sendable(html("open")), sendable(html("busy")), sendable(html("open", true))]).toEqual([true, false, false]);

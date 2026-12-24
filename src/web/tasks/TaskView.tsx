@@ -71,6 +71,7 @@ import {
   fixThreads,
   gitNote,
   goneBase,
+  grantLine,
   keepsFocus,
   latePrs,
   leaveConfirm,
@@ -218,6 +219,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // A send of its own, so Stop can go out beside a long add.
   const repoAct = useKeptAnswer(t, "repo-ask");
   const stepAct = useKeptAnswer(t, "step-answer");
+  // spec.md section 6.38: a send of its own, so the stop can go out beside another action.
+  const grantAct = useTaskAction(t);
   const [errorText, setErrorText] = useState<string | null>(null);
   // spec.md section 6.16.8: the task_pr ID whose merge commit the forge did not name. The pointer button then sends newest.
   const [newest, setNewest] = useState<number | null>(null);
@@ -335,6 +338,20 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         showProblem({ text: e.message, field }, setPlanProblem);
       },
     });
+  };
+  // The button goes away with the grant, so the focus moves to the status.
+  const endGrant = () => {
+    setErrorText(null);
+    grantAct.mutate(
+      { kind: "end-grant" },
+      {
+        onSuccess: () => {
+          document.getElementById("task-status")?.focus({ preventScroll: true });
+          toast.add({ title: "The app opens no more PRs by itself.", description: "Each later part of this task waits for your click." });
+        },
+        onError: (e) => setErrorText(e.message),
+      },
+    );
   };
   // The form shows the error. A disabled button loses the focus, so the focus goes back to the main button after a refused send.
   const answerRepo = (add: RepoPick | null) => {
@@ -898,6 +915,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const header = partsHeader(t, trackerName);
   // The state words of the Tasks row. The list, the sidebar count, and the notifications use the same function.
   const state = rowStatus(t);
+  const grant = grantLine(t, part);
   const keyUrl = webLink(taskUrl(taskLink, t.key));
 
   return (
@@ -966,7 +984,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               <LimitText text={view.status} onOpen={onSection} />
             </p>
           </div>
-          {view.detail && <p className="m-0 text-sm text-ink-2">{view.detail}</p>}
+          {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
           {waiting && (
             <p id="task-comments-line" className="m-0 text-sm text-ink-2">
               {waiting}
@@ -1121,6 +1139,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+          </div>
+        )}
+        {grant !== null && (
+          <div data-task-grant className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-2">
+            {grant && <p className="m-0">{grant}</p>}
+            <Button variant="outline" size="sm" disabled={grantAct.isPending} onClick={endGrant}>
+              Stop opening PRs by itself
+            </Button>
           </div>
         )}
         {view.screen === "plan" && planProblem && (

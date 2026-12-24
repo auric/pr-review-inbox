@@ -71,7 +71,7 @@ export function SubtaskList(props: {
                 {focused && <Badge variant="soft">Shown above</Badge>}
               </div>
               <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-sm">
-                <span>{r.text}</span>
+                <span className="[overflow-wrap:anywhere]">{r.text}</span>
                 <span className="text-ink-2">Who acts: {r.actor}</span>
                 {tracker !== null && (
                   <span className="text-ink-2">

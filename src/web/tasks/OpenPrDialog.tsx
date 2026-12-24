@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The open-PR confirm (docs/plans/review-v2/spec.md section 6.12): one outward dialog with the branch, the target, the title and the
-// description, the reviewers as editable chips, and the file and line counts. "Push and open PR" is the only way to push: nothing pushes
-// before it. The open of the dialog starts the run that writes the PR text from the change (PrTextFields).
+// description, the reviewers as editable chips, and the file and line counts. Nothing goes out before
+// "Push and open PR". Only the PR grant opens a first PR without this dialog (section 6.38). The open of the dialog starts the run that
+// writes the PR text from the change (PrTextFields).
 // OpenPrsDialog is the same confirm for a part that changes several repositories (spec.md section 6.16.8): one row per repository, the
 // submodules first, each with its reviewers and its state. It stays open while the server pushes and opens the PRs, and each failed row
 // gets its own "Try again", unless the user must act first (pushNeedsYou).
