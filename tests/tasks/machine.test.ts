@@ -278,6 +278,21 @@ describe("task machine", () => {
     expectTask("ready", "CLOSE", "done", { ...BASE, openChecklist: true });
   });
 
+  // add-repo.md section 4.5: a merged part with an added repository that has commits and no PR.
+  test("WAR-4: ALL_MERGED waits for the PR of a late added repository; every other event ignores the fact", () => {
+    for (const openChecklist of [false, true])
+      for (const lateRepo of [undefined, false, true])
+        expectTask("ready", "ALL_MERGED", openChecklist || lateRepo ? null : "done", { ...BASE, openChecklist, lateRepo });
+    for (const state of TASK_STATES)
+      for (const event of TASK_EVENTS) {
+        const context = { ...BASE, stoppedFrom: "ready", closedFrom: "ready" } as const;
+        const free = taskStep(state, event, context);
+        const late = taskStep(state, event, { ...context, lateRepo: true });
+        if (event === "ALL_MERGED") expect([state, late.can]).toEqual([state, false]);
+        else expect([state, event, late]).toEqual([state, event, free]);
+      }
+  });
+
   // spec.md section 6.35, the REOPEN table: only done takes REOPEN, and only with closedFrom ready or stopped.
   test("AC-B470: REOPEN in every state under every closedFrom value; done goes back to closedFrom, everything else refuses", () => {
     const closable: (TaskState | null | undefined)[] = [...CLOSABLE];
@@ -1069,7 +1084,7 @@ describe("machineMermaid", () => {
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
   implementing --> failed: FAIL
-  ready --> done: ALL_MERGED if checklistDone
+  ready --> done: ALL_MERGED if nothingLeft
   ready --> done: CLOSE
   ready --> implementing: START_BUILDING
   ready --> stopped: STOP

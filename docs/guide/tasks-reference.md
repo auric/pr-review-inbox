@@ -303,7 +303,7 @@ stateDiagram-v2
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
   implementing --> failed: FAIL
-  ready --> done: ALL_MERGED if checklistDone
+  ready --> done: ALL_MERGED if nothingLeft
   ready --> done: CLOSE
   ready --> implementing: START_BUILDING
   ready --> stopped: STOP

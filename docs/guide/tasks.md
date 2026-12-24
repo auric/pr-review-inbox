@@ -507,7 +507,7 @@ The update moves only your commits onto the new branch, also when it is behind t
 ## Close a task
 
 - "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works.
-- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. A task whose pull requests all merged closes at once.
+- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
 - Close deletes no branch, pull request, or worktree. Work that is not on the server stays on this computer.
 - A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.
 - A closed task shows "Reopen the task".

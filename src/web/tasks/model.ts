@@ -360,10 +360,17 @@ export function questionsMarkdown(
   return out.join("\n");
 }
 
-// The part that the build works on or that waits for its PR: the first code part that did not merge or drop out.
-export function currentPart(t: Pick<TaskDto, "parts">): TaskPartDto | null {
-  return codeParts(t).find((p) => p.state !== "merged" && p.state !== "abandoned" && p.state !== "declined") ?? null;
+// The part that the build works on or that waits for its PR: the first code part that did not merge or drop out. Then the merged part with
+// an added repository that has no PR yet (add-repo.md section 4.5).
+export function currentPart(t: Pick<TaskDto, "parts" | "prs">): TaskPartDto | null {
+  const parts = codeParts(t);
+  return (
+    parts.find((p) => p.state !== "merged" && p.state !== "abandoned" && p.state !== "declined") ??
+    parts.findLast((p) => mergedLate(t, p).length > 0) ??
+    null
+  );
 }
+const mergedLate = (t: Pick<TaskDto, "prs">, p: TaskPartDto | null) => (p?.state === "merged" ? latePrs(partRows(t, p)) : []);
 
 // The words for the part of a step: "ABC-10 (plan)" for the spec part, "part 2" when the task has more than one code part, else null.
 // part: a task_part ID.
@@ -1319,7 +1326,8 @@ export function taskView(
   const part = o.part ?? currentPart(t);
   const prs = o.part ? [o.part] : codeParts(t);
   const last = prs.at(-1);
-  if (t.state === "ready") {
+  const after = mergedLate(t, part);
+  if (t.state === "ready" && !after.length) {
     const open = t.external.filter((x) => x.state === "open").length;
     const merged = prs.length > 0 && prs.every((p) => p.prState === "MERGED" || p.state === "merged" || p.state === "abandoned");
     // docs/plans/task-builder-v2.md section 11.1: a merged task waits for its checklist. Each row has its own Done and Waive.
@@ -1459,6 +1467,16 @@ export function taskView(
   if (run) return working(stepSentence(t, run, R, o.name), stopOnly || !HOLD_AT.has(rowPhase(run)) ? [STOP] : [...holdOf(run.part), STOP]);
   if (t.working || (t.state === "implementing" && part?.state !== "self_reviewed"))
     return working(t.working ? "The app prepares the next step." : `${R} is building your change.`, [STOP]);
+  if (after.length)
+    return {
+      ...base,
+      status: `${o.name ? `${o.name}: the` : "The"} main PR merged. ${lateText(after)}`,
+      detail: after.find((r) => r.error)?.error ?? null,
+      primary: openLate(after),
+      more: [{ kind: "show-diff", label: "Show the diff" }, goPr, CLOSE],
+      screen: "pr",
+      needsYou: true,
+    };
 
   // spec.md section 6.16.8: the PR rows of a part that changes several repositories. A failed row comes first, then the pointer of a
   // merged submodule.
@@ -1602,14 +1620,13 @@ export function taskView(
   if (part && wants === "late-pr") {
     const late = latePrs(rows);
     const one = late.length === 1;
-    const names = listText(late.map(prName));
     return wait(
-      `${o.name ? `${o.name}: ` : ""}${names} ${one ? "has" : "have"} commits and no PR yet.${
+      `${o.name ? `${o.name}: ` : ""}${lateText(late)}${
         rows.some((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined" && ahead(r))
           ? ` Open ${one ? "its PR" : "their PRs"} first. Then push the other new commits.`
           : ""
       }${posts ? ` ${waits(posts)}` : ""}`,
-      { kind: "open-pr", label: one ? `Push and open the PR for ${names}…` : `Push and open ${late.length} PRs…` },
+      openLate(late),
       [{ kind: "show-diff", label: "Show the diff" }, ...goPrs, ...(update ? [update] : []), CLOSE],
       "pr",
       true,
@@ -1732,28 +1749,30 @@ function withClose(t: TaskDto, v: TaskView): TaskView {
   return { ...v, more: [...v.more, CLOSE] };
 }
 
-// The confirm of "Close the task": what stays, the open PRs, and the work that is only on this computer. null: every PR merged, so Close
-// acts at once.
+// The confirm of "Close the task": what stays, the open PRs, and the work that is only on this computer. null: every PR merged and all
+// work is on the server, so Close acts at once.
 export function closeConfirm(t: TaskDto, o: { runner: string; forge: string }) {
   const parts = t.parts.filter((p) => p.state !== "abandoned");
   const merged = (p: TaskPartDto) => p.state === "merged" || p.prState === "MERGED";
-  if (t.state === "done" || (parts.length > 0 && parts.every(merged))) return null;
+  const done = t.state === "done";
   const live = parts.filter((p) => !merged(p));
-  const rows = t.prs.filter((r) => live.some((p) => p.id === r.part));
+  const rows = t.prs.filter((r) => parts.some((p) => p.id === r.part));
   const open = [
     ...live.filter((p) => p.remotePr !== null && !closed(p)),
-    ...rows.filter((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined"),
+    ...rows.filter((r) => r.role !== "main" && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"),
   ].map((x) => `#${x.remotePr}`);
   const prs = [...new Set(open)];
-  const ahead = (x: Pick<TaskPrDto, "head" | "pushed">) => x.head !== null && x.head !== x.pushed;
-  const local = live.filter(
+  // same: the head is the base commit or the merge commit, which are on the server.
+  const ahead = (x: Pick<TaskPrDto, "head" | "pushed" | "same">) => x.head !== null && x.head !== x.pushed && !x.same;
+  const local = (done ? parts.filter(merged) : parts).filter(
     (p) => !p.adopted && p.state !== "planned" && (p.state === "implementing" || ahead(p) || rows.some((r) => r.part === p.id && ahead(r))),
   );
+  if (!local.length && (done || (parts.length > 0 && !live.length))) return null;
   const text = [
     "The app ends its work on this task. It deletes no branch, PR, or worktree.",
     prs.length ? `${prs.length === 1 ? "PR" : "PRs"} ${listText(prs)} ${prs.length === 1 ? "stays" : "stay"} open on ${o.forge}.` : "",
     local.length ? `The work on ${listText(local.map((p) => p.branch))} is not on the server. It stays on this computer.` : "",
-    `“Reopen the task” brings it back. ${o.runner} then starts a new session.`,
+    done ? "" : `“Reopen the task” brings it back. ${o.runner} then starts a new session.`,
   ];
   return { title: `Close ${t.key}?`, text: text.filter(Boolean).join(" "), confirm: CLOSE.label };
 }
@@ -1897,6 +1916,13 @@ export function listText(names: string[]): string {
 // The PR rows of a part: the submodules deepest first, the main repository last (TaskDto.prs).
 export const partRows = (t: Pick<TaskDto, "prs">, part: Pick<TaskPartDto, "id"> | null): TaskPrDto[] =>
   part ? t.prs.filter((r) => r.part === part.id) : [];
+
+// The repositories that got their first commit after the main PR opened (add-repo.md, WAR-4), and the button for their PRs.
+const lateText = (late: TaskPrDto[]) => `${listText(late.map(prName))} ${late.length === 1 ? "has" : "have"} commits and no PR yet.`;
+const openLate = (late: TaskPrDto[]): Action => ({
+  kind: "open-pr",
+  label: late.length === 1 ? `Push and open the PR for ${listText(late.map(prName))}…` : `Push and open ${late.length} PRs…`,
+});
 
 export { childPushes, latePrs, openGroups, pointerRow, unsorted };
 
@@ -2728,6 +2754,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     }
     case "merged":
     case "abandoned":
+      if (mergedLate(t, p).length) return withExtra(taskView({ ...narrow, state: "ready" }, own));
       return { ...base, status: `${name}: ${p.state === "merged" ? "merged" : "dropped"}.`, primary: null, more: extra, screen: "pr" };
     case "declined":
       return {

@@ -19,7 +19,7 @@ import type { TaskDto, TaskPartDto, TaskPrDto } from "../../shared/dto";
 import { MAX_TASK_REVIEWERS } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
-import { BUILT_PARTS } from "../../shared/task";
+import { takesPr } from "../../shared/task-status";
 import { dialogKeys } from "../fix/CloneDialog";
 import { failText } from "../shell/model";
 import { type PrOwnText, usePrText, useStartPrText, useTaskDiff } from "./data";
@@ -33,7 +33,7 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean, row?: TaskPrDt
   const own = part.kind !== "spec";
   const head = row ? row.head : part.head;
   // The server starts the run only for a row that waits for its PR (pr-text.ts startPrText).
-  const waits = own && (row ? BUILT_PARTS.has(part.state) : part.state === "self_reviewed") && (row ?? part).remotePr === null;
+  const waits = own && (row ? takesPr(part, row) : part.state === "self_reviewed") && (row ?? part).remotePr === null;
   const q = usePrText(t.id, part.id, head, open && own, row?.taskRepo);
   const start = useStartPrText(t.id, part.id, row?.taskRepo);
   const { mutate } = start;

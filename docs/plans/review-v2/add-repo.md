@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5). Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -193,6 +193,29 @@ The state comes from task_repo, task_pr, and the worktree. No new column stores 
 - After Add, Claude always runs again, also when every task of the plan has its tick or the run was a fix run. Else the checks would commit the part without the change that Claude asked for. After "Go on without it", a build run with every tick also runs again.
 - An app restart during a run with several repositories does not keep the changes of that run. This limit exists today, and it applies from the moment of the add.
 
+### 4.5 The main PR merges while a repository has no PR
+
+A late repository got its first commit after the main PR opened. When the main PR merges first, its part is merged, and that state stays final. Before 2026-12-24 the task then ended, and the commits had no button.
+
+The task machine gets one fact, lateRepo: a merged part, not tracked, has an added repository with commits and no PR (`latePrs`). `advance()` reads it from the rows, as it reads openChecklist. The guard nothingLeft replaces checklistDone. The part machine does not change.
+
+| From | Event | Guard | To | Sender |
+|---|---|---|---|---|
+| ready | ALL_MERGED | nothingLeft: no open checklist row, and lateRepo is false | done | sync, checklist row, Skip or drop, the create of the last late PR |
+| ready | ALL_MERGED | open checklist row, or lateRepo is true | refused, stays ready | the same senders |
+| ready | CLOSE | none | done, closed_from ready | the user; the confirm names the work that is only on this computer |
+| done | REOPEN | closedFrom ready | ready, and the button shows again | the user |
+| interview, spec_draft, implementing, stopped, done, failed | ALL_MERGED | none | refused, as before | - |
+
+- In ready, or while the next part builds, the part has the wait `late-pr` with the same button as for an open main PR. The click opens the same dialog, which names each repository.
+- A failed push or create keeps the wait and the button, and the Task view shows the reason. No PR of a merged part gets `open-failed`.
+- The click pushes only the repositories of the dialog. The app pushes nothing to the merged main branch, reads no lease for it, and makes no line end repair commit.
+- The PR create of the last late repository sends ALL_MERGED in its transaction, so the task ends when no checklist row is open. An open PR of another repository does not hold the task, as before.
+- A late submodule gets no button. Its parent needs a new pointer commit, and the merged main PR cannot take one. The task ends or waits for its checklist as before, the commits stay on this computer, and Close names them. This case has no flow yet (section 10).
+- A task that ended before this change does not open again by itself.
+
+**Close.** Close counts a commit as not on the server when the head of a repository differs from its last push and from its base commit. The pointer move sets the head and the base commit of the merged submodule to the merge commit, so that commit does not count. When the submodule had commits after its merge, the base commit stays, and Close names the work. Close counts the merged parts too.
+
 ## 5. Contracts
 
 ### 5.1 Migration
@@ -355,7 +378,7 @@ Limits:
 - Risk: a long first copy looks stuck. The text and a working Stop cover it.
 
 ### WAR-4. PR of a late repository
-- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). The "no PR yet" condition is not changed yet. It comes later (Q13).
+- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). It also covers an added repository after the main PR merged (section 4.5). The "no PR yet" condition is not changed yet. It comes later (Q13).
 - Files: `task-status.ts`, `web/tasks/model.ts`, `TaskView.tsx`, then the "no PR yet" condition in `loop.ts`.
 - Behavior: a changed repository without a PR beside an open PR gives "Push and open the PR for PROJ/lib…".
 - Tests: `row-waits.test.ts`, `tasks-model.test.ts`, `multi-pr.test.ts`, and the Close, Reopen, merge, and decline rows of section 4.1.
@@ -444,6 +467,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 | The task keeps one row per repository | unique index `task_repo_one` | repo-ask: skipped row becomes added |
 | The pre-flight without leases does not see an existing branch | `preflight.ts:122` | repo-ask: existing branch |
 | A late row has a button since the first part of WAR-4 | `latePrs` and `partWait` in `task-status.ts` | `row-waits.test.ts`, `multi-pr.test.ts` |
+| A merged task with a late added repository does not end | the guard nothingLeft in `machine.ts` | `machine.test.ts`, `multi-pr.test.ts` |
 | The own review reads the lines in `task.md` | `loop.ts`, `repoAskLines` | repo-ask: add |
 
 ## 10. Not verified
@@ -452,6 +476,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 - Whether Bitbucket answers 403 or 404 for a repository that the token cannot see. The design handles both.
 - What Bitbucket answers to a PR without commits, and what the part then does.
 - How often Claude asks without need. Gate UAR shows it. The prompt line may need one change.
+- Open: a late submodule after the main PR merged. Proposal: a button that makes a follow-up part from the newest base of the main repository. The part holds only the pointer commit, and the dialog opens the submodule PR and the main PR together.
 
 ## 11. Next steps outside this wave
 

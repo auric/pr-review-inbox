@@ -14,6 +14,9 @@
 - Threads: a thread with a reply that you did not post yet says "Reply drafted" and not "Answered".
 - Build a Jira task: when Claude finds during the build that the change needs another repository, it now asks you. "Add the repository" lets Claude change it too, and "Go on without it" finishes the task without it.
 - Build a Jira task: when a submodule or another repository changes for the first time after the main pull request opened, the task now offers "Push and open the PR for PROJ/lib…". Before, that change got no pull request.
+- Build a Jira task: when the main pull request merged first, the task still offers "Push and open the PR for PROJ/lib…" for an added repository that has commits and no pull request. Before, the task ended without it.
+- Build a Jira task: "Close the task" no longer says that the work of a submodule is not on the server after its pull request merged. It now also names commits that are in no pull request when all pull requests merged.
+- Build a Jira task: "Push" no longer pushes to the branch of a submodule whose pull request merged when the submodule has no new commit.
 - Build a Jira task: "Find the commands" keeps your unsaved edits. Its proposals show above the list, and you take the ones that you want. When you close the dialog, the task shows that the search runs and how it ended, with a button back to the result, "Run log", and "Stop".
 - Build a Jira task: when "Approve the plan" cannot go on, the reason shows at the button and at the field, and the focus goes to the field. "Read the plan" opens the Spec tab.
 - Build a Jira task: "Approve the plan" now checks again that git can create the branches of the task on the server. Before, a quick click could skip the check, and the push failed at the end of the build.

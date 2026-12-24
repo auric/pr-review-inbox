@@ -10,7 +10,8 @@ import type { Database } from "bun:sqlite";
 import type { RunConflict, TaskPrTextDto } from "../../shared/dto";
 import { titleEnds } from "../../shared/pr-title";
 import { describeResult } from "../../shared/review";
-import { BUILT_PARTS, type PartKind, type PartState } from "../../shared/task";
+import type { PartKind, PartState } from "../../shared/task";
+import { takesPr } from "../../shared/task-status";
 import { log } from "../log";
 import { git } from "../review/git";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
@@ -171,7 +172,7 @@ export async function startPrText(
     const f = find(db, id, partId, taskRepo);
     if ("status" in f) return f;
     // The run serves the open-PR dialog only, as pr.ts openRows() checks.
-    if (!BUILT_PARTS.has(f.part.state as PartState) || f.row.remotePr !== null)
+    if (!takesPr({ state: f.part.state as PartState }, f.row) || f.row.remotePr !== null)
       return { status: 409, error: "This part is not ready for its PR." };
     const now = textOf(db, f);
     if (now.proposal && (now.proposal.state === "running" || !again)) return { status: 200, text: now };

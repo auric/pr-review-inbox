@@ -8,13 +8,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { syncParts } from "../../src/server/tasks/gates";
 import { createPrOpener, withRelated } from "../../src/server/tasks/pr";
 import { baseGoneText } from "../../src/server/tasks/preflight";
 import { taskDto } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
-import { taskView } from "../../src/web/tasks/model";
+import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
-import { BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW } from "./update-fixture";
+import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/repos", "tasks/preflight", "tasks/push", "bitbucket/provider"])
   console.log(`multi-pr.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -345,6 +346,13 @@ describe("a repository that changes for the first time after the main PR opened 
     await op.idle(s.task);
   };
 
+  // The sync after Bitbucket merged the main PR.
+  const mergeMain = (db: S["db"]) => {
+    const { pr } = db.query("SELECT pr FROM task_part").get() as { pr: number };
+    db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $pr").run({ pr });
+    syncParts(db, [pr]);
+  };
+
   test(
     "the button opens its PR first, and the push of the main repository then moves the pin",
     async () => {
@@ -399,6 +407,76 @@ describe("a repository that changes for the first time after the main PR opened 
       expect(await click()).toBe("Try again for PROJ/other");
       s.fake.routes[create] = real as NonNullable<typeof real>;
       expect(await click()).toBe(`Push to ${BRANCH}`);
+    },
+    SLOW,
+  );
+
+  test(
+    "after the main PR merged, an added repository with commits keeps the task in ready; its PR ends the task",
+    async () => {
+      const s = await addedTask({ built: true });
+      const { op } = opener(s as unknown as S);
+      const now = () => taskDto(s.db, s.t());
+      const click = async (repo: string) => {
+        const rows = [{ taskRepo: rowOf(now(), repo).taskRepo, reviewers: [] }];
+        const r = await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows });
+        await op.idle(s.task);
+        return r.status;
+      };
+      expect(await click("app")).toBe(202);
+      // Bitbucket can delete the merged branch, and somebody can make it again. The app pushes it no more.
+      const { remote, base, env } = s.appRepo;
+      await git(["--git-dir", remote, "update-ref", `refs/heads/${BRANCH}`, base], { env });
+      mergeMain(s.db);
+      expect([s.part().state, s.t().state]).toEqual(["merged", "ready"]);
+      const lib = rowOf(now(), "lib");
+      expect(await remoteHead(s.lib.remote, s.lib.env)).toBeNull();
+      const v = taskView(now(), OPTS);
+      expect([v.status, v.primary, v.needsYou]).toEqual([
+        "The main PR merged. PROJ/lib has commits and no PR yet.",
+        { kind: "open-pr", label: "Push and open the PR for PROJ/lib…" },
+        true,
+      ]);
+      expect(closeConfirm(now(), OPTS)?.text).toContain(`The work on ${BRANCH} is not on the server.`);
+
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
+      const real = s.fake.routes[create];
+      s.fake.routes[create] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      expect(await click("lib")).toBe(202);
+      expect(s.t().state).toBe("ready");
+      const failed = taskView(now(), OPTS);
+      expect(failed.primary?.kind).toBe("open-pr");
+      expect(failed.detail).toBe(rowOf(now(), "lib").error);
+      s.fake.routes[create] = real as NonNullable<typeof real>;
+      const flow = s.flow().length;
+      expect(await click("lib")).toBe(202);
+      expect(s.flow().slice(flow)).toEqual(["pr:PROJ/lib:ok"]);
+      expect(await remoteHead(s.lib.remote, s.lib.env)).toBe(lib.head);
+      expect([rowOf(now(), "lib").state, s.t().state, s.t().closed_from]).toEqual(["pr_open", "done", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "after the main PR merged, a late submodule gets no button: the merged main PR cannot take its new pin",
+    async () => {
+      const s = await multiTask({ forge: true, other: "late" });
+      const { op } = opener(s);
+      await openAll(s, op);
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      const { taskRepo } = rowOf(dto(s), "other");
+      // An open checklist row keeps the task in ready.
+      s.db
+        .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($id, 1, 'other', 'Tell QA', 1)")
+        .run({ id: s.task });
+      mergeMain(s.db);
+      expect([s.part().state, s.t().state]).toEqual(["merged", "ready"]);
+      const flow = s.flow();
+      const r = await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: [{ taskRepo, reviewers: [] }] });
+      expect([r.status, "error" in r && r.error]).toEqual([409, "This part is not ready for its PR."]);
+      expect(s.flow()).toEqual(flow);
+      expect(taskView(dto(s), OPTS).primary).toBeNull();
+      expect(closeConfirm(dto(s), OPTS)?.text).toContain(`The work on ${BRANCH} is not on the server.`);
     },
     SLOW,
   );

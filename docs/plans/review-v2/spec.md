@@ -1275,7 +1275,7 @@ Main transitions:
 | spec_draft | the user approves the plan (size set) | implementing, part 1 starts; with plan review spec-pr, the spec part starts first and code part 1 waits for its gate (section 6.36) |
 | implementing | a part becomes self_reviewed | blocked null, primary "Open PR for part k of n" |
 | implementing | the last part PR opens | ready |
-| ready | all task PRs merge | done |
+| ready | all task PRs merge, no checklist row is open, and no added repository waits for its PR (add-repo.md section 4.5) | done |
 | any | Stop, a restart, a usage limit | stopped |
 | stopped | Resume | the state before, from the stopped step |
 | ready, stopped | "Close the task" | done, closed_from holds the state before (section 6.35) |
@@ -1284,7 +1284,7 @@ Main transitions:
 The machine (src/server/tasks/machine.ts, XState v5 as a pure function; design.md section 5.5, Libraries):
 
 - `taskMachine` and `partMachine` are declared with `setup({ types, guards }).createMachine({...})`. Their states are the task.state and task_part.state values of this section. Their events are the rows of the table above (BUILD, ASKED, ANSWERED, APPROVE, START_BUILDING, PART_READY, LAST_PR_OPEN, ALL_MERGED, STOP, RESUME, FAIL, CLOSE, REOPEN, and the part events).
-- Guards read only the context that the app passes. sized: APPROVE needs a size and always goes to implementing (section 6.32.2). stoppedFrom: RESUME goes back to the state in stopped_from. closedFrom: REOPEN goes back to the state in closed_from (section 6.35). checklistDone: no checklist row is open. The plan review choice is no machine fact.
+- Guards read only the context that the app passes. sized: APPROVE needs a size and always goes to implementing (section 6.32.2). stoppedFrom: RESUME goes back to the state in stopped_from. closedFrom: REOPEN goes back to the state in closed_from (section 6.35). nothingLeft: no checklist row is open, and no merged part has an added repository with commits and no PR (add-repo.md section 4.5). The plan review choice is no machine fact.
 - advance(db, task, event) in src/server/tasks/tasks.ts: build the snapshot with `taskMachine.resolveState({ value: row.state, context })`; refuse the event when `snapshot.can(event)` is false (409 with the sentence of the current state); compute `const [next] = transition(taskMachine, snapshot, event)`; write next.value into task.state with the version check, in the same transaction as the step row. The app runs every effect (a run start, a push, a notification) after the commit, from the new state.
 - The machine has no entry, exit, or transition actions and no invoke. No code calls `createActor`. No XState snapshot goes into SQLite.
 - API names (XState docs "Pure transitions", stately.ai/docs/pure-transitions, and the core changelog 5.19.0): `transition(logic, snapshot, event)` returns `[nextSnapshot, actions]` and executes no action; `initialTransition(logic, input?)` returns `[initialSnapshot, actions]`. `machine.resolveState({ value, context? })` builds a snapshot from a stored value (stately.ai/docs/persistence). `snapshot.can(event)` returns true when the event changes the state and runs the guards (stately.ai/docs/states).
@@ -1884,7 +1884,7 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 | h | built, no PR yet | "Needs you: push and open the PR" | Push and open the PR…, or Update from <base> after new base commits (then the push is in More) |
 | i | the server reports conflicts, and all commits are pushed | "Needs you: conflicts with the base branch" | Update from <base> |
 | j | Claude asked for the newest base, and the base has new commits | "Needs you: update from the base branch" | Update from <base> |
-| k1 | the main PR is open, and another repository of the part has commits and no PR (add-repo.md, WAR-4) | "Needs you: push and open 1 more PR", "Needs you: push and open 2 more PRs" | Push and open the PR for <repo>…, or Push and open 2 PRs… |
+| k1 | the main PR is open, and another repository of the part has commits and no PR; or the main PR merged, and an added repository has them (add-repo.md, WAR-4 and section 4.5) | "Needs you: push and open 1 more PR", "Needs you: push and open 2 more PRs" | Push and open the PR for <repo>…, or Push and open 2 PRs… |
 | k | commits that are not on the server | "Needs you: push the new commits" | Push to <branch>, or Push and post N replies |
 | l | comment groups that take a choice (task-comments.md section 3.1) | "Needs you: 3 comment groups" | Send N groups to Claude, else Post N replies |
 | m | accepted replies that can post | "Needs you: 2 replies to post" | Post 2 replies |
@@ -3954,7 +3954,7 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 
 "Close the task" in the More menu acted at once. Before this change, nothing could undo it, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close.
 
-User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Close the task". The web sends Stop first when the task is in implementing. Close gets a confirm. It names the open PRs and the branches whose work is not on the server. A task whose PRs all merged closes at once.
+User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Close the task". The web sends Stop first when the task is in implementing. Close gets a confirm. It names the open PRs and the branches whose work is not on the server. A task whose PRs all merged closes at once, except when a commit is in no merged PR.
 
 #### 6.35.1 Decisions
 
@@ -3978,7 +3978,7 @@ The rows of the task machine that this section adds or changes. The other rows o
 | done | REOPEN | closedFrom stopped | stopped | route reopen | as above; stopped_from stays, so Continue resumes as before Close |
 | done | REOPEN | closedFrom null | refused | route reopen | 409 with REOPEN_MERGED (tasks) |
 | interview, spec_draft, implementing, ready, stopped, failed | REOPEN | none | refused | route reopen | 409 with the sentence of the state |
-| ready | ALL_MERGED | checklistDone | done | sync, route drop | closed_from stays NULL; the held part rows go |
+| ready | ALL_MERGED | nothingLeft | done | sync, route drop, create of the last late PR | closed_from stays NULL; the held part rows go |
 
 done now has edges to other states, so failed is the only terminal of the task machine.
 

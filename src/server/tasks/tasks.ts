@@ -104,7 +104,7 @@ import {
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
-import { type PartFacts, partWaits, sortRuns } from "../../shared/task-status";
+import { latePrs, type PartFacts, partWaits, sortRuns } from "../../shared/task-status";
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
@@ -298,6 +298,8 @@ const SQL = {
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct' AND state = 'waiting'`,
   cancelRepairs: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'fix' AND item = 'repair' AND state = 'waiting'`,
+  mergedMulti: `SELECT * FROM task_part p WHERE task = $task AND state = 'merged' AND adopted = 0
+    AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id)`,
 };
 
 export const SEND_STOPPED = "Stopped. The message did not run. The text is back in the box.";
@@ -329,6 +331,13 @@ function write(db: Database, sql: string, params: Record<string, string | number
   if (db.query(sql).run(params).changes !== 1) throw new Error(TASK_CHANGED);
 }
 
+// add-repo.md section 4.5: a merged part has an added repository with commits and no PR.
+function lateRepo(db: Database, task: number): boolean {
+  const merged = db.query(SQL.mergedMulti).all({ task }) as PartRow[];
+  const t = merged.length ? taskRow(db, task) : null;
+  return t !== null && merged.some((p) => latePrs(prRows(db, t, p)).length > 0);
+}
+
 // _facts: the task machine reads no fact of the caller (spec-pr-path.md section 3.2). The callers keep the argument of advancePart.
 export function advance(db: Database, ref: TaskRef, event: TaskEvent, _facts: Facts = {}, now = Date.now()): Advanced<TaskState> {
   return db.transaction((): Advanced<TaskState> => {
@@ -342,6 +351,7 @@ export function advance(db: Database, ref: TaskRef, event: TaskEvent, _facts: Fa
         stoppedFrom: row.stopped_from,
         openChecklist: openChecklist(db, ref.task),
         closedFrom: row.closed_from,
+        lateRepo: lateRepo(db, ref.task),
       },
     });
     if (!snapshot.can(event)) return { status: 409, error: TASK_STATE_TEXT[row.state], state: row.state, version: row.version };
@@ -1324,7 +1334,7 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
   // Without a parts plan, the task has the wait of the part that its view shows (web model.ts currentPart).
   const current = code.find((p) => p.state !== "merged" && p.state !== "abandoned" && p.state !== "declined");
   const last = code.at(-1);
-  const one = last?.pr_state === "DECLINED" ? last : current;
+  const one = last?.pr_state === "DECLINED" ? last : (current ?? last);
   const list = many ? all : one ? [one] : [];
   const moves = baseCheckOf(db, t.id)?.moves ?? [];
   return list.map((p): PartFacts => {

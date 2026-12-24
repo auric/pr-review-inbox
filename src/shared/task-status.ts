@@ -5,6 +5,7 @@
 import type { BuildDto, CommentState, PartWait, PartWaitKind, ReviewItemDto, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
 import { plural } from "./outcome";
 import type { ReplyPayload } from "./review";
+import { BUILT_PARTS } from "./task";
 
 // ps5-plan.md D4: what the open step row of a part does. The DTO has no stored value for it, so it follows from the step kind and item.
 // null: no build work, such as the interview, the plan, a push, or a PR.
@@ -110,9 +111,16 @@ export const pointerRow = <T extends PartFacts["prs"][number]>(rows: readonly T[
     ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
-// The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4).
-export const latePrs = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T[] =>
-  rows.some((r) => r.role === "main" && r.remotePr !== null) ? rows.filter((r) => r.remotePr === null && r.head !== null && !r.same) : [];
+// The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4). A merged main PR cannot take
+// the new pin of a submodule, so after that merge only an added repository counts.
+export const latePrs = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T[] => {
+  const main = rows.find((r) => r.role === "main" && r.remotePr !== null);
+  if (!main) return [];
+  return rows.filter((r) => r.remotePr === null && r.head !== null && !r.same && (main.state !== "merged" || r.role === "added"));
+};
+// The part can open a PR for this row.
+export const takesPr = (part: Pick<TaskPartDto, "state">, r: Pick<TaskPrDto, "role">) =>
+  BUILT_PARTS.has(part.state) || (part.state === "merged" && r.role === "added");
 
 export const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
 // A commit of an added repository moves no head of the main repository, so each row with a live PR counts.
@@ -137,7 +145,9 @@ export const childPushes = <T extends PushRow>(rows: readonly T[], parents: read
 // The first match of the table. The Task view shows its main button from the same result, so the row never contradicts it.
 export function partWait(p: PartFacts): PartWait | null {
   const wait = (kind: PartWaitKind, n: number | null = null, head: string | null = null): PartWait => ({ part: p.id, kind, n, head });
-  if (p.busy || p.state === "planned" || p.state === "implementing" || p.state === "merged" || p.state === "abandoned") return null;
+  if (p.busy || p.state === "planned" || p.state === "implementing" || p.state === "abandoned") return null;
+  const late = latePrs(p.prs);
+  if (p.state === "merged") return late.length ? wait("late-pr", late.length) : null;
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
   if (p.lower) return wait("lower");
@@ -150,7 +160,6 @@ export function partWait(p: PartFacts): PartWait | null {
   if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait("conflicts");
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
   // Before the push: the main commit can move the pin of a late submodule.
-  const late = latePrs(p.prs);
   if (late.length) return wait("late-pr", late.length);
   if (unpushed(p)) return wait("push");
   const c = commentSums(p.comments ?? []);

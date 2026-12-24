@@ -4535,8 +4535,16 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       `${keeps} PR #101 stays open on Bitbucket. ${back}`,
     );
     expect(closeConfirm(building({ state: "done" }), o)).toBeNull();
-    const merged = part({ state: "merged", remotePr: 101, prState: "MERGED" });
+    const merged = part({ state: "merged", remotePr: 101, prState: "MERGED", head, pushed: head });
     expect(closeConfirm(building({ state: "ready", parts: [merged] }), o)).toBeNull();
+    // A commit that is in no merged PR is named, also after the merge. A task that ended by itself cannot open again.
+    const main = { ...merged, branch: "task/ABC-12" };
+    const lib = prRow({ taskRepo: 4, repo: "lib", part: main.id, role: "submodule", state: "merged", remotePr: 7, head, pushed: old });
+    const after = (state: "ready" | "done", r: TaskPrDto) => closeConfirm({ ...building({ state, parts: [main] }), prs: [r] }, o)?.text;
+    expect(after("ready", lib)).toBe(`${keeps} ${local} ${back}`);
+    expect(after("done", lib)).toBe(`${keeps} ${local}`);
+    // same: the head is the merge commit, which is on the server.
+    expect(after("ready", { ...lib, same: true })).toBeUndefined();
   });
 
   test("a stopped comment run never refills the Tell box, and its note names no box", () => {

@@ -463,12 +463,23 @@ describe("a late repository without a PR", () => {
     expect(h.look()).toEqual(ONE);
   });
 
-  test("a merged or declined main PR takes no late PR", () => {
-    const m = setup("ready", "one", [{ state: "merged", pr: {} }]);
-    m.db.query("UPDATE pull_request SET state = 'MERGED'").run();
-    late(m, "lib");
-    expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
-    expect(label(m)).not.toContain("PROJ/lib");
+  test("after the main PR merged, an added repository still waits, also a failed one; a submodule and a declined main PR take no late PR", () => {
+    for (const plan of ["one", "parts"] as const) {
+      const m = setup("ready", plan, [{ state: "merged", pr: {} }]);
+      m.db.query("UPDATE pull_request SET state = 'MERGED'").run();
+      late(m, "lib");
+      expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+      expect(label(m) ?? "").not.toContain("PROJ/lib");
+      late(m, "tools", { role: "added", state: "failed" });
+      expect(m.look()).toEqual(ONE);
+      expect(label(m)).toBe("Push and open the PR for PROJ/tools…");
+      m.db.query("UPDATE task_pr SET state = 'pr_open', remote_pr = 9 WHERE state = 'failed'").run();
+      expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+    }
+    // The next part builds, and the added repository of the merged part still has its button.
+    const next = setup("implementing", "parts", [{ state: "merged", pr: {} }, { state: "implementing" }]);
+    late(next, "lib", { role: "added" });
+    expect(next.look()).toEqual(ONE);
     const d = setup("ready", "one", [{ state: "declined", pr: { declined: true } }]);
     late(d, "lib");
     expect(d.look()).toEqual(["Needs you: the PR was declined", true, "close"]);

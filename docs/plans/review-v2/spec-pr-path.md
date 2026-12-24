@@ -55,7 +55,7 @@ Everything else reuses the self-approved stack engine.
 
 ### 3.2 Task machine
 
-Context after the change: `{ size, stoppedFrom, openChecklist?, closedFrom? }`. Guards: `sized` (size is not null), `stoppedFrom`, `closedFrom`, `checklistDone`. These go: the context facts `gate` and `selfReview`, and the guards `noSpecPr`, `specPr`, and `gate`. RESUMABLE becomes interview, spec_draft, implementing, ready. CLOSABLE becomes ready, stopped. RESERVED keeps FAIL only.
+Context after the change: `{ size, stoppedFrom, openChecklist?, closedFrom? }`. Guards: `sized` (size is not null), `stoppedFrom`, `closedFrom`, `checklistDone` (now `nothingLeft`, add-repo.md section 4.5). These go: the context facts `gate` and `selfReview`, and the guards `noSpecPr`, `specPr`, and `gate`. RESUMABLE becomes interview, spec_draft, implementing, ready. CLOSABLE becomes ready, stopped. RESERVED keeps FAIL only.
 
 Delta against self-approved-plans.md section 4.2:
 
@@ -85,7 +85,7 @@ Full table after the change:
 | implementing | LAST_PR_OPEN | none | ready | sync, route drop, approval with tracked PRs | clear waiting part rows |
 | implementing | STOP | none | stopped | route stop | as 9.3.1 |
 | implementing | FAIL | none | failed | reserved | none |
-| ready | ALL_MERGED | checklistDone | done | sync, route drop | delete transcripts; end CI mode |
+| ready | ALL_MERGED | nothingLeft | done | sync, route drop | delete transcripts; end CI mode |
 | ready | CLOSE | none | done | route close | closed_from ready |
 | ready | START_BUILDING | none | implementing | tasks.ts:2951 (a part added to the plan) | loop.build |
 | ready | STOP | none | stopped | route stop | as 9.3.1 |
