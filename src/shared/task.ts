@@ -421,8 +421,20 @@ export function branchName(
   return `${head}${capSlug(slug(part.title), room) || (part.kind === "small" ? "task" : "part")}`;
 }
 
+// The sentences of a push that gives the same result again until the user acts on the server or on the branch.
+export const staleText = (branch: string) => `Someone else pushed to ${branch}. Get their commits first.`;
+export const behindText = (branch: string) => `${branch} on the server has commits that this part does not have. Get them first.`;
+// repo: "PROJ/lib" for another repository than the main one, else null.
+export const blockedPush = (branch: string, taken: string, repo: string | null = null) =>
+  `${repo ?? "The server"} has the branch ${taken}, so git cannot create ${branch}. Rename or delete ${taken} on the server, then try again.`;
+export function pushNeedsYou(error: string, branch: string): boolean {
+  if (error === staleText(branch) || error === behindText(branch)) return true;
+  const taken = / has the branch (\S+), so git cannot create /.exec(error);
+  return !!taken && error === blockedPush(branch, taken[1] as string, error.slice(0, taken.index));
+}
+
 // A server branch whose path blocks the planned name (worktree.ts pathBlock). The plan form and the plan approval say the same sentence.
-// It names the same cause as the push error (push.ts blockedPush). repo: "PROJ/lib" for another repository than the main one, else null.
+// It names the same cause as the push error (blockedPush). repo: "PROJ/lib" for another repository than the main one, else null.
 export const blockedBranch = (name: string, by: string, repo: string | null) =>
   `${repo ?? "The server"} has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
 

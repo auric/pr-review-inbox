@@ -10,6 +10,7 @@ import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { useDark } from "../theme";
+import { DiagramSkeleton } from "./DiagramSkeleton";
 import { DiagramZoom } from "./DiagramZoom";
 import { prepare, type Rendered, renderDiagram, themeVariables } from "./mermaid";
 
@@ -74,6 +75,7 @@ export function Diagram({ code }: { code: string }) {
     );
   else if (out && !out.ok) note = <Note error>The diagram did not render: {out.error}</Note>;
 
+  const drawing = !src && !note;
   return (
     <figure data-diagram={src ? "image" : note ? "code" : "drawing"} className="m-0 mb-2 grid justify-items-start gap-1.5">
       {src && prepared.ok && (
@@ -89,7 +91,8 @@ export function Diagram({ code }: { code: string }) {
           <DiagramZoom src={src} title={prepared.title} open={zoom} onOpenChange={setZoom} />
         </>
       )}
-      {(!src || show) && (
+      {drawing && <DiagramSkeleton />}
+      {(note || show) && (
         <pre id={codeId} ref={pre} className="m-0 justify-self-stretch">
           <code>{code}</code>
         </pre>

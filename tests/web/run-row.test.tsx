@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RunDto } from "../../src/shared/dto";
-import { opensFindings, runLine } from "../../src/web/review/model";
+import { againStart, opensFindings, runLine } from "../../src/web/review/model";
 
 // src/web/api.ts reads the session token from the page when it loads. The components import it, so they load under this stub.
 const g = globalThis as { document?: unknown };
@@ -57,5 +57,32 @@ describe("a click in Review runs", () => {
     ] as const)
       expect(opensFindings(run(o))).toBe(false);
     expect(opensFindings(undefined)).toBe(false);
+  });
+});
+
+describe("a cancelled review (ux-review-2026-11-27.md N3)", () => {
+  const html = (o: Partial<RunDto>, starting = false) => {
+    const r = run({ kind: "review", status: "cancelled", ...o });
+    const props = { meta: { runner: { name: "Claude" } }, now: 3, starting } as unknown as ComponentProps<typeof RunRecord>;
+    const row = { run: r, state: runLine(r, undefined, []), stale: null, ledger: null, refuted: null, risks: null, context: "" };
+    return renderToStaticMarkup(<RunRecord {...props} part="review" rows={[row]} answered={new Set()} />);
+  };
+
+  test("only a cancelled review offers Start again, and not while a start is on its way", () => {
+    expect(html({})).toContain(">Start again<");
+    expect(html({}, true)).toMatch(/disabled="">Starting…</);
+    for (const o of [{ kind: "ask" }, { kind: "reply" }, { status: "failed" }, { status: "running", finishedAt: null }] as const)
+      expect(html(o)).not.toContain("Start again");
+  });
+
+  test("the new start keeps the kind, the profile, and the choices of the run", () => {
+    expect(againStart(run({ kind: "review", profile: "deep", since: null }))).toEqual({ rereview: false, from: { profile: "deep" } });
+    const setup = { volume: "thorough" } as const;
+    const since = { head: "b".repeat(40), incremental: true };
+    expect(againStart(run({ kind: "review", profile: "deep", since, setup }))).toEqual({
+      rereview: true,
+      from: { profile: "deep", setup },
+    });
+    expect(html({ setup })).toContain("show “Show everything”");
   });
 });

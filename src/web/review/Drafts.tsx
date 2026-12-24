@@ -89,7 +89,7 @@ export function CheckChip({ label, why }: { label: string; why?: string | null }
   return (
     <Badge
       variant={label === CHECK_LABEL.unsure ? "warn" : "outline"}
-      className="h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold"
+      className="h-auto rounded-sm px-1.5 py-0 text-xs font-semibold"
       data-check={label}
       title={why ?? undefined}
     >

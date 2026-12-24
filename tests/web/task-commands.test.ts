@@ -163,7 +163,7 @@ describe("the command checks of the plan screen", () => {
     });
     const commands = cmds.map((c) => ({ ...c, saved: false, unused: false }));
     const t = task({ plan: { ...PLAN, commands, warning: false } });
-    const at = (ids: string[], list = drafts) => planProblem(t, list, new Set(ids), false);
+    const at = (ids: string[], list = drafts) => planProblem(t, list, new Set(ids));
     expect(at(["unit", "make"])).toEqual({
       text: "make cannot run on this computer. Untick it, or change the command.",
       field: "plan-cmd-make-line",
@@ -183,9 +183,8 @@ describe("the command checks of the plan screen", () => {
     const noTest = "Pick at least one test command. The build runs it to see failing and passing tests.";
     expect(at([])).toEqual({ text: noTest, field: "plan-cmd-unit-run" });
     expect(at([], [])).toEqual({ text: noTest, field: "plan-cmd-add" });
-    const warn = task({ plan: { ...PLAN, commands, warning: true } });
-    expect(planProblem(warn, drafts, new Set(["unit"]), false)?.field).toBe("plan-understand");
-    expect(planProblem(warn, drafts, new Set(["unit"]), true)).toBeNull();
+    // The dialog of the approval asks for the first-use warning, so the form has no problem.
+    expect(planProblem(task({ plan: { ...PLAN, commands, warning: true } }), drafts, new Set(["unit"]))).toBeNull();
   });
 });
 

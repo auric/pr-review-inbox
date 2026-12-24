@@ -11,11 +11,11 @@ import type {
   BriefInput,
   ItemActionInput,
   ItemConflict,
-  ProfileInput,
   ReviewItemDto,
   RunConflict,
   RunDetail,
   RunDto,
+  RunSetup,
   RunSlotsDto,
   SettingsDto,
 } from "../../shared/dto";
@@ -50,15 +50,14 @@ export function saveLastProfile(id: string) {
   } catch {}
 }
 
-// docs/plans/review-v2/spec.md section 1.1: a check or volume change in the brief saves to the profile at once. The cache shows the
-// change at once. The saves go out one after the other, and a queued save that a newer one replaces is skipped, so the last request
+// docs/plans/review-v2/spec.md section 1.1: "Save to the <name> profile" in the brief. The cache shows the change at once. The saves go out one after the other, and a queued save that a newer one replaces is skipped, so the last request
 // carries every change.
 export function useSaveProfile() {
   const qc = useQueryClient();
   const chain = useRef(Promise.resolve());
   const last = useRef(0);
   return useCallback(
-    (id: string, patch: Partial<Pick<ProfileInput, "modules" | "volume" | "languageChecks">>, onError: (e: unknown) => void) => {
+    (id: string, patch: RunSetup, onError: (e: unknown) => void) => {
       const s = qc.getQueryData<SettingsDto>(["settings"]);
       if (!s) return;
       qc.setQueryData<SettingsDto>(["settings"], { ...s, profiles: s.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
@@ -166,12 +165,21 @@ export function useStart<A>(pr: number, post: (a: A) => Promise<StartResult>) {
 export type RunStart = { threads?: number[]; profile?: string };
 export const runBody = ({ threads, profile }: RunStart) => ({ ...(threads && { threads }), ...(profile && { profile }) });
 
+// profile: a profile for this run only. Absent: the brief profile. setup: the checks and the volume for this run only.
+export type ReviewStart = { profile?: string; setup?: RunSetup };
+const reviewArgs = (pr: number, { profile, setup = {} }: ReviewStart) => ({
+  ...param(pr),
+  query: { ...(profile && { profile }) },
+  json: setup,
+});
+
 // POST /api/prs/:id/review runs the stored brief.
 export const useStartReview = (pr: number) =>
-  useStart(pr, async () => started(await api.api.prs[":id"].review.$post({ ...param(pr), query: {} })));
+  useStart(pr, async (o: ReviewStart) => started(await api.api.prs[":id"].review.$post(reviewArgs(pr, o))));
 
 // POST /api/prs/:id/rereview (plan r2 S-RR) reviews the commits since the newest review run and carries its open items.
-export const useStartRereview = (pr: number) => useStart(pr, async () => started(await api.api.prs[":id"].rereview.$post(param(pr))));
+export const useStartRereview = (pr: number) =>
+  useStart(pr, async (o: ReviewStart) => started(await api.api.prs[":id"].rereview.$post(reviewArgs(pr, o))));
 
 // POST /api/prs/:id/reply-run runs the stored brief as reply drafts. Absent threads: every thread where it is my turn.
 // bulk: threads holds the threads of Draft replies that need a reply draft, not a pick (dto.ts replyRunInput).

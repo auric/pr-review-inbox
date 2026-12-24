@@ -3762,3 +3762,49 @@ describe("line history on demand (line-history.md WP-LH3)", () => {
     SLOW,
   );
 });
+
+describe("checks and volume for one run (ux-review-2026-11-27.md S15)", () => {
+  test(
+    "the run gets the picked checks and volume and records them; the profile keeps its own; a bad body gives 400",
+    async () => {
+      const h = await setup();
+      h.scenario({ fixture: subagentRun() });
+      type Settings = { profiles: { id: string; modules: string[]; volume: string; languageChecks: boolean }[] };
+      const profile = async () => (await h.json<Settings>("/api/settings")).body.profiles.find((p) => p.id === "general");
+      const before = await profile();
+      if (!before) throw new Error("no profile");
+      const review = (body: unknown) => h.json<RunDto & { error: string }>(`/api/prs/${h.pr}/review`, { body });
+      for (const bad of [null, { volume: "loud" }, { modules: ["nope"] }, { effort: "max" }]) {
+        const r = await review(bad);
+        expect([r.status, r.body.error]).toEqual([400, "Invalid checks or volume for this run."]);
+      }
+      expect(h.runCall()).toBeUndefined();
+
+      const setup1 = { modules: ["performance"], volume: "thorough", languageChecks: !before.languageChecks };
+      const r = await review(setup1);
+      expect(r.status).toBe(202);
+      const { run } = await h.finish(r.body.id);
+      expect(run.status).toBe("completed");
+      expect(run.setup).toEqual(setup1 as typeof run.setup);
+      expect(run.summary?.volume).toBe("thorough");
+      expect(await profile()).toEqual(before);
+
+      // Choices that equal the profile are no choices, and a start without a body uses the profile.
+      const same = await review({ modules: before.modules, volume: before.volume });
+      expect((await h.finish(same.body.id)).run.setup).toBeUndefined();
+      const plain = await h.json<RunDto>(`/api/prs/${h.pr}/review`, { method: "POST" });
+      const p = (await h.finish(plain.body.id)).run;
+      expect([p.setup, p.summary?.volume]).toEqual([undefined, before.volume as "balanced"]);
+
+      // A re-review takes the same choices, and the profile of the run that starts again.
+      h.db.query("UPDATE pull_request SET source_head = target_head WHERE id = $id").run({ id: h.pr });
+      const again = (query: string, body: unknown) => h.json<RunDto & { error: string }>(`/api/prs/${h.pr}/rereview${query}`, { body });
+      expect((await again("?profile=nope", {})).body.error).toBe("Unknown review profile.");
+      expect((await again("", { volume: "loud" })).status).toBe(400);
+      const rr = await again("?profile=general", { volume: "quiet" });
+      expect([rr.status, rr.body.setup]).toEqual([202, { volume: "quiet" }]);
+      await h.finish(rr.body.id);
+    },
+    SLOW,
+  );
+});

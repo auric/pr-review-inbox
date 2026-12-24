@@ -249,6 +249,14 @@ test("Esc closes the brief; cancel stops a running review, and nothing from it s
   await expect(runLog(page).locator("footer")).toContainText("You cancelled the run. Nothing from it can be posted.");
   await expect(page.locator("[data-draft]")).toHaveCount(0);
   expect((await runs(request)).map((r) => r.status)).toEqual(["cancelled"]);
+
+  // ux-review-2026-11-27.md N3: the cancelled review starts again from its row, without the brief.
+  await page.keyboard.press("Escape");
+  await runRow(page).getByRole("button", { name: "Start again" }).click();
+  await expect(runLine(page)).toContainText("Finding problems…", { timeout: RUN_MS });
+  await expect(page.locator("#brief")).toHaveCount(0);
+  const [again, first] = await runs(request);
+  expect([again?.status, again?.profile]).toEqual(["running", first?.profile]);
 });
 
 test("a usage limit is one line with the CLI message, and the inbox keeps working", async ({ page }) => {

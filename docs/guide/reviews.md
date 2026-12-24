@@ -11,7 +11,9 @@ A review runs your Claude Code CLI on a sanitized snapshot of the pull request. 
 
 A review starts only from the brief. To review only the commits since the last review, press `c` ("Review changes since").
 
-The brief holds the task, your note, the checks, and the volume. A change of a check or of the volume saves to the profile at once.
+The brief holds the task, your note, the checks, and the volume. A change of a check or of the volume applies to this run only. Click "Save to the <name> profile" to use it in later reviews too.
+
+A cancelled review shows "Start again". It starts the same kind of review with the same profile and the same choices, and with your newest note.
 
 | Volume | Main list | Fold "More" |
 |---|---|---|

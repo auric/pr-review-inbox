@@ -186,6 +186,7 @@ const DONE: readonly Group[] = GROUPS.find((g) => g[0] === "done")?.[2] ?? [];
 type DetailRoute = { key: string | null; thread: number | null; file: FileRef | null; explain: boolean };
 type SettingsPlace = { section: SettingsSection | null; profile: string | null };
 
+// The list says it. The detail pane adds a text only for Archive and Ready to post, and then a wide layout has no text in the list.
 const EMPTY: Record<Exclude<ListView, "post" | "tasks">, string> = {
   needs: "Nothing needs you. New replies and review requests show here.",
   reviewing: "No open pull requests to review.",
@@ -368,6 +369,8 @@ function Shell({ stale }: { stale: boolean }) {
   const own = detail.key !== null && detail.key === shownKey;
   const explainOn = own && detail.explain;
   const detailShown = !narrow || mobile === "detail";
+  // The detail pane has its own text for an empty Archive and an empty Ready to post.
+  const emptyDetail = !narrow && !showSettings && !pinMissing && (archiveView || (aiView && view === "post"));
   const routePr = !tasksView && detailShown ? shown : null;
   const route: Route = showSettings
     ? { kind: "settings", ...settingsRoute }
@@ -856,9 +859,11 @@ function Shell({ stale }: { stale: boolean }) {
             repo={repo}
             query={query}
             empty={
-              view === "post"
-                ? `Nothing is ready to post. Accept drafts from ${meta.data.runner.short} to post them to ${forge}.`
-                : EMPTY[view]
+              emptyDetail
+                ? null
+                : view === "post"
+                  ? `Nothing is ready to post. Accept drafts from ${meta.data.runner.short} to post them to ${forge}.`
+                  : EMPTY[view]
             }
             selected={showSettings ? null : selected}
             focused={ks.focus === "list" && !showSettings}
@@ -1062,14 +1067,10 @@ function Shell({ stale }: { stale: boolean }) {
                       </EmptyDescription>
                     </EmptyHeader>
                   </Empty>
-                ) : !all.length || rows.length || !query.trim() ? (
+                ) : !all.length || rows.length ? (
                   <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
                     <p className="m-0">
-                      {!all.length
-                        ? "Pull requests appear here after the first check."
-                        : rows.length
-                          ? "Select a pull request in the list."
-                          : "This list has no pull requests."}
+                      {rows.length ? "Select a pull request in the list." : "Pull requests appear here after the first check."}
                     </p>
                   </div>
                 ) : null}

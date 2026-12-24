@@ -6,6 +6,7 @@
 import { lazy, Suspense, useMemo } from "react";
 import ReactMarkdown, { type Components, defaultUrlTransform, type ExtraProps, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { DiagramSkeleton } from "../explain/DiagramSkeleton";
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 // The image source of a task attachment (plan r3 S-JMD): attachment:<id>.
@@ -31,7 +32,7 @@ function taskBoxNames() {
   return walk;
 }
 const rehype = [taskBoxNames];
-// The diagram code loads on the first ```mermaid block. The block shows as code until then.
+// The diagram code loads on the first ```mermaid block. A placeholder shows until then.
 const Diagram = lazy(() => import("../explain/Diagram").then((m) => ({ default: m.Diagram })));
 
 // The text of a ```mermaid block, or null for another element.
@@ -79,9 +80,9 @@ export function Markdown({
         ) : (
           <Suspense
             fallback={
-              <pre>
-                <code>{code}</code>
-              </pre>
+              <div className="mb-2">
+                <DiagramSkeleton />
+              </div>
             }
           >
             <Diagram code={code} />

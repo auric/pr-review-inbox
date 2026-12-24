@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The edits, ticks, and typed values of the plan approval, per task and plan (docs/plans/review-v2/spec.md section 6.12). They live as
-// long as the page: a reload reads the plan again, and no consent, such as "I understand", outlives the page.
+// long as the page: a reload reads the plan again. The form holds no consent.
 import type { TaskDto } from "../../shared/dto";
 import { BUILDS_AT_ONCE_DEFAULT, type PLAN_REVIEWS } from "../../shared/task";
 import { type AllowDraft, toAllowDraft } from "./allow";
@@ -19,8 +19,6 @@ export type PlanForm = {
   drafts: CommandDraft[];
   allowPicked: ReadonlySet<string>;
   allowDrafts: AllowDraft[];
-  // "I understand" of the first-use warning.
-  warned: boolean;
   review: (typeof PLAN_REVIEWS)[number];
 };
 
@@ -37,7 +35,6 @@ function firstForm(t: TaskDto): PlanForm {
     // spec.md section 6.21.3: the proposals start ticked, as the commands do. A saved pattern stays in the list.
     allowPicked: new Set(plan?.allow.map((a) => a.id)),
     allowDrafts: plan?.allow.map(toAllowDraft) ?? [],
-    warned: false,
     // spec-pr-path.md section 2: the stored pick, else the self review.
     review: t.settings.planReview ?? "self",
   };

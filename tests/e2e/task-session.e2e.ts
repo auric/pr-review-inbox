@@ -167,8 +167,8 @@ async function startBuild(page: Page, claude: ClaudeScenario, o: { live?: boolea
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 }
 
 test("Hold keeps the work of a building part, the confirm of Start again sends nothing, and Continue runs the build to ready", async ({

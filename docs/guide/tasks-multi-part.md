@@ -195,7 +195,7 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 - Before the send, each row shows "Not pushed" or "Pushed, no PR yet". After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
 - When a repository changes for the first time after the main pull request opened, the button says "Push and open the PR for PROJ/lib…". The dialog then shows only that repository. Open its pull request first, then push the main repository. When a submodule with a declined pull request has new commits, the main repository waits. Open that pull request again first.
 - The button also shows after the main pull request merged, for another repository that you added to the task. The task ends after you open that pull request. A submodule gets no button then, because the merged pull request cannot take its new pin. Its commits stay on this computer.
-- A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request.
+- A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request. When a new try cannot help yet, the row has no "Try again" and says what you must do first.
 - To get the texts before you open the dialog, turn on "Write the PR texts when the build ends" in Settings, Task defaults.
 
 ![The dialog that pushes and opens the pull requests of a repository and its submodule, with a title and a description of Claude in each row, and the reviewers of each row](../screenshots/task-repos-prs.webp)

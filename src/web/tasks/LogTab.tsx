@@ -525,7 +525,7 @@ function CommandRow({ c, look }: { c: StepDetail["commands"][number]; look: Step
           title={`Copy the output. The app keeps only the last ${OUTPUT_TAIL / 1024} KB of it, and the first error lines before them.`}
         />
       </summary>
-      <pre ref={pre} translate="no" className="m-0 mt-1 max-h-72 overflow-auto font-mono text-[11px] whitespace-pre-wrap">
+      <pre ref={pre} translate="no" className="m-0 mt-1 max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap">
         {keptOutput(c).trimEnd() || (live ? "(no output yet)" : "(no output)")}
       </pre>
     </details>

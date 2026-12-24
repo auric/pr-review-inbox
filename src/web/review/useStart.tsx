@@ -5,14 +5,14 @@
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import type { CommitDto, MetaDto, PrRow, RunConflict, RunDto } from "../../shared/dto";
+import type { CommitDto, MetaDto, PrRow, RunConflict, RunDto, RunSetup } from "../../shared/dto";
 import type { LeadAttrs } from "../pr/lead";
 import type { ThreadModel } from "../pr/threads";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
 import type { BriefMode } from "./Brief";
-import { saveLastProfile, useBrief, useStartReplies, useStartRereview, useStartReview } from "./data";
-import { briefState, newCommits, plural, rereviewState, shortHash } from "./model";
+import { type ReviewStart, saveLastProfile, useBrief, useStartReplies, useStartRereview, useStartReview } from "./data";
+import { againStart, briefState, newCommits, plural, rereviewState, shortHash } from "./model";
 import type { Focus } from "./useReview";
 import { useSlots } from "./useSlots";
 
@@ -66,8 +66,8 @@ export function useStart(
   const slotTaken = (c: RunConflict) => toast.add({ title: refused(c) });
 
   // A review runs the stored brief. Its profile becomes the last used one (decision D2).
-  const runNow = () =>
-    start.mutate(undefined, {
+  const runNow = (from: ReviewStart = {}) =>
+    start.mutate(from, {
       onSuccess: (r) => {
         if ("conflict" in r) return slotTaken(r.conflict);
         saveLastProfile(r.run.profile);
@@ -78,9 +78,9 @@ export function useStart(
     });
 
   const rr = rereviewState(latest, brief.data, meta.profiles);
-  const rereviewNow = () => {
+  const rereviewNow = (from: ReviewStart = {}) => {
     if (startRereview.isPending) return;
-    startRereview.mutate(undefined, {
+    startRereview.mutate(from, {
       onSuccess: (r) => {
         if ("conflict" in r) return slotTaken(r.conflict);
         saveLastProfile(r.run.profile);
@@ -147,7 +147,13 @@ export function useStart(
     refused,
     starting: start.isPending || startRereview.isPending,
     rereviewPending: startRereview.isPending,
-    startNow: () => (mode.kind === "rereview" ? rereviewNow() : runNow()),
+    // setup: the checks and the volume that the user picked for this run only.
+    startNow: (setup: RunSetup) => (mode.kind === "rereview" ? rereviewNow({ setup }) : runNow({ setup })),
+    startAgain: (r: RunDto) => {
+      const { rereview, from } = againStart(r);
+      if (rereview) rereviewNow(from);
+      else runNow(from);
+    },
     draftReplies,
     composer,
     openBrief,

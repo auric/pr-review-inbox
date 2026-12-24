@@ -6,7 +6,7 @@
 // before it. The open of the dialog starts the run that writes the PR text from the change (PrTextFields).
 // OpenPrsDialog is the same confirm for a part that changes several repositories (spec.md section 6.16.8): one row per repository, the
 // submodules first, each with its reviewers and its state. It stays open while the server pushes and opens the PRs, and each failed row
-// gets its own "Try again".
+// gets its own "Try again", unless the user must act first (pushNeedsYou).
 import { CircleAlert, CircleCheck, CircleDashed, LoaderCircle, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import type { TaskDto, TaskPartDto, TaskPrDto } from "../../shared/dto";
 import { MAX_TASK_REVIEWERS } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
+import { pushNeedsYou } from "../../shared/task";
 import { takesPr } from "../../shared/task-status";
 import { dialogKeys } from "../fix/CloneDialog";
 import { failText } from "../shell/model";
@@ -180,6 +181,9 @@ function PrTextFields({
   );
 }
 
+// Under the sentence of a push that a new try cannot repair (shared/task.ts pushNeedsYou).
+const NEEDS_YOU = "A new try gives the same result until you fix this. Then open this dialog again.";
+
 export function OpenPrDialog(props: {
   t: TaskDto;
   part: TaskPartDto;
@@ -196,6 +200,7 @@ export function OpenPrDialog(props: {
   const files = diff.data?.files.length;
   const target = prTarget(t, part);
   const draft = usePrDraft(t, part, props.open);
+  const stuck = props.error !== null && pushNeedsYou(props.error, part.branch);
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className="flex flex-col sm:max-w-[640px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
@@ -233,16 +238,19 @@ export function OpenPrDialog(props: {
           {props.error && (
             <p role="alert" className="m-0 text-destructive">
               {props.error}
+              {stuck && ` ${NEEDS_YOU}`}
             </p>
           )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)}>
-            Cancel
+            {stuck ? "Close" : "Cancel"}
           </Button>
-          <Button disabled={props.busy} onClick={() => props.onConfirm(reviewers, draft.text)}>
-            {props.busy ? "Pushing…" : props.error ? "Try again" : "Push and open PR"}
-          </Button>
+          {!stuck && (
+            <Button disabled={props.busy} onClick={() => props.onConfirm(reviewers, draft.text)}>
+              {props.busy ? "Pushing…" : props.error ? "Try again" : "Push and open PR"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -424,6 +432,7 @@ export function OpenPrsDialog(props: {
             {rows.map((r, i) => {
               const look = looks[i] as RowLook;
               const name = prName(r);
+              const stuck = look.state === "failed" && r.error !== null && pushNeedsYou(r.error, r.branch);
               const size = rowSize(r, pinsOf(r));
               const editable =
                 r.remotePr === null && look.state !== "running" && !(sent[r.taskRepo] !== undefined && look.state === "waiting");
@@ -470,8 +479,8 @@ export function OpenPrsDialog(props: {
                   </div>
                   {look.state === "failed" && (
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <RowState look={look} className="flex-1 basis-60" />
-                      {!unsent && (
+                      <RowState look={stuck ? { ...look, text: `${look.text} ${NEEDS_YOU}` } : look} className="flex-1 basis-60" />
+                      {!unsent && !stuck && (
                         <Button
                           variant={failures === 1 ? "default" : "outline"}
                           size="sm"

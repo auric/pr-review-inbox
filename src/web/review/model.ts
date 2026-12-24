@@ -19,6 +19,7 @@ import {
   type RunDto,
   type RunKind,
   type RunnerDefaults,
+  type RunSetup,
   type RunSlotsDto,
   type RunSummary,
   type RunUsage,
@@ -735,6 +736,20 @@ export const MODULE_LABEL: Record<ModuleId, string> = {
 export const SHOWN_CHECKS: readonly ModuleId[] = ["security", "concurrency", "performance", "tests", "api", "simplify"];
 export const MORE_CHECKS: readonly ModuleId[] = ["docs", "rules", "intent"];
 export const LANGUAGE_LABEL = "Language checklists (C++, C, Python, C#, Rust)";
+// "Start again" of a cancelled review: the same kind, profile, and choices. The run reads the newest note and the newest commit.
+export const againStart = (r: Pick<RunDto, "profile" | "setup" | "since">) => ({
+  rereview: !!r.since,
+  from: { profile: r.profile, ...(r.setup && { setup: r.setup }) },
+});
+// RunDto.setup in Details of a run.
+export const ownSetupText = (s: RunSetup): string =>
+  [
+    s.modules && `checks ${s.modules.map((m) => MODULE_LABEL[m]).join(", ") || "none"}`,
+    s.languageChecks !== undefined && `language checklists ${s.languageChecks ? "on" : "off"}`,
+    s.volume && `show “${VOLUME_NAME[s.volume]}”`,
+  ]
+    .filter(Boolean)
+    .join("; ");
 
 // spec.md section 1.4.
 export const VOLUME_NAME: Record<Volume, string> = { quiet: "Only what matters", balanced: "Balanced", thorough: "Show everything" };

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The push of a task branch from the bare cache (spec.md section 6.8, design.md section 10 Q3). The app pushes nothing else.
+import { blockedPush, staleText } from "../../shared/task";
 import { log } from "../log";
 import { GitError, git, gitEnv } from "../review/git";
 
@@ -14,12 +15,10 @@ const SUFFIX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SAFE = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 const PUSH_MS = 120_000;
 
-export const staleText = (branch: string) => `Someone else pushed to ${branch}. Get their commits first.`;
+export { blockedPush, staleText };
+
 // git refs.c refs_verify_refname_available: "'%s' exists; cannot create '%s'". git refs are paths, so "a" and "a/b" cannot both exist.
 const TAKEN = /'refs\/heads\/([^'\s]+)' exists; cannot create 'refs\/heads\//;
-// repo: "PROJ/lib" for another repository than the main one, else null.
-export const blockedPush = (branch: string, taken: string, repo: string | null = null) =>
-  `${repo ?? "The server"} has the branch ${taken}, so git cannot create ${branch}. Rename or delete ${taken} on the server, then try again.`;
 // The one line of a failed push. The raw git output can hold local paths, so it goes only to the Log.
 export function failedText(branch: string, message: string): string {
   const taken = TAKEN.exec(message)?.[1];

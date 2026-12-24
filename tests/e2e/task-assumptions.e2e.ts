@@ -156,8 +156,8 @@ test("Decisions Claude made: the build goes on, nothing waits, and Change sends 
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   const bugfix = page.getByRole("radio", { name: "bugfix/", exact: true });
   await page.locator("label", { has: bugfix }).click();
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 240_000 });
   await expect(list(page).getByRole("heading")).toHaveText("Decisions Claude made");
   await expect(list(page)).toContainText("Claude chose these to keep going. Nothing waits for you. Change one if you disagree.");

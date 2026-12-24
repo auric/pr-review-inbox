@@ -176,8 +176,8 @@ test("a red build of a task PR: paste the log, a cause outside the code changes 
   // The fake remote has a branch "feature", so the task branch takes the prefix "task/" (the reset removes those branches).
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
   await primary(page).click();
   const open = page.getByRole("dialog");

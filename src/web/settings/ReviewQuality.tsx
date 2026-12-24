@@ -135,13 +135,13 @@ export function ReviewQuality() {
                     Runs
                   </th>
                   <th scope="col" className={th}>
-                    Shown per run
+                    Findings per run
                   </th>
                   <th scope="col" className={th}>
                     Check
                   </th>
                   <th scope="col" className={th}>
-                    Accepted of shown
+                    You accepted
                   </th>
                   <th scope="col" className={th}>
                     Discarded

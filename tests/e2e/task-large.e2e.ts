@@ -151,10 +151,10 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   // The local remote has a branch "feature", so a "feature/" branch cannot exist there. The prefix of this task is "task/".
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   expect(UX2.exec(await screenText(page))).toBeNull();
   const approved = page.waitForResponse((r) => r.request().method() === "POST" && /\/api\/tasks\/\d+\/plan$/.test(r.url()));
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   const sent = (await approved).request().postDataJSON() as { review?: string };
   expect(sent.review).toBe("self");
 

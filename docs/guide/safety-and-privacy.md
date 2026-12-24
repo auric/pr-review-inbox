@@ -36,7 +36,7 @@ Build a Jira task is the only part that changes code or pushes.
 - A task with "Lead and agents" can also start its agents in the build, fix, and message steps. These agents write files and run commands with the limits of the step. They cannot start other agents. The run log shows the calls of each agent under its call.
 - The worktree hides `.claude/`, `.mcp.json`, CLAUDE.md, AGENTS.md, and git hook folders. A step that writes such a file, or a file outside the worktree, loses only that file. A patch file holds it, and the task waits for you.
 - The app runs only the commands that you approved, as argument lists without a shell, with no token in their environment.
-- The first build in a repository asks you to confirm a warning. The commands run code that Claude wrote. On Windows nothing limits what that code can read or reach.
+- The first build in a repository asks you to confirm a warning. One dialog names each command and each point. The commands run code that Claude wrote. On Windows nothing limits what that code can read or reach.
 - Claude never runs git. "Tell Claude" sends your text to Claude only, and every git action stays a button. The app guards the git state of each step (see [The deny list](tasks-reference.md#the-deny-list)).
 
 Pushes:

@@ -2,14 +2,13 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The plan approval (docs/plans/review-v2/spec.md sections 6.1, 6.4, 6.8, 6.12, and 6.16): the size with its one-line meaning and the
-// rule lines, the branch (BranchSection.tsx), the repositories of a task with several (section 6.16.5), the approved commands with the
-// first-use warning, the commands that the runner may run with their own first-use warning (section 6.21.3), and the map check line. The
-// header button "Approve the plan" submits this form.
+// rule lines, the branch (BranchSection.tsx), the repositories of a task with several (section 6.16.5), the approved commands, the
+// commands that the runner may run (section 6.21.3), and the map check line. The header button "Approve the plan" submits this form. One
+// dialog then holds the first-use warnings.
 // PlanParts is the Plan tab: the contracts and risks, the plan check, and the app checks (section 6.22.9), then the parts with their state
 // in plain words, the tasks with check marks, and the lines against the limit.
 import { Check, Circle, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
@@ -94,10 +93,9 @@ const SIZE_RULES = "task-size-rules";
 export type FormProblem = { text: string; field: string | null };
 const COMMAND = "plan-cmd";
 const ALLOW = "plan-allow";
-const UNDERSTAND = "plan-understand";
 
 // spec.md section 6.3: the build needs a test command to see red and green tests (loop.ts NO_TEST).
-export function planProblem(t: TaskDto, drafts: readonly CommandDraft[], picked: ReadonlySet<string>, warned: boolean): FormProblem | null {
+export function planProblem(t: TaskDto, drafts: readonly CommandDraft[], picked: ReadonlySet<string>): FormProblem | null {
   const plan = t.plan;
   if (!plan) return { text: "The plan is not ready yet.", field: null };
   const picks = drafts.filter((d) => picked.has(d.id));
@@ -127,7 +125,6 @@ export function planProblem(t: TaskDto, drafts: readonly CommandDraft[], picked:
       field: row ? `${COMMAND}-${row.id}-run` : `${COMMAND}-add`,
     };
   }
-  if (plan.warning && !warned) return { text: "Read the warning and tick “I understand” first.", field: UNDERSTAND };
   return null;
 }
 
@@ -198,7 +195,7 @@ export function PlanApproval(
   const several = showRepos(t);
   const sub = t.subtasks !== null;
   const [form, set] = usePlanForm(t, onProblem);
-  const { starts, track, maxOpen, builds, picked, drafts, allowPicked, allowDrafts, warned, review } = form;
+  const { starts, track, maxOpen, builds, picked, drafts, allowPicked, allowDrafts, review } = form;
   const pickless = (t.subtasks ?? []).find((x) => x.category !== "done" && openPrs(x).length > 1 && track[x.key] === undefined);
   const hold = sub ? (pickless ? `Pick the PR that the app tracks for ${pickless.key}.` : startCycle(starts, livePlan(t))) : null;
   const onHold = props.onHold;
@@ -245,7 +242,7 @@ export function PlanApproval(
         const bad = allowDrafts.find((d) => allowPicked.has(d.id) && !allowSaved.has(d.id) && allowDraftProblem(d, allowDrafts));
         const p =
           (hold ? { text: hold, field: null } : null) ??
-          planProblem(t, drafts, picked, warned) ??
+          planProblem(t, drafts, picked) ??
           (bad
             ? {
                 text: `Fix the pattern ${bad.pattern.trim() || "without text"} first. ${allowDraftProblem(bad, allowDrafts)}`,
@@ -279,8 +276,10 @@ export function PlanApproval(
               },
             }),
           });
-        // spec.md section 6.21.3: the first patterns of the repository need the first-use warning.
-        if (shell.warning) setAsk({ kind: "warning", run: () => approve(true) });
+        // One confirm for both first-use warnings (spec.md sections 6.3 and 6.21.3): the app commands and the first patterns.
+        if (plan.warning)
+          setAsk({ kind: "build", commands: picks.map((c) => c.line), patterns: shell.warning, run: () => approve(shell.warning) });
+        else if (shell.warning) setAsk({ kind: "warning", run: () => approve(true) });
         else approve(false);
       }}
     >
@@ -440,33 +439,6 @@ export function PlanApproval(
           newPrefix="new-u"
         />
       </FieldSet>
-      {plan.warning && (
-        <Alert>
-          <AlertTitle>Before the first build in this repository</AlertTitle>
-          <AlertDescription className="grid gap-2">
-            <p className="m-0">
-              The app will run these commands in a copy of the repository:{" "}
-              <span translate="no" className="font-mono">
-                {picks.length ? picks.map((c) => c.line).join(", ") : "none picked"}
-              </span>
-              . They run code that {runner} writes. On Windows nothing limits what that code can read or reach. Run this only for code you
-              would run yourself.
-            </p>
-            <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 font-medium text-foreground">
-              <input
-                id={UNDERSTAND}
-                type="checkbox"
-                checked={warned}
-                className="m-0 size-4 accent-foreground"
-                onChange={(e) => set(() => ({ warned: e.target.checked }))}
-              />
-              I understand
-            </label>
-          </AlertDescription>
-        </Alert>
-      )}
-      {/* Below the box: the box is an alert too, so a text in it would be read out again. */}
-      <ProblemAt problem={problem} start={UNDERSTAND} />
       <ShellDialog ask={ask} onClose={() => setAsk(null)} />
     </form>
   );

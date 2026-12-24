@@ -15,9 +15,9 @@ const badgeVariants = cva(
         outline: "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
         ghost: "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",
-        soft: "h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold bg-accent text-accent-foreground",
-        quiet: "h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold bg-muted text-foreground",
-        warn: "h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold border-warn/40 text-warn",
+        soft: "h-auto rounded-sm px-1.5 py-0 text-xs font-semibold bg-accent text-accent-foreground",
+        quiet: "h-auto rounded-sm px-1.5 py-0 text-xs font-semibold bg-muted text-foreground",
+        warn: "h-auto rounded-sm px-1.5 py-0 text-xs font-semibold border-warn/40 text-warn",
       },
     },
     defaultVariants: {

@@ -181,10 +181,9 @@ test("a major problem of the check starts one repair; the plan screen and the Pl
   await expect(page.getByText("Plan again after the check", { exact: true })).toBeVisible();
 
   await taskPrefix(page);
-  const box = page.getByRole("checkbox", { name: "I understand" });
-  if (await box.count()) await box.check();
   const done = page.waitForResponse((r) => r.url().endsWith("/plan") && r.request().method() === "POST");
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   expect((await done).status()).toBe(200);
 });
 

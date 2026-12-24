@@ -30,6 +30,7 @@ import {
   limitText,
   lineText,
   notChecked,
+  ownSetupText,
   phaseParts,
   plural,
   type RunLineState,
@@ -185,6 +186,9 @@ type RowProps = {
   cancelling: boolean;
   onLog: (run: number, raw?: boolean) => void;
   onCancel: (run: number) => void;
+  // "Start again" of a cancelled review. starting: a review start is on its way.
+  starting: boolean;
+  onAgain: (run: RunDto) => void;
   // A session run (docs/plans/session-consult.md part C): opens its answer in the preview.
   onAnswer: (run: number) => void;
   // An ask run: opens the Ask panel at its answer. answered: the ask runs with a stored answer.
@@ -299,6 +303,8 @@ function RunRow({
   cancelling,
   onLog,
   onCancel,
+  starting,
+  onAgain,
   onAnswer,
   onAsk,
   answered: answers,
@@ -536,6 +542,12 @@ function RunRow({
               {cancelling ? "Cancelling…" : "Cancel"}
             </button>
           )}
+          {review && s.kind === "cancelled" && (
+            <button type="button" className={linkish} disabled={starting} onClick={() => onAgain(run)}>
+              {starting ? "Starting…" : "Start again"}
+              <span className="sr-only"> the cancelled review</span>
+            </button>
+          )}
           <button type="button" className={linkish} aria-expanded={setup.on} aria-controls={setup.id} onClick={setup.flip}>
             Details<span className="sr-only"> of the {KIND_LABEL[run.kind].toLowerCase()} run</span>
           </button>
@@ -677,6 +689,11 @@ function RunRow({
           <li data-run-setup>
             <span className="text-muted-foreground">Model and effort:</span> {setupText(run, meta.runner.defaults)}
           </li>
+          {run.setup && (
+            <li data-run-own-setup>
+              <span className="text-muted-foreground">Picked for this run only:</span> {ownSetupText(run.setup)}
+            </li>
+          )}
           {phases.length > 0 && (
             <li data-run-phases>
               <span className="text-muted-foreground">Steps:</span> {phaseParts(run.summary, true).join("; ")}

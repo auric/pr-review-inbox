@@ -191,9 +191,9 @@ test("a task with sub-tasks: mode choice, plan with a tracked PR, one part built
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
   await expect(page.locator('[data-plan-row="ABC-14"]')).toContainText("Branch: task/ABC-14-measure-the-lock-wait");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   expect(UX2.exec(await screenText(page))).toBeNull();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // 3. The build of ABC-13. ABC-14 waits for its merge. Nothing went out before the click.
   await expect(status(page)).toHaveText(/^ABC-13 \(\d of 3\) is ready(: [^.]+)?\.$/, { timeout: 180_000 });
@@ -391,8 +391,8 @@ test("spec.md section 6.25 (AC-B156): two parts that build at once both ask; bot
   await page.getByLabel("Open PRs at once").fill("3");
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // Both parts ask. The question of ABC-13 holds the task, and the question of ABC-14 waits in its row. Each row names the user.
   await expect(status(page)).toHaveText("Needs you: Claude asks: Flush before the write lock?", { timeout: 180_000 });

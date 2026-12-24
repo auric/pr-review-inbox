@@ -5,7 +5,7 @@
 // row, Move up, Move down, Remove, and "Add a command". The rows stay in run order (task-builder-v2.md section 6.2): by kind, and in list
 // order inside a kind, so Move stays inside a kind. The plan screen adds a tick per row, the check on this computer, and the reason of a
 // proposed time limit; Settings > Commands has none. A command stays an argv list (commands.ts).
-import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Plus, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, CircleAlert, CircleCheck, Plus, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -258,12 +258,18 @@ export function CommandsEditor(props: {
           })}
         </ul>
       )}
-      <p id={`${idPrefix}-help`} className="m-0 text-xs text-muted-foreground">
-        Commands run one at a time by kind: setup, build, test, then lint. Inside a kind, they run top to bottom. Setup runs once per
-        worktree. A failed build skips the test and lint commands. The app runs each command without a shell, from the repository root.
-        Spaces split the arguments. Quotes keep spaces in one argument. Setup gets {SETUP_MIN} minutes by default, build {BUILD_MIN}, test
-        and lint {CHECK_MIN}. A command stops at its time limit.
-      </p>
+      <details className="group">
+        <summary className="rl-hit inline-flex cursor-pointer items-center gap-1 rounded text-xs font-medium text-ink-2 hover:text-foreground">
+          <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0" />
+          How commands run
+        </summary>
+        <p id={`${idPrefix}-help`} className="m-0 mt-1 pl-5 text-xs text-muted-foreground">
+          Commands run one at a time by kind: setup, build, test, then lint. Inside a kind, they run top to bottom. Setup runs once per
+          worktree. A failed build skips the test and lint commands. The app runs each command without a shell, from the repository root.
+          Spaces split the arguments. Quotes keep spaces in one argument. Setup gets {SETUP_MIN} minutes by default, build {BUILD_MIN}, test
+          and lint {CHECK_MIN}. A command stops at its time limit.
+        </p>
+      </details>
       <div>
         <Button
           id={`${idPrefix}-add`}

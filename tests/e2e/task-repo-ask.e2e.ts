@@ -113,8 +113,8 @@ async function toRequest(page: Page, second: Record<string, unknown>) {
   await expect(status(page)).toHaveText(/ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText(/^The plan is ready: small/, { timeout: 60_000 });
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await page.locator("[data-primary]").click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(new RegExp(`^Needs you: .+ needs another repository: ${ASKED}\\.$`), { timeout: 120_000 });
 }
 

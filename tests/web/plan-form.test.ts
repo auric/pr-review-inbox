@@ -53,7 +53,6 @@ const changed = (t: TaskDto) => {
     drafts: f.drafts.map((d) => (d.id === "new-1" ? { ...d, line: "bun test tests/web" } : d)),
     allowPicked: new Set(["new-2"]),
     allowDrafts: [...f.allowDrafts, { id: "new-u1", pattern: "make build", reason: "" }],
-    warned: true,
     review: "spec-pr" as const,
   };
   keepPlanForm(t, form);
@@ -103,7 +102,6 @@ describe("the kept form of the plan approval", () => {
     const again = task({}, { id: t.id, run: 9 });
     expect(planFormKey(again)).not.toBe(planFormKey(t));
     expect(loadPlanForm(again).allowPicked).toEqual(new Set(["new-1", "new-2"]));
-    expect(loadPlanForm(again).warned).toBe(false);
     changed(t);
     dropPlanForm(t.id);
     expect(loadPlanForm(t).allowPicked).toEqual(new Set(["new-1", "new-2"]));

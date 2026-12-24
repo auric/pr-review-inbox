@@ -271,7 +271,6 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("radio", { name: /^Small: one PR/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /bun test/ })).toBeChecked();
-  await expect(page.getByText("Before the first build in this repository")).toBeVisible();
   // The "Branch type" chips start at the first prefix of Settings > Tasks (spec.md section 6.16.1). The arrow keys move over the chips,
   // and the planned name follows at once. "Other…" takes a free prefix with the same rule, and Enter in its field does not approve.
   const planned = page.locator("#task-branch");
@@ -289,7 +288,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await prefix.fill("task/");
   await expect(planned).toHaveText("task/ABC-42-flush-the-cache-before-the-write-lock");
   await prefix.press("Enter");
-  await expect(page.getByRole("alert").filter({ hasText: "tick “I understand” first" })).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(primary(page)).toHaveCount(1);
   // The name is free on the server, so no existing-branch choice shows.
   await expect(page.getByText("already exists on the server.")).toHaveCount(0);
@@ -330,10 +329,14 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   const replanned = (await api(page, "GET", `/api/tasks/${taskId}`)).json as { questions: { answer: unknown }[] };
   expect(replanned.questions.length).toBe(2);
   expect(replanned.questions.every((q) => q.answer !== null)).toBe(true);
+  // One confirm names each command. Cancel sends nothing.
   await primary(page).click();
-  await expect(page.getByRole("alert").filter({ hasText: "tick “I understand” first" })).toBeVisible();
-  await page.getByRole("checkbox", { name: "I understand" }).check();
+  await expect(page.getByRole("dialog")).toContainText("The app will run these commands in a copy of the repository:");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.");
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // 4. The build goes over the line limit and does not stop. The Log commit row gets the size note (part-session.md section 2.6 item 7).
   await expect(page.locator('[aria-current="step"]')).toHaveText("Build", { timeout: 60_000 });
@@ -552,9 +555,9 @@ test("a plan over the line limit: the rule line, Change the limit, then small, C
   expect((await sized).status()).toBe(200);
   await expect(small).toBeChecked();
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   const approved = page.waitForResponse((r) => r.request().method() === "POST" && /\/api\/tasks\/\d+\/plan$/.test(r.url()));
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   expect((await approved).status()).toBe(200);
   await expect(page.locator('[aria-current="step"]')).toHaveText("Build", { timeout: 60_000 });
 });

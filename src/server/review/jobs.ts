@@ -17,6 +17,7 @@ import {
   alwaysSkillError,
   type BriefDto,
   type BriefInput,
+  changedSetup,
   type DescribeDto,
   type DescribeUpdateInput,
   DISCUSS_FULL,
@@ -40,6 +41,7 @@ import {
   type RunKind,
   type RunnerCheckDto,
   type RunPhase,
+  type RunSetup,
   type RunSlotsDto,
   type RunSummary,
   type RunUsage,
@@ -3401,6 +3403,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       carry?: Carry;
       // The start of a review or re-review run passes unanswered(). Each other run kind checks no posted finding.
       posted?: ReturnType<typeof unanswered>;
+      // The choices of the brief that profile already holds (ownSetup).
+      setup?: RunSetup;
       question?: string;
       parent?: number;
       discuss?: DiscussStart;
@@ -3441,6 +3445,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const chain = o.judge && chainOf(runId, pr.id, profile, threads ?? [], o.judge);
     if (chain?.step === "judge") storeChain(db, chain.c);
     else if (chain) db.query(JUDGE_ROW).run({ id: runId, json: JSON.stringify({ root: chain.c.root, step: chain.step }) });
+    if (o.setup) db.query(SQL.setup).run({ id: runId, json: JSON.stringify(o.setup) });
     if (o.tell) db.query(SQL.fixInput).run({ id: runId, json: JSON.stringify(o.tell) });
     if (o.base) db.query(SQL.fixBase).run({ id: runId, base: o.base.id });
     return begin(
@@ -3473,6 +3478,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       pr,
       brief,
     );
+  }
+
+  // The profile of one review run with the choices of the brief. setup: only the choices that differ from the stored profile.
+  function ownSetup(stored: Profile, input: RunSetup): { profile: Profile; setup?: RunSetup } {
+    const setup = changedSetup(stored, input);
+    if (!Object.keys(setup).length) return { profile: stored };
+    const { modules = stored.modules, volume = stored.volume, languageChecks = stored.languageChecks } = setup;
+    return { profile: { ...stored, modules, volume, languageChecks }, setup };
   }
 
   // docs/plans/judge-comments.md section 5: a judge step makes the chain record, and a later step joins it.
@@ -3866,34 +3879,38 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
     // Starts a run of the stored brief. The same key returns the running run (A14).
     // profile: a profile for this run only. Absent: the brief profile. The brief keeps its profile.
-    review(db: Database, id: number, profileId?: string): StartResult {
+    // input: the checks and the volume for this run only. The profile keeps its own.
+    review(db: Database, id: number, profileId?: string, input: RunSetup = {}): StartResult {
       const pr = prRow(db, id);
       if (!pr) return { status: 404, error: "Pull request not found." };
       const { source_head, target_head } = pr;
       if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
       const brief = briefOf(db, id);
-      const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
+      const stored = profileOf(settings.profiles(), profileId ?? brief.profile);
       // docs/plans/review-v2/spec.md section 3.2: an Explain profile makes an explain run, never a review run.
-      if (profile.explain) return startExplain(db, id, profile.id);
+      if (stored.explain) return startExplain(db, id, stored.id);
+      const { profile, setup } = ownSetup(stored, input);
       const key = [id, source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note)].join(":");
-      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", { posted: unanswered(db, pr) });
+      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", {
+        posted: unanswered(db, pr),
+        ...(setup && { setup }),
+      });
     },
 
     // Plan r2 S-RR: reviews the commits after the base run and checks its open findings. It shares the run slot.
-    rereview(db: Database, id: number): StartResult {
+    rereview(db: Database, id: number, profileId?: string, input: RunSetup = {}): StartResult {
       const pr = prRow(db, id);
       if (!pr) return { status: 404, error: "Pull request not found." };
       const { source_head, target_head } = pr;
       if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
       const brief = briefOf(db, id);
-      const profile = profileOf(settings.profiles(), brief.profile);
-      if (profile.explain) return { status: 409, error: "The Explain profile gives no findings. Pick a review profile first." };
+      const stored = profileOf(settings.profiles(), profileId ?? brief.profile);
+      if (stored.explain) return { status: 409, error: "The Explain profile gives no findings. Pick a review profile first." };
+      const { profile, setup } = ownSetup(stored, input);
       const base = db.query(`${SQL.run} ${SQL.baseRun}`).get({ pr: id }) as RunRow | null;
       if (!base) return { status: 409, error: "Review the pull request first." };
       if (base.source_head === source_head) return { status: 409, error: `Run ${base.id} reviewed this source head. No new commits.` };
-      const key = [id, "rereview", base.id, source_head, target_head, brief.profile, profileRevision(profile), sha256(brief.note)].join(
-        ":",
-      );
+      const key = [id, "rereview", base.id, source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note)].join(":");
       const rows = db.query(SQL.carry).all({ base: base.id, pr: id }) as ItemRow[];
       // docs/plans/review-v2/stale-drafts.md F2: the findings of earlier runs fill only the room that the base run leaves.
       // The others stay on their run, so the post plan shows them as older-commit.
@@ -3906,7 +3923,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         incomplete: base.status === "incomplete",
         items,
       };
-      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", { carry, posted: unanswered(db, pr) });
+      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", {
+        carry,
+        posted: unanswered(db, pr),
+        ...(setup && { setup }),
+      });
     },
 
     // Plan r2 S-ASK: answers one question with the brief profile, or the given one, and an empty note. It shares the run slot.

@@ -145,8 +145,8 @@ test("the Outside Claude checklist: Done, Waive, and Reopen; a merged task asks 
   const bugfix = page.getByRole("radio", { name: "bugfix/", exact: true });
   await page.locator("label", { has: bugfix }).click();
   await expect(bugfix).toBeChecked();
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(checklist(page).getByRole("heading")).toHaveText(/^Outside \S+$/, { timeout: 60_000 });
   await expect(checklist(page)).toContainText("2 open. The task ends when each step is done or waived.");
   await expect(item(page, VERIFY)).toContainText("After part 1");

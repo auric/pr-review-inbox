@@ -3,11 +3,12 @@
 
 // Push of a task branch (spec.md section 6.8, AC-B16, AC-B17, AC-B22) to a local bare remote. No network.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, type Mock, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitError, git, gitEnv } from "../../src/server/review/git";
 import { type PushInput, pushRefusal, pushTaskBranch, staleText } from "../../src/server/tasks/push";
+import { behindText, blockedPush, pushNeedsYou } from "../../src/shared/task";
 import { reviewRemote } from "../support/review-fixture";
 
 const TOKEN = "rl-wpb1-token-7c41d9e2";
@@ -230,6 +231,7 @@ describe("the token (AC-B22)", () => {
     expect(r.status === "failed" && r.sentence).toBe(
       `The push of ${B("token")} failed. Read the git output in the Log, fix the cause, then try again.`,
     );
+    expect(r.status === "failed" && pushNeedsYou(r.sentence, B("token"))).toBe(false);
     expect(logText()).not.toContain(TOKEN);
   });
 
@@ -240,6 +242,18 @@ describe("the token (AC-B22)", () => {
     expect(r.status === "failed" && r.sentence).toBe(
       `The server has the branch feature, so git cannot create ${branch}. Rename or delete feature on the server, then try again.`,
     );
+    // ux-review-2026-11-27.md M5: "Try again" hides for the sentences that a new try gives again.
+    expect(r.status === "failed" && pushNeedsYou(r.sentence, branch)).toBe(true);
     expect(await at(branch)).toBeNull();
   });
+});
+
+test("pushNeedsYou: the sentences of the push that need the user first, and only for their own branch", () => {
+  const branch = B("new");
+  for (const text of [staleText(branch), behindText(branch), blockedPush(branch, "task"), blockedPush(branch, "task", "PROJ/lib")])
+    expect([text, pushNeedsYou(text, branch), pushNeedsYou(text, B("ff"))]).toEqual([text, true, false]);
+  expect(pushNeedsYou("The PR create failed: timeout", branch)).toBe(false);
+  // pr.ts holds its own copy of behindText.
+  const pr = readFileSync(join(import.meta.dir, "../../src/server/tasks/pr.ts"), "utf8");
+  expect(pr).toContain(behindText(""));
 });

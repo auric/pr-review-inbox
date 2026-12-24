@@ -157,8 +157,8 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
   await expect(page.locator("#task-branch")).toHaveText("task/ABC-42-flush-the-cache-before-the-write-lock");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
 
   // 2. The box under the primary button: a label, the hint, and a disabled send while the text is empty (spec.md section 6.18.1).

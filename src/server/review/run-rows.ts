@@ -4,7 +4,7 @@
 // The stored form of review runs and items (jobs.ts): the rows, the SQL, and the DTOs that the routes send.
 import type { Database } from "bun:sqlite";
 import type { ConsultGroup, SessionMode } from "../../shared/consult";
-import type { DiffRowDto, FixEditDto, ReviewItemDto, RunDto, RunKind, RunSummary, RunUsage } from "../../shared/dto";
+import type { DiffRowDto, FixEditDto, ReviewItemDto, RunDto, RunKind, RunSetup, RunSummary, RunUsage } from "../../shared/dto";
 import type { AnchoredFinding, Question, ReplyPayload } from "../../shared/review";
 import type { RunErrorKind, RunStatus } from "../../shared/run-log";
 import { textBytes } from "../../shared/task";
@@ -88,6 +88,8 @@ export type RunRow = {
   fix_input_json: string | null;
   // A fix run only: the fix_commit row that it read (docs/plans/judge-feedback.md section 4.3). null: the PR head.
   fix_base: number | null;
+  // A review run only: RunSetup. null: the run used its profile as it was.
+  setup_json: string | null;
   findings: number;
 };
 
@@ -190,13 +192,14 @@ export const SQL = {
   run: `SELECT r.id, r.pr, r.kind, r.profile, r.profile_name, r.explain, r.note, r.source_head, r.target_head, r.merge_base, r.fetch_via, r.status, r.error_kind, r.error_text,
       r.session_id, r.cli_version, r.model, r.effort, r.effort_default, r.usage_json, r.summary_json, r.raw_output IS NOT NULL AS has_raw, r.log_cleared_at, r.started_at, r.finished_at,
       p.source_head AS pr_source, p.target_head AS pr_target, r.since_head, r.range_base, r.question, r.answer, r.fix_json, r.tasks_json, r.instructions_json, r.skills_json,
-      r.consult_json, r.related_json, r.parent_run, r.judge_json, r.fix_input_json, r.fix_base,
+      r.consult_json, r.related_json, r.parent_run, r.judge_json, r.fix_input_json, r.fix_base, r.setup_json,
       ${OPEN_FINDINGS} AS findings
     FROM review_run r JOIN pull_request p ON p.id = r.pr`,
   workspace: "UPDATE review_run SET merge_base = $base, range_base = $range, fetch_via = $via WHERE id = $id",
   instructions: "UPDATE review_run SET instructions_json = $json WHERE id = $id",
   skills: "UPDATE review_run SET skills_json = $json WHERE id = $id",
   related: "UPDATE review_run SET related_json = $json WHERE id = $id",
+  setup: "UPDATE review_run SET setup_json = $json WHERE id = $id",
   fixInput: "UPDATE review_run SET fix_input_json = $json WHERE id = $id",
   end: `UPDATE review_run SET status = $status, error_kind = $kind, error_text = $text, session_id = $session, cli_version = $cli, model = COALESCE($model, model),
       effort_default = CASE WHEN $init_effort THEN $effort_default ELSE effort_default END, usage_json = $usage, summary_json = $summary, answer = $answer, fix_json = $fix,
@@ -418,6 +421,7 @@ export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
     profileName: r.profile_name ?? FORMER_NAMES[r.profile] ?? r.profile,
     explain: r.explain === null ? null : r.explain === 1,
     note: r.note,
+    ...(r.setup_json && { setup: JSON.parse(r.setup_json) as RunSetup }),
     status: r.status,
     errorKind: r.error_kind,
     errorText: r.error_text,

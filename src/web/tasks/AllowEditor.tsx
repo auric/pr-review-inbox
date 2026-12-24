@@ -5,7 +5,7 @@
 // "Add a pattern". Settings > Commands edits every row. The plan screen adds a tick per row and shows a saved row read-only as "approved
 // before". ShellDialog holds the first-use warning and the Most commands confirm (section 6.21.8).
 import { CircleAlert, Plus, TriangleAlert, X } from "lucide-react";
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -199,7 +199,33 @@ export function AllowEditor(props: {
 
 // kind warning: the first-use warning ("I understand"). kind any and unrestricted: the confirm of each switch to that mode. run: the
 // confirmed action.
-export type ShellAsk = { kind: "warning" | "any" | "unrestricted"; run: () => void };
+// kind build: the first-use warning of the app commands. commands: the picked command lines. patterns: the first patterns of the
+// repository need their warning too, so the dialog names both points.
+export type ShellAsk = { run: () => void } & (
+  | { kind: "warning" | "any" | "unrestricted" }
+  | { kind: "build"; commands: string[]; patterns: boolean }
+);
+
+export function BuildWarning({ names, commands, patterns }: { names: ShellNames; commands: string[]; patterns: boolean }) {
+  return (
+    <>
+      <p className="m-0">
+        The app will run these commands in a copy of the repository:{" "}
+        <span translate="no" className="font-mono [overflow-wrap:anywhere]">
+          {commands.join(", ")}
+        </span>
+        . They run code that {names.runner} writes. On Windows nothing limits what that code can read or reach. Run this only for code you
+        would run yourself.
+      </p>
+      {patterns && (
+        <>
+          <h3 className="m-0 font-semibold text-foreground">{warningTitle(names)}</h3>
+          <p className="m-0">{warningText(names)}</p>
+        </>
+      )}
+    </>
+  );
+}
 
 // The confirmed action runs after the dialog has closed and the focus is back on the control that opened it. So an action that moves
 // the focus, such as a new row, keeps that focus.
@@ -208,8 +234,14 @@ export function ShellDialog({ ask, onClose }: { ask: ShellAsk | null; onClose: (
   const pending = useRef<(() => void) | null>(null);
   const shown = useRef(ask);
   if (ask) shown.current = ask;
-  const kind = shown.current?.kind ?? "warning";
-  const text = {
+  const cur = shown.current;
+  const kind = cur?.kind ?? "warning";
+  const text: { title: string; body: ReactNode; action: string } = {
+    build: {
+      title: "Before the first build in this repository",
+      body: cur?.kind === "build" && <BuildWarning names={names} commands={cur.commands} patterns={cur.patterns} />,
+      action: "I understand",
+    },
     warning: { title: warningTitle(names), body: warningText(names), action: "I understand" },
     any: { title: ANY_TITLE, body: anyText(names), action: "Turn on Most commands" },
     unrestricted: { title: UNRESTRICTED_TITLE, body: unrestrictedText(names), action: "Turn on Unrestricted" },
@@ -230,14 +262,16 @@ export function ShellDialog({ ask, onClose }: { ask: ShellAsk | null; onClose: (
             <TriangleAlert aria-hidden className="size-4 shrink-0 text-warn" />
             {text.title}
           </DialogTitle>
-          <DialogDescription className="leading-relaxed">{text.body}</DialogDescription>
+          <DialogDescription render={<div />} className="grid gap-2 leading-relaxed">
+            {text.body}
+          </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button
-            variant={kind === "warning" ? "default" : "destructive"}
+            variant={kind === "any" || kind === "unrestricted" ? "destructive" : "default"}
             onClick={() => {
               pending.current = ask?.run ?? null;
               onClose();

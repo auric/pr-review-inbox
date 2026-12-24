@@ -175,7 +175,7 @@ The plan proposes the commands that the steps need, each with Claude's reason. T
 - Untick a pattern, edit it to make it narrower, or add one.
 - The ticked patterns join the list of the repository when you approve the plan.
 
-![The plan screen with the commands that Claude proposes, each with a tick, its reason, and the warning of an interpreter pattern, then the first-use warning of the app commands](../screenshots/task-plan-commands.webp)
+![The plan screen with the commands that Claude proposes, each with a tick, its reason, and the warning of an interpreter pattern](../screenshots/task-plan-commands.webp)
 
 ### When Claude Code refuses a command
 

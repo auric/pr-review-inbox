@@ -503,7 +503,7 @@ function RawOutput({ id }: { id: number }) {
       <pre
         ref={pre}
         id="raw-out"
-        className="m-0 overflow-auto bg-sunken px-4 pt-2.5 pb-3.5 font-mono text-[11.5px] leading-[1.55] break-words whitespace-pre-wrap focus-visible:-outline-offset-2"
+        className="m-0 overflow-auto bg-sunken px-4 pt-2.5 pb-3.5 font-mono text-xs leading-[1.55] break-words whitespace-pre-wrap focus-visible:-outline-offset-2"
       >
         {q.error ? q.error.message : (q.data ?? "Loading…")}
       </pre>

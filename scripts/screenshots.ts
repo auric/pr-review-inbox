@@ -356,8 +356,6 @@ async function shots(browser: Browser) {
   await page.locator("#task-plan").waitFor({ timeout: RUN_MS });
   // spec.md section 6.22.5: the plan check and the repair of ABC-10688 (scripts/demo.ts CHECK_MAJOR) end before the approval.
   await page.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 3 * RUN_MS });
-  await page.getByRole("checkbox", { name: "I understand" }).check();
-  // The tick scrolls the pane to the warning. The shot shows the top of the plan.
   await toTop(page.locator("[data-task]"));
   await rest();
   await save(page, "task-plan");
@@ -580,7 +578,6 @@ async function shots(browser: Browser) {
   const repos = m.getByRole("list", { name: "Repositories of the task" });
   await repos.waitFor({ timeout: RUN_MS });
   await m.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 2 * RUN_MS });
-  await m.getByRole("checkbox", { name: "I understand" }).check();
   const calm = async () => {
     await m.mouse.move(0, 0);
     await m.waitForTimeout(400);
@@ -722,10 +719,11 @@ async function shots(browser: Browser) {
     .getByRole("radio", { name: "Colleagues review the plan first, in a spec PR." })
     .check();
   // The first-use warning shows only before the first build in the repository.
-  const understand = sp.getByRole("checkbox", { name: "I understand" });
-  if (await understand.isVisible()) await understand.check();
   await sp.locator("[data-primary]").click();
   const openSpec = sp.locator("[data-primary]", { hasText: "Open the spec PR" });
+  const understand = sp.getByRole("dialog").getByRole("button", { name: "I understand" });
+  await understand.or(openSpec).waitFor({ timeout: RUN_MS });
+  if (await understand.isVisible()) await understand.click();
   await openSpec.waitFor({ timeout: 3 * RUN_MS });
   await openSpec.click();
   const specDialog = sp.getByRole("dialog");

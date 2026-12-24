@@ -157,7 +157,6 @@ async function startTask(page: Page): Promise<void> {
   // The local remote has a branch "feature", so the task branch takes the prefix "task/".
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
 }
 
 test("tests that stay red give one needs_you note, claimed by one of two tabs; the running steps give none", async ({ page, context }) => {
@@ -174,6 +173,7 @@ test("tests that stay red give one needs_you note, claimed by one of two tabs; t
   const other = await context.newPage();
   await openApp(other);
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   await expect(status(page)).toHaveText(/stay red/, { timeout: 420_000 });
   const tabs = [page, other];
@@ -193,6 +193,7 @@ test("a restart during the build gives one needs_you note and none while the bui
   await control("claude", claude({ "implement:build": [{ hang: true }] }));
   await startTask(page);
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Claude builds your change/, { timeout: 120_000 });
   // A running step gives no note.
   await page.waitForTimeout(3_000);
@@ -210,6 +211,7 @@ test("a ready part gives its own note; the task PR row in My PRs shows the task 
   await control("claude", claude({ "implement:build": [{ writes: [TEST_FILE, README], ticks: { path: "*", ids: ["*"] } }] }));
   await startTask(page);
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 300_000 });
   await expect.poll(() => bodies([page]), { timeout: 30_000 }).toContain("Part 1 of 1 is ready for its PR.");
   // Only waits and the ready part give notes.

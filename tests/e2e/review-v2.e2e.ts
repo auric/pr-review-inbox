@@ -80,7 +80,9 @@ async function start(page: Page) {
   await expect(brief(page)).toHaveCount(0);
 }
 
-test("the brief: checks and the volume save to the profile at once, and Start review is the one primary button", async ({ page }) => {
+test("the brief: checks and the volume apply to one run until the user saves them, and Start review is the one primary button", async ({
+  page,
+}) => {
   await connect(page);
   await page.keyboard.press("Shift+R");
   await expect(brief(page).locator("[data-primary]")).toHaveCount(1);
@@ -97,11 +99,7 @@ test("the brief: checks and the volume save to the profile at once, and Start re
   await expect(checks.getByLabel("Language checklists (C++, C, Python, C#, Rust)")).toBeChecked();
 
   await checks.getByLabel("Performance").check();
-  await expect
-    .poll(async () => (await review(page))?.modules)
-    .toEqual(["security", "concurrency", "performance", "api", "rules", "intent"]);
   await checks.getByLabel("Language checklists (C++, C, Python, C#, Rust)").uncheck();
-  await expect.poll(async () => (await review(page))?.languageChecks).toBe(false);
 
   // The volume: three steps, Balanced first. The line under it says what each one does.
   const volume = brief(page).getByRole("group", { name: "Show" });
@@ -112,19 +110,40 @@ test("the brief: checks and the volume save to the profile at once, and Start re
   await volume.getByRole("button", { name: "Show everything" }).click();
   await expect(volume.getByRole("button", { name: "Show everything" })).toHaveAttribute("aria-pressed", "true");
   await expect(brief(page).locator("#brief-volume-line")).toHaveText("Show everything: also nits and low-confidence points.");
-  await expect.poll(async () => (await review(page))?.volume).toBe("thorough");
-  await expect(brief(page).locator("[data-brief-scope]")).toHaveText(
-    "Applies to every review with this setup. A change here saves to the Review profile at once.",
-  );
+  const scope = brief(page).locator("[data-brief-scope]");
+  const save = scope.getByRole("button", { name: "Save to the Review profile" });
+  await expect(scope.getByRole("status")).toHaveText("Changed for this run only. The Review profile stays as it is.");
+  const own = ["security", "concurrency", "performance", "api", "rules", "intent"];
+  expect(await review(page)).toMatchObject({ volume: "balanced", languageChecks: true });
+  expect((await review(page))?.modules).not.toContain("performance");
 
-  // The choices stay after the brief closes and opens again.
+  // The run keeps the choices, its Details name them, and the next brief shows the profile again.
+  await page.getByLabel("Your note").press("Control+Enter");
+  await expect(brief(page)).toHaveCount(0);
+  const row = page.locator('[data-run-kind="review"]');
+  await expect(row).toHaveAttribute("data-run-state", "done", { timeout: 60_000 });
+  await row.getByRole("button", { name: "Details" }).click();
+  await expect(row.locator("[data-run-own-setup]")).toContainText("Performance");
+  await expect(row.locator("[data-run-own-setup]")).toContainText("show “Show everything”");
+  expect(await review(page)).toMatchObject({ volume: "balanced", languageChecks: true });
+  await page.keyboard.press("r");
+  await expect(scope.getByRole("status")).toHaveText(
+    "These are the choices of the Review profile. A change here applies to this run only.",
+  );
+  await expect(save).toHaveCount(0);
+
+  // The save is one click. The choices then stay after the brief closes and opens again.
+  await checks.getByLabel("Performance").check();
+  await volume.getByRole("button", { name: "Show everything" }).click();
+  await save.click();
+  await expect(save).toHaveCount(0);
+  await expect(checks.getByLabel("Security")).toBeFocused();
+  await expect.poll(async () => (await review(page))?.modules).toEqual(own);
+  await expect.poll(async () => (await review(page))?.volume).toBe("thorough");
   await page.keyboard.press("Escape");
   await page.keyboard.press("r");
-  await expect(brief(page).getByRole("group", { name: "Show" }).getByRole("button", { name: "Show everything" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(brief(page).getByRole("group", { name: "Checks" }).getByLabel("Performance")).toBeChecked();
+  await expect(volume.getByRole("button", { name: "Show everything" })).toHaveAttribute("aria-pressed", "true");
+  await expect(checks.getByLabel("Performance")).toBeChecked();
 });
 
 test("a two-phase run: the phase line, the ledger, the fold, the check chip, the refuted list with Restore, and keys on a fold item", async ({
@@ -267,6 +286,7 @@ test("a volume change keeps the view of an earlier run; the next run shows every
 
   await page.keyboard.press("r");
   await brief(page).getByRole("group", { name: "Show" }).getByRole("button", { name: "Show everything" }).click();
+  await brief(page).getByRole("button", { name: "Save to the Review profile" }).click();
   await expect.poll(async () => (await review(page))?.volume).toBe("thorough");
   await page.keyboard.press("Escape");
   // The run stored its volume, so its fold stays.

@@ -29,11 +29,14 @@ test("A mermaid block stays code without diagrams", () => {
   expect(html).toContain('<pre><code class="language-ts">');
 });
 
-// The diagram module loads lazily, so a static render shows the code until then. Other code blocks do not change.
-test("With diagrams, a mermaid block shows its code until the diagram loads", () => {
+// The diagram module loads lazily, so a static render shows the placeholder until then. Other code blocks do not change.
+test("With diagrams, a mermaid block shows a silent placeholder, not its code, until the diagram loads", () => {
   const html = renderToStaticMarkup(<Markdown text={FENCES} diagrams />);
-  expect(html).toContain("<pre><code>graph TD\n  A --&gt; B\n</code></pre>");
-  expect(html).not.toContain("language-mermaid");
+  expect(html).toContain("Drawing the diagram…");
+  expect(html).toContain("motion-reduce:animate-none");
+  // One text can hold several diagrams, so a placeholder is no live region.
+  expect(html).not.toContain("role=");
+  expect(html).not.toContain("graph TD");
   expect(html).toContain('<pre><code class="language-ts">');
 });
 

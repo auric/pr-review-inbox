@@ -47,6 +47,7 @@ import {
   alwaysSkillError,
   type BriefDto,
   type BriefInput,
+  changedSetup,
   MAX_NOTE,
   type MetaDto,
   MODULE_IDS,
@@ -54,6 +55,7 @@ import {
   type ProfileId,
   type ProfileInput,
   type PrTask,
+  type RunSetup,
   type TaskContextDto,
   VOLUMES,
   type Volume,
@@ -539,8 +541,6 @@ export type BriefMode = { kind: "review" } | { kind: "rereview"; since: string; 
 
 const LAST_USED = { pr: "The last profile you used on this pull request.", any: "The last profile you used on any pull request." };
 
-type SetupPatch = Partial<Pick<ProfileInput, "modules" | "volume" | "languageChecks">>;
-
 function CheckBox(props: { id: string; label: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
     <label htmlFor={props.id} className="flex min-h-6 cursor-pointer items-center gap-2 text-sm">
@@ -556,20 +556,23 @@ function CheckBox(props: { id: string; label: string; checked: boolean; onChange
   );
 }
 
-// docs/plans/review-v2/spec.md sections 1.1 and 1.4: the checks and the volume of the chosen profile. Each change saves to the profile
-// at once. profile undefined: the settings still load. explain: the profile gives no findings, so it has no checks.
-function Setup({
+// docs/plans/review-v2/spec.md sections 1.1 and 1.4: the checks and the volume of the chosen profile. A change applies to this run only,
+// until the user saves it to the profile. profile undefined: the settings still load. explain: the profile gives no findings, so it has
+// no checks.
+export function Setup({
   profile: saved,
   explain,
+  patch,
   onChange,
+  onSave,
 }: {
   profile: ProfileInput | undefined;
   explain: boolean;
-  onChange: (patch: SetupPatch) => void;
+  // The choices for this run.
+  patch: RunSetup;
+  onChange: (patch: RunSetup) => void;
+  onSave: (changed: RunSetup) => void;
 }) {
-  // The query cache tells its readers after the input event, so a controlled checkbox would spring back for a moment. The local
-  // patch shows the change until the cache gives a new profile: the saved one, or the server state after a failed save.
-  const [local, setLocal] = useState<{ base: ProfileInput | undefined; patch: SetupPatch }>({ base: saved, patch: {} });
   if (explain)
     return (
       <p className="m-0 text-xs text-muted-foreground" data-brief-setup>
@@ -577,11 +580,14 @@ function Setup({
       </p>
     );
   if (!saved) return <Skeleton className="h-24 w-full" />;
-  const p = local.base === saved ? { ...saved, ...local.patch } : saved;
-  const change = (patch: SetupPatch) => {
-    setLocal({ base: saved, patch: { ...(local.base === saved ? local.patch : {}), ...patch } });
-    onChange(patch);
+  const p = {
+    modules: patch.modules ?? saved.modules,
+    volume: patch.volume ?? saved.volume,
+    languageChecks: patch.languageChecks ?? saved.languageChecks,
   };
+  const change = (next: RunSetup) => onChange({ ...patch, ...next });
+  const own = changedSetup(saved, patch);
+  const changed = Object.keys(own).length > 0;
   const toggle = (id: ModuleId, on: boolean) => change({ modules: MODULE_IDS.filter((m) => (m === id ? on : p.modules.includes(m))) });
   const box = (id: ModuleId) => (
     <CheckBox
@@ -595,10 +601,29 @@ function Setup({
   const more = MORE_CHECKS.filter((m) => p.modules.includes(m)).length + (p.languageChecks ? 1 : 0);
   return (
     <div className="grid gap-3 border-t pt-3" data-brief-setup>
-      {/* BRIEF Modules and volume: a change saves to the profile, so the scope shows before the first control. */}
-      <p className="m-0 text-xs text-muted-foreground" data-brief-scope>
-        Applies to every review with this setup. A change here saves to the {p.name} profile at once.
-      </p>
+      {/* BRIEF Modules and volume: the scope of a change shows before the first control. The line keeps one height, so a change moves
+          no control under the pointer. */}
+      <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-brief-scope>
+        <p role="status" className="m-0">
+          {changed
+            ? `Changed for this run only. The ${saved.name} profile stays as it is.`
+            : `These are the choices of the ${saved.name} profile. A change here applies to this run only.`}
+        </p>
+        {changed && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              onSave(own);
+              // This button goes away, so the focus moves to the first check.
+              document.getElementById(`brief-check-${SHOWN_CHECKS[0]}`)?.focus();
+            }}
+          >
+            Save to the {saved.name} profile
+          </Button>
+        )}
+      </div>
       <FieldSet className="min-w-0 gap-1.5">
         <FieldLegend variant="label" className="mb-0.5 text-sm font-semibold">
           Checks
@@ -663,7 +688,8 @@ export function BriefComposer(props: {
   // Why Start cannot begin now, such as a running run. The server still decides (A14).
   blocked: string | null;
   starting: boolean;
-  onStart: () => void;
+  // setup: the checks and the volume for this run only.
+  onStart: (setup: RunSetup) => void;
   onClose: () => void;
   onSettings: () => void;
   // Opens Settings, Task IDs, through the URL: "Set up task IDs" when the PR names no task.
@@ -722,8 +748,10 @@ export function BriefComposer(props: {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_MS);
   };
+  const [ownSetup, setOwnSetup] = useState<RunSetup>({});
   const changeProfile = (v: ProfileId) => {
     setProfile(v);
+    setOwnSetup({});
     latest.current = { ...latest.current, profile: v };
     dirty.current = true;
     // Draft replies and Fix use the brief profile at once.
@@ -736,8 +764,9 @@ export function BriefComposer(props: {
   // The checks and the volume come from the full profile of the settings. undefined while they load.
   const setup = useSettings().data?.profiles.find((p) => p.id === chosen?.id);
   const saveProfile = useSaveProfile();
-  const changeSetup = (patch: Partial<Pick<ProfileInput, "modules" | "volume" | "languageChecks">>) => {
-    if (chosen) saveProfile(chosen.id, patch, (e) => toast.add({ title: "The review setup was not saved", description: failText(e) }));
+  // ownSetup stays after a save, so a start before the save ends still has the choices. The server drops the ones that equal the profile.
+  const saveSetup = (changed: RunSetup) => {
+    if (chosen) saveProfile(chosen.id, changed, (e) => toast.add({ title: "The profile was not saved", description: failText(e) }));
   };
   // The server check is the real guard. This shows a skill that GET /api/skills already misses.
   const skillList = useSkills(!!chosen?.alwaysSkills.length).data;
@@ -751,7 +780,7 @@ export function BriefComposer(props: {
     }
     // The server runs the stored brief, so a brief that is not stored yet saves first, with its preselected profile (D2).
     if (props.brief.updatedAt === null || latest.current.profile !== props.brief.profile) dirty.current = true;
-    if (await flush()) props.onStart();
+    if (await flush()) props.onStart(chosen?.explain ? {} : ownSetup);
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -884,7 +913,7 @@ export function BriefComposer(props: {
           </div>
         </FieldSet>
       </div>
-      {chosen && <Setup profile={setup} explain={chosen.explain} onChange={changeSetup} />}
+      {chosen && <Setup profile={setup} explain={chosen.explain} patch={ownSetup} onChange={setOwnSetup} onSave={saveSetup} />}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Button
           size="sm"

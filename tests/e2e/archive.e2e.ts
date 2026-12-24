@@ -62,7 +62,7 @@ test("an archived PR waits in Archive after its toast closes, opens there, and U
   await nav(page, "archive").click();
   await expect(page.locator("#view-name")).toHaveText("Archive");
   await expect(detail(page).getByText("Nothing is archived")).toBeVisible();
-  await expect(page.locator("#rows")).toContainText("Nothing is archived.");
+  await expect(page.locator("#rows")).not.toContainText("Nothing is archived");
 
   await nav(page, "needs").click();
   await row(page, A).click();

@@ -544,6 +544,8 @@ export function useReview(
       cancelling={cancel.isPending}
       onLog={(id, raw) => openLog(null, raw, id)}
       onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
+      starting={st.starting}
+      onAgain={st.startAgain}
       onAnswer={(id) => consult.session("session-answer-btn", id)}
       onExplain={o.openExplain}
       answered={answered}

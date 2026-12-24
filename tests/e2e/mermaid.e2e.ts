@@ -151,6 +151,28 @@ test("a Mermaid answer in a conversation renders as an image", async ({ page }) 
   await expect(turns.nth(0)).toContainText("The worker writes in batches.");
 });
 
+test("each diagram shows a placeholder while it draws, and the answer keeps one status line", async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  let held = 0;
+  await page.route(/\/assets\/mermaid[.-]/, async (r) => {
+    held++;
+    await gate.promise;
+    await r.continue();
+  });
+  const two = [FLOW, SEQ].map((c) => `\`\`\`mermaid\n${c}\n\`\`\``).join("\n\n");
+  await control("claude", { stream: "tree", answer: { answer: two, coverage: COVERAGE } });
+  await ask(page);
+  const drawing = answer(page).getByText("Drawing the diagram…");
+  await expect(answer(page).locator('figure[data-diagram="drawing"]')).toHaveCount(2);
+  await expect(drawing).toHaveCount(2);
+  expect(held).toBeGreaterThan(0);
+  await expect(answer(page).getByRole("status")).toHaveCount(1);
+  await expect(answer(page).locator("pre")).toHaveCount(0);
+  gate.resolve();
+  await expect(answer(page).locator('figure[data-diagram="image"]')).toHaveCount(2, { timeout: RUN_MS });
+  await expect(drawing).toHaveCount(0);
+});
+
 test("a page without a diagram does not load the mermaid chunk", async ({ page, seen }) => {
   await control("claude", { stream: "tree", answer: { answer: "No diagram here.\n\n```ts\nconst a = 1;\n```", coverage: COVERAGE } });
   await ask(page);

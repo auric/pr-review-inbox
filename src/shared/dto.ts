@@ -677,6 +677,28 @@ const runProfile = profileId.optional();
 // The query of POST /api/prs/:id/review.
 export const reviewRunInput = z.object({ profile: runProfile });
 export type BriefInput = z.infer<typeof briefInput>;
+// The body of the review and re-review starts: the checks and the volume that the user picked in the brief for this run only. An absent
+// field keeps the value of the profile. The profile does not change.
+export const runSetup = z.strictObject({
+  modules: z
+    .array(z.enum(MODULE_IDS))
+    .max(50)
+    .transform((l) => [...new Set(l)])
+    .optional(),
+  volume: z.enum(VOLUMES).optional(),
+  languageChecks: z.boolean().optional(),
+});
+export type RunSetup = z.infer<typeof runSetup>;
+// The choices that differ from the profile. An empty object: the run uses the profile as it is.
+export function changedSetup(saved: Pick<ProfileInput, "modules" | "volume" | "languageChecks">, pick: RunSetup): RunSetup {
+  const { volume, languageChecks } = pick;
+  const modules = pick.modules && MODULE_IDS.filter((m) => pick.modules?.includes(m));
+  return {
+    ...(modules && MODULE_IDS.some((m) => modules.includes(m) !== saved.modules.includes(m)) && { modules }),
+    ...(volume && volume !== saved.volume && { volume }),
+    ...(languageChecks !== undefined && languageChecks !== saved.languageChecks && { languageChecks }),
+  };
+}
 // updatedAt: null for a PR without a stored brief. The defaults then apply.
 export type BriefDto = BriefInput & { updatedAt: number | null };
 
@@ -828,6 +850,8 @@ export type RunDto = {
   // The profile explain flag at the start of the run. null for runs made before it was stored.
   explain: boolean | null;
   note: string;
+  // A review run only: the choices of the brief that differ from the profile (runSetup). Absent: the run used the profile as it was.
+  setup?: RunSetup;
   status: RunStatus;
   errorKind: RunErrorKind | null;
   errorText: string | null;

@@ -1476,7 +1476,7 @@ describe("task PR (AC-B386, AC-B396)", () => {
         for (const [k, path, body] of [
           ["ask", `/api/prs/${h.pr}/ask`, { question: "Why?" }],
           ["talk", `/api/items/${item}/discuss`, { message: "Why?", revision: 0 }],
-          ["review", `/api/prs/${h.pr}/review`, { note: "" }],
+          ["review", `/api/prs/${h.pr}/review`, {}],
         ] as const) {
           const r = await h.json<RunDto>(path, { body });
           expect([k, r.status]).toEqual([k, 202]);

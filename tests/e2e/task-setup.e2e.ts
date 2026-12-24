@@ -189,17 +189,20 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(page.getByLabel("Time limit (min) of deps")).toHaveValue("0.1");
   await expect(page.getByLabel("Time limit (min) of test")).toHaveValue("10");
   await expect(page.locator("[data-command-row]", { hasText: REASON })).toHaveCount(1);
-  await expect(page.getByText("Commands run one at a time by kind: setup, build, test, then lint.")).toBeVisible();
+  const help = page.getByText("Commands run one at a time by kind: setup, build, test, then lint.");
+  await expect(help).toBeHidden();
+  await page.getByText("How commands run").click();
+  await expect(help).toBeVisible();
 
   // 1a. The user approves before the branch check answers: the server refuses with the same sentence, and the focus goes to the field.
-  const understand = page.getByRole("checkbox", { name: "I understand" });
-  await understand.check();
+  // The first-use warning is one dialog after the click.
   await primary(page).click();
+  await expect(page.getByRole("dialog")).toContainText("Before the first build in this repository");
+  await expect(page.getByRole("dialog")).toContainText("On Windows nothing limits what that code can read or reach.");
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(page.locator("#plan-problem")).toHaveText(/^The server has the branch feature, .* Pick another branch type\.$/);
   await expect(page.locator("#task-prefix-chip")).toBeFocused();
   await expect(page.locator("[data-branch-blocked]")).toHaveCount(0);
-  await understand.uncheck();
-  await expect(page.locator("#plan-problem")).toHaveCount(0);
   answer.resolve();
 
   // 1b. ux-audit-2026-12-22.md finding 8: "Read the plan" goes to the Spec tab. A refused approval says why at the button and at the
@@ -228,8 +231,8 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await run.check();
   await expect(page.locator("#plan-problem")).toHaveCount(0);
   await expect(page.locator("[data-command-local='runs']")).toHaveCount(3);
-  await understand.check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // 2. The Log tab shows the setup output while the command runs. At its limit, the row says "time limit".
   await page.getByRole("tab", { name: "Log" }).click();
@@ -364,9 +367,9 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await page.locator("[data-task-setup] > summary").click();
   await page.locator("[data-task]").getByRole("link", { name: "Repository settings" }).click();
   await expect(page).toHaveURL(/\/settings\/commands$/);
-  await expect(box.locator("details")).toHaveAttribute("open", "");
-  await expect(box.locator("summary")).toBeFocused();
-  await expect(box.locator("summary")).toBeInViewport();
+  await expect(box.locator("details").first()).toHaveAttribute("open", "");
+  await expect(box.locator("summary").first()).toBeFocused();
+  await expect(box.locator("summary").first()).toBeInViewport();
   await expect(page.getByRole("navigation", { name: "Settings sections" }).locator("[aria-current='true']")).toHaveText(
     "Repository commands and rules",
   );
@@ -389,7 +392,7 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(page).toHaveURL(/\/settings\/commands$/);
 
   // 6. The "Shared task folder" switch is off, warns about the empty home folder, and saves at once.
-  await box.locator("summary").click();
+  await box.locator("summary").first().click();
   const cache = box.getByRole("switch", { name: "Shared task folder" });
   await expect(cache).not.toBeChecked();
   await expect(box.locator("[data-task-cache]")).toContainText("REVIEW_LOOP_TASK_CACHE");
@@ -428,8 +431,8 @@ test("a check that cannot run here stops the part with Run the checks again, and
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   const stop =
     'Needs you: the check "compile" of part 1 cannot run on this computer: Not found: ./rl-no-such-build. Change it in More, Commands of this task, then run the checks again.';

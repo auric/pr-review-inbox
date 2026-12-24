@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
+- Review: a cancelled review has "Start again". It uses the same profile and the same choices.
+- Build a Jira task: the first approval in a repository asks "I understand" once, in one dialog that names each point.
+- Build a Jira task: "Try again" after a failed push shows only when a new try can help. If not, the dialog says what you must do first.
+- Build a Jira task: the help of the commands is folded under "How commands run".
+- Explain this PR: a diagram shows a placeholder while it loads, not its code.
+- Review quality: plain words, "Findings per run" and "You accepted".
+- Inbox: an empty Archive or Ready to post says so once.
+- App: small text, such as times, badges, and counts, is now at least 12 px.
 - Review profiles: reviews of pull requests with the shipped Review profile now run without the advisor, so they use much less of your plan and end sooner. In our local test, they found almost as many bugs. Reply drafts, Ask, fixes, and Build tasks keep the advisor. To get it back, tick "Also in PR reviews" below "Advisor". An advisor that you chose yourself stays on in reviews.
 - Review profiles: the Experimental switch "Blind-spot checks" now also names defects in changed tests and wrong or contradictory statements in changed documents. Most of them are minor. It no longer checks the functions behind a stated property. It stays off by default, and its gain is not measured.
 - Review profiles: "Show low-confidence findings" is now on by default. At the "Balanced" volume, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The shipped Review profile gets it also when you changed other fields, and each new profile has it. Your own profiles keep their setting. Older versions did not record that you turned it off again, so turn it off once more if you do not want it.

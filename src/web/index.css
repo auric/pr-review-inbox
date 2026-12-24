@@ -89,7 +89,8 @@
   --major: #75308a;
   --fs: 14px;
   --fs-s: 12.75px;
-  --fs-xs: 11.75px;
+  /* No text is smaller than 12px, except the initials of an avatar. */
+  --fs-xs: 12px;
   --fs-title: 21px;
   --row-y: 10px;
   --add: #d1efd8;
@@ -136,7 +137,7 @@
 :root[data-density="compact"] {
   --fs: 13px;
   --fs-s: 12px;
-  --fs-xs: 11.25px;
+  --fs-xs: 12px;
   --fs-title: 18px;
   --row-y: 6px;
 }
@@ -340,7 +341,7 @@ details[open] > summary .rl-chev {
     border-radius: 8px;
     background: var(--ink-2);
     color: var(--pane);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 16px;
     text-align: center;
@@ -706,10 +707,11 @@ details[open] > summary .rl-chev {
   width: var(--av, 20px);
   height: var(--av, 20px);
   border-radius: 50%;
-  font-size: calc(var(--av, 20px) * 0.44);
+  /* Two capitals at 12px are wider than the circle. The full name always stands beside the avatar. */
+  font-size: calc(var(--av, 20px) * 0.5);
   font-weight: 650;
   line-height: 1;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   background: oklch(var(--av-bl) var(--av-bc) var(--h));
   color: oklch(var(--av-fl) var(--av-fc) var(--h));
   user-select: none;

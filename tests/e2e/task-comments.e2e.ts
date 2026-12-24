@@ -209,8 +209,8 @@ async function openSmallPr(page: Page): Promise<string> {
   // The fake remote has a branch "feature", so the task branch takes the prefix "task/" (the reset removes those branches).
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
   await primary(page).click();
   const dialog = page.getByRole("dialog");
@@ -599,8 +599,8 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText(/^The plan is ready: small, /, { timeout: 60_000 });
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(/^Your change in 2 repositories is ready(: [^.]+)?\.$/, { timeout: 180_000 });
   await primary(page).click();
   const dialog = page.getByRole("dialog");

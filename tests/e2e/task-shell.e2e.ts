@@ -241,9 +241,9 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   await expect(plan.getByRole("checkbox", { name: "Allow bun run gen *" })).toBeChecked();
   await expect(plan.getByRole("checkbox", { name: "Allow node scripts/seed.js" })).not.toBeChecked();
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
-  // The approval shows the first-use warning. Cancel sends nothing and gives the focus back to the primary button.
+  // One confirm names both first-use warnings. Cancel sends nothing and gives the focus back to the primary button.
   await primary(page).click();
+  await expect(dialog).toContainText("The app will run these commands in a copy of the repository:");
   await expect(dialog).toContainText(WARNING_START);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
@@ -410,8 +410,8 @@ test("a fix step that changes no file asks; the approved checks switch gives the
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // The part base has no test file, so its test command fails with other error lines. spec.md section 6.7, Baseline: this is a new
   // failure. No red_before stop comes, and the fix runs start at once. The fix run changes no file, so the task asks at once. The
@@ -506,8 +506,8 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
   await expect(page.getByText(`${REPO} into ${RELEASE}`)).toBeVisible();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // fix-setup-checks.md section 5.3: "Let Claude find a fix" is the main button. The first repair run names no cause, so the reason
   // comes back with the note and a Find a fix row.

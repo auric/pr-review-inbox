@@ -6,7 +6,8 @@
 // mutation of PR data broadcasts `changed`.
 // Improve prompt: a new start replaces the running proposal. Nothing saves until the user applies the proposal.
 // Write description: the start and Discard post nothing. Only POST /prs/:id/description writes to Bitbucket.
-import { Hono } from "hono";
+import { type Env, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import {
@@ -22,10 +23,12 @@ import {
   improveInput,
   itemActionInput,
   type MovedConflict,
+  type RunSetup,
   replyRunInput,
   reviewRunInput,
   reviewStatsInput,
   riskDraftInput,
+  runSetup,
 } from "../../shared/dto";
 import { MAX_QUESTION } from "../../shared/review";
 import type { Live } from "../live";
@@ -63,6 +66,26 @@ const invalid = (e: z.ZodError, what: string) => (e.issues.some((i) => i.path[0]
 const notFound = (what: string) => ({ error: `${what} not found.` }) satisfies ApiError;
 const TELL_TEXT = `Write 1 to ${MAX_QUESTION.toLocaleString("en-US")} characters for Claude.`;
 
+const runProfile = validator("query", (v, c) => {
+  const r = reviewRunInput.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+});
+// validator("json") refuses an empty body that has a JSON content type. Here an empty body means the choices of the profile.
+const setupBody = createMiddleware<Env, string, { in: { json: RunSetup }; out: { json: RunSetup } }>(async (c, next) => {
+  const text = await c.req.text();
+  const r = runSetup.safeParse(text ? parseJson(text) : {});
+  if (!r.success) return c.json<ApiError>({ error: "Invalid checks or volume for this run." }, 400);
+  c.req.addValidatedData("json", r.data);
+  return next();
+});
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
 export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
   const { review, live } = opts;
   return new Hono()
@@ -94,25 +117,25 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       "/prs/:id/review",
       prParam,
       // A query, not a body: clients from before the profile option send no body.
-      validator("query", (v, c) => {
-        const r = reviewRunInput.safeParse(v);
-        return r.success ? r.data : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-      }),
+      runProfile,
+      setupBody,
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
         const { profile } = c.req.valid("query");
         if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.review(db, c.req.valid("param").id, profile);
+        const r = review.review(db, c.req.valid("param").id, profile, c.req.valid("json"));
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
       },
     )
-    .post("/prs/:id/rereview", prParam, (c) => {
+    .post("/prs/:id/rereview", prParam, runProfile, setupBody, (c) => {
       const db = review.open();
       if (!db) return c.json(unconfigured, 409);
-      const r = review.rereview(db, c.req.valid("param").id);
+      const { profile } = c.req.valid("query");
+      if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+      const r = review.rereview(db, c.req.valid("param").id, profile, c.req.valid("json"));
       if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
       if ("conflict" in r) return c.json(r.conflict, 409);
       return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
@@ -141,10 +164,7 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       "/prs/:id/explain",
       prParam,
       // docs/plans/review-v2/spec.md section 3.2. A query, as for the review start.
-      validator("query", (v, c) => {
-        const r = reviewRunInput.safeParse(v);
-        return r.success ? r.data : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-      }),
+      runProfile,
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
@@ -179,24 +199,16 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
         return r.status === 201 ? c.json(r.item, 201) : c.json(r.item, 200);
       },
     )
-    .post(
-      "/prs/:id/describe",
-      prParam,
-      validator("query", (v, c) => {
-        const r = reviewRunInput.safeParse(v);
-        return r.success ? r.data : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-      }),
-      (c) => {
-        const db = review.open();
-        if (!db) return c.json(unconfigured, 409);
-        const { profile } = c.req.valid("query");
-        if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.describe(db, c.req.valid("param").id, profile);
-        if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
-        if ("conflict" in r) return c.json(r.conflict, 409);
-        return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
-      },
-    )
+    .post("/prs/:id/describe", prParam, runProfile, (c) => {
+      const db = review.open();
+      if (!db) return c.json(unconfigured, 409);
+      const { profile } = c.req.valid("query");
+      if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+      const r = review.describe(db, c.req.valid("param").id, profile);
+      if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
+      if ("conflict" in r) return c.json(r.conflict, 409);
+      return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
+    })
     .get("/prs/:id/describe", prParam, (c) => {
       const db = review.open();
       const r = db && review.description(db, c.req.valid("param").id);

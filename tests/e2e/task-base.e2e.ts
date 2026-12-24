@@ -143,8 +143,8 @@ test("a base that is gone at the build start offers Pick a base branch, and the 
   await taskBase({ remove: RELEASE });
   const before = await taskRemote();
   await taskPrefix(page);
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   await expect(status(page)).toHaveText(`Needs you: ${RELEASE} no longer exists in ${REPO}. Pick another base branch.`, {
     timeout: 60_000,
   });

@@ -36,7 +36,7 @@ import {
 } from "./model";
 import { RepoField } from "./RepoField";
 
-const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
+const kbd = "border border-rule-strong bg-transparent font-mono text-xs text-ink-2";
 const groupHead = "m-0 flex items-center gap-2 border-b bg-pane-2 px-4 pt-[9px] pb-1.5 text-xs font-semibold text-ink-2";
 
 export function TaskList(props: {

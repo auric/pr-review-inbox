@@ -51,7 +51,7 @@ import {
 } from "./model";
 
 // prototype/v3 kbd: an outlined mono key.
-const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
+const kbd = "border border-rule-strong bg-transparent font-mono text-xs text-ink-2";
 const groupHead = "m-0 flex items-center gap-2 border-b bg-pane-2 px-4 pt-[9px] pb-1.5 text-xs font-semibold text-ink-2";
 
 // The relative times in the rows change once a minute.
@@ -74,7 +74,8 @@ export function ListPane(props: {
   loading: boolean;
   repo: string | null;
   query: string;
-  empty: string;
+  // null: the detail pane says it.
+  empty: string | null;
   selected: number | null;
   focused: boolean;
   doneOpen: boolean;
@@ -275,7 +276,7 @@ export function ListPane(props: {
               </div>
             </div>
           ) : (
-            <p className="m-0 px-4 py-8 text-ink-2">{props.empty}</p>
+            props.empty && <p className="m-0 px-4 py-8 text-ink-2">{props.empty}</p>
           ))
         )}
       </div>
@@ -556,7 +557,7 @@ function RunWhyLine({ run, className }: { run: RunDto; className: string | undef
       <Badge
         variant={w.error ? "destructive" : "quiet"}
         data-run-chip={run.status}
-        className="h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold"
+        className="h-auto rounded-sm px-1.5 py-0 text-xs font-semibold"
       >
         {w.error ? <CircleAlert aria-hidden /> : run.status === "running" ? <LoaderCircle aria-hidden className="animate-spin" /> : null}
         {w.chip}

@@ -140,9 +140,9 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await proposal.getByRole("button", { name: `Skip ${PROPOSED}` }).click();
   await expect(proposal).toHaveCount(0);
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR per changed repository, about 6 changed lines.");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   const sent = page.waitForRequest((r) => r.method() === "POST" && /\/api\/tasks\/\d+\/plan$/.test(r.url()));
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   const bases = ((await sent).postDataJSON() as { bases?: { branch: string }[] }).bases;
   expect(bases?.map((b) => b.branch)).toEqual(["main", "main"]);
 
@@ -281,8 +281,8 @@ test("a submodule that changes after the PR opened: its own button, a dialog wit
   await openApp(page, `/tasks/${(created.json as { id: number }).id}`);
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click({ timeout: 60_000 });
   await expect(status(page)).toHaveText(/^The plan is ready/, { timeout: 60_000 });
-  await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
 
   // 1. Only PROJ1/app changed, so the part has one PR.
   await expect(primary(page)).toHaveText("Push and open the PR…", { timeout: 180_000 });
