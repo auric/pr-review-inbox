@@ -8,9 +8,14 @@ export function redact(value: string) {
   if (value) secrets.add(value);
 }
 
+// The text without the stored values. jenkins-logs.md section 3: a build log can hold a token of the app.
+export function redacted(text: string): string {
+  let out = text;
+  for (const s of secrets) out = out.replaceAll(s, "[redacted]");
+  return out;
+}
+
 // The only log output of the server. Never pass request headers.
 export function log(message: string) {
-  let line = message;
-  for (const s of secrets) line = line.replaceAll(s, "[redacted]");
-  console.log(line);
+  console.log(redacted(message));
 }

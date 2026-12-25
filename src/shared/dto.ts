@@ -54,7 +54,6 @@ import {
   BASH_TIMEOUT_MAX_SEC,
   BUILDS_AT_ONCE_CAP,
   CI_PASTE_MAX,
-  type CiCause,
   type CommandProposal,
   commandId,
   type ExternalKind,
@@ -2240,9 +2239,37 @@ export const taskCommentsInput = z.object({
     .refine((p) => new Set(p.map((x) => x.pr)).size === p.length, { message: "Give each PR once." }),
 });
 export type TaskCommentsInput = z.infer<typeof taskCommentsInput>;
-// POST /api/tasks/:id/parts/:part/ci (ps6-ps7-plan.md section 3): the end of the log of the failed build, as the user pasted it.
-export const taskCiInput = z.object({ version, log: z.string().trim().min(1).max(CI_PASTE_MAX) });
+// POST /api/tasks/:id/parts/:part/ci (jenkins-logs.md section 5, JL-1): "Let Claude find the cause". pr: the pull_request row of an open PR
+// of the part. build: the key of the failed build, or its name when the status has no key; null when the app holds no list of the builds,
+// then the first failed one counts. log: the end of its log, as the user pasted it.
+export const taskCiInput = z.object({
+  version,
+  pr: z.number().int().positive(),
+  build: z.string().min(1).max(1000).nullable(),
+  log: z.string().trim().min(1).max(CI_PASTE_MAX),
+});
 export type TaskCiInput = z.infer<typeof taskCiInput>;
+// POST /api/tasks/:id/parts/:part/ci/fix: "Let Claude fix it" and "Fix it anyway". step: the row of the finding (PartCiDto.step).
+export const taskCiFixInput = z.object({ version, step: z.number().int().positive() });
+export type TaskCiFixInput = z.infer<typeof taskCiFixInput>;
+// jenkins-logs.md section 4: the state of one red build at the commit of the PR. looking: the read-only run works or waits. failed: it
+// ended with no finding. change, other, unclear: the finding. fixing, fixed, no_change: the fix that the user started. A red build
+// without a row, a green build, and a build of an older commit have no state.
+export type CiState = "looking" | "failed" | "change" | "other" | "unclear" | "fixing" | "fixed" | "no_change";
+// step: the row of the look. pr: the pull_request row. why and lines: the finding. target: the builds of the target branch at the look as
+// one sentence, null when Bitbucket did not answer. error: only in state failed. summary: only in state no_change, Claude's own words.
+export type PartCiDto = {
+  step: number;
+  pr: number;
+  head: string;
+  build: { key?: string | undefined; name: string; url: string | null };
+  state: CiState;
+  why: string | null;
+  lines: string[];
+  target: string | null;
+  error: string | null;
+  summary: string | null;
+};
 // POST /api/tasks/:id/allow (spec.md section 6.21): one choice for each pattern that the step asks for. shellWarning: the first-use
 // warning of the commands that Claude runs is accepted.
 export const taskAllowInput = z.object({
@@ -2505,11 +2532,9 @@ export type TaskPartDto = {
   // first and the main PR last. Before the main PR opens, only the open PRs of the other repositories. null: no such PR. prId: the number on the forge. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
   // without one. fresh: the threads that wait for a sort. The routes set it.
   comments: PartCommentsDto[] | null;
-  // ps6-ps7-plan.md section 5, PS7a: the newest ci follow-up of the part (instruct purpose ci), null without one. step: its row. head: the
-  // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the
-  // log holds the quote. changed: true when the run committed its change, false when it changed no file, null otherwise (waiting,
-  // running, stopped, failed, or red checks).
-  ci: { step: number; head: string; cause: CiCause | null; quote: string | null; found: boolean; changed: boolean | null } | null; // The PR of the part: "Description may be out of date". null: no PR or no chip.
+  // jenkins-logs.md section 5, JL-1: the state of each red build of the PRs of the part that the user asked about, newest first.
+  ci: PartCiDto[];
+  // The PR of the part: "Description may be out of date". null: no PR or no chip.
   descriptionStale: DescriptionStale | null;
   // spec.md section 6.38, AC-PRG31: why the app waits for the user's click on this part and what to look at, as ready sentences. Absent:
   // the PR grant is off, the app still works, the part has its PR, or the wait needs no reason. A failed push has its text in the error of

@@ -229,6 +229,8 @@ export const SESSION_PURPOSES = [
   "resolve",
   // fix-setup-checks.md section 5.2: a read-only run that looks for why a setup or check command fails.
   "repair",
+  // jenkins-logs.md section 4: a read-only run that looks for the cause of a red build.
+  "look",
 ] as const;
 export type SessionPurpose = (typeof SESSION_PURPOSES)[number];
 // fix-setup-checks.md section 5.3: the repair rows of one part after its restart mark that the user started.
@@ -884,14 +886,18 @@ export type TaskSettings = z.infer<typeof taskSettings>;
 // docs/plans/review-v2/ps6-ps7-plan.md section 1 item 1: why an instruct step runs. message: the text of "Tell Claude". comments: the
 // sorted PR comments of a task PR. ci: the log of a failed build of a task PR.
 export const INSTRUCT_PURPOSES = ["message", "comments", "ci"] as const;
-// part-session.md section 2.3: the causes of a red build in implementResult.ci.
+// The causes of a red build in a ci row from before jenkins-logs.md JL-1.
 export const CI_CAUSES = ["code", "test", "infra", "unknown"] as const;
 export type CiCause = (typeof CI_CAUSES)[number];
+// jenkins-logs.md section 5, JL-1: what broke a red build. change: this PR. other: something else. unclear: the log does not show it.
+export const CI_CAUSED = ["change", "other", "unclear"] as const;
+export type CiCaused = (typeof CI_CAUSED)[number];
+export const CI_LINES_MAX = 3;
 // ps6-ps7-plan.md section 3: the characters of one pasted build log. The run keeps only its last OUTPUT_TAIL bytes.
 export const CI_PASTE_MAX = 1_000_000;
-// ps6-ps7-plan.md section 5, PS7a: the red build of a ci run. head: the pushed commit whose build failed. build: the first failed status
-// of that commit. text: the end of the log, at most OUTPUT_TAIL bytes; null until a server read (PS7b). result: Claude's cause and quote,
-// and whether the log holds the quote; null before the run ended, or when Claude gave no cause.
+// ps6-ps7-plan.md section 5, PS7a: the red build of a ci run. head: the pushed commit whose build failed. build: the failed status.
+// look: the step of the finding that the user chose to fix; its look detail names the log file, so text is null. null: a row from before
+// jenkins-logs.md JL-1, with the end of the log in text and Claude's cause in result.
 export const instructCi = z.object({
   pr: z.number().int(),
   head: z.string(),
@@ -902,8 +908,26 @@ export const instructCi = z.object({
     .object({ cause: z.enum(CI_CAUSES), quote: z.string(), found: z.boolean() })
     .nullable()
     .default(null),
+  look: z.number().int().nullable().default(null),
 });
 export type InstructCi = z.infer<typeof instructCi>;
+// jenkins-logs.md section 4: a look, the read-only run that finds the cause of one red build. pr: the pull_request row. head: its pushed
+// commit. log: the file name of the log in the ci folder of the task. facts: the lines of the app for context/ci-log.md. target: the
+// builds of the target branch as one sentence. result: the finding; lines holds only lines that the log holds. error: why it failed.
+export const ciLook = z.object({
+  pr: z.number().int(),
+  head: z.string(),
+  build: z.object({ key: z.string().optional(), name: z.string(), url: z.string().nullable() }),
+  log: z.string(),
+  facts: z.array(z.string()),
+  target: z.string().nullable(),
+  result: z
+    .object({ caused: z.enum(CI_CAUSED), why: z.string(), lines: z.array(z.string()) })
+    .nullable()
+    .default(null),
+  error: z.string().nullable().default(null),
+});
+export type CiLook = z.infer<typeof ciLook>;
 // pushback.md section 6.23.2: why Claude pushes back on a review point.
 export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 // The comments of a comment run. run: the reply run that sorted them; it owns the drafts. group: the group of the sort, null for none.
@@ -1103,6 +1127,8 @@ export const stepDetail = z.object({
   // spec.md section 6.18.6.
   instruct: instructDetail.nullable().default(null),
   update: updateDetail.nullable().default(null),
+  // jenkins-logs.md section 4: a row of kind question with item ci.
+  look: ciLook.nullable().default(null),
   resolve: z
     .object({ taskRepo: z.number().int(), paths: z.array(z.string()) })
     .nullable()
@@ -1525,15 +1551,23 @@ export const implementResult = z.object({
     .describe("The commands to allow, when Claude Code refused a command that the step needs."),
   notes: z.array(z.string().max(500)).max(20).default([]),
   // part-session.md section 2.3: the task IDs that the run ticked in the tasks file, the verdict on each review point (pushback.md
-  // section 6.23.2), and the cause of a red CI build (section 2.15).
+  // section 6.23.2), and what broke a red CI build (jenkins-logs.md section 2).
   ticked: z.array(z.string().max(40)).max(30).default([]).describe("The task IDs that you ticked in this run."),
   points: z.array(resultPoint).max(MAX_FINDINGS).default([]),
   // "Description may be out of date": a comment run names a reviewer request about the PR title or description.
   descriptionAsk: z.string().max(300).default("").describe("A reviewer request about the PR title or description. Empty when none."),
   ci: z
-    .object({ cause: z.enum(CI_CAUSES), quote: z.string().max(500) })
+    .object({
+      caused: z.enum(CI_CAUSED).describe("change: this PR broke the build. other: something else did. unclear: the log does not show it."),
+      why: z.string().max(300),
+      lines: z
+        .array(z.string().max(500))
+        .max(CI_LINES_MAX)
+        .describe("The lines of ./context/ci-log.md that show the cause, copied exactly."),
+    })
     .nullable()
-    .default(null),
+    .default(null)
+    .describe("Only in a run that looks for the cause of a red build. Else null."),
   // task-builder-v2.md section 6.3: a fix run of red checks says that the fault is outside the code. quote: a line of the check output.
   checkCause: z
     .object({ cause: z.enum(["env", "code"]), quote: z.string().max(500) })

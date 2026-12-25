@@ -368,6 +368,8 @@ The checks stay as they are. The undo touches only the problem paths. The app fi
 
 ### 2.15 Red Jenkins builds (refresh of ci-builds.md Layer C)
 
+jenkins-logs.md replaces this section. Since JL-1, Claude first finds the cause in a read-only run, and the fix waits for a click.
+
 **Package C1, no token**
 
 - The build-failed row (spec.md section 6.12) gets the primary button "Let Claude fix the build". It opens the box "Paste the end of the build log".
@@ -1259,6 +1261,7 @@ Phase machine (new).
 ```mermaid
 stateDiagram-v2
   [*] --> idle
+  idle --> following: GO if look
   idle --> following: GO if repair
   idle --> setup: GO if setup
   idle --> baseline: GO if baseline

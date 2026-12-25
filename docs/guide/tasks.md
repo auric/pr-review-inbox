@@ -420,17 +420,18 @@ A commit after the pull request opened stays local until you click "Push to <bra
 
 While the task waits for the review, the status also gives the Bitbucket build: "The build runs." or "The build passed.". A build line under the status links to the build page.
 
-When the build fails, the status says "The build of your PR failed: <name>." and the task needs you. To let Claude fix it:
+When the build fails, the status says "The build of your PR failed: <name>." and the task needs you. To let Claude look at it:
 
-1. Click "Let Claude fix the build".
+1. Click "Let Claude find the cause".
 2. Paste the end of the build log into the dialog. The app keeps only the last 64 KB of the log.
 3. Click "Send to Claude".
 
-The app reads no build server. Claude reads the log as data in the session of the part and finds the cause.
+The app reads no build server. Claude reads the log as data in the session of the part and finds the cause. In this run it can only read files.
 
-- When the code is at fault, Claude fixes it. The app runs your commands, commits the fix, and runs its own review. Then the view offers "Push to <branch>". Nothing pushes before that click.
-- When the cause is outside the code, Claude changes no file. The view says "Claude says the build failed outside the code: <line>." with "Go to the build", which opens the build page in your browser.
-- The Log shows the cause and the line that Claude quotes. It says when the app did not find that line in the log.
+- When this PR broke the build, the view says "This PR broke <name>: <reason>." Click "Let Claude fix it". The app then runs your commands, commits the fix, and runs its own review. After that, the view offers "Push to <branch>". Nothing pushes before that click.
+- When something else broke the build, the view says "Nothing to fix here. Something else broke <name>: <reason>." with "Go to the build", which opens the build page in your browser. "Fix it anyway" is in More.
+- When the log does not show the cause, the view says "Claude cannot tell what broke <name>: <reason>." The same buttons apply.
+- The view and the Log show the lines that prove the cause. The app drops a line that is not in the log.
 
 ### Tell Claude
 

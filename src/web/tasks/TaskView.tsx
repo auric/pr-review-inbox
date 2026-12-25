@@ -59,6 +59,7 @@ import { LogTab, stepId } from "./LogTab";
 import {
   type Action,
   type ActionKind,
+  buildCi,
   type CommentPicks,
   closeConfirm,
   closed as closedPart,
@@ -298,7 +299,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const [limitOpen, setLimitOpen] = useState(false);
   // The commands dialog: late is "Change the time limit", all is "Commands of this task", and line is the same one from FindLine.
   const [timeOpen, setTimeOpen] = useState<"late" | "all" | "line" | null>(null);
-  // The part of the open "Let <runner> fix the build" dialog.
+  // The part of the open "Let <runner> find the cause" dialog.
   const [ciPart, setCiPart] = useState<number | null>(null);
   const [limit, setLimit] = useState("");
   const [runLog, setRunLog] = useState<{ run: number; pr: boolean; raw: boolean; n: number } | null>(null);
@@ -737,9 +738,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "push-post":
       case "post-replies":
         return target && askPost(target, kind === "push-post");
-      case "fix-build":
+      case "find-cause":
         setErrorText(null);
         return target && setCiPart(target.id);
+      case "fix-build": {
+        const ci = target && failedStatus && buildCi(target, failedStatus);
+        return ci && send({ kind: "ci-fix", part: target.id, step: ci.step });
+      }
       case "update":
         return target && send({ kind: "update", part: target.id });
       case "undo-update":
@@ -863,7 +868,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const partFor = (a: Action) => (a.part === undefined ? part : (t.parts.find((x) => x.id === a.part) ?? null));
   // go-build is a link to the page of the failed build (BuildStatus.url). It opens only in the browser.
   const failedBuild = prBuild(t);
-  const buildName = (failedBuild && namedBuild(failedBuild)?.name) ?? null;
+  const failedStatus = failedBuild && namedBuild(failedBuild);
+  const buildName = failedStatus?.name ?? null;
+  const ciPr = t.parts.find((p) => p.id === ciPart)?.pr ?? null;
   const buildHref = webLink((failedBuild && namedBuild(failedBuild)?.url) ?? null);
   const external = { target: "_blank", rel: "noopener noreferrer" } as const;
   const button = (a: Action) =>
@@ -1396,11 +1403,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           {...(timeOpen === "line" && { finalFocus: () => document.getElementById("task-status") })}
         />
       )}
-      {ciPart !== null && (
+      {ciPart !== null && ciPr !== null && (
         <CiLogDialog
           runner={runner}
           build={buildName}
-          onSend={(log) => act.mutateAsync({ kind: "ci", part: ciPart, log })}
+          onSend={(log) => act.mutateAsync({ kind: "ci", part: ciPart, pr: ciPr, build: failedStatus?.key ?? buildName, log })}
           onClose={() => setCiPart(null)}
         />
       )}

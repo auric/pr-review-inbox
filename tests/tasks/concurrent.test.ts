@@ -347,6 +347,50 @@ describe("parts at the same time (spec.md section 6.20.6)", () => {
     SLOW,
   );
 
+  // jenkins-logs.md section 4: a look has the only driver of the task, so a start of the next part during it waits for its end.
+  test(
+    "AC-JL10: the next part does not start during a look at a red build, and it starts by itself after a Stop of the look",
+    async () => {
+      const s = await setup({ atOnce: 1, third: "base", scenario: { ...BUILD, seq: { "implement:look": [{ hang: true }] } } });
+      const { loop } = s.apps[0] as { jobs: ReviewJobs; loop: TaskLoop };
+      const wait = (on: boolean) =>
+        s.db.query("UPDATE task_part SET state = $to WHERE id = $id").run({ id: s.p2, to: on ? "abandoned" : "planned" });
+      s.db.query("UPDATE task_part SET state = 'abandoned' WHERE id = $id").run({ id: s.p3 });
+      wait(true);
+      loop.build(s.db, s.task);
+      await loop.idle(s.task);
+      expect(s.part(s.p1).state).toBe("self_reviewed");
+      const { head } = s.db.query("SELECT head FROM task_part WHERE id = $id").get({ id: s.p1 }) as { head: string };
+      const { id: pr } = s.db
+        .query(
+          `INSERT INTO pull_request (project, repo, pr_id, state, source_head, target_head, target_branch)
+          VALUES ('PROJ', 'repo', 7, 'OPEN', $head, $base, 'main') RETURNING id`,
+        )
+        .get({ head, base: s.base }) as { id: number };
+      s.db.query("UPDATE task_part SET pr = $pr, remote_pr = 7, state = 'pr_open', pushed = head WHERE id = $id").run({ pr, id: s.p1 });
+      s.db.query("INSERT INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $head, $stats, $builds, 1)").run({
+        pr,
+        head,
+        stats: JSON.stringify({ successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 }),
+        builds: JSON.stringify([{ key: "app", name: "app build", state: "FAILED", url: null }]),
+      });
+      const looks = () => s.implementCalls().filter((c) => c.stdin.includes("- Mode: look")).length;
+      const asked = await loop.ci(s.db, s.task, s.p1, { version: s.t().version, pr, build: "app", log: "Build failed." });
+      expect(asked.status).toBe(202);
+      await until(() => looks() === 1);
+      // The scheduler can start part 2 now. The call comes while the look runs.
+      wait(false);
+      loop.build(s.db, s.task);
+      await Bun.sleep(300);
+      expect(s.part(s.p2).state).toBe("planned");
+      expect(loop.stop(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await until(() => s.part(s.p2).state === "self_reviewed", 120_000);
+      expect([s.t().state, s.t().blocked_json]).toEqual(["implementing", null]);
+      await loop.idle(s.task);
+    },
+    SLOW,
+  );
+
   test(
     "three independent parts with a limit of 2: never more than two build, and the third starts when one ends",
     async () => {

@@ -44,7 +44,8 @@ import {
   taskMachine,
 } from "../../src/server/tasks/machine";
 import { decide } from "../../src/server/tasks/proposals";
-import { advance, advancePart, recoverTasks, SEND_STOPPED, stopForRun, TASK_CHANGED } from "../../src/server/tasks/tasks";
+import { advance, advancePart, ciState, recoverTasks, SEND_STOPPED, stopForRun, TASK_CHANGED } from "../../src/server/tasks/tasks";
+import type { CiState } from "../../src/shared/dto";
 import {
   ASK_STATES,
   type AskState,
@@ -119,6 +120,8 @@ const ENDED: Partial<Record<PhaseEventType, Row[]>> = { WAIT: [[null, "idle"]], 
 const PHASE_TABLE: Record<Phase, Partial<Record<PhaseEventType, Row[]>>> = {
   idle: {
     GO: [
+      // jenkins-logs.md section 4: a look at a red build comes before setup and baseline.
+      ["look", "following"],
       // fix-setup-checks.md section 6.1: a waiting repair row comes before a setup that is due again.
       ["repair", "following"],
       ["setup", "setup"],
@@ -742,14 +745,14 @@ describe("phase machine (part-session.md section 9.3.3)", () => {
           pairs++;
         }
       }
-    // idle GO alone has 2^8 combinations.
-    expect(pairs).toBeGreaterThan(256);
+    // idle GO alone has 2^9 combinations.
+    expect(pairs).toBeGreaterThan(512);
   });
 
-  test("GO with every fact true picks the repair run; without repair it picks setup; with no fact true it is refused", () => {
+  test("GO with every fact true picks the look or the repair run; without both it picks setup; with no fact true it is refused", () => {
     const all = Object.fromEntries(PHASE_GUARDS.map((g) => [g, true])) as PhaseContext;
     expect(phaseStep("idle", "GO", all)).toEqual({ can: true, to: "following" });
-    expect(phaseStep("idle", "GO", { ...all, repair: false })).toEqual({ can: true, to: "setup" });
+    expect(phaseStep("idle", "GO", { ...all, look: false, repair: false })).toEqual({ can: true, to: "setup" });
     expect(phaseStep("idle", "GO")).toEqual({ can: false, to: "idle" });
   });
 
@@ -761,6 +764,92 @@ describe("phase machine (part-session.md section 9.3.3)", () => {
     expect(phaseStep("following", "STOPPED")).toEqual({ can: true, to: "idle" });
     expect(phaseStep("following", "RUN_CUT", { ...NO_FACTS, firstCut: true })).toEqual({ can: true, to: "following" });
     expect(phaseStep("following", "RUN_CUT")).toEqual({ can: true, to: "idle" });
+  });
+});
+
+// jenkins-logs.md section 4: each row of the transition table. The state is a function of the step rows and of the build that the last sync
+// stored, so a row gives the rows after its event. restart: the state after an app restart, when recoverTasks failed the open rows.
+describe("the states of a red build (jenkins-logs.md section 4)", () => {
+  const HEAD = "a".repeat(40);
+  type Look = Parameters<typeof ciState>[0];
+  type Fix = Parameters<typeof ciState>[1];
+  const build = (state: "FAILED" | "SUCCESSFUL" | "INPROGRESS", head = HEAD, other = 1) => ({
+    head,
+    state: "failed" as const,
+    counts: { successful: 0, inProgress: 0, failed: (state === "FAILED" ? 1 : 0) + other, cancelled: 0, unknown: 0 },
+    builds: [
+      { key: "app", name: "app build", state, url: null },
+      { key: "qa", name: "QA tests", state: "FAILED" as const, url: null },
+    ],
+    readAt: 1,
+  });
+  const look = (state: Look["state"], caused: "change" | "other" | "unclear" | null = null): Look => ({
+    state,
+    detail: {
+      ...{ pr: 1, head: HEAD, build: { key: "app", name: "app build", url: null }, log: "1.log", facts: [], target: null, error: null },
+      result: caused && { caused, why: "Why.", lines: [] },
+    },
+  });
+  const fix = (state: Look["state"], result: NonNullable<Fix>["result"] = null, committed = false): Fix => ({ state, result, committed });
+  const rows: { name: string; look: Look; fix?: Fix; build?: ReturnType<typeof build>; to: CiState | null; restart: CiState | null }[] = [
+    // Red, and a click whose log the app cannot read, or whose build is green or runs again: the app writes no row (ci.test.ts).
+    { name: "Red: a click with a log starts the look", look: look("waiting"), to: "looking", restart: "failed" },
+    { name: "Looking: the run works", look: look("running"), to: "looking", restart: "failed" },
+    { name: "Looking: the run ends with a line of the log, this PR", look: look("ok", "change"), to: "change", restart: "change" },
+    { name: "Looking: the run ends with a line of the log, something else", look: look("ok", "other"), to: "other", restart: "other" },
+    { name: "Looking: not clear, or no line of the log", look: look("ok", "unclear"), to: "unclear", restart: "unclear" },
+    { name: "Looking: Stop gives Red back", look: look("cancelled"), to: null, restart: null },
+    { name: "Looking: the run fails or hits a limit", look: look("failed"), to: "failed", restart: "failed" },
+    // The newest look decides, so "Try again" is the first row again.
+    { name: "Failed look: Try again", look: look("waiting"), to: "looking", restart: "failed" },
+    { name: "Caused here: Let Claude fix it", look: look("ok", "change"), fix: fix("waiting"), to: "fixing", restart: "fixing" },
+    { name: "Caused elsewhere: Fix it anyway", look: look("ok", "other"), fix: fix("running"), to: "fixing", restart: "fixing" },
+    { name: "Not clear: Fix it anyway", look: look("ok", "unclear"), fix: fix("running"), to: "fixing", restart: "fixing" },
+    // A cut fix has the reason and Continue of every follow-up. Its row counts until a Stop.
+    { name: "Fixing: the run fails", look: look("ok", "change"), fix: fix("failed"), to: "fixing", restart: "fixing" },
+    {
+      name: "Fixing: changed files and green checks",
+      look: look("ok", "change"),
+      fix: fix("ok", "done", true),
+      to: "fixed",
+      restart: "fixed",
+    },
+    { name: "Fixing: a Stop after the commit", look: look("ok", "change"), fix: fix("ok", "stopped", true), to: "fixed", restart: "fixed" },
+    { name: "Fixing: no changed file", look: look("ok", "other"), fix: fix("ok", "no_change"), to: "no_change", restart: "no_change" },
+    {
+      name: "Fixing: Stop gives the finding back",
+      look: look("ok", "other"),
+      fix: fix("cancelled", "stopped"),
+      to: "other",
+      restart: "other",
+    },
+    { name: "Fixing: a step that did not start", look: look("ok", "unclear"), fix: fix("cancelled"), to: "unclear", restart: "unclear" },
+    {
+      ...{ name: "Fixed: the push gives a new commit", look: look("ok", "change"), fix: fix("ok", "done", true) },
+      ...{ build: build("FAILED", "b".repeat(40)), to: null, restart: null },
+    },
+    { name: "Any: the build is green", look: look("ok", "change"), build: build("SUCCESSFUL"), to: null, restart: null },
+    { name: "Any: the build runs again", look: look("ok", "change"), build: build("INPROGRESS"), to: null, restart: null },
+    { name: "Any: a new commit on the PR", look: look("running"), build: build("FAILED", "b".repeat(40)), to: null, restart: null },
+  ];
+  const open = (s: Look["state"]) => (s === "waiting" || s === "running" ? "failed" : s);
+  for (const r of rows)
+    test(r.name, () => {
+      const b = r.build ?? build("FAILED");
+      expect(ciState(r.look, r.fix ?? null, b)).toBe(r.to);
+      expect(ciState({ ...r.look, state: open(r.look.state) }, r.fix ? { ...r.fix, state: open(r.fix.state) } : null, b)).toBe(r.restart);
+    });
+
+  test("no stored build, no red build, and a list without the build", () => {
+    const found = look("ok", "change");
+    expect(ciState(found, null, null)).toBeNull();
+    expect(ciState(found, null, { ...build("SUCCESSFUL", HEAD, 0), builds: null })).toBeNull();
+    // Bitbucket did not list the builds, or the list is cut: the finding stays while a build of the commit is red.
+    expect(ciState(found, null, { ...build("FAILED"), builds: null })).toBe("change");
+    expect(ciState(found, null, { ...build("FAILED"), builds: [] })).toBe("change");
+    // A build without a key is found by its name.
+    const named = { ...found, detail: { ...found.detail, build: { name: "app build", url: null } } };
+    expect(ciState(named, null, build("SUCCESSFUL"))).toBeNull();
   });
 });
 
@@ -1135,6 +1224,7 @@ describe("machineMermaid", () => {
   test("the phase machine diagram (part-session.md section 9.3.7)", () => {
     expect(machineMermaid(phaseMachine)).toBe(`stateDiagram-v2
   [*] --> idle
+  idle --> following: GO if look
   idle --> following: GO if repair
   idle --> setup: GO if setup
   idle --> baseline: GO if baseline

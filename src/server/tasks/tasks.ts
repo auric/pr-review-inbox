@@ -13,11 +13,14 @@ import { oneLine } from "../../shared/consult";
 import {
   type AttachmentMeta,
   type BranchCheckDto,
+  type BuildDto,
+  type CiState,
   fileOnly,
   type IssueContext,
   type IssueSubtask,
   listedOnly,
   MAX_TASK_COMMANDS,
+  type PartCiDto,
   type PointerLeave,
   type RepoTaskSettingsDto,
   type RepoTaskSettingsInput,
@@ -55,8 +58,10 @@ import {
   blockedBranch,
   branchName,
   byKind,
+  type CiLook,
   INTERVIEW_QUESTIONS,
   INTERVIEW_TURNS,
+  type InstructDetail,
   type InterviewResult,
   interviewJsonSchema,
   interviewResult,
@@ -83,6 +88,7 @@ import {
   type SpecResult,
   type StartMode,
   type StepDetail,
+  type StepState,
   SUBTASKS_READ,
   specJsonSchema,
   specResult,
@@ -516,7 +522,8 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
           db.query(SQL.noteRestart).run({ task: id, ref: `${RESTART_REF}@${now}`, now });
         continue;
       }
-      const mine = open.filter((o) => o.task === id);
+      // jenkins-logs.md section 4: a cut look (kind question) leaves its part as it was. Its row only failed above.
+      const mine = open.filter((o) => o.task === id && o.kind !== "question");
       const cutParts = new Set(mine.map((o) => o.part));
       for (const part of cutParts) {
         const rows = mine.filter((o) => o.part === part);
@@ -716,8 +723,10 @@ const Q = {
     ON CONFLICT (pr, key) DO UPDATE SET source = excluded.source, json = excluded.json, fetched_at = excluded.fetched_at`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   partPr: `SELECT p.reviewers_json, ${DESCRIPTION_COLUMNS} FROM pull_request p WHERE p.id = $id`,
-  ciRow: `SELECT id, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
-    AND json_extract(detail_json, '$.instruct.purpose') = 'ci' ORDER BY id DESC LIMIT 1`,
+  // jenkins-logs.md section 4: the looks at the red builds of a part, and the newest fix of the finding of one look.
+  looks: "SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'question' ORDER BY id DESC",
+  lookFix: `SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
+    AND json_extract(detail_json, '$.instruct.ci.look') = $look ORDER BY id DESC LIMIT 1`,
   lowerPr: "SELECT state, source_head FROM pull_request WHERE id = $id",
   // The parts of the listed tasks (rowDtos). One pass over the open steps serves every part, because task_step has no index by part.
   rowParts: `SELECT p.*, pr.state AS pr_state, pr.source_head, ${BUILD_COLUMNS},
@@ -2119,14 +2128,45 @@ function needsBaseOf(steps: { kind: string; state: string; detail: TaskStepDto["
   return null;
 }
 
-// TaskPartDto.ci (ps6-ps7-plan.md section 5, PS7a): the newest ci follow-up row of the part.
-function partCi(db: Database, part: number): TaskPartDto["ci"] {
-  const row = db.query(Q.ciRow).get({ part }) as { id: number; detail_json: string } | null;
-  const info = row && stepDetail.parse(JSON.parse(row.detail_json)).instruct;
-  if (!row || !info?.ci) return null;
-  const r = info.ci.result;
-  const changed = info.result === "done" ? true : info.result === "no_change" ? false : null;
-  return { step: row.id, head: info.ci.head, cause: r?.cause ?? null, quote: r?.quote ?? null, found: r?.found ?? false, changed };
+// jenkins-logs.md section 4, the one state of a red build at the commit of the PR. look: the newest look at this build. fix: the newest fix
+// of its finding. build: what the last sync stored. null: Red without a question, or no state, because the build is green or the PR has
+// another commit. The red-build row of the page is the same in both.
+export function ciState(
+  look: { state: StepState; detail: CiLook },
+  fix: ({ state: StepState } & Pick<InstructDetail, "result" | "committed">) | null,
+  build: BuildDto | null,
+): CiState | null {
+  if (!build || build.head !== look.detail.head || build.counts.failed === 0) return null;
+  const { key, name } = look.detail.build;
+  const now = build.builds?.find((b) => (key ? b.key === key : b.name === name));
+  if (now && now.state !== "FAILED") return null;
+  if (look.state === "cancelled") return null;
+  if (look.state === "waiting" || look.state === "running") return "looking";
+  const finding = look.detail.result?.caused;
+  if (!finding) return "failed";
+  if (fix?.result === "done" || fix?.committed) return "fixed";
+  if (!fix || fix.state === "cancelled" || fix.result === "stopped") return finding;
+  return fix.result === "no_change" ? "no_change" : "fixing";
+}
+
+// The newest look per PR and build of the part, newest first.
+function partCi(db: Database, part: number): PartCiDto[] {
+  type Row = { id: number; state: StepState; detail_json: string };
+  const seen = new Set<string>();
+  return (db.query(Q.looks).all({ part }) as Row[]).flatMap((r): PartCiDto[] => {
+    const detail = stepDetail.parse(JSON.parse(r.detail_json)).look;
+    if (!detail) return [];
+    const { pr, head, build, target, result, error } = detail;
+    const id = `${pr} ${build.key ?? build.name}`;
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const f = db.query(Q.lookFix).get({ part, look: r.id }) as Row | null;
+    const fix = f && stepDetail.parse(JSON.parse(f.detail_json));
+    const state = ciState({ state: r.state, detail }, f && fix && { ...(fix.instruct as InstructDetail), state: f.state }, buildOf(db, pr));
+    if (state === null) return [];
+    const summary = state === "no_change" ? (fix?.summary ?? null) : null;
+    return [{ step: r.id, pr, head, build, state, why: result?.why ?? null, lines: result?.lines ?? [], target, error, summary }];
+  });
 }
 
 // docs/plans/task-builder-v2.md section 7.3: TaskDto.questions holds the blocking asks, and TaskDto.assumptions the others.

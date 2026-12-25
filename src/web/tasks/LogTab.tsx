@@ -14,19 +14,21 @@ import { cn } from "@/lib/utils";
 import type { TaskDto, TaskStepDto } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import type { RunStatus } from "../../shared/run-log";
-import { keptOutput, limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
+import { type CiLook, keptOutput, limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
 import { ClampText } from "../components/ClampText";
 import { CopyButton, OutputFold } from "../lib/CopyButton";
 import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
 import { ArgvLine } from "./CommandProposal";
 import {
+  CAUSED_TEXT,
   CI_CAUSE_TEXT,
   commentPr,
   isCi,
   isComments,
   type LogRow,
   logRows,
+  lookOf,
   patchText,
   repoAskLine,
   type SendGroup,
@@ -325,15 +327,16 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   const specItem = s.kind === "spec" && (s.item === "check" || s.item === "repair" || s.item === "commands") ? s.item : null;
   // fix-setup-checks.md section 7: the repair run is "Find a fix".
   const repair = s.kind === "fix" && s.item === "repair";
+  const cause = lookOf(s);
   const patch = d.patch ? patchText(d.patch, false) : null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <Icon aria-hidden className={cn("size-4 shrink-0", st.className)} />
         <span className="font-semibold">
-          {critic ? "Quick review" : specItem ? SPEC_ITEM[specItem] : repair ? "Find a fix" : KIND[s.kind]}
+          {critic ? "Quick review" : specItem ? SPEC_ITEM[specItem] : repair ? "Find a fix" : cause ? "Cause of a red build" : KIND[s.kind]}
         </span>
-        {s.item && !critic && !specItem && !repair && (
+        {s.item && !critic && !specItem && !repair && !cause && (
           <code translate="no" className="font-mono text-xs text-ink-2">
             {s.item}
           </code>
@@ -359,6 +362,7 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
       </div>
       {session && <p className="m-0 text-xs text-ink-2">{session}</p>}
       {repair && <RepairLines d={d} runner={runner} />}
+      {cause && <LookLines look={cause} runner={runner} />}
       {d.baseline && (
         <p className="m-0 text-xs text-ink-2">
           The approved checks on the part base, before the first step of {runner}. The fix steps compare with this run while the app version
@@ -445,6 +449,24 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
         </p>
       ))}
     </>
+  );
+}
+
+// jenkins-logs.md section 2: the finding of a look at a red build, or why it failed.
+function LookLines({ look, runner }: { look: CiLook; runner: string }) {
+  const r = look.result;
+  return (
+    <div className="grid gap-0.5 text-xs text-ink-2 [overflow-wrap:anywhere]">
+      <p className="m-0 text-foreground">
+        {r ? `${CAUSED_TEXT(r.caused, look.build.name, runner)}: ${r.why}` : (look.error ?? look.build.name)}
+      </p>
+      {r?.lines.map((l) => (
+        <code key={l} translate="no" className="font-mono text-foreground">
+          {l}
+        </code>
+      ))}
+      {look.target && <p className="m-0">{look.target}</p>}
+    </div>
   );
 }
 

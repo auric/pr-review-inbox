@@ -105,7 +105,9 @@ const ROUTES: Route[] = [
   { name: "fix", method: "POST", pattern: "parts/:part/fix", body: {} },
   // ps6-ps7-plan.md section 3: no seeded part has a PR of the app, so each state answers 409.
   { name: "comments", method: "POST", pattern: "parts/:part/comments", body: { prs: [{ pr: 1, threads: [101] }] } },
-  { name: "ci", method: "POST", pattern: "parts/:part/ci", body: { log: "Build failed." } },
+  { name: "ci", method: "POST", pattern: "parts/:part/ci", body: { pr: 1, build: "app-build", log: "Build failed." } },
+  // jenkins-logs.md section 5, JL-1: no seeded step is a finding.
+  { name: "ci-fix", method: "POST", pattern: "parts/:part/ci/fix", body: { step: 1 } },
   { name: "base", method: "PUT", pattern: "base", body: { branch: "main" } },
   { name: "file", method: "PUT", pattern: "files/:att", body: { include: true }, versioned: false },
   // task-builder-v2.md section 11.4: the seeded checklist row is done, so Reopen is a valid event in each state that is not final.

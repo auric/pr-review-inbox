@@ -441,7 +441,7 @@ describe("an update and a send on the spec part (spec-pr-path.md sections 3.4 an
 
   // SP-2 lifted the 409 of a message and of the PR comments (spec-edit.test.ts). A build fix is no plan edit.
   test(
-    "test 12: Let Claude fix the build gives 409 for the spec part",
+    "test 12: Let Claude find the cause gives 409 for the spec part",
     async () => {
       const s = await planned({ size: "large" });
       expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
@@ -450,7 +450,7 @@ describe("an update and a send on the spec part (spec-pr-path.md sections 3.4 an
       const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
       const pr = partOf(opened.body, 0).pr as number;
       s.prRow(pr, partOf(opened.body, 0).pushed as string, { failed: true });
-      expect(await s.post(`/parts/${spec.id}/ci`, { log: "error: the build failed" })).toMatchObject({
+      expect(await s.post(`/parts/${spec.id}/ci`, { pr, build: null, log: "error: the build failed" })).toMatchObject({
         status: 409,
         body: { error: SPEC_CI },
       });

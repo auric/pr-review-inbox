@@ -12,11 +12,14 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { initialTransition, transition } from "xstate";
+import type { BuildCounts, BuildStatus } from "../../shared/build";
 import { indentBlock, oneLine } from "../../shared/consult";
 import type {
+  BuildDto,
   TaskAllowInput,
   TaskAnswersInput,
   TaskAskInput,
+  TaskCiFixInput,
   TaskCiInput,
   TaskCommandListInput,
   TaskCommandsInput,
@@ -36,6 +39,8 @@ import {
   BASE_CHECK_AGE_MS,
   BUILT_PARTS,
   CHECK_STOPS,
+  CI_LINES_MAX,
+  type CiLook,
   type CommandKind,
   DEFAULT_TEST_GLOBS,
   EXCERPT_CUT,
@@ -78,9 +83,9 @@ import {
 } from "../../shared/task";
 import { APP_BUILD } from "../build";
 import { foundOf } from "../context/task-file";
-import { buildOf } from "../inbox/builds";
+import { BUILD_COLUMNS, buildOf, type RawBuild, toBuild } from "../inbox/builds";
 import type { Live } from "../live";
-import { log } from "../log";
+import { log, redacted } from "../log";
 import { removePathSync } from "../remove";
 import { DEFAULT_PROFILE, type Profile, SHIPPED_PROFILES } from "../review/catalog";
 import { identity } from "../review/clone";
@@ -104,6 +109,7 @@ import { askRow, changeOf, insertAssumed, moveAsk } from "./asks";
 import { buildShell, manifest, partRepoLines } from "./capabilities";
 import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, errorLines, excerptOf } from "./checks";
 import { addExternal, movedTasks, type NewExternal } from "./external";
+import { startable } from "./gates";
 import { movedReason } from "./gitstate";
 import {
   appFileSet,
@@ -730,11 +736,16 @@ export function fileLockHint(
   return ` Windows refused access to a file. Antivirus or another program can hold new files for a short time. Click "${again}".`;
 }
 
-// ps6-ps7-plan.md section 5, PS7a: the notes of a ci run, and the refusals of the ci route (section 3).
-export const CI_QUOTE_LOST = "The app did not find this line in the log.";
+// jenkins-logs.md sections 2 to 4: the notes of a look, and the refusals of the ci routes.
+export const CI_QUOTE_LOST = "The app did not find a line that Claude quoted in the log, so it left the line out.";
 export const CI_NO_CAUSE = "Claude gave no cause.";
 export const CI_PUSH_FIRST = "Push the new commits first.";
 export const CI_NOT_FAILED = "The build of the newest commit did not fail.";
+export const CI_NO_LIST = "Bitbucket did not answer, so the app does not know which build failed. Try again.";
+export const CI_GREEN = (name: string) => `${name} is green now. There is nothing to fix.`;
+export const CI_RUNS = (name: string) => `${name} runs again. Ask when it ends.`;
+const LOOK_RESTART = "The app stopped during the run.";
+export const CI_NO_FINDING = "This finding is not of the newest commit. Ask for the cause again.";
 export const CI_STOPPED = "Stopped. The app undid the work on the red build.";
 
 // The last max bytes of text. The cut skips UTF-8 continuation bytes, so no character breaks.
@@ -752,22 +763,57 @@ export function ciLogBody(text: string | null): string {
   return indentBlock(Bun.stripANSI((text ?? "").replaceAll("\r\n", "\n")).trimEnd()).replaceAll(/^ {4}/gm, "");
 }
 
-// AC-B401: context/ci-log.md of a ci run.
-export function ciLogFile(ci: InstructCi): ContextFile {
-  const log = ciLogBody(ci.text);
-  const build = ci.build ? ` "${oneLine(ci.build.name)}"` : "";
+// AC-B401: context/ci-log.md of a look, and of the fix of its finding. files: the files that the PR changes.
+export function ciLogFile(o: {
+  build: { name: string } | null;
+  head: string;
+  text: string | null;
+  facts?: readonly string[];
+  files?: readonly string[];
+  finding?: CiLook["result"];
+}): ContextFile {
+  const build = o.build ? ` "${oneLine(o.build.name)}"` : "";
+  const files = (o.files ?? []).map(oneLine);
+  const more = files.length > CI_FILES_MAX ? ` and ${files.length - CI_FILES_MAX} more` : "";
+  const facts = [
+    ...(files.length ? [`This PR changes these files: ${files.slice(0, CI_FILES_MAX).join(", ")}${more}.`] : []),
+    ...(o.facts ?? []),
+  ];
   return {
     name: "ci-log.md",
     text: [
       "# Build log",
       "",
-      `The build${build} of commit ${shortHash(ci.head)} failed. This is the end of its log, at most the last ${OUTPUT_TAIL / 1024} KB. Each line has a 4-space indent.`,
+      `The build${build} of commit ${shortHash(o.head)} failed.`,
       "",
-      indentBlock(log || "(no log)"),
+      ...(o.finding ? ["## Finding of the run before", "", `${CAUSED[o.finding.caused]} ${oneLine(o.finding.why)}`, ""] : []),
+      ...(o.finding?.lines.length ? [...o.finding.lines.map((l) => `    ${oneLine(l)}`), ""] : []),
+      ...(facts.length ? ["## Facts from the app", "", ...facts.map((x) => `- ${x}`), ""] : []),
+      "## Log",
+      "",
+      `This is the end of the log, at most the last ${OUTPUT_TAIL / 1024} KB. Each line has a 4-space indent.`,
+      "",
+      indentBlock(ciLogBody(o.text) || "(no log)"),
       "",
     ].join("\n"),
   };
 }
+const CI_FILES_MAX = 200;
+const CAUSED: Record<NonNullable<CiLook["result"]>["caused"], string> = {
+  change: "This PR broke the build.",
+  other: "Something else broke the build.",
+  unclear: "The cause is not clear.",
+};
+
+// jenkins-logs.md section 2: "app build passed, QA tests failed." with the states of Bitbucket. total: the count of all builds of the
+// commit, which can be more than the list holds.
+const BUILD_WORD: Record<string, string> = { SUCCESSFUL: "passed", FAILED: "failed", INPROGRESS: "running", CANCELLED: "cancelled" };
+export function buildList(list: readonly BuildStatus[], total = list.length): string {
+  if (!list.length) return "no build status.";
+  const cut = total > list.length ? ` Only ${list.length} of ${total} builds are listed.` : "";
+  return `${list.map((b) => `${oneLine(b.name)} ${BUILD_WORD[b.state] ?? "unknown"}`).join(", ")}.${cut}`;
+}
+const buildTotal = (c: BuildCounts) => c.successful + c.inProgress + c.failed + c.cancelled + c.unknown;
 
 type Point = { id: number; payload: FindingPayload };
 type FindingPushback = NonNullable<FindingPayload["pushback"]>;
@@ -875,7 +921,7 @@ type Ctx = {
   follow: number | null;
 };
 
-type DriverMode = "build" | "instruct" | "update";
+type DriverMode = "build" | "instruct" | "update" | "look";
 // ps4-plan.md section 2.5: the rows of a follow-up run, which map to the phase following.
 export const FOLLOW = "(kind = 'instruct' OR (kind = 'fix' AND item IN ('points', 'pushback')))";
 const isFollow = (r: { kind: string; item: string | null }) =>
@@ -883,6 +929,9 @@ const isFollow = (r: { kind: string; item: string | null }) =>
 // fix-setup-checks.md section 6.2: a repair row is a fix row with item repair. It leaves no work of its own.
 const NOT_REPAIR = "NOT (kind = 'fix' AND item IS 'repair')";
 const isRepair = (r: { kind: string; item: string | null }) => r.kind === "fix" && r.item === "repair";
+// jenkins-logs.md section 4: a look is a row of kind question with item ci. No other row has that kind, so no query of the build reads it.
+const LOOK = { kind: "question", item: "ci" } as const;
+const OTHER_PRS_MAX = 20;
 // What a driver does first with the uncommitted work of each part that builds (build-redesign.md section 2.2). false: nothing. true:
 // the Continue rule.
 type Reset = boolean;
@@ -1079,7 +1128,15 @@ const Q = {
   dropPrs: "DELETE FROM task_pr WHERE part = $part AND pushed IS NULL AND pr IS NULL AND remote_pr IS NULL",
   // ps4-plan.md section 1 item 8: the previous Claude run of a part, for the arm of a new usage reason.
   prevRun: `SELECT r.error_kind FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.id < $step
-    ORDER BY s.id DESC LIMIT 1`,
+    AND s.kind <> 'question' ORDER BY s.id DESC LIMIT 1`,
+  // jenkins-logs.md section 2: the branch that a PR merges into, and the builds of the other open PRs of its repository.
+  prTarget: "SELECT target_branch, target_head FROM pull_request WHERE id = $id",
+  otherBuilds: `SELECT p.pr_id, p.source_head, ${BUILD_COLUMNS} FROM pull_request p JOIN pr_build pb ON pb.pr = p.id
+    WHERE p.project = $project AND p.repo = $repo AND p.id <> $pr AND p.state = 'OPEN' ORDER BY p.pr_id DESC`,
+  // repo: null for the main repository.
+  ciPr: `SELECT NULL AS repo, head, pushed FROM task_part WHERE id = $part AND pr = $pr
+    UNION ALL SELECT task_repo, head, pushed FROM task_pr WHERE part = $part AND pr = $pr`,
+  newestLook: "SELECT id, state FROM task_step WHERE part = $part AND kind = 'question' ORDER BY id DESC LIMIT 1",
   // The tasks whose first reason is an armed usage reason, for the timers after an app restart.
   armed: `SELECT id FROM task WHERE state IN ('implementing', 'ready') AND json_extract(blocked_json, '$.kind') = 'usage'
     AND json_extract(blocked_json, '$.armed') = 1`,
@@ -1220,6 +1277,8 @@ export type LoopOptions = {
   now?: () => number;
   onPhase?: (s: PhaseStep) => void;
   platform?: NodeJS.Platform;
+  // jenkins-logs.md section 4: the click found another build state than the stored one.
+  syncNow?: () => unknown;
 };
 
 export function createLoop(opts: LoopOptions) {
@@ -1318,11 +1377,12 @@ export function createLoop(opts: LoopOptions) {
     c.phase = transition(phaseMachine, snap, event)[0].value as Phase;
     opts.onPhase?.({ task: c.id, part: c.part.id, from, event: event.type, to: c.phase });
   }
-  // The loop goes on only while the task builds with no reason. An instruct step or an update also runs in state ready.
+  // The loop goes on only while the task builds with no reason. An instruct step or an update also runs in state ready. A look runs beside
+  // the reason of the task and leaves it.
   const isLive = (c: Pick<Ctx, "db" | "id" | "mode">) => {
     const t = taskRow(c.db, c.id);
     const state = t?.state === "implementing" || (c.mode !== "build" && t?.state === "ready");
-    return !closing && !stopping.has(c.id) && state && !!t && !blocks(t);
+    return !closing && !stopping.has(c.id) && state && !!t && (c.mode === "look" || !blocks(t));
   };
   const held = (c: Pick<Ctx, "db" | "id">) => {
     const t = taskRow(c.db, c.id);
@@ -1490,7 +1550,7 @@ export function createLoop(opts: LoopOptions) {
           : other
             ? `Waiting for the build of ${other.key} to free the run slot.`
             : "Waiting for the other run to finish.";
-    reason(c.db, c.id, { kind: "slot", step, text });
+    if (c.mode !== "look") reason(c.db, c.id, { kind: "slot", step, text });
     await new Promise<void>((resolve) => {
       const off = review.onFree(resolve);
       slotWaits.set(c.id, () => {
@@ -1501,7 +1561,7 @@ export function createLoop(opts: LoopOptions) {
     slotWaits.delete(c.id);
     c.db.transaction(() => {
       const cur = taskRow(c.db, c.id);
-      if ((cur?.state === "implementing" || cur?.state === "ready") && blockedOf(cur)?.kind === "slot")
+      if (c.mode !== "look" && (cur?.state === "implementing" || cur?.state === "ready") && blockedOf(cur)?.kind === "slot")
         setBlocked(c.db, { task: c.id, version: cur.version }, null, now());
     })();
     if (!goes(c)) {
@@ -1689,6 +1749,7 @@ export function createLoop(opts: LoopOptions) {
       const own = appFiles(c);
       const before = (await dirty(c.trees)).filter((p) => !own.has(p));
       const repair = o.purpose === "repair";
+      const look = o.purpose === "look";
       let session =
         o.session !== undefined ? o.session : SESSION_MODES.has(mode) ? await sessionOf(c, o.purpose ?? "build", o.again === true) : null;
       // fix-setup-checks.md section 5.2: a repair run joins the part session only when it resumes it. So the first build run of a part
@@ -1700,28 +1761,30 @@ export function createLoop(opts: LoopOptions) {
       // check-fix.md item 1: a fix run that changes no file stops the fixes. spec.md section 6.18.2: a send that changes no file commits
       // nothing. A run that continues a cut run finishes kept changes, so it may change none. The command-made set after the run stays
       // out of the compare (fix-setup-checks.md section 4.2).
-      const snap = (mode === "fix" || mode === "instruct") && !repair && !o.extra?.length ? await seen(c.trees) : null;
+      const snap = (mode === "fix" || mode === "instruct") && !repair && !look && !o.extra?.length ? await seen(c.trees) : null;
       const answers = stepAnswers(c.db, c.id);
       // spec.md section 6.17: the task text and the included files as they are at this step. Section 6.20.3: a part gets the files of the
       // task and of its own sub-tasks only.
       const task = taskFilesOf(c.db, dataDir, c.t, filesFor(c));
-      const shell = shellOf(c, mode, item);
+      // jenkins-logs.md section 2: a look has only the read tools.
+      const shell = look ? null : shellOf(c, mode, item);
       // task-builder-v2.md section 4: the prompt states the tools of this run. A resolve run has no manifest.
       const repoSet = repoSettings(c.db, c.t.project, c.t.repo);
-      const caps = SHELL_STEPS.has(mode)
-        ? manifest(shell, {
-            repo: `${c.t.project}/${c.t.repo}`,
-            mode: repoSet.shellMode,
-            origins: originsOf(settings.config()),
-            isolateHome: repoSet.isolateHome,
-          })
-        : null;
-      const refused = SHELL_STEPS.has(mode) ? [...refusedOf(c.db, c.id)].map(refusedLine) : [];
+      const caps =
+        SHELL_STEPS.has(mode) && !look
+          ? manifest(shell, {
+              repo: `${c.t.project}/${c.t.repo}`,
+              mode: repoSet.shellMode,
+              origins: originsOf(settings.config()),
+              isolateHome: repoSet.isolateHome,
+            })
+          : null;
+      const refused = SHELL_STEPS.has(mode) && !look ? [...refusedOf(c.db, c.id)].map(refusedLine) : [];
       // task-comments.md section 3.6: the choice of the user holds until the commit of the comment run.
       const kept = mode === "fix" && !repair && c.db.query(Q.undrafted).get({ part: c.part.id }) !== null;
       const extra = [
         ...refused,
-        ...(SESSION_MODES.has(mode) ? repoAskLines(c.db, c.t) : []),
+        ...(SESSION_MODES.has(mode) && !look ? repoAskLines(c.db, c.t) : []),
         ...rejectedLines(c, item),
         ...(kept ? [ORDER_KEPT] : []),
         ...(userChanges(c.db, c.id).length ? [planChanged(c.part.kind === "spec")] : []),
@@ -1729,8 +1792,8 @@ export function createLoop(opts: LoopOptions) {
         ...(o.extra ?? []),
       ];
       const stepMd = o.step(attempt);
-      // spec.md section 6.21.5: a resolve step may make no new file, and a repair step makes none.
-      const failure = mode === "resolve" || repair ? o.failure : bashFailure(o.failure, bashLeft(c));
+      // spec.md section 6.21.5: a resolve step may make no new file, and a repair step and a look make none.
+      const failure = mode === "resolve" || repair || look ? o.failure : bashFailure(o.failure, bashLeft(c));
       let out: StepOutcome | null = null;
       const s = await startStep({
         db: c.db,
@@ -1774,7 +1837,7 @@ export function createLoop(opts: LoopOptions) {
         ...(o.points && { points: true }),
         ...(o.tries && { tries: o.tries }),
         ...(repair && { repair: true as const }),
-        ...(mayAskRepo(c, mode, repair) && { askRepo: true as const }),
+        ...(mayAskRepo(c, mode, repair || look) && { askRepo: true as const }),
         // spec-pr-path.md section 4.5: a follow-up of the spec part is a plan edit. A resolve run takes the merge of the target.
         ...(c.part.kind === "spec" && mode === "instruct" && { only: c.specDir }),
         dirtyBefore: before,
@@ -1787,6 +1850,8 @@ export function createLoop(opts: LoopOptions) {
       changed(c.id);
       if (s.status !== 202) {
         if ("blocked" in s) c.waited = true;
+        // The words of a reason, without the start that only a reason has.
+        if ("blocked" in s && look) failLook(c.db, o.row as number, s.blocked.text.replace(/^Needs you: /, ""));
         throw new Halt();
       }
       await s.done;
@@ -2546,15 +2611,160 @@ export function createLoop(opts: LoopOptions) {
     if (r.result.descriptionAsk.trim()) live.broadcast("changed", { prs: runsOf(k).map((x) => x.pr) });
   }
 
-  // AC-B401 and AC-B404: Claude's cause of the red build, kept in the run row. The quote counts only when ci-log.md holds it.
-  function judgeCi(c: Ctx, r: { step: number; result: ImplementResult }, ci: InstructCi) {
-    const got = r.result.ci;
-    const found = got !== null && quoteFound(got.quote, [{ tail: ciLogBody(ci.text) }]);
-    const d = stepDetailOf(c.db, r.step);
-    patchStep(c.db, r.step, {
-      instruct: { ...(d.instruct as InstructDetail), ci: { ...ci, result: got && { cause: got.cause, quote: got.quote, found } } },
-      notes: [...d.notes, ...(got === null ? [CI_NO_CAUSE] : found ? [] : [CI_QUOTE_LOST])],
+  // ---------- A look at a red build (jenkins-logs.md sections 2 to 4) ----------
+
+  const ciLogPath = (db: Database, id: number, name: string) => join(taskDir(dataDir, db, id), "ci", name);
+
+  // context/ci-log.md of a look or of the fix of its finding.
+  async function lookFile(c: Ctx, look: CiLook): Promise<ContextFile> {
+    const path = ciLogPath(c.db, c.id, look.log);
+    const at = c.db.query(Q.ciPr).get({ part: c.part.id, pr: look.pr }) as { repo: number | null } | null;
+    const tree = at ? c.trees.find((x) => (at.repo === null ? x.row.role === "main" : x.row.id === at.repo)) : undefined;
+    const base = !tree?.wt ? null : tree.row.role === "main" ? c.base : await startOf(c.db, c.part.id, c.trees, tree);
+    const names = tree?.wt && base ? await wtGit(tree.wt, ["diff", "--name-only", "-z", "--ignore-submodules=none", base, "HEAD"]) : "";
+    return ciLogFile({
+      ...{ build: look.build, head: look.head, facts: look.facts, finding: look.result },
+      text: existsSync(path) ? readFileSync(path, "utf8") : null,
+      files: names.split("\0").filter(Boolean),
     });
+  }
+
+  function failLook(db: Database, row: number, text: string) {
+    const d = stepDetailOf(db, row);
+    endStep(db, row, "failed", { ...d, look: { ...(d.look as CiLook), error: text } }, now());
+  }
+
+  // One look. "This PR broke it" and "something else" count only with a line that the log holds. A resume that failed before any tool call
+  // runs once more with a new session. A cap or a limit ends the look, and the user asks again.
+  async function lookRun(c: Ctx, first: number) {
+    const plan = readPlan(c);
+    if (!("error" in plan)) c.plan = plan;
+    let row = first;
+    for (let again = false; ; again = true) {
+      const look = stepDetailOf(c.db, row).look as CiLook;
+      const failure = await lookFile(c, look);
+      const step = (a: number) => partStepFile(c.plan, c.plan.parts, "look", a);
+      const { r } = await runStep(c, "instruct", LOOK.item, { allow: [], step, failure, row, purpose: "look", again });
+      if (!r || r.status === "cancelled") throw new Halt();
+      const d = stepDetailOf(c.db, row);
+      if (!r.result) {
+        if (r.resumed && r.events === 0 && !again && r.kind !== "usage_limit") {
+          patchStep(c.db, row, { notes: [...d.notes, RESUME_FAILED] });
+          row = requeue(c.db, c.id, row);
+          continue;
+        }
+        return failLook(
+          c.db,
+          row,
+          r.moved.length ? "The git state of the part changed during the run." : oneLine(r.text ?? "The run failed."),
+        );
+      }
+      const got = r.result.ci;
+      const body = ciLogBody(readFileSync(ciLogPath(c.db, c.id, look.log), "utf8"));
+      const said = [...new Set(got?.lines)].filter((l) => l.trim());
+      const lines = said.filter((l) => quoteFound(l, [{ tail: body }])).slice(0, CI_LINES_MAX);
+      patchStep(c.db, row, {
+        look: {
+          ...look,
+          result: {
+            caused: got && lines.length ? got.caused : "unclear",
+            why: oneLine(got?.why ?? "") || CI_NO_CAUSE,
+            lines: lines.map(oneLine),
+          },
+        },
+        notes: [...d.notes, ...(lines.length < said.length ? [CI_QUOTE_LOST] : [])],
+      });
+      return;
+    }
+  }
+
+  // The driver of one look. It never writes the state, the reason, or a commit of the part, so nothing of the task needs a restore.
+  async function driveLook(db: Database, id: number, partId: number, row: number) {
+    let c: Ctx | null = null;
+    const mine = claim(id, partId);
+    try {
+      if (!mine) throw new Error(WORKING);
+      const part = parts(db, id).find((p) => p.id === partId) as PartRow;
+      c = await context(db, taskRow(db, id) as TaskRow, part, "look");
+      c.phase = "idle";
+      send(c, { type: "GO" }, { look: true });
+      await lookRun(c, row);
+      send(c, { type: "RUN_DONE" }, { unchanged: true });
+    } catch (e) {
+      if (c && c.phase === "following") send(c, { type: "STOPPED" });
+      if (!(e instanceof Halt)) log(`Task ${id}: the look at the red build failed: ${noUrl((e as Error).message)}`);
+      const last = db.query(Q.newestLook).get({ part: partId }) as { id: number; state: string };
+      const open = last.state === "waiting" || last.state === "running";
+      // The app stop cancels the run too. Only a Stop of the user ends the look with no answer.
+      if (stopping.has(id)) {
+        if (open) endStep(db, last.id, "cancelled", stepDetailOf(db, last.id), now());
+      } else if (closing && (open || last.state === "cancelled")) failLook(db, last.id, LOOK_RESTART);
+      else if (open) failLook(db, last.id, e instanceof Halt ? "The run did not start." : noUrl((e as Error).message));
+    } finally {
+      if (mine) leave(active, id, partId);
+    }
+  }
+
+  // The checks of both ci routes: an open PR of the part whose pushed commit has a red build, and a part that takes a follow-up now.
+  function redBuild(
+    db: Database,
+    t: TaskRow,
+    partId: number,
+    pr: number,
+  ): { part: PartRow; on: PartPr; build: BuildDto } | { error: string } {
+    const part = parts(db, t.id).find((p) => p.id === partId);
+    const on = partPrs(db, partId, true).find((x) => x.pr === pr);
+    if (!part || !on) return { error: NO_TASK_PR };
+    if (part.kind === "spec") return { error: SPEC_CI };
+    const row = db.query(Q.ciPr).get({ part: partId, pr }) as { head: string | null; pushed: string | null } | null;
+    if (!row?.pushed || row.head !== row.pushed) return { error: CI_PUSH_FIRST };
+    const build = buildOf(db, pr);
+    if (!build || build.head !== row.pushed || build.counts.failed === 0) return { error: CI_NOT_FAILED };
+    const target = instructTarget(db, t, partId);
+    if ("error" in target) return { error: target.error };
+    if (drivers.has(t.id)) return { error: WORKING };
+    return { part, on, build };
+  }
+
+  // jenkins-logs.md section 3: each click reads the builds of the commit again. The stored list stands in when Bitbucket does not answer.
+  async function buildsNow(head: string | null): Promise<BuildStatus[] | null> {
+    if (head === null) return null;
+    const forge = await settings.provider().catch(() => null);
+    return forge ? forge.buildStatuses(head).catch(() => null) : null;
+  }
+  function stillRed(list: readonly BuildStatus[] | null, key: string | null): { status: BuildStatus } | { error: string } {
+    if (!list) return { error: CI_NO_LIST };
+    const status =
+      key === null ? list.find((b) => b.state === "FAILED") : (list.find((b) => b.key === key) ?? list.find((b) => b.name === key));
+    if (status?.state === "FAILED") return { status };
+    opts.syncNow?.();
+    const name = oneLine(status?.name ?? "");
+    return { error: status?.state === "SUCCESSFUL" ? CI_GREEN(name) : status?.state === "INPROGRESS" ? CI_RUNS(name) : CI_NOT_FAILED };
+  }
+
+  // jenkins-logs.md section 2, Facts: the builds of the commit, of the target branch, and of the other open PRs. target: null without an
+  // answer of Bitbucket.
+  function ciFacts(db: Database, on: PartPr, builds: string, branch: string, target: readonly BuildStatus[] | null) {
+    const others = (
+      db.query(Q.otherBuilds).all({ project: on.project, repo: on.repo, pr: on.pr }) as (RawBuild & {
+        pr_id: number;
+        source_head: string | null;
+      })[]
+    ).flatMap((r) => {
+      const b = toBuild(r, r.source_head);
+      const red = b?.builds?.filter((x) => x.state === "FAILED").map((x) => oneLine(x.name)) ?? [];
+      return b?.state === "failed" ? [`PR #${r.pr_id}: ${red.join(", ") || "names not known"}`] : [];
+    });
+    const rest = others.length > OTHER_PRS_MAX ? `; and ${others.length - OTHER_PRS_MAX} more PRs` : "";
+    const line = target && `On ${oneLine(branch)}: ${buildList(target)}`;
+    return {
+      target: line,
+      facts: [
+        `Builds of this commit: ${builds}`,
+        `Builds of the target branch: ${line ?? "Bitbucket did not answer."}`,
+        `Red builds of the other open PRs of this repository that the app follows: ${others.length ? `${others.slice(0, OTHER_PRS_MAX).join("; ")}${rest}.` : "none."}`,
+      ],
+    };
   }
 
   // The newest baseline row of the part (spec.md section 6.7, Baseline). stale: another app build or setup list ran it. changed: stale,
@@ -3711,6 +3921,8 @@ export function createLoop(opts: LoopOptions) {
     const info = stepDetailOf(c.db, f.id).instruct;
     const k = info?.purpose === "comments" ? info.comments : null;
     const ci = info?.purpose === "ci" ? info.ci : null;
+    // The finding that the user chose to fix. null: a row from before jenkins-logs.md JL-1.
+    const found = ci?.look == null ? null : stepDetailOf(c.db, ci.look).look;
     const allow = allFiles(c);
     const final = k?.threads.filter((t) => t.anyway).map((t) => t.shown ?? t.thread) ?? [];
     const step = (a: number) => {
@@ -3738,7 +3950,7 @@ export function createLoop(opts: LoopOptions) {
       k
         ? { allow, step, row: f.id, failure: commentsOf(c, k), purpose: "comments" }
         : ci
-          ? { allow, step, row: f.id, failure: ciLogFile(ci), purpose: "ci" }
+          ? { allow, step, row: f.id, failure: found ? await lookFile(c, found) : ciLogFile(ci), purpose: "ci" }
           : info
             ? { allow, step, row: f.id, instructions: info.text, purpose: "message" }
             : { allow, step, row: f.id, failure: reviewFailure(points), purpose: forced ? "review" : "points", points: true },
@@ -3746,7 +3958,6 @@ export function createLoop(opts: LoopOptions) {
     if (planNote) patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, planNote] });
     const back = info ? [] : judgePoints(c, r, points, forced);
     if (k) judgeComments(c, r, k);
-    if (ci) judgeCi(c, r, ci);
     // The run row holds the verdicts now, so each patch reads it again.
     const ran = () => stepDetailOf(c.db, r.step).instruct ?? (info as InstructDetail);
     if (!r.changed.length || r.unchanged) {
@@ -4187,7 +4398,8 @@ export function createLoop(opts: LoopOptions) {
     const r = db.query(Q.step).get({ id: row, task: id }) as { part: number; kind: StepMode; item: string };
     const attempt = (db.query(Q.attempt).get({ part: r.part, kind: r.kind, item: r.item }) as { n: number }).n;
     const next = insertStep(db, { task: id, part: r.part, kind: r.kind, item: r.item, attempt, state: "waiting" }, at);
-    const { instruct: info, findings, repair, asks } = stepDetailOf(db, row);
+    const { instruct: info, findings, repair, asks, look } = stepDetailOf(db, row);
+    if (look) patchStep(db, next, { look: { ...look, result: null, error: null } });
     if (asks.length) patchStep(db, next, { asks });
     // fix-setup-checks.md section 5.3: one more run of the same click does not count against REPAIR_MAX.
     if (repair) patchStep(db, next, { repair: { from: repair.from, step: repair.step, before: repair.before, again: true } });
@@ -6074,44 +6286,78 @@ export function createLoop(opts: LoopOptions) {
       return { status: 200, task: dto(db, id) };
     },
 
-    // POST /api/tasks/:id/parts/:part/ci (ps6-ps7-plan.md section 3, AC-B400): the pasted end of the log of a failed build goes to the
-    // part session as one waiting instruct row with purpose ci. The build must be the build of the pushed head. The log goes only into
-    // context/ci-log.md, never into the prompt.
-    ci(db: Database, id: number, partId: number, input: TaskCiInput): TaskResult {
+    // POST /api/tasks/:id/parts/:part/ci (jenkins-logs.md section 5, JL-1): a look at one red build with the pasted end of its log. The log
+    // goes into the ci folder of the task and into context/ci-log.md, never into SQLite or the prompt.
+    async ci(db: Database, id: number, partId: number, input: TaskCiInput): Promise<TaskResult> {
+      const t0 = load(db, id, input.version);
+      if ("status" in t0) return t0;
+      const at = redBuild(db, t0, partId, input.pr);
+      if ("error" in at) return conflict(db, id, at.error);
+      const to = db.query(Q.prTarget).get({ id: input.pr }) as { target_branch: string; target_head: string | null };
+      // The settings read each stored token here, so redacted() knows it.
+      const [now0, target] = await Promise.all([
+        buildsNow(at.build.head),
+        buildsNow(to.target_head),
+        settings.jira().catch(() => null),
+        settings.jenkins().catch(() => null),
+      ]);
+      const list = now0 ?? at.build.builds;
+      const red = stillRed(list, input.build);
+      if ("error" in red) return conflict(db, id, red.error);
       const t = load(db, id, input.version);
       if ("status" in t) return t;
-      const part = parts(db, id).find((p) => p.id === partId);
-      const pr = (db.query(Q.partPr).get({ id: partId }) as { pr: number | null } | null)?.pr ?? null;
-      const live = pr === null ? null : liveTaskPart(db, pr);
-      if (!part || pr === null || !live?.main || live.part !== partId) return conflict(db, id, NO_TASK_PR);
-      if (part.kind === "spec") return conflict(db, id, SPEC_CI);
-      if (part.head !== part.pushed) return conflict(db, id, CI_PUSH_FIRST);
-      const build = buildOf(db, pr);
-      if (!build || build.head !== part.pushed || build.counts.failed === 0) return conflict(db, id, CI_NOT_FAILED);
-      const target = instructTarget(db, t, partId);
-      if ("error" in target) return conflict(db, id, target.error);
-      if (drivers.has(id)) return conflict(db, id, WORKING);
-      const failed = build.builds?.find((b) => b.state === "FAILED") ?? null;
+      const still = redBuild(db, t, partId, input.pr);
+      if ("error" in still) return conflict(db, id, still.error);
+      const facts = ciFacts(db, at.on, buildList(list ?? [], buildTotal(at.build.counts)), to.target_branch, target);
+      const row = db.transaction(() => {
+        const { n } = db.query(Q.attempt).get({ part: partId, ...LOOK }) as { n: number };
+        const r = insertStep(db, { task: id, part: partId, ...LOOK, attempt: n, state: "waiting" }, now());
+        const { key, name, url } = red.status;
+        patchStep(db, r, {
+          look: { pr: input.pr, head: at.build.head, build: { ...(key && { key }), name, url }, log: `${r}.log`, ...facts },
+        });
+        const file = ciLogPath(db, id, `${r}.log`);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, tailText(redacted(input.log), OUTPUT_TAIL));
+        bump(db, id, t.version);
+        return r;
+      })();
+      // The end of a part or a merge can ask for the next part during the look, and start() drops that call.
+      if (start(db, id, () => driveLook(db, id, partId, row), "look"))
+        void drivers.get(id)?.then(() => {
+          if (!closing && startable(db, id)) kick(db, id);
+        });
+      changed(id);
+      return { status: 202, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/parts/:part/ci/fix: the fix of a finding, as one waiting instruct row with purpose ci. The user chose it, so the
+    // PR grant treats it as every other request (grant.ts G14).
+    async ciFix(db: Database, id: number, partId: number, input: TaskCiFixInput): Promise<TaskResult> {
+      const t0 = load(db, id, input.version);
+      if ("status" in t0) return t0;
+      const row = db.query(Q.step).get({ id: input.step, task: id }) as StepRow | null;
+      const look = row?.part === partId && row.kind === LOOK.kind ? stepDetailOf(db, row.id).look : null;
+      if (!look?.result) return conflict(db, id, CI_NO_FINDING);
+      const at = redBuild(db, t0, partId, look.pr);
+      if ("error" in at) return conflict(db, id, at.error);
+      if (at.build.head !== look.head) return conflict(db, id, CI_NO_FINDING);
+      const red = stillRed((await buildsNow(look.head)) ?? at.build.builds, look.build.key ?? look.build.name);
+      if ("error" in red) return conflict(db, id, red.error);
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      const still = redBuild(db, t, partId, look.pr);
+      if ("error" in still) return conflict(db, id, still.error);
       db.transaction(() => {
         const n = (db.query(Q.sends).get({ task: id, kind: "instruct" }) as { n: number }).n + 1;
         const r = insertStep(db, { task: id, part: partId, kind: "instruct", item: `B${n}`, state: "waiting" }, now());
         patchStep(db, r, {
           instruct: {
-            text: `Fix the build of part ${part.ord}`,
+            text: `Fix the build of part ${at.part.ord}`,
             part: partId,
             blockedBefore: blockedOf(t),
-            result: null,
-            committed: false,
             purpose: "ci",
-            comments: null,
-            ci: {
-              pr,
-              head: build.head,
-              build: failed && { name: failed.name, url: failed.url },
-              source: "paste",
-              text: tailText(input.log, OUTPUT_TAIL),
-              result: null,
-            },
+            ci: { pr: look.pr, head: look.head, build: look.build, source: "paste", text: null, look: input.step },
           },
         });
         setBlocked(db, { task: id, version: t.version }, null, now());

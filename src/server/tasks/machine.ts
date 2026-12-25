@@ -308,6 +308,8 @@ export type PhaseEvent = { type: (typeof PHASE_EVENTS)[number] };
 
 // part-session.md section 9.3.3, Context: the loop computes each fact from SQLite rows and the worktree before each send.
 export const PHASE_GUARDS = [
+  // jenkins-logs.md section 4: the driver of a look at a red build. No other driver sets it.
+  "look",
   // fix-setup-checks.md section 6.1: a waiting repair row after the restart mark.
   "repair",
   "setup",
@@ -347,6 +349,8 @@ export const phaseMachine = setup({
     idle: {
       on: {
         GO: [
+          // jenkins-logs.md section 4: before setup and baseline, so a question about a red build never starts the checks.
+          { guard: "look", target: "following" },
           // fix-setup-checks.md section 6.1: before setup, so a repair runs before a setup that is due again.
           { guard: "repair", target: "following" },
           { guard: "setup", target: "setup" },

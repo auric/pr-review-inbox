@@ -38,7 +38,7 @@ export const part = (o: Partial<TaskPartDto> = {}): TaskPartDto => ({
   blocked: null,
   instructRun: null,
   comments: null,
-  ci: null,
+  ci: [],
   descriptionStale: null,
   points: [],
   ...o,

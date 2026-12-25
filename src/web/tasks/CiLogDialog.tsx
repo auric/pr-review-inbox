@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// "Let <runner> fix the build" (docs/plans/review-v2/ps6-ps7-plan.md section 5, PS7a-B): the user pastes the end of the log of the
+// "Let <runner> find the cause" (docs/plans/review-v2/jenkins-logs.md section 5, JL-1): the user pastes the end of the log of the
 // failed build. The app reads no build server. Only Send sends the log (POST /api/tasks/:id/parts/:part/ci).
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -32,10 +32,10 @@ export function CiLogDialog(props: {
         onKeyDown={dialogKeys(() => !busy && props.onClose())}
       >
         <DialogHeader>
-          <DialogTitle>Let {runner} fix the build</DialogTitle>
+          <DialogTitle>Let {runner} find the cause</DialogTitle>
           <DialogDescription>
-            Paste the end of the log of the failed build{props.build ? ` “${props.build}”` : ""}. {runner} finds the cause and fixes the
-            code when the code is at fault. The app pushes nothing by itself.
+            Paste the end of the log of the failed build{props.build ? ` “${props.build}”` : ""}. {runner} reads it and tells you what broke
+            the build. It changes no file. You decide what comes next.
           </DialogDescription>
         </DialogHeader>
         <form

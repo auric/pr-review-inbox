@@ -177,7 +177,7 @@ test("a medium plan for a spec PR: the plan PR opens first, its approval builds 
   expect((await taskRemote()).creates).toHaveLength(1);
   // "Start without approval" starts code part 1 before the review ends. Its confirm names part 1. Cancel starts nothing.
   await page.getByRole("button", { name: "More actions" }).click();
-  await expect(page.getByRole("menuitem", { name: "Let Claude fix the build" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Let Claude find the cause" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Start without approval" }).click();
   await expect(dialog.getByRole("heading")).toHaveText(`Start ${KEY} without approval?`);
   await expect(dialog).toContainText("Colleagues have not approved the spec yet. Start building anyway?");

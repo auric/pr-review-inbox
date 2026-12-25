@@ -1,6 +1,6 @@
 # Jenkins logs for a red build of a task PR (PS7b, new design of 2026-12-24)
 
-Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is in work. The hold of the next part is removed (built on 2026-12-25). JL-1 starts after the PR grant.
+Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is built. The hold of the next part is removed (built on 2026-12-25). JL-1 is built on 2026-12-25 (section 5, "JL-1 as built"). JL-2 and JL-3 are open.
 
 This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan.md` sections 2.2 and 6. Migration, `ciMachine`, the `ci-mode` route, and "red-build fixes" (pushes without a click) are not in this design. They can come later.
 
@@ -20,7 +20,7 @@ This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan
 | The PR grant | No | no build read in `grant.ts` of the worktree |
 | "A reviewer asks for changes" | Not stopped, but hidden. The red build comes first in the row. | `task-status.ts:171-172` |
 
-**One behavior does not fit the rules of the user yet.** "Let Claude fix the build" changes code before it names a cause to you. Its causes (code, test, infra, unknown) do not say whose change broke the build (`task.ts:902`, `implement.ts:902-909`). JL-1 fixes that, and it can ship without Jenkins.
+**One behavior does not fit the rules of the user yet.** "Let Claude fix the build" changes code before it names a cause to you. Its causes (code, test, infra, unknown) do not say whose change broke the build (`task.ts:902`, `implement.ts:902-909`). JL-1 fixes that, and it can ship without Jenkins. Since JL-1 the cause comes first.
 
 ## Questions for you
 
@@ -133,7 +133,7 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 |---|---|---|---|
 | **JL-0** Log client and names | S, `implementer` | `src/server/ci/jenkins.ts`, `src/shared/build.ts` (key), `src/server/bitbucket/provider.ts`, `src/web/pr/build.ts`, `src/web/pr/Header.tsx`, `tests/support/fake-jenkins.ts`, their tests | **Now.** It touches no file of the PR grant. |
 | **JL-P** Probe | – | – | Dropped on 2026-12-24. The links hold the build number. |
-| **JL-1** Cause first (server) | L, `implementer-high` | `loop.ts`, `implement.ts`, `plan.ts`, `machine.ts`, `tasks.ts`, `routes.ts`, `src/shared/task.ts`, `src/shared/dto.ts`, `fake-claude.ts`, tests | After the grant is on main |
+| **JL-1** Cause first (server) | L, `implementer-high` | `loop.ts`, `implement.ts`, `plan.ts`, `machine.ts`, `tasks.ts`, `routes.ts`, `src/shared/task.ts`, `src/shared/dto.ts`, `fake-claude.ts`, tests | Built on 2026-12-25 |
 | **JL-2** Cause first (web) | M, `implementer` | `src/web/tasks/{model.ts,TaskView.tsx,CiLogDialog.tsx,LogTab.tsx,data.ts}`, tests, `task-ci.e2e.ts`, guide, screenshots, CHANGELOG | After JL-1 |
 | **JL-3** Read from Jenkins | M, `implementer` | `loop.ts`, `routes.ts`, a small `src/server/tasks/ci-log.ts`, `CiLogDialog.tsx`, `tests/e2e/serve.ts`, docs | After JL-2. CI13 passed on 2026-12-24. |
 
@@ -154,6 +154,17 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 - A build of each open PR of the part can be picked. The check "pushed" uses the row of that PR.
 - Tests: the state table; the look has no Edit, Write, or Bash; no commit after a look; a failed or cut look sets no reason; no setup or baseline before a look. Control: drop `readOnly`, and the tool test turns red.
 - Risk: the exceptions in the restart and failure paths of `loop.ts`. A read-only run also cannot have workflow agents (`claude.ts:763`), so a look leaves them out.
+
+**JL-1 as built** (spec.md section 6.28, AC-JL1 to AC-JL10)
+- A look is a task_step row of kind question with item ci. The kind was in the CHECK of migration 037, and no code used it. So JL-1 needs no migration.
+- The reason of the task stays in its place during a look. So a failed look has nothing to restore.
+- One driver works on a task at a time. So the PR grant and the next part wait for the end of a look, and then go on by themselves. Continue answers "Claude or the checks are working." until then.
+- A resume that fails before any tool call looks once more in a new session, as each other run. A turn cap or a usage limit ends the look.
+- `build` can be null: the app then has no stored list, and the first failed status counts.
+- `TaskPartDto.ci` has states, not only findings: `looking`, `failed`, `change`, `other`, `unclear`, `fixing`, `fixed`, and `no_change`. Red has no entry.
+- The page has "Look for the cause again" beside a finding. The table of section 4 does not have this event. The newest look decides.
+- The page shows one red build, as before: the first failed one of the newest PR. JL-2 adds the picker, the names of several red builds, the guide pictures, and the changelog line.
+- A ci row from before JL-1 that still waits runs as a fix with its own log. Its cause and quote stay in the Log tab. The red-build row does not show them.
 
 **JL-2**
 - The texts of section 2, one test per row, and the picker.

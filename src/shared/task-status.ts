@@ -31,6 +31,8 @@ export function rowPhase(s: Pick<TaskStepDto, "kind" | "item">): RowPhase | null
       if (s.item === "points" || s.item === "pushback" || s.item === "repair") return "following";
       return s.item === "review" || s.item === "critic" ? "judging" : "fixing";
     case "instruct":
+    // jenkins-logs.md section 4: a look at a red build. No other row has this kind.
+    case "question":
       return "following";
     case "check":
       return s.item === "setup" ? "setup" : s.item === "base" ? "baseline" : "checking";

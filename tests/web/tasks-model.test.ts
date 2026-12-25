@@ -13,6 +13,7 @@ import type {
   AttachmentMeta,
   BranchCheckDto,
   BuildDto,
+  PartCiDto,
   PartCommentsDto,
   PartWait,
   SubtaskDto,
@@ -25,6 +26,7 @@ import type {
   TaskStepDto,
 } from "../../src/shared/dto";
 import {
+  type CiLook,
   type CommandProposal,
   PATCH_LOST,
   REASON_EXITS,
@@ -684,7 +686,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
 
   // docs/plans/ci-builds.md, Layer A: the build rows come after the "not pushed" row.
   test("ready with a build: failed needs you, running and passed wait; Go to the PR stays", () => {
-    // ps6-ps7-plan.md section 5, PS7a-B: a failed build offers "Let Claude fix the build" first.
+    // jenkins-logs.md section 2: a failed build offers "Let Claude find the cause" first.
     const b = (state: BuildDto["state"], builds: BuildDto["builds"]): BuildDto => ({
       head: "a".repeat(40),
       state,
@@ -696,7 +698,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     const failed = at(b("failed", [{ name: "unit tests", state: "FAILED", url: null }]));
     expect(shape(failed)).toEqual({
       status: "The build of your PR failed: unit tests.",
-      primary: "Let Claude fix the build",
+      primary: "Let Claude find the cause",
       more: ["Go to the PR", "Close the task"],
       screen: "pr",
     });
@@ -2527,7 +2529,7 @@ describe("ps5-plan.md D4: the stage of a step row", () => {
       ["replan", null, null],
       ["push", null, null],
       ["pr", null, null],
-      ["question", null, null],
+      ["question", "ci", "following"],
     ];
     expect(cases.map(([kind, item]) => [kind, item, rowPhase({ kind, item })])).toEqual(cases);
   });
@@ -4627,9 +4629,9 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   });
 });
 
-// docs/plans/review-v2/ps6-ps7-plan.md section 5, PS7a-B, AC-B405: the red-build rows of a task PR, one test each. The paste dialog has
-// its test in tests/e2e/task-ci.e2e.ts.
-describe("AC-B405: the red-build rows of a task PR", () => {
+// docs/plans/review-v2/jenkins-logs.md section 2, AC-JL9: the red-build rows of a task PR, one test each. The paste dialog has its test in
+// tests/e2e/task-ci.e2e.ts.
+describe("AC-JL9: the red-build rows of a task PR", () => {
   const HEAD = "a".repeat(40);
   const URL_7 = "https://ci.example.invalid/job/app/7/";
   const failedBuild = (url: string | null = URL_7, head = HEAD): BuildDto => ({
@@ -4639,16 +4641,43 @@ describe("AC-B405: the red-build rows of a task PR", () => {
     builds: [{ name: "app build", state: "FAILED", url }],
     readAt: NOW,
   });
-  const red = (o: Partial<TaskPartDto> = {}) => building({ state: "ready", parts: [part({ ...PR_PART, build: failedBuild(), ...o })] });
-  const ci = (o: Partial<NonNullable<TaskPartDto["ci"]>> = {}): TaskPartDto["ci"] => ({
-    step: 30,
-    head: HEAD,
-    cause: "infra",
-    quote: "ERROR: cannot reach the package mirror",
-    found: true,
-    changed: false,
-    ...o,
-  });
+  const red = (o: Partial<TaskPartDto> = {}) =>
+    building({ state: "ready", parts: [part({ ...PR_PART, pr: 5, build: failedBuild(), ...o })] });
+  const ci = (o: Partial<PartCiDto> = {}): PartCiDto[] => [
+    {
+      step: 30,
+      pr: 5,
+      head: HEAD,
+      build: { name: "app build", url: URL_7 },
+      state: "other",
+      why: "The package mirror is down",
+      lines: ["ERROR: cannot reach the package mirror"],
+      target: "On main: app build failed.",
+      error: null,
+      summary: null,
+      ...o,
+    },
+  ];
+  const look = (o: Omit<Partial<TaskStepDto>, "id" | "kind">, result: CiLook["result"] = null, error: string | null = null) =>
+    step({
+      id: 30,
+      kind: "question",
+      part: 7,
+      item: "ci",
+      detail: stepDetail.parse({
+        look: {
+          pr: 5,
+          head: HEAD,
+          build: { name: "app build", url: URL_7 },
+          log: "30.log",
+          facts: [],
+          target: "On main: app build passed.",
+          result,
+          error,
+        },
+      }),
+      ...o,
+    });
   const ciSend = (o: Parameters<typeof instruct>[0] & { ci?: { cause: "code" | "infra"; quote: string; found: boolean } | null }) =>
     step({
       ...instruct(o),
@@ -4673,15 +4702,15 @@ describe("AC-B405: the red-build rows of a task PR", () => {
       }),
     });
 
-  test("the build-failed row: Let Claude fix the build on the part, then Go to the build and Go to the PR", () => {
+  test("the build-failed row: Let Claude find the cause on the part, then Go to the build and Go to the PR", () => {
     const v = view(red());
     expect(shape(v)).toEqual({
       status: "The build of your PR failed: app build.",
-      primary: "Let Claude fix the build",
+      primary: "Let Claude find the cause",
       more: ["Go to the build", "Go to the PR", "Close the task"],
       screen: "pr",
     });
-    expect([v.primary?.kind, v.primary?.part, v.more[0]?.kind, v.needsYou]).toEqual(["fix-build", 7, "go-build", true]);
+    expect([v.primary?.kind, v.primary?.part, v.more[0]?.kind, v.needsYou]).toEqual(["find-cause", 7, "go-build", true]);
     // spec.md section 6.12, part wait c: a PR outside the app waits for its author, not for the user.
     expect(shape(view(red({ adopted: true })))).toMatchObject({ primary: "Go to the PR", more: ["Close the task"] });
     // New commits that are not on the server come first: the build is of the old head.
@@ -4699,24 +4728,59 @@ describe("AC-B405: the red-build rows of a task PR", () => {
     expect(shape(view(t))).toEqual({ status: "Claude fixes the build of part 1.", primary: null, more: ["Stop"], screen: "build" });
   });
 
-  test("the no-change rows: the cause and the quote with Go to the build; a quote that the log does not hold gets its note", () => {
-    const infra = view(red({ ci: ci() }));
-    expect(shape(infra)).toEqual({
-      status: "Claude says the build failed outside the code: ERROR: cannot reach the package mirror.",
+  test("the looking row: Claude looks for the cause of the red build app build; Stop only", () => {
+    const t = { ...red(), canInstruct: false, working: true, steps: [look({ state: "running", endedAt: null })] };
+    expect(shape(view(t))).toEqual({
+      ...{ status: "Claude looks for the cause of the red build app build.", primary: null, more: ["Stop"] },
+      screen: "build",
+    });
+    expect(stageBadge(t, { id: 7, state: "pr_open" })).toBe("Cause of a red build");
+  });
+
+  test("the findings: the cause with its lines and the target branch, and the fix that fits it", () => {
+    const other = view(red({ ci: ci() }));
+    expect(shape(other)).toEqual({
+      status: "Nothing to fix here. Something else broke app build: The package mirror is down.",
       primary: "Go to the build",
-      more: ["Let Claude fix the build", "Go to the PR", "Close the task"],
+      more: ["Fix it anyway", "Look for the cause again", "Go to the PR", "Close the task"],
       screen: "pr",
     });
-    expect([infra.needsYou, infra.detail]).toEqual([true, null]);
-    const code = view(red({ ci: ci({ cause: "code", quote: "Build failed.", found: false }) }));
-    expect([code.status, code.detail]).toEqual([
-      "Claude changed no file for the red build: Build failed.",
-      "The app did not find this line in the log.",
+    expect([other.needsYou, other.detail]).toEqual([true, "“ERROR: cannot reach the package mirror” On main: app build failed."]);
+    const change = view(red({ ci: ci({ state: "change", why: "The test needs the new name.", lines: [], target: null }) }));
+    expect(shape(change)).toMatchObject({
+      status: "This PR broke app build: The test needs the new name.",
+      primary: "Let Claude fix it",
+      more: ["Go to the build", "Look for the cause again", "Go to the PR", "Close the task"],
+    });
+    expect([change.primary?.kind, change.primary?.part, change.detail]).toEqual(["fix-build", 7, null]);
+    expect(shape(view(red({ ci: ci({ state: "unclear", why: "Claude gave no cause." }) })))).toMatchObject({
+      status: "Claude cannot tell what broke app build: Claude gave no cause.",
+      primary: "Go to the build",
+    });
+  });
+
+  test("a failed look offers Try again, a fix without a change keeps Claude's words, and another PR or build gives the first row", () => {
+    const failed = view(red({ ci: ci({ state: "failed", why: null, lines: [], error: "Claude reached the turn cap." }) }));
+    expect([failed.status, failed.primary?.label, failed.primary?.kind]).toEqual([
+      "Claude could not look for the cause of app build: Claude reached the turn cap.",
+      "Try again",
+      "find-cause",
     ]);
-    expect(view(red({ ci: ci({ cause: null, quote: null }) })).status).toBe("Claude changed no file for the red build.");
-    // A run of an older head, a run that committed, and a run that failed or stopped leave the build-failed row.
-    for (const o of [{ head: "e".repeat(40) }, { changed: true }, { changed: null }])
+    const same = view(red({ ci: ci({ state: "no_change", summary: "The mirror is down." }) }));
+    expect([same.status, same.primary?.kind]).toEqual(["Claude changed no file for app build: The mirror is down.", "go-build"]);
+    for (const o of [{ pr: 99 }, { build: { name: "QA tests", url: null } }])
       expect(view(red({ ci: ci(o) })).status).toBe("The build of your PR failed: app build.");
+  });
+
+  test("the Log row of a look names it, with the finding and its lines, or with the error", () => {
+    const html = (s: TaskStepDto) =>
+      renderToStaticMarkup(createElement(LogTab, { t: { ...red(), steps: [s] }, runner: R, onRunLog: () => {} }));
+    const found = html(look({ state: "ok" }, { caused: "change", why: "The test needs the new name.", lines: ["ERROR: no name"] }));
+    expect(found).toContain(">Cause of a red build<");
+    expect(found).toContain("This PR broke app build: The test needs the new name.");
+    expect(found).toContain("ERROR: no name</code>");
+    expect(found).toContain("On main: app build passed.");
+    expect(html(look({ state: "failed" }, null, "The run failed."))).toContain("The run failed.");
   });
 
   test("the Log row of a red-build run names it, with the cause, the quote, and the found mark", () => {
@@ -5108,7 +5172,7 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     expect(approved.primary?.label).toBe("Go to the spec PR");
   });
 
-  test("pr_open with a failed build: the spec PR reads no build, so no Let Claude fix the build", () => {
+  test("pr_open with a failed build: the spec PR reads no build, so no Let Claude find the cause", () => {
     const failed: BuildDto = {
       head: "b".repeat(40),
       state: "failed",
@@ -5117,12 +5181,12 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
       readAt: NOW,
     };
     const v = focus(specTask([open({ build: failed }), waits]));
-    expect([v.primary, ...v.more].some((a) => a?.kind === "fix-build")).toBe(false);
-    // The same build on code part 1 offers the fix.
+    expect([v.primary, ...v.more].some((a) => a?.kind === "find-cause")).toBe(false);
+    // The same build on code part 1 offers the look.
     const red = focus(
       specTask([open({ state: "merged" }), code({ ...PR_PART, head: "a".repeat(40), build: { ...failed, head: "a".repeat(40) } })]),
     );
-    expect(red.primary?.kind).toBe("fix-build");
+    expect(red.primary?.kind).toBe("find-cause");
   });
 
   test("declined: Build without a spec PR drops the part, and Stop stays", () => {

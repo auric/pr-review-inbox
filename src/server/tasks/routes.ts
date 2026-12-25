@@ -32,6 +32,7 @@ import {
   taskAnswersInput,
   taskAskInput,
   taskBaseInput,
+  taskCiFixInput,
   taskCiInput,
   taskCommandListInput,
   taskCommandsInput,
@@ -180,7 +181,12 @@ export function createTaskRoutes(opts: {
 }) {
   const { review } = opts;
   const tasks = createTaskService({ review, settings: opts.settings, live: opts.live });
-  const loop = createLoop({ review, settings: opts.settings, live: opts.live });
+  const loop = createLoop({
+    review,
+    settings: opts.settings,
+    live: opts.live,
+    syncNow: () => opts.sync?.syncNow().catch((e) => log(`The sync after a build read failed: ${noUrl((e as Error).message)}`)),
+  });
   review.onStop(() => loop.shutdown());
   const prs = createPrOpener({
     review,
@@ -818,17 +824,29 @@ export function createTaskRoutes(opts: {
           return answer(c, loop.comments(db, id, part, c.req.valid("json")));
         },
       )
-      // ps6-ps7-plan.md section 3 (PS7a): "Let Claude fix the build" with the pasted end of the build log.
+      // jenkins-logs.md section 5, JL-1: "Let Claude find the cause" with the pasted end of the build log, and the fix of its finding.
       .post(
         "/tasks/:id/parts/:part/ci",
         partParam,
-        body(taskCiInput, `Give the task version and the end of the build log, at most ${CI_PASTE_MAX} characters.`),
+        body(taskCiInput, `Give the task version, the PR, the build, and the end of its log, at most ${CI_PASTE_MAX} characters.`),
         async (c) => {
           const db = openDb();
           if (!db) return c.json(unconfigured, 409);
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, loop.ci(db, id, part, c.req.valid("json")));
+          return answer(c, await loop.ci(db, id, part, c.req.valid("json")));
+        },
+      )
+      .post(
+        "/tasks/:id/parts/:part/ci/fix",
+        partParam,
+        body(taskCiFixInput, "Give the task version and the step of the finding."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, await loop.ciFix(db, id, part, c.req.valid("json")));
         },
       )
       .get("/tasks/:id/parts/:part/diff", partParam, async (c) => {

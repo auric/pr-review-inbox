@@ -149,7 +149,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
         s.db.query(sql).run(args);
       };
       const step = (
-        kind: "implement" | "push" | "pr" | "instruct",
+        kind: "implement" | "push" | "pr" | "instruct" | "question",
         state: "running" | "ok" | "failed" | "cancelled",
         detail: Parameters<typeof patchStep>[2] = {},
       ) => patchStep(s.db, insertStep(s.db, { task: s.task, part, kind, item: "x", state }), detail);
@@ -216,6 +216,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
           () => run("UPDATE task_pr SET error = NULL, state = 'changed' WHERE part = $p", { p: part }),
         ],
         ["G3 step", () => step("implement", "running"), dropSteps],
+        // jenkins-logs.md section 4: a look at a red build is a wait for its end, and no hold.
+        ["G3 look", () => step("question", "running"), dropSteps],
         ["G4 push", () => step("push", "failed", { notes: ["No."] }), dropSteps, cut],
         ["G4 pr", () => step("pr", "failed", { notes: ["No."] }), dropSteps, cut],
         ["G14 cancelled request", () => step("instruct", "cancelled"), dropSteps, stopped],
@@ -400,7 +402,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
 
       // Control: without a guard the call goes through. AC-PRG9: a decision of the interview does not count. The same for a minor point
       // without a confirmation, a blocker that the check settled, a blocker or a question that the user settled, a new file of the checks,
-      // a request with nothing to fix, and a stopped request before a newer one.
+      // a request with nothing to fix, a stopped request before a newer one, and a look that ended in any way (AC-JL10).
       assume("interview", null);
       item({ severity: "minor" });
       item({}, "discarded");
@@ -415,6 +417,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       step("instruct", "ok", ended("no_change"));
       step("instruct", "ok", ended("done"));
       step("instruct", "cancelled", { notes: [NO_POINTS] });
+      for (const state of ["ok", "failed", "cancelled"] as const) step("question", state);
       write();
       setGate(JSON.stringify({ ...JSON.parse(gate.d), madeNew: ["src/gen.ts"] }));
       now = "control";

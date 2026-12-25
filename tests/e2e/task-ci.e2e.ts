@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/ps6-ps7-plan.md section 5 (PS7a-B, AC-B405): a red build of a task PR in the browser. A small task opens its PR,
-// and the fake Bitbucket reports a failed build of the pushed head. "Let Claude fix the build" opens the paste dialog. The first run says
-// that the build failed outside the code and changes no file, so the row offers "Go to the build". The second run fixes the code: the
+// docs/plans/review-v2/jenkins-logs.md section 2 (AC-JL9): a red build of a task PR in the browser. A small task opens its PR, and the
+// fake Bitbucket reports a failed build of the pushed head. "Let Claude find the cause" opens the paste dialog. The look says that
+// something else broke the build, so the row offers "Go to the build", with "Fix it anyway" in More. The fix changes the code: the
 // checks, the commit, and the own review run, and the row offers "Push to <branch>". Nothing pushes before that click. No URL outside
 // the app. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
@@ -66,9 +66,8 @@ test("the README title says that the app works", () => expect(readFileSync("READ
 const BUILD_URL = "https://ci.example.invalid/job/app/7/";
 const MIRROR = "ERROR: cannot reach the package mirror";
 const LOG = `> bun install\n${MIRROR}\nBuild failed.\n`;
-// The first run: the cause is outside the code, and no file changes. The second run uses the fake default: cause code, a change.
-// delayMs: the wait after each stream line, so the following row shows for a few seconds.
-const INFRA = {
+// The look: something else broke the build. delayMs: the wait after each stream line, so the working row shows for a few seconds.
+const OTHER = {
   delayMs: 1000,
   implement: {
     summary: "The package mirror did not answer.",
@@ -78,7 +77,7 @@ const INFRA = {
     specChange: "",
     notes: [],
     coverage: NO_COVERAGE,
-    ci: { cause: "infra", quote: MIRROR },
+    ci: { caused: "other", why: "The package mirror did not answer.", lines: [MIRROR] },
   },
 };
 const CLAUDE = {
@@ -95,7 +94,8 @@ const CLAUDE = {
         ticks: { path: "*", ids: ["*"] },
       },
     ],
-    "implement:ci": [INFRA, { writes: [{ path: "repo/README.md", text: "# Sample works and builds\n" }] }],
+    "implement:look": [OTHER],
+    "implement:ci": [{ writes: [{ path: "repo/README.md", text: "# Sample works and builds\n" }] }],
   },
 } satisfies ClaudeScenario;
 
@@ -146,14 +146,14 @@ const more = async (page: Page, item: RegExp) => {
   await page.getByRole("menuitem", { name: item }).click();
 };
 async function paste(page: Page) {
-  const dialog = page.getByRole("dialog", { name: /^Let \S+ fix the build$/ });
+  const dialog = page.getByRole("dialog", { name: /^Let \S+ find the cause$/ });
   await expect(dialog).toContainText("app build");
   await dialog.getByLabel("End of the build log").fill(LOG);
   await dialog.getByRole("button", { name: /^Send to \S+$/ }).click();
   await expect(dialog).toBeHidden();
 }
 
-test("a red build of a task PR: paste the log, a cause outside the code changes nothing, a code fix waits for Push", async ({ page }) => {
+test("a red build of a task PR: paste the log, a cause outside the PR changes nothing, and the fix waits for Push", async ({ page }) => {
   test.setTimeout(600_000);
   await control("claude", CLAUDE);
   await openApp(page);
@@ -188,7 +188,7 @@ test("a red build of a task PR: paste the log, a cause outside the code changes 
   const pushed = (await taskRemote()).heads[branch] as string;
   expect(pushed).toBeTruthy();
 
-  // 2. The build of the pushed head fails. The row offers "Let Claude fix the build" first, and "Go to the build" in More.
+  // 2. The build of the pushed head fails. The row offers "Let Claude find the cause" first, and "Go to the build" in More.
   // A created PR of the fake reports a zero source head. With an empty thread list, the task PR reports its real heads from now on.
   await taskPrComments([]);
   await setBuilds(pushed, [{ key: "app", state: "FAILED", name: "app build", url: BUILD_URL }]);
@@ -196,39 +196,39 @@ test("a red build of a task PR: paste the log, a cause outside the code changes 
   await expect(status(page)).toHaveText("The build of your PR failed: app build.", { timeout: 60_000 });
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: the PR build failed");
   await expect(primary(page)).toHaveCount(1);
-  await expect(primary(page)).toHaveText(/^Let \S+ fix the build$/);
+  await expect(primary(page)).toHaveText(/^Let \S+ find the cause$/);
 
   // 3. The paste dialog: an empty log gets its sentence, and Cancel sends nothing.
   await primary(page).click();
-  const dialog = page.getByRole("dialog", { name: /^Let \S+ fix the build$/ });
+  const dialog = page.getByRole("dialog", { name: /^Let \S+ find the cause$/ });
   await dialog.getByRole("button", { name: /^Send to \S+$/ }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Paste the end of the build log.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   await expect(status(page)).toHaveText("The build of your PR failed: app build.");
 
-  // 4. The first run: Claude reads the log and says that the cause is outside the code. No file changes, so no commit.
+  // 4. The look: Claude reads the log and says that something else broke the build. No file changes, so no commit.
   await primary(page).click();
   await paste(page);
-  await expect(status(page)).toHaveText(/^\S+ fixes the build of part 1\.$/, { timeout: 60_000 });
-  await expect(status(page)).toHaveText(new RegExp(`^\\S+ says the build failed outside the code: ${MIRROR}\\.$`), { timeout: 120_000 });
+  await expect(status(page)).toHaveText(/^\S+ looks for the cause of the red build app build\.$/, { timeout: 60_000 });
+  await expect(status(page)).toHaveText("Nothing to fix here. Something else broke app build: The package mirror did not answer.", {
+    timeout: 120_000,
+  });
   // "Go to the build" is a link to the build page in a new tab. The test does not follow it.
   const go = page.getByRole("link", { name: /^Go to the build/ });
   await expect(go).toHaveAttribute("href", BUILD_URL.replace(/\/$/, ""));
   await expect(go).toHaveAttribute("target", "_blank");
   await page.getByRole("tab", { name: "Log" }).click();
-  const row = page.locator("[data-send]").first();
-  await expect(row).toContainText("Red build");
-  await expect(row).toContainText(`Cause: outside the code.`);
-  await expect(row.locator("[data-ci-found='true']")).toContainText(MIRROR);
+  const row = page.locator("[data-task-item]").first();
+  await expect(row).toContainText("Cause of a red build");
+  await expect(row.locator("code").filter({ hasText: MIRROR })).toBeVisible();
   expect((await taskRemote()).heads[branch]).toBe(pushed);
 
-  // 5. The second paste: Claude fixes the code. The checks, the commit, and the own review run. Nothing pushes by itself.
-  await more(page, /^Let \S+ fix the build$/);
-  await paste(page);
+  // 5. The fix that the user still wants. The checks, the commit, and the own review run. Nothing pushes by itself.
+  await more(page, /^Fix it anyway$/);
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });
   await expect(primary(page)).toHaveText(`Push to ${branch}`);
-  await expect(row).toContainText("Cause: the code.");
+  await expect(page.locator("[data-send]").first()).toContainText("Red build");
   expect((await taskRemote()).heads[branch]).toBe(pushed);
 
   // 6. Push to <branch> pushes the fix. After the sync reads the new PR head, it has no build yet.
