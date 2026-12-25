@@ -74,6 +74,8 @@ export const SALVAGE_EVENT = "salvage:";
 // The stored events of the second run of the removed variant "second-look" (review-practice-2026-11-27.md R2) carry this prefix. They
 // count as finder events.
 export const SECOND_LOOK_EVENT = "second:";
+// The events of the run of the variant "test-pass" (test-pass.md) get this prefix. They count as finder events.
+export const TEST_PASS_EVENT = "test:";
 // thorough-review.md D4: each event of arm k of a Thorough review gets this prefix. A one-run review stays untagged. Stored runs of the
 // removed variant "lenses3" carry it for passes 1 to 3. The events of a pass count as finder events.
 export const passEvent = (k: number) => `pass${k}:`;

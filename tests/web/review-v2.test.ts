@@ -553,7 +553,7 @@ describe("the profile list and the run setup of the review brief (docs/plans/set
     expect(profileSetupText(profile("p", { variants: ["what-else"] }), null)).toBe(`${base} 1 experimental switch.`);
     expect(profileSetupText(profile("p", { variants: ["submodules"] }), null)).toBe(`${base} Submodule changes.`);
     // A hidden variant has no editor control. An explain run ignores the variants.
-    expect(profileSetupText(profile("p", { variants: ["lists2", "request-scope"] }), null)).toBe(base);
+    expect(profileSetupText(profile("p", { variants: ["lists2", "request-scope", "test-pass"] }), null)).toBe(base);
     expect(profileSetupText(profile("p", { explain: true, variants: ["twice", "spec-focus"] }), null)).toBe(
       "default model, default effort. No reviewer agents. No skills or MCP servers.",
     );

@@ -73,6 +73,7 @@ import {
   type QuestionPayload,
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
+  type ReviewResult,
   recheckJsonSchema,
   recheckResult,
   replyJsonSchema,
@@ -80,9 +81,10 @@ import {
   reviewJsonSchema,
   type Severity,
   type ShownExplain,
+  testPassJsonSchema,
   verifyJsonSchema,
 } from "../../shared/review";
-import { CHECK_EVENT, LIMIT_HINTS, passEvent, RECHECK_EVENT, type RunEvent, SALVAGE_EVENT } from "../../shared/run-log";
+import { CHECK_EVENT, LIMIT_HINTS, passEvent, RECHECK_EVENT, type RunEvent, SALVAGE_EVENT, TEST_PASS_EVENT } from "../../shared/run-log";
 import { implementJsonSchema, runLimitsOf, type TaskRunKind } from "../../shared/task";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { PrRef } from "../../shared/types";
@@ -149,7 +151,11 @@ import {
   salvageAgent,
   secondCheckAgent,
   skillLines,
+  TEST_PASS_MIN_LINES,
   taskDescribeAgent,
+  testLines,
+  testPass,
+  testPassAgent,
   twice,
   VERIFIER,
   VERIFY_SPLIT,
@@ -202,6 +208,7 @@ import {
   questionsFile,
   rejectedFile,
   reworkable,
+  SALVAGE_NOTES,
   type Stack,
   salvageNotesFile,
   verdictFile,
@@ -301,6 +308,7 @@ import {
   buildRereviewPrompt,
   buildSalvagePrompt,
   buildSecondCheckPrompt,
+  buildTestPassPrompt,
   buildVerdictTalkPrompt,
   buildVerifyPrompt,
   noteSection,
@@ -421,6 +429,14 @@ export const verifyMaxTurns = (p: Pick<Profile, "maxTurns">, blocks: number, ris
   Math.max(12, Math.min(p.maxTurns, 10 + 3 * blocks + 6 * risks));
 // spec.md section 0: a discuss run gets min(profile.maxTurns, DISCUSS_MAX_TURNS).
 export const DISCUSS_MAX_TURNS = 40;
+// test-pass.md section 4: the review fields that the test pass does not give.
+const EMPTY_REVIEW: Omit<ReviewResult, "findings"> = {
+  summary: "",
+  risks: [],
+  questions: [],
+  answered: [],
+  coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+};
 // docs/plans/review-v2/jira-context.md section 3.1: one deadline covers all Jira reads at the start of a PR run, the parent reads too.
 export const JIRA_WAIT_MS = 15_000;
 // docs/plans/review-v2/jira-wait-attachments.md section 2: the deadline when the profile waits for the task.
@@ -1875,6 +1891,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const more = finder && !carry && whatElse(profile) && gates.live;
     if (finder && !carry && profile.variants.includes("what-else") && !more)
       log(`Review run ${j.id}: the variant what-else is off, because twice is on, or the live gate is off.`);
+    if (finder && !carry && profile.variants.includes("test-pass") && !testPass(profile))
+      log(`Review run ${j.id}: the variant test-pass is off, because twice or what-else is on.`);
     if (b || lost !== null) {
       // thorough-review.md section 3, rows A3 to A11: arm k runs the one-run tail of a full review in its own folder with its own runner.
       // D4: its event IDs start with pass<k>:, and arm 2 numbers its events from ARM_SEQ.
@@ -2054,10 +2072,37 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return e;
     }
     if (more) log(`Review run ${j.id}: no what-else turn, because the first turn gave no result with structured output.`);
+    const tests = finder && !carry && testPass(profile) ? { lines: testLines(changed), min: TEST_PASS_MIN_LINES } : null;
+    if (tests && tests.lines >= tests.min) {
+      const first = s?.o ?? o;
+      const t = await testPhase(j, ws, first, { profile, context, input, used, mcpServers }, (r) =>
+        judge(r, ws, profile, servers, gaps, null, [], instructions.sources, false, subs?.gitlinks),
+      );
+      find = { ...find, endedAt: now(), usage: addUsage(find.usage, t.usage) };
+      const events = [...first.events, ...t.events];
+      if (j.cancelled) return { ...cancelledEnding({ ...first, events }), usage: find.usage };
+      const { found: second, failed } = t;
+      const merged = mergeFound([{ k: 1, found }, ...(second ? [{ k: 2, found: second }] : [])], 2, {
+        gaps: failed !== undefined ? [`The test pass failed: ${failed}. Its findings are missing.`] : [],
+        events,
+      });
+      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
+      if ("status" in v) return v;
+      const e = notedBy(merged.outcome)(settled(merged, find, v));
+      if (e.result)
+        e.result.summary.testPass = {
+          ...tests,
+          found: second?.candidates.length ?? 0,
+          ...(failed !== undefined && { failed }),
+          ...(t.usage && { costUsd: t.usage.costUsd }),
+        };
+      return e;
+    }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
     const e = noted(settled(found, find, v));
     if (more && e.result) e.result.summary.whatElse = { found: 0, failed: "not sent" };
+    if (tests && e.result) e.result.summary.testPass = tests;
     return e;
   }
 
@@ -2219,6 +2264,95 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled) return cancelledCheck(o, s, "Salvage phase");
     if (s.status !== "completed") return salvageFailed(o, `The salvage run from its notes failed: ${s.text ?? s.kind}`, s);
     return { o: { ...s, init: o.init ?? s.init, events: [...o.events, mark, ...s.events.map(tag)] }, endedAt: now() };
+  }
+
+  // docs/plans/review-v2/test-pass.md section 4: the run of the variant "test-pass" in the same workspace, run row, and run slot, after
+  // the finder and its salvage. It is no resume (BRIEF 3.5), and it gets no file with the first findings. One agent, no Agent tool, no
+  // salvage. first: the finder outcome. validated: judge of this run. failed: why it gave no findings. The caller checks j.cancelled.
+  async function testPhase(
+    j: Job,
+    ws: Workspace,
+    first: RunOutcome,
+    r: {
+      profile: Profile;
+      context: ReviewContext;
+      input: PromptInput;
+      used: McpUse[];
+      mcpServers: Record<string, McpServerSpec>;
+    },
+    validated: (o: RunOutcome) => Promise<Ending | Found>,
+  ): Promise<{ events: RunEvent[]; usage: RunUsage | null; found: Found | null; failed?: string }> {
+    const { profile } = r;
+    rmSync(join(ws.context, SALVAGE_NOTES), { force: true });
+    const offset = first.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
+    const at = now();
+    const events: RunEvent[] = [
+      {
+        id: `${TEST_PASS_EVENT}start`,
+        seq: offset,
+        parent: null,
+        tool: "Pass",
+        target: "",
+        status: "ok",
+        note: "Test pass: one more run reads the changed tests.",
+        agent: null,
+        model: null,
+        tokens: null,
+        builtin: false,
+        startedAt: at,
+        endedAt: at,
+      },
+    ];
+    const tag = (e: RunEvent): RunEvent => ({
+      ...e,
+      id: TEST_PASS_EVENT + e.id,
+      parent: e.parent === null ? null : TEST_PASS_EVENT + e.parent,
+      seq: e.seq + offset + 1,
+    });
+    let usage: RunUsage | null = null;
+    const failed = (kind: string) => {
+      log(`Review run ${j.id}: the test pass failed: ${kind}. The first findings stay.`);
+      return { events, usage, found: null, failed: kind };
+    };
+    // No await between this check and run(), so a later Cancel reaches the new process.
+    if (j.cancelled) return { events: [], usage, found: null };
+    j.db.transaction(() => upsertEvents(j.db, j.id, events))();
+    notify(j.id);
+    try {
+      const o = await j.runner.run(
+        {
+          cwd: ws.work,
+          appDir: ws.app,
+          prompt: buildTestPassPrompt({ ...r.input, questions: false }),
+          schema: testPassJsonSchema(),
+          main: withMcp(testPassAgent(profile, { ...r.context, questions: false }), r.used, true),
+          maxTurns: Math.min(profile.maxTurns, DISCUSS_MAX_TURNS),
+          model: profile.model,
+          effort: profile.effort,
+          advisor: profile.advisor,
+          // With agents {}, the CLI gets no Agent tool.
+          agents: {},
+          mcpServers: r.mcpServers,
+        },
+        (es) => {
+          j.db.transaction(() => upsertEvents(j.db, j.id, es.map(tag)))();
+          notify(j.id);
+        },
+      );
+      usage = usageOf(o);
+      const own = o.events.map(tag);
+      events.push(...own);
+      j.db.transaction(() => upsertEvents(j.db, j.id, own))();
+      if (j.cancelled) return { events, usage, found: null };
+      // Only the findings join the review.
+      const out = o.result?.structured_output;
+      const structured_output = out && typeof out === "object" && { ...EMPTY_REVIEW, findings: (out as { findings?: unknown }).findings };
+      const judged = await validated(structured_output && o.result ? { ...o, result: { ...o.result, structured_output } } : o);
+      return "candidates" in judged ? { events, usage, found: judged } : failed(judged.kind ?? judged.status);
+    } catch (e) {
+      log(`Review run ${j.id}: the test pass stopped: ${noUrl((e as Error).message)}`);
+      return failed("process");
+    }
   }
 
   // docs/plans/review-v2/recheck-findings.md sections 6.2 and 6.8: the re-check of j.posted in the same workspace, run row, and run slot,

@@ -40,6 +40,7 @@ import {
 } from "../../shared/task";
 import { type AgentSpec, EXPLORER_AGENT, type McpServerSpec, NAME } from "./claude";
 import type { DiffFile } from "./diffmap";
+import { fileKind } from "./file-kind";
 import { SKILL_INDEX, SKILL_INDEX_AFTER } from "./skills";
 import { LOGIN } from "./stream";
 
@@ -840,6 +841,39 @@ export const WHAT_ELSE_PROMPT = [
   "4. Do new or changed tests assert the behavior, or only a fragile detail such as a substring?",
   "Report only new defects with a concrete trigger. Do not repeat earlier findings. Return no findings when you find nothing new.",
 ].join("\n");
+// docs/plans/review-v2/test-pass.md section 4: one more finder run for the changed tests of a full review. twice and what-else win.
+// The caller checks the run kind: a re-review, Explain, and every other run kind get no test pass.
+export const testPass = (p: Partial<Pick<Profile, "variants">>) => has(p, "test-pass") && !has(p, "twice") && !has(p, "what-else");
+// test-pass.md section 5: a review with fewer changed test lines gets no test pass.
+export const TEST_PASS_MIN_LINES = 200;
+export const testLines = (files: DiffFile[]) => changedLineCount(files.filter((f) => fileKind(f.path ?? f.oldPath ?? "") === "test"));
+// test-pass.md section 3.
+export const TEST_PASS_LINES = [
+  "You review the changed tests of one change, read-only. Another review reads the whole change.",
+  "Call git_diff with stat_only to list the changed files. Then read each changed test file and its diff.",
+  "Read product code only when a changed test calls it or checks its result. Report no defect in product code.",
+  "For each changed test, name the behavior that it protects. Then name the assertion that fails when that behavior breaks.",
+  "Report a test with one of these defects:",
+  "- It cannot fail, or it ends before its assertion runs.",
+  "- It checks a mock, a fixture, or a copy of the logic, and not the product code.",
+  "- Its expected value or its setup is wrong, so it accepts a wrong result or rejects a right one.",
+  "- It hides a failure: a missing await, a swallowed error, or an ignored exit code.",
+  "- It never runs: a wrong name, a missing registration, or a skip condition that is always true.",
+  "- It can hang, or it leaves state, files, or processes behind when a step fails.",
+  "- It needs a port, path, locale, clock, or test order that it does not set. Name the supported setup that breaks it.",
+  "A missing test is no defect here. An assertion that is only weak or narrow is no defect.",
+  "In trigger, name the product change or the setup, and the wrong test result.",
+  "Set category to test and module to core. Set severity to minor.",
+  "Use major only when the defect stops the build or hides a wrong result of this change.",
+  "Return no findings when the changed tests have none of these defects.",
+];
+// The one agent of the test pass. No profile prompt, check sections, language lists, skills, or Agent tool. The caller adds the MCP tools.
+export function testPassAgent(p: Profile, c: ReviewContext = NO_CONTEXT): AgentSpec {
+  return {
+    description: "Read-only review of the changed tests of one pull request.",
+    prompt: [...TEST_PASS_LINES, ...contextBlock(c), ...finderRules(p, false, c), ...doNotFlag(p), ...rubric(p), COVERAGE_RULE].join("\n"),
+  };
+}
 // docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the fix runs and the session runs only. Reply runs always
 // have its lines (probe G-CE-P).
 export const judgeProof = (p: Partial<Pick<Profile, "variants">>) => has(p, "judge-proof");

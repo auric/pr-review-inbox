@@ -45,6 +45,7 @@ import {
   setupText,
   shortHash,
   skillsText,
+  testPassText,
   unreadList,
   unreadText,
   whatElseText,
@@ -341,6 +342,7 @@ function RunRow({
   const runs = runsText(run.summary);
   const look = secondLookText(run.summary);
   const more = whatElseText(run.summary);
+  const tests = testPassText(run.summary);
   const unread = review ? unreadText(run.summary) : null;
   const unreadAt = unreadList(run.summary);
   const at = run.finishedAt ?? run.startedAt;
@@ -715,6 +717,11 @@ function RunRow({
           {more && (
             <li data-run-what-else>
               <span className="text-muted-foreground">What else?</span> {more}
+            </li>
+          )}
+          {tests && (
+            <li data-run-test-pass>
+              <span className="text-muted-foreground">Test pass:</span> {tests}
             </li>
           )}
           {unread && (

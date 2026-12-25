@@ -144,6 +144,9 @@ export const reviewJsonSchema = (explain = false): Record<string, unknown> => {
   return aiJsonSchema(explain ? r.omit({ answered: true }) : r);
 };
 
+// docs/plans/review-v2/test-pass.md section 4: the run of the variant "test-pass" gives findings and coverage only.
+export const testPassJsonSchema = (): Record<string, unknown> => aiJsonSchema(z.object({ findings: findingList(), coverage }));
+
 // ---------- Verify phase (docs/plans/review-v2/spec.md sections 1.6 to 1.8) ----------
 
 // The name verdicts belongs to the re-review verdicts below.

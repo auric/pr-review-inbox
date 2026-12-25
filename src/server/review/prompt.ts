@@ -166,6 +166,17 @@ export function buildPrompt(i: PromptInput): string {
   ].join("\n");
 }
 
+// docs/plans/review-v2/test-pass.md section 3: the run of the variant "test-pass". The agent prompt holds its rules.
+export function buildTestPassPrompt(i: PromptInput): string {
+  return [
+    "# Task",
+    "",
+    `Review the changed tests of the change ${i.mergeBase}..${i.head} in ./repo. Give the findings.`,
+    "",
+    ...common(i),
+  ].join("\n");
+}
+
 // docs/plans/review-v2/spec.md section 3.4: an explain run. The caller passes an empty note.
 export function buildExplainPrompt(i: PromptInput): string {
   return [

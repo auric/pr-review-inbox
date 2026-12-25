@@ -868,3 +868,7 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-25: reviewed language checks (eval:measure record)
 
 - lists2: inconclusive (2026-12-25, stored files), class arms, d -3.4 (-10.3 to +3.3) points, c 0.99 (0.94 to 1.04) whole run, j -0.022 (-0.224 to +0.196), 46 cases, 1 variant repeat. Probe: A second set with C# files, 23 cases: 21 of 41 bugs with it and 23 without it, also inconclusive. Control repeats: 1.
+
+### 2026-12-25: test-pass not measured (eval:measure record)
+
+- test-pass: not-measured (2026-12-25). No run has measured this extra pass over the changed tests.

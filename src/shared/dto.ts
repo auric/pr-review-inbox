@@ -242,6 +242,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
 // "build-record": docs/plans/review-v2/build-record.md, hidden. It changes only the comment runs of a task part. A reply run on a PR
 // of a live task part always has the record (probe G-BR-P).
+// "test-pass": docs/plans/review-v2/test-pass.md, hidden. One more finder run for the changed tests.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope", "git-history", "style55", "recheck", "recheck-plain", "architecture", "handoff", "line-history", "twice-small",
@@ -258,6 +259,7 @@ export const VARIANTS = [
   "spec-focus",
   "stack",
   "submodules",
+  "test-pass",
   "twice",
   "what-else",
 ] as const;
@@ -770,6 +772,10 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // failed: why the second turn gave no findings. "not sent": the first turn gave no result with structured_output. Absent: the
   // variant is off, twice wins, or the run is no full review. costUsd: the cost of the second turn; absent when it gave no usage.
   whatElse?: { found: number; failed?: string; costUsd?: number };
+  // docs/plans/review-v2/test-pass.md section 4: a run of the variant "test-pass". lines: the changed test lines. min: the limit. found:
+  // the candidates of the test pass before the check. Absent: lines < min, so no test pass ran. failed: why it gave no findings.
+  // costUsd: absent when it gave no usage.
+  testPass?: { lines: number; min: number; found?: number; failed?: string; costUsd?: number };
   // A stored run of the removed variant "twice-small". lines: the changed lines of the diff. ran: arm 2 started, or tried to start,
   // because lines <= max. Absent: any other run.
   twiceSmall?: { lines: number; max: number; ran: boolean };

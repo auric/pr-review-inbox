@@ -861,6 +861,15 @@ export const whatElseText = (s: RunSummary | null | undefined) =>
       : `The second turn found ${plural(s.whatElse.found, "more candidate")} before the check.`
     : null;
 
+// docs/plans/review-v2/test-pass.md section 4: the run setup line of a run of the variant "test-pass". null: the variant is off.
+export function testPassText(s: RunSummary | null | undefined): string | null {
+  const t = s?.testPass;
+  if (!t) return null;
+  if (t.failed !== undefined) return `The test pass failed (${t.failed}). The findings of the review stay.`;
+  if (t.found === undefined) return `No test pass ran. The change has ${plural(t.lines, "changed test line")}, and the limit is ${t.min}.`;
+  return `The test pass found ${plural(t.found, "more candidate")} before the check.`;
+}
+
 // The run setup line of a review run with changed files that no agent read. null: none, or the run did not count them.
 export const unreadText = (s: RunSummary | null | undefined) =>
   s?.unreadFiles ? `${plural(s.unreadFiles, "changed file")} that no agent read.` : null;

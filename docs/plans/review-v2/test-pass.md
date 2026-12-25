@@ -1,6 +1,6 @@
 # Test pass: a cheap extra review of changed tests
 
-Status: design of 2026-12-25. Nothing is built, and no paid run is approved.
+Status: design of 2026-12-25. WP-TP1 is built (2026-12-25) as the hidden variant `test-pass`. It is not measured. WP-TP2 is not built, and no paid run is approved.
 
 - **What it is:** one short extra run after the normal review. It reads only the changed tests and the code that they call.
 - **What it can bring:** the pilot found 5 more of 34 known test bugs, with no wrong finding. An ordinary second review found 3 more, so the proof is thin.
@@ -142,7 +142,7 @@ Chance to pass the bug rule, by simulation (chances vary strongly per bug):
 
 ## 7. Work packages, in order
 
-1. **WP-TP1, `implementer`: the hidden variant.**
+1. **WP-TP1, `implementer`: the hidden variant.** Built on 2026-12-25, not measured.
    - Files: `dto.ts` (variant, `testPass` summary field), `review.ts` (schema with findings and coverage only), `catalog.ts` (gate, lines, agent), `prompt.ts`, `jobs.ts`, `src/web/review/{model.ts,RunLine.tsx}`, `verdicts.json`, and the ledger block.
    - Reuse: the second-turn block (`jobs.ts:2055-2094`) and the removed second run of commit 1eda09c5.
    - Tests: a new `tests/review/test-pass.test.ts` with one test per row of section 4. `prompt.test.ts` proves that all default prompts keep their bytes.

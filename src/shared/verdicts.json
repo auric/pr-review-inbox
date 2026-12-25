@@ -193,6 +193,20 @@
     "reason": "Measured only on its own probe set.",
     "probe": "Probe 2026-12-04, 3 cases, 3 repeats: both problems each repeat against 1, 0, 1, no false finding, usage 0.52x."
   },
+  "test-pass": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-25",
+    "source": null,
+    "reason": "No run has measured this extra pass over the changed tests."
+  },
   "twice": {
     "state": "not-measured",
     "class": null,
