@@ -1,6 +1,6 @@
 # Test pass: a cheap extra review of changed tests
 
-Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The variant is not measured, and no paid run is approved.
+Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 is not approved. No gain is proven.
 
 - **What it is:** one short extra run after the normal review. It reads only the changed tests and the code that they call.
 - **What it can bring:** the pilot found 5 more of 34 known test bugs, with no wrong finding. An ordinary second review found 3 more, so the proof is thin.
@@ -103,6 +103,15 @@ The rules of these counts:
   - At most 1 wrong finding is added in tests.
   - The mean added cost is at most $1.18 per change.
 - One change of the text is allowed after it. A second look costs the same.
+- **Result of 2026-12-25 (one repeat, $64.50 with labels): go on.** The test pass ran in 14 of the 26 changes, and no run failed.
+
+| Limit | Result |
+|---|---|
+| At least 3 of the 20 missed test bugs are new | 3, in 3 PR groups |
+| At most 1 wrong finding is added in tests | 1 |
+| The mean added cost is at most $1.18 per change | $0.82, which is 23% of a normal review |
+
+- For information: d is +4.2 points (90% interval +1.1 to +8.9). j is +0.077, just above the limit of the fair test (+0.07). It compares two checks, so it holds the noise of the check too.
 - **It can never prove a gain.** The idea "tests only" came from these results, so r7 is the design set.
 
 **Fair test on r10 (29 changes, one repeat).** Same model, effort, CLI version, and no advisor. The order of the changes is random and fixed before the start.
@@ -142,12 +151,12 @@ Chance to pass the bug rule, by simulation (chances vary strongly per bug):
 
 ## 7. Work packages, in order
 
-1. **WP-TP1, `implementer`: the hidden variant.** Built on 2026-12-25, not measured.
+1. **WP-TP1, `implementer`: the hidden variant.** Built on 2026-12-25.
    - Files: `dto.ts` (variant, `testPass` summary field), `review.ts` (schema with findings and coverage only), `catalog.ts` (gate, lines, agent), `prompt.ts`, `jobs.ts`, `src/web/review/{model.ts,RunLine.tsx}`, `verdicts.json`, and the ledger block.
    - Reuse: the second-turn block (`jobs.ts:2055-2094`) and the removed second run of commit 1eda09c5.
    - Tests: a new `tests/review/test-pass.test.ts` with one test per row of section 4. `prompt.test.ts` proves that all default prompts keep their bytes.
    - Risk: more than 12 candidates switch the check to subagents. Record how often.
-2. **WP-TP2, `implementer`, after TP1: the eval.** Built on 2026-12-25, not measured. `verdict.ts` prints the numbers and the state of each limit of section 5 for this variant. A new test bug is one that the control misses and that no finding of the first pass raised.
+2. **WP-TP2, `implementer`, after TP1: the eval.** Built on 2026-12-25. `verdict.ts` prints the numbers and the state of each limit of section 5 for this variant. A new test bug is one that the control misses and that no finding of the first pass raised.
    - Files: `scripts/eval/run.ts` (the variant keeps the finder replay, and the new schema runs live), `score.ts`, `verdict.ts` (`ADD_ON`, pass-2 cost).
    - Tests: `tests/eval/{ab,harness,verdict}.test.ts`. One control mutation must fail: a replay that also changes the finder prompt.
    - Risk: a wrong call number replays the wrong recording. The test pass must run after the salvage.
