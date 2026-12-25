@@ -8,7 +8,7 @@
 // run the approved checks", and each switch to Most commands or to Unrestricted show their own dialog here.
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -221,28 +221,30 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
     then();
   };
   return (
-    <div className="grid gap-4 px-3 pb-3">
-      <SaveStatus
-        id={`${id}-status`}
-        state={state}
-        problem={
-          !commands
-            ? "A marked command is not saved. Fix it to save the list."
-            : !allow
-              ? "A marked pattern is not saved. Fix it to save the list."
-              : sec === null
-                ? `"Longest command" is not saved. ${TIMEOUT_PROBLEM}`
-                : "problem" in tests
-                  ? `"Test files" is not saved. ${tests.problem}`
-                  : Object.keys(problems).length
-                    ? "A marked task rule is not saved. Fix it to save the rule."
-                    : null
-        }
-        saved="Saved. The next step uses these commands."
-        onRetry={() => saver.request(0)}
-      />
+    <div className="grid gap-4 px-3 pt-1 pb-3">
       <RepoRules
         id={id}
+        status={
+          <SaveStatus
+            id={`${id}-status`}
+            state={state}
+            problem={
+              !commands
+                ? "A marked command is not saved. Fix it to save the list."
+                : !allow
+                  ? "A marked pattern is not saved. Fix it to save the list."
+                  : sec === null
+                    ? `"Longest command" is not saved. ${TIMEOUT_PROBLEM}`
+                    : "problem" in tests
+                      ? `"Test files" is not saved. ${tests.problem}`
+                      : Object.keys(problems).length
+                        ? "A marked task rule is not saved. Fix it to save the rule."
+                        : null
+            }
+            saved="Saved. The next step uses these commands."
+            onRetry={() => saver.request(0)}
+          />
+        }
         rows={rows.rules}
         problems={problems}
         onChange={(rules) => change({ rules }, true)}
@@ -420,7 +422,15 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
 }
 
 // The task rules of the repository. A value that a task sets for itself, such as its line budget, wins over the value here.
-function RepoRules(props: { id: string; rows: RuleRows; problems: RuleProblems; onChange: (rows: RuleRows) => void; onBlur: () => void }) {
+// status: the save state of the whole form. It shares the first heading row, so it takes no empty row while it says nothing.
+function RepoRules(props: {
+  id: string;
+  status: ReactNode;
+  rows: RuleRows;
+  problems: RuleProblems;
+  onChange: (rows: RuleRows) => void;
+  onBlur: () => void;
+}) {
   const { id, rows, problems } = props;
   const set = (patch: Partial<RuleRows>) => props.onChange({ ...rows, ...patch });
   const number = (field: "approvals" | "budget" | "maxOpen", label: string, help: string, min: number) => (
@@ -446,10 +456,13 @@ function RepoRules(props: { id: string; rows: RuleRows; problems: RuleProblems; 
     </Field>
   );
   return (
-    <FieldSet data-task-rules className="gap-3">
-      <FieldLegend variant="label" className="mb-0 font-semibold">
-        Plan and pull request rules
-      </FieldLegend>
+    <FieldSet data-task-rules aria-labelledby={`${id}-rules`} className="gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <span id={`${id}-rules`} className="text-sm font-semibold">
+          Plan and pull request rules
+        </span>
+        {props.status}
+      </div>
       <Field data-task-rule="specDir" data-invalid={problems.specDir ? true : undefined} className="gap-1">
         <FieldLabel htmlFor={`${id}-specDir`}>Plan folder</FieldLabel>
         <Input

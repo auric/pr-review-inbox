@@ -6,6 +6,7 @@
 // The data covers every inbox group and every thread turn. Task IDs use the fictional key ABC. A fake Jira serves each ABC task.
 // My PR 1004 shows Judge comments: verdicts with checked quotes, fix edits, and Apply into a temp clone that the demo makes and deletes.
 import "../tests/support/no-real-claude";
+import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -509,6 +510,14 @@ const SPEC_PR_KEY = "ABC-10740";
 // A task whose build asks for another repository (docs/plans/review-v2/add-repo.md section 2). The demo seeds it at the end of this file.
 const ASK_KEY = "ABC-10750";
 const ASK_TITLE = "Report the lock waits of a flush";
+// A task whose PR has two failed builds (docs/plans/review-v2/jenkins-logs.md section 2). The demo seeds it at the end of this file.
+// DEMO_RED_BUILDS=0 leaves it and its PR out: scripts/screenshots.ts keeps the counts of its pictures.
+const RED_KEY = "ABC-10760";
+const RED_TITLE = "Let the readers run during a flush";
+const RED_BRANCH = `task/${RED_KEY}-let-the-readers-run-during-a-flush`;
+const RED_WHY = "the build machine cannot reach the package mirror, so the install step stops before the code of this PR compiles";
+const RED_LINES = ["ERROR: cannot reach the package mirror mirror.example.test", "Install failed after 3 tries."];
+const withRed = process.env.DEMO_RED_BUILDS !== "0";
 // The fake CLI merges a match entry over the seq entry, so this one replaces the bash and implement fields of the ABC-10688 run.
 const ASK_DONE = {
   bash: [],
@@ -843,6 +852,26 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
         ],
       },
     },
+    // "Let Claude find the cause" of the failed QA build of ABC-10760. The log that the user pastes does not show the cause.
+    {
+      when: RED_KEY,
+      seq: {
+        "implement:look": [
+          {
+            implement: {
+              summary: "The log does not show the cause.",
+              done: true,
+              tests: [],
+              question: null,
+              specChange: "",
+              notes: [],
+              coverage: READ_FLUSH,
+              ci: { caused: "unclear", why: "The end of the log names no failed test and no error.", lines: [] },
+            },
+          },
+        ],
+      },
+    },
     // The same task without the added repository.
     {
       when: ASK_KEY,
@@ -1108,6 +1137,30 @@ const fixing = makePr({
   minutes: 20,
   description: "flush() takes the write lock per entry, so a long flush no longer blocks the readers.",
 });
+// The PR of ABC-10760. It has its own head commit, because the builds belong to a commit.
+const redHead = await (async () => {
+  const id = { name: "Jordan Doe", email: `${FAKE_USER}@example.test` };
+  const env = {
+    ...gitEnv(join(claudeDir, "empty.gitconfig")),
+    ...{ GIT_AUTHOR_NAME: id.name, GIT_AUTHOR_EMAIL: id.email, GIT_COMMITTER_NAME: id.name, GIT_COMMITTER_EMAIL: id.email },
+  };
+  const g = async (args: string[]) => (await git(["--git-dir", remote.remote, ...args], { env })).trim();
+  const head = await g(["commit-tree", `${HEAD_A}^{tree}`, "-p", remote.target, "-m", `${RED_KEY} ${RED_TITLE}`]);
+  for (const ref of [`refs/heads/${RED_BRANCH}`, "refs/pull-requests/1060/from"]) await g(["update-ref", ref, head]);
+  return head;
+})();
+const red = makePr({
+  project: "PROJ1",
+  repo: "sample-repo-4",
+  id: 1060,
+  title: `[${RED_KEY}] ${RED_TITLE}`,
+  author: me,
+  reviewers: [{ user: alex, status: "UNAPPROVED" }],
+  head: redHead,
+  branch: RED_BRANCH,
+  minutes: 30,
+  description: "flush() takes the write lock per entry, so the readers run between two entries.",
+});
 // Not on the dashboard. Paste its URL into the filter to follow it.
 const extra = makePr({
   project: "PROJ3",
@@ -1356,10 +1409,11 @@ const activities = new Map<Pr, () => S.Activity[]>([
     },
   ],
   [extra, base],
+  ...(withRed ? [[red, none] as const] : []),
 ]);
 
 // Commits and changed files of each PR (plan v3 WP4). PR 81 has one commit after my review.
-// Every PR head is HEAD_A or HEAD_B of the demo remote, and every target head is remote.target.
+// Every PR head is HEAD_A, HEAD_B, or redHead of the demo remote, and every target head is remote.target.
 const [recorded] = fixture<{ values: Record<string, unknown>[] }>("pull-request-commits-page.json").body.values;
 const commit = (id: string, parent: string, message: string, author: User, minutes: number) => ({
   ...S.clone(recorded),
@@ -1391,6 +1445,7 @@ async function changesOf(head: string) {
 const CHANGES = new Map([
   [HEAD_A, await changesOf(HEAD_A)],
   [HEAD_B, await changesOf(HEAD_B)],
+  [redHead, await changesOf(redHead)],
 ]);
 
 // Merged and declined in phase 2. Both leave the dashboard and stay followed.
@@ -1436,7 +1491,7 @@ for (const [pr, list] of activities) {
 fake.routes[key("GET", S.DASHBOARD_PATH)] = (req) => {
   const role = new URL(req.url).searchParams.get("role");
   const open = Object.values(prs).filter((p) => p !== prs.authored && !(phase === 2 && closed.has(p)));
-  return { status: 200, body: S.onePage(role === "AUTHOR" ? [own, prs.authored, fixing] : open) };
+  return { status: 200, body: S.onePage(role === "AUTHOR" ? [own, prs.authored, fixing, ...(withRed ? [red] : [])] : open) };
 };
 
 // The fake Jira serves every ABC task of the listed PRs, with the PR title as the summary. Each task lists the fixture
@@ -1510,6 +1565,7 @@ realPrs(multi.forges.lib, multi.lib.remote);
 jira.addIssue(MULTI_KEY, "Count the lock waits");
 jira.addIssue(SPEC_PR_KEY, SPEC_PR_SPEC.title);
 jira.addIssue(ASK_KEY, ASK_TITLE);
+jira.addIssue(RED_KEY, RED_TITLE);
 // The task with sub-tasks: ABC-10733 is blocked by ABC-10732 in the tracker.
 jira.addSubtasks(
   SUB_KEY,
@@ -1542,6 +1598,18 @@ builds.set(HEAD_B, [
   { key: "unit", state: "FAILED", name: "unit tests", url: ciUrl("unit", 978) },
   { key: "lint", state: "SUCCESSFUL", name: "lint", url: ciUrl("lint", 413) },
   { key: "e2e", state: "INPROGRESS", name: "e2e", url: ciUrl("e2e", 120) },
+]);
+
+// ABC-10760: the app build also fails on the target branch, so the PR did not break it.
+const RED_BUILD = { key: "app", name: "app build", url: ciUrl("app", 231) };
+builds.set(redHead, [
+  { ...RED_BUILD, state: "FAILED" },
+  { key: "qa", state: "FAILED", name: "QA tests", url: ciUrl("qa", 58) },
+  { key: "lint", state: "SUCCESSFUL", name: "lint", url: ciUrl("lint", 414) },
+]);
+builds.set(remote.target, [
+  { ...RED_BUILD, state: "FAILED", url: ciUrl("app", 230) },
+  { key: "qa", state: "SUCCESSFUL", name: "QA tests", url: ciUrl("qa", 57) },
 ]);
 
 // The user's clone of PROJ1/sample-repo-4: a temp clone of the demo remote on the PR source branch at its head, outside the data
@@ -1961,36 +2029,49 @@ if (db && ownPr) {
   });
 }
 
-// ABC-10750 waits on a repository request (add-repo.md section 5.4). DEMO_REPO_ASK=0 leaves it out: scripts/screenshots.ts keeps the task
-// counts of its pictures.
-if (db && process.env.DEMO_REPO_ASK !== "0") {
-  const plan = toPlan(specResult.parse({ ...TASK_SPEC, title: ASK_TITLE }), remote.target, [], []);
-  const docs: Docs = { ...renderDocs(ASK_KEY, ASK_TITLE, "small", plan), version: 1, parsed: plan, approved: true };
-  const at = min(12);
+// A seeded small task of PROJ1/sample-repo-4 with one part and an approved plan.
+type Seed = { key: string; title: string; state: string; branch: string; at: number };
+function seedTask(db: Database, o: Seed) {
+  const plan = toPlan(specResult.parse({ ...TASK_SPEC, title: o.title }), remote.target, [], []);
+  const docs: Docs = { ...renderDocs(o.key, o.title, "small", plan), version: 1, parsed: plan, approved: true };
   const { id: task } = db
     .query(
       `INSERT INTO task (project, repo, key, title, state, size, size_by, target_branch, base_commit, spec_dir, docs_json, commands_json,
         created_at, updated_at)
-      VALUES ('PROJ1', 'sample-repo-4', $key, $title, 'implementing', 'small', 'claude', 'topic/sample-4', $base, $dir, $docs, $commands, $at, $at)
+      VALUES ('PROJ1', 'sample-repo-4', $key, $title, $state, 'small', 'claude', 'topic/sample-4', $base, $dir, $docs, $commands, $at, $at)
       RETURNING id`,
     )
     .get({
       commands: JSON.stringify([{ id: "cmd1", name: "test", kind: "test", argv: ["bun", "test"], timeoutSec: 600 }]),
-      key: ASK_KEY,
-      title: ASK_TITLE,
+      key: o.key,
+      title: o.title,
+      state: o.state,
       base: remote.target,
-      dir: `specs/${ASK_KEY}/`,
+      dir: `specs/${o.key}/`,
       docs: JSON.stringify(docs),
-      at,
-    }) as {
-    id: number;
-  };
+      at: o.at,
+    }) as { id: number };
   const { id: part } = db
     .query(
       `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
       VALUES ($task, 1, 'single', $title, $branch, 'topic/sample-4', 'implementing', $at, $at) RETURNING id`,
     )
-    .get({ task, title: ASK_TITLE, branch: `task/${ASK_KEY}-report-the-lock-waits-of-a-flush`, at }) as { id: number };
+    .get({ task, title: o.title, branch: o.branch, at: o.at }) as { id: number };
+  // The approval of the plan accepted the warning about app-run commands.
+  db.query(
+    "INSERT OR IGNORE INTO repo_task_settings (project, repo, commands_json, warned_at, updated_at) VALUES ('PROJ1', 'sample-repo-4', '[]', $at, $at)",
+  ).run({ at: o.at });
+  return { task, part };
+}
+// The next run opens its worktree from the cached copy of the app.
+const cacheRefs = (refs: string[]) => fetchInto(dataDir, "PROJ1", "sample-repo-4", { url: remote.remote, config: [] }, refs);
+
+// ABC-10750 waits on a repository request (add-repo.md section 5.4). DEMO_REPO_ASK=0 leaves it out: scripts/screenshots.ts keeps the task
+// counts of its pictures.
+if (db && process.env.DEMO_REPO_ASK !== "0") {
+  const at = min(12);
+  const branch = `task/${ASK_KEY}-report-the-lock-waits-of-a-flush`;
+  const { task, part } = seedTask(db, { key: ASK_KEY, title: ASK_TITLE, state: "implementing", branch, at });
   const step = insertStep(db, { task, part, kind: "implement", item: "build", state: "ok" }, at);
   const repo = "PROJ1/lib";
   const why = "flush() can report its lock waits only when the lock library counts them. lock_waits() in lock.c always returns 0.";
@@ -2000,13 +2081,38 @@ if (db && process.env.DEMO_REPO_ASK !== "0") {
     task,
     b: JSON.stringify({ kind: "repo", step, text: repoAskText(repo) }),
   });
-  // The approval of the plan accepted the warning about app-run commands.
-  db.query(
-    "INSERT INTO repo_task_settings (project, repo, commands_json, warned_at, updated_at) VALUES ('PROJ1', 'sample-repo-4', '[]', $at, $at)",
-  ).run({ at });
-  // The next run opens its worktree from the cached copy of the app.
-  const ref = `+refs/heads/topic/sample-4:refs/rl/task/${task}/remote`;
-  await fetchInto(dataDir, "PROJ1", "sample-repo-4", { url: remote.remote, config: [] }, [ref]);
+  await cacheRefs([`+refs/heads/topic/sample-4:refs/rl/task/${task}/remote`]);
+}
+
+// ABC-10760 has an open PR with two failed builds. Claude found the cause of the app build, and nobody asked about the QA build.
+const redPr = db?.query("SELECT id FROM pull_request WHERE project = 'PROJ1' AND repo = 'sample-repo-4' AND pr_id = $id").get({
+  id: red.id,
+}) as { id: number } | null;
+if (db && withRed && redPr) {
+  const at = min(30);
+  const { task, part } = seedTask(db, { key: RED_KEY, title: RED_TITLE, state: "ready", branch: RED_BRANCH, at });
+  db.query("UPDATE task_part SET state = 'pr_open', pr = $pr, remote_pr = $remote, head = $head, pushed = $head WHERE id = $part").run({
+    pr: redPr.id,
+    remote: red.id,
+    head: redHead,
+    part,
+  });
+  const look = insertStep(db, { task, part, kind: "question", item: "ci", state: "ok" }, min(6));
+  const target = "On topic/sample-4: app build failed, QA tests passed.";
+  patchStep(db, look, {
+    look: {
+      pr: redPr.id,
+      head: redHead,
+      build: RED_BUILD,
+      log: `${look}.log`,
+      facts: [],
+      target,
+      result: { caused: "other", why: RED_WHY, lines: RED_LINES },
+      error: null,
+    },
+  });
+  db.query("UPDATE task_step SET ended_at = $end WHERE id = $look").run({ look, end: min(5) });
+  await cacheRefs([`+refs/heads/topic/sample-4:refs/rl/task/${task}/remote`, `+refs/heads/${RED_BRANCH}:refs/heads/${RED_BRANCH}`]);
 }
 
 const server = startServer({
@@ -2027,6 +2133,7 @@ console.log(`Fake Bitbucket: ${fake.url}. Fake Jira: ${jira.url}. Data: ${dataDi
 console.log(`Follow by URL: paste ${fake.url}/projects/PROJ3/repos/tools/pull-requests/5 into the filter.`);
 console.log(`Judge comments: open "Release the write lock after each entry" and press F. Apply commits in ${cloneDir}.`);
 console.log(`A repository request: open ${ASK_KEY} in the Tasks view.`);
+console.log(`Failed builds of a PR: open ${RED_KEY} in the Tasks view.`);
 console.log(`Several repositories: scripts/screenshots.ts builds ${MULTI_KEY} of PROJ1/app through the API, after ABC-10688.`);
 
 async function stop() {

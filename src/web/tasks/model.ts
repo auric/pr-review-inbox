@@ -103,6 +103,34 @@ export const docList = (t: Pick<TaskDto, "docs">) => TASK_DOCS.filter((d) => typ
 export const docPath = (specDir: string, d: TaskDoc) => (d === "card" ? DOC_FILE.card : `${specDir.replace(/\/+$/, "")}/${DOC_FILE[d]}`);
 export const CARD_NOTE = "The task card. The app keeps it out of the repository and uses it as the PR description.";
 
+// The Spec tab shows the tasks grammar (spec.md section 6.4) as lists. Markdown joins its plain lines into one paragraph, and a heading
+// shows no task box. Only for the view: Copy and Edit use the file text, and the server parses that text.
+export function docView(d: TaskDoc, text: string): string {
+  const lines = text.split(/\r?\n/);
+  const from = d === "design" || d === "spec" ? -1 : d === "tasks" ? 0 : lines.indexOf("## Tasks");
+  if (from < 0) return text;
+  const out = lines.slice(0, from + 1);
+  let inTasks = false;
+  for (const l of lines.slice(from + 1)) {
+    const task = /^### \[( |x|-)\] (.+)$/.exec(l);
+    if (task) {
+      if (inTasks) while (out.at(-1) === "") out.pop();
+      // The paragraph also keeps the tasks out of the list of tests above them.
+      else out.push("", "Tasks:", "");
+      inTasks = true;
+      out.push(task[1] === "-" ? `- ${task[2]} (moved to the outside steps)` : `- [${task[1]}] ${task[2]}`);
+      continue;
+    }
+    if (l.startsWith("## ")) inTasks = false;
+    if (/^(Size|Estimate|Flags|Unknowns): /.test(l)) out.push(`- ${l}`);
+    else if (inTasks && /^(Files|Run|Done when):/.test(l)) out.push(`  - ${l}`);
+    // The two spaces at the line end are a line break inside the list item of the step.
+    else if (l.startsWith("Why: ")) out.push(`${out.pop()}  `, `  ${l}`);
+    else out.push(l);
+  }
+  return out.join("\n");
+}
+
 // "Copy all": each listed file under its name as a heading line, a blank line between the files.
 export const allDocsText = (t: Pick<TaskDto, "docs">) =>
   docList(t)

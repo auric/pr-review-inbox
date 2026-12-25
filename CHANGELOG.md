@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Pull request: Approve and Needs work in the header now check for new commits first. When the pull request has commits that the page did not show, the status does not go out. A line says why, and its button sends the status.
+- Build a Jira task: the Spec tab shows the size lines, the tasks, and the steps outside Claude of a plan file as lists with check boxes. Before, the lines ran together, and a task showed a raw "[ ]". Copy and Edit still use the text of the file.
+- Settings, Repository commands and rules: an open repository has no empty gap above its first setting.
 - Notes and threads: after a restart of the app, a note or a resolve that fails now asks you to reload the page. Before, it showed the code "session_stale" or an HTTP number.
 - Fix: "Send again" and "Change it anyway" keep your pasted build or test output after a page reload.
 - Build a Jira task: when the server refuses your answer to an allow request or to a command change, the reason stays when you leave the task and come back.

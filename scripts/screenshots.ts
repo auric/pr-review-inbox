@@ -26,9 +26,11 @@ const NARROW = { width: 400, height: 860 };
 // The browser takes the locale and the time zone of this computer by default. The shots use English text and one zone.
 const LOCALE = { locale: "en-US", timezoneId: "UTC" } as const;
 
-// Starts the demo and resolves when it prints its URL. repoAsk: with the task ABC-10750 that waits on a repository request.
-function startDemo(temp: string, repoAsk = false): Promise<ChildProcess> {
-  const env = { ...process.env, DEMO_PORT: String(PORT), DEMO_REPO_ASK: repoAsk ? "1" : "0", TEMP: temp, TMP: temp, TMPDIR: temp };
+// Starts the demo and resolves when it prints its URL. seed: with the task ABC-10750 that waits on a repository request, or with the task
+// ABC-10760 whose PR has two failed builds.
+function startDemo(temp: string, seed?: "DEMO_REPO_ASK" | "DEMO_RED_BUILDS"): Promise<ChildProcess> {
+  const seeds = { DEMO_REPO_ASK: "0", DEMO_RED_BUILDS: "0", ...(seed && { [seed]: "1" }) };
+  const env = { ...process.env, DEMO_PORT: String(PORT), ...seeds, TEMP: temp, TMP: temp, TMPDIR: temp };
   const child = spawn("bun", ["scripts/demo.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "inherit"] });
   return new Promise((ok, fail) => {
     const timer = setTimeout(() => fail(new Error(`The demo did not start in ${START_MS} ms.`)), START_MS);
@@ -283,6 +285,8 @@ async function shots(browser: Browser) {
   const head = page.locator("#th-2000");
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
   await page.locator("#t-2000 [data-fix] [data-edit]").waitFor();
+  // The fix bar shows the clone buttons when the app has read the state of the clone.
+  await page.getByRole("button", { name: "Open the clone folder" }).waitFor();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await toTop(page.locator("#t-2000"), 64);
   // The compact title and the buttons of the bottom bar show after the resize and the scroll.
@@ -758,6 +762,25 @@ async function repoAskShot(browser: Browser) {
   await context.close();
 }
 
+// The failed builds of a task PR (docs/plans/review-v2/jenkins-logs.md section 2): the cause of the app build is not this PR, and the QA
+// build waits for the click. The task and its PR change the counts of the other shots, so this shot has a demo start of its own.
+async function redBuildsShot(browser: Browser) {
+  const context = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
+  const page = await context.newPage();
+  await page.goto(`${BASE}/`);
+  await page
+    .getByRole("button", { name: /^Tasks/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /ABC-10760/ }).click();
+  await page.locator("[data-red-build='QA tests']").waitFor({ timeout: RUN_MS });
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await save(page, "task-red-builds");
+  await context.close();
+}
+
 mkdirSync(OUT, { recursive: true });
 const parent = process.env.SHOTS_TEMP || (process.platform === "win32" ? `${process.env.SystemDrive || "C:"}\\` : tmpdir());
 const temp = mkdtempSync(join(parent, "pr-review-inbox-shots-"));
@@ -769,8 +792,11 @@ try {
   encoder = await (await browser.newContext()).newPage();
   await shots(browser);
   await stopDemo(demo);
-  demo = await startDemo(temp, true);
+  demo = await startDemo(temp, "DEMO_REPO_ASK");
   await repoAskShot(browser);
+  await stopDemo(demo);
+  demo = await startDemo(temp, "DEMO_RED_BUILDS");
+  await redBuildsShot(browser);
 } finally {
   await browser?.close();
   if (demo) await stopDemo(demo);

@@ -1026,6 +1026,10 @@ input[data-jump]:focus {
   padding-left: 0;
   list-style: none;
 }
+/* The task list itself has no indent, so a list under a task needs one. */
+.rl-md .task-list-item > :where(ul, ol) {
+  margin-left: 1.4em;
+}
 .rl-md .task-list-item input {
   margin: 0 0.4em 0 0;
   vertical-align: -1px;

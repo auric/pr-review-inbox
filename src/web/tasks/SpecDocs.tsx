@@ -11,7 +11,7 @@ import type { TaskDto } from "../../shared/dto";
 import type { TaskDoc } from "../../shared/task";
 import { CopyButton } from "../lib/CopyButton";
 import { Text } from "../pr/Thread";
-import { allDocsText, CARD_NOTE, docList, docPath, DOC_FILE as NAME } from "./model";
+import { allDocsText, CARD_NOTE, docList, docPath, docView, DOC_FILE as NAME } from "./model";
 
 export function SpecDocs(props: {
   t: TaskDto;
@@ -104,7 +104,7 @@ export function SpecDocs(props: {
               </form>
             ) : (
               <div className="rl-read max-w-[86ch] rounded-md border bg-card px-4 py-3 [overflow-wrap:anywhere]">
-                <Text text={text} />
+                <Text text={docView(d, text)} />
               </div>
             )}
           </section>

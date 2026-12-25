@@ -441,6 +441,8 @@ Claude reads the log as data in the session of the part and finds the cause. In 
 | "Claude could not look for the cause of <name>: <reason>." | Click "Try again". The app reads the log again, or you paste it again. |
 | "Claude changed no file for <name>: <reason>." | The fix found nothing to change. Click "Go to the build". |
 
+![A task with two failed builds: something else broke the app build, with the log lines and the state of the target branch, and the QA tests wait for "Let Claude find the cause"](../screenshots/task-red-builds.webp)
+
 - Below the text, the view shows the log lines that prove the cause and the builds of the target branch. The app drops a line that is not in the log.
 - "Other failed builds" lists each other failed build with its own text and buttons.
 - A cause stays until the pull request has a new commit or the build is green. "Look for the cause again" asks once more.

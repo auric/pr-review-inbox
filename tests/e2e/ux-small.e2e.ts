@@ -141,6 +141,15 @@ test("task drafts survive a reload, and Settings, Commands saves the task rules 
   await box.locator("summary").click();
   const rules = box.locator("[data-task-rules]");
   await expect(rules.getByLabel("Plan folder")).toHaveValue("specs/{key}/");
+  // The empty save state takes no row of its own between the repository line and the first heading.
+  const size = page.viewportSize();
+  for (const width of [1920, 400]) {
+    await page.setViewportSize({ width, height: 900 });
+    const line = await box.locator("summary").first().boundingBox();
+    const heading = await rules.getByText("Plan and pull request rules").boundingBox();
+    expect((heading?.y ?? 99) - (line ? line.y + line.height : 0)).toBeLessThan(16);
+  }
+  if (size) await page.setViewportSize(size);
   await expect(rules.getByLabel("Line budget")).toHaveValue("400");
   await expect(rules.getByLabel("Approvals needed")).toHaveValue("1");
   await expect(rules.getByLabel("Open PRs at most")).toHaveValue("2");
