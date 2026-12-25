@@ -50,13 +50,17 @@ export const retry = (n: number, e: unknown) => !isStopped(e) && !(e instanceof 
 
 export async function read<T>(res: Res): Promise<T> {
   if (res.ok) return (await res.json()) as T;
-  const text = await res.text();
-  if (res.status === 403 && text === "session_stale") throw new ApiError(403, "The service restarted. Reload the page.", true);
+  throw refusal(res.status, await res.text());
+}
+
+// The error of a failed answer. A caller that reads the body itself uses it too, so no page shows the code session_stale.
+export function refusal(status: number, text: string): ApiError {
+  if (status === 403 && text === "session_stale") return new ApiError(403, "The service restarted. Reload the page.", true);
   let body: { error?: string; field?: "branch"; leave?: PointerLeave } = {};
   try {
     body = JSON.parse(text) ?? {};
   } catch {}
-  throw new ApiError(res.status, body.error ?? (text || `Request failed (${res.status}).`), false, body.field, body.leave);
+  return new ApiError(status, body.error ?? (text || `Request failed (${status}).`), false, body.field, body.leave);
 }
 
 export type Status = { sync: SyncStatus; dashboard: CheckpointDto | null };

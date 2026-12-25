@@ -18,7 +18,7 @@ import {
 import type { PrRef } from "../../shared/types";
 import { log } from "../log";
 import { type DiffFile, parseDiff } from "./diffmap";
-import { git } from "./git";
+import { git, gitFailed } from "./git";
 import { cachePath, diffArgs, fetchInto, type GitRemote, gitSetup, noUrl, STACK_FETCH_MS, syncCache, WorkspaceError } from "./workspace";
 
 const MAX_DIFF_BYTES = 32 * 1024 * 1024;
@@ -29,7 +29,6 @@ const MEMO_SIZE = 4;
 // The parsed rows take more memory than the text, so the cap counts text characters.
 const MEMO_CHARS = 64 * 1024 * 1024;
 const TIMEOUT_MS = 10 * 60_000;
-const STDERR_TAIL = 2_000;
 // Plan r2 section 7: syncCache throws these texts when a server head differs from the pinned head.
 const MOVED = /^The (?:source|target) head moved/;
 
@@ -102,7 +101,7 @@ async function diffText(c: Cache, head: string, paths: string[]): Promise<string
     chunks.push(chunk);
   }
   const code = await p.exited;
-  if (code !== 0) throw new Error(`git diff failed (exit ${code ?? p.signalCode}): ${(await err).trim().slice(-STDERR_TAIL)}`);
+  if (code !== 0) throw new Error(gitFailed("diff", code ?? p.signalCode, await err));
   return Buffer.concat(chunks).toString("utf8");
 }
 

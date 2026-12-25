@@ -29,7 +29,7 @@ import { BRANCH_SUFFIX_MAX, type TaskCommand } from "../../shared/task";
 import { dbStem } from "../context/attachments";
 import { log } from "../log";
 import { removePath, removePathSync } from "../remove";
-import { GitError, git, gitEnv, worktreeConfig } from "../review/git";
+import { GitError, git, gitEnv, gitFailed, worktreeConfig } from "../review/git";
 import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
 import { ADDED_ROOT, fullPath, replaced, sourceOf, type TaskRepoRow } from "./repos";
 
@@ -231,10 +231,11 @@ export function wtGit(wt: Worktree, args: string[], o: { stdin?: string; extra?:
 // git that blocks, for the restart recovery inside a database transaction (tasks.ts recoverTasks). The recovery only compares, apart
 // from the put-back of a cut repair run (fix-setup-checks.md section 5.2). GIT_OPTIONAL_LOCKS=0 as in wtGit.
 const SYNC_MS = 60_000;
-export function gitSync(args: string[], env: Record<string, string>, cwd?: string): string {
+export function gitSync(args: string[], env: Record<string, string>, cwd?: string, stdin?: string): string {
   const p = Bun.spawnSync(["git", ...args], {
     env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
     cwd,
+    stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
     stdout: "pipe",
     stderr: "pipe",
     timeout: SYNC_MS,
@@ -242,7 +243,7 @@ export function gitSync(args: string[], env: Record<string, string>, cwd?: strin
   });
   if (p.exitCode !== 0) {
     const cmd = args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? "";
-    throw new GitError(`git ${cmd} failed (exit ${p.exitCode}): ${p.stderr.toString().trim().slice(-2_000)}`);
+    throw new GitError(gitFailed(cmd, p.exitCode ?? p.signalCode, p.stderr.toString()));
   }
   return p.stdout.toString();
 }
@@ -649,6 +650,13 @@ function copyIndex(wt: Worktree, to: string) {
   utimesSync(to, st.atime, st.mtime);
 }
 
+// The paths that are on the disk, and the paths that are gone. git add fails on a path that is gone from the disk and the index, such as a
+// staged delete, so update-index --remove takes the gone ones.
+function onDisk(wt: Worktree, list: string[]): [string[], string[]] {
+  const here = (p: string) => !!lstatSync(join(wt.repo, p), { throwIfNoEntry: false });
+  return [list.filter(here), list.filter((p) => !here(p))];
+}
+
 // Saves the changes of paths as a binary patch against HEAD, for the user and for Resume (spec.md section 6.7). A copy of the index
 // keeps the skip-worktree bits, so the files that sparse checkout hides do not show as deleted. Links are left out. only: the patch
 // holds these paths only; a paused merge or rebase has other staged paths (spec.md section 6.18.4).
@@ -660,15 +668,13 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
     const index = join(tmp, "index");
     copyIndex(wt, index);
     const extra = { GIT_INDEX_FILE: index };
-    const here = (p: string) => !!lstatSync(join(wt.repo, p), { throwIfNoEntry: false });
-    const [add, gone] = [list.filter(here), list.filter((p) => !here(p))];
+    const [add, gone] = onDisk(wt, list);
     // -f: the undo of a step also saves an ignored file.
     if (add.length)
       await wtGit(wt, ["add", "-A", "-f", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"], {
         stdin: `${add.join("\0")}\0`,
         extra,
       });
-    // git add fails on a path that is gone from the disk and the index, such as a staged delete of a merge.
     if (gone.length) await wtGit(wt, ["update-index", "--remove", "-z", "--stdin"], { stdin: `${gone.join("\0")}\0`, extra });
     const diff = await wtGit(
       wt,
@@ -815,24 +821,25 @@ export async function keepHead(wt: Worktree, task: number, target: string): Prom
   return [ref];
 }
 
-// savePatch that blocks, for the put-back of a repair run (fix-setup-checks.md section 5.2), also inside the restart recovery. A list
-// file in place of stdin, because gitSync has no stdin.
+// savePatch that blocks, for the put-back of a repair run (fix-setup-checks.md section 5.2), also inside the restart recovery.
 export function savePatchSync(wt: Worktree, file: string, paths: string[]): string | null {
   const list = paths.filter((p) => p && !p.endsWith("/") && linksOn(wt.repo, p).length === 0);
   if (!list.length) return null;
   const tmp = mkdtempSync(join(tmpdir(), "rl-patch-"));
   try {
     const index = join(tmp, "index");
-    const from = join(tmp, "paths");
     copyIndex(wt, index);
-    writeFileSync(from, `${list.join("\0")}\0`);
-    const git = (args: string[]) =>
+    const git = (args: string[], stdin?: string) =>
       gitSync(
         [`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "--literal-pathspecs", ...args],
         { ...wt.env, GIT_INDEX_FILE: index },
         wt.repo,
+        stdin,
       );
-    git(["add", "-A", "--sparse", `--pathspec-from-file=${from}`, "--pathspec-file-nul"]);
+    const [add, gone] = onDisk(wt, list);
+    // -f: the run can add an ignore rule for a file that it changed.
+    if (add.length) git(["add", "-A", "-f", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"], `${add.join("\0")}\0`);
+    if (gone.length) git(["update-index", "--remove", "-z", "--stdin"], `${gone.join("\0")}\0`);
     const diff = git(["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"]);
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, diff);

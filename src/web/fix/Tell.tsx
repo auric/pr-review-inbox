@@ -19,11 +19,9 @@ export type TellActs = {
   // The typed text and the pasted output of each field, by its key. They outlive the closed panel, a failed start, and the page.
   drafts: DraftStore;
   outputs: DraftStore;
-  // The pasted output of each follow-up that this page started, by run. The server sends only its size.
-  sent: Map<number, string>;
   // Resolves to null when the run started, else to the reason.
   send: (targets: FixTarget[], text: string, output: string) => Promise<string | null>;
-  // "Send again", or with anyway "Change it anyway": the same text.
+  // "Send again", or with anyway "Change it anyway": the same text and the same pasted output.
   resend: (target: FixTarget, turn: TellTurn, anyway: boolean) => void;
 };
 
@@ -191,9 +189,6 @@ export function Conversation(props: { turns: TellTurn[]; target: FixTarget; can:
             {anyway ? <Wrench aria-hidden data-icon="inline-start" /> : <RotateCcw aria-hidden data-icon="inline-start" />}
             {anyway ? "Change it anyway" : "Send again"}
           </Button>
-          {last.output > 0 && !acts.sent.has(last.run) && (
-            <span className="text-xs text-muted-foreground">This sends your text without the pasted output.</span>
-          )}
         </div>
       )}
     </section>

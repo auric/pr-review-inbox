@@ -126,7 +126,7 @@ A new read-only run gets your message, the pasted output, and the earlier result
 The fix card shows each message and its answer. A row of the panel shows the newest one, and its details show all.
 
 - With two commits, Undo removes the newest one only. Its edits then wait again as "Follow-up proposed".
-- After a reload, "Send again" and "Change it anyway" send your text without the pasted output.
+- "Send again" and "Change it anyway" send your text and your pasted output, also after a reload.
 - Sometimes the app has no exact copy of a commit that you did not push. Then it asks you to push the commit or undo it first.
 - The button does not show on a resolved thread, or on a row that is out of date.
 - A message about a fix gives a [notification](getting-started.md#notifications) at its end, as a fix does.

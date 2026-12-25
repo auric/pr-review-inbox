@@ -695,6 +695,29 @@ test("Tell Claude: a kept fix shows its evidence; a pasted output gives a second
   expect(await writes()).toEqual([]);
 });
 
+test("Send again of a cancelled follow-up keeps the pasted output after a reload", async ({ page }) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX, seq: { fix: [{ fix: FIX }, { hang: true }] } });
+  await judge(page, true);
+  await sheet(page).getByRole("button", { name: "Something does not work…" }).click();
+  const all = sheet(page).locator("#judge-tell");
+  await all.getByLabel("What does not work?").fill("Look at this output.");
+  await all.getByText("Paste output").click();
+  await all.getByLabel("Build or test output").fill(LOG);
+  await all.getByRole("button", { name: /^Tell Claude about / }).click();
+  await expect(row(page, LOCK)).toContainText("Reworking");
+  await sheet(page).getByRole("button", { name: "Close", exact: true }).click();
+  await runRow(page, "fix").getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
+  await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX });
+  await page.reload();
+  await page.locator("#fix-btn").click();
+  await expect(row(page, LOCK)).not.toContainText("without the pasted output");
+  await row(page, LOCK).getByRole("button", { name: "Send again" }).click();
+  await expect(row(page, LOCK)).toContainText("Claude: 1 new edit.", { timeout: RUN_MS });
+  await expect(row(page, LOCK)).toContainText("pasted output 1 KB");
+});
+
 // docs/plans/ux-audit-2026-12-22.md finding 1.
 test("the bottom bar takes only the edits of Fix rows; the choice stays after a PR switch and a reload", async ({ page }) => {
   await connect(page);

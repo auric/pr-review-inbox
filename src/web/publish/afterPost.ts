@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Approve or Needs work after a post. The status goes out only when every comment of the confirm is on the forge and the pull request has
-// the head that the user saw. The state lives in the query cache, so it goes on when the user opens another pull request.
+// Approve or Needs work, after a post or from the header. The status goes out only when every comment of the confirm is on the forge and
+// the pull request has the head that the user saw. The state lives in the query cache, so it goes on when the user opens another pull
+// request.
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import type { LiveHeadDto, PostDto, PrRow } from "../../shared/dto";
@@ -72,7 +73,7 @@ async function waitForComments(qc: QueryClient, pr: number, ids: number[]): Prom
   return "The comments were still on the way after 5 minutes.";
 }
 
-// ids: the rows of the confirm. null: the user clicked the button of the notice, so the comments hold nothing back.
+// ids: the rows of the confirm. null: the user clicked a button of the header or of the notice, so the comments hold nothing back.
 export async function setStatusAfter(qc: QueryClient, pr: PrRow, o: { ids: number[] | null; status: StatusPick; head: string | null }) {
   if (running.has(pr.id)) return;
   running.add(pr.id);

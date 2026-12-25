@@ -192,6 +192,7 @@ Hover the chip to see why. Click it to run "Write description" again. Claude the
 When you are a reviewer, the pull request header has Approve and Needs work.
 
 - A click sends your status to Bitbucket.
+- The app first checks that the pull request has no commits that you did not see. When it has some, the status does not go out. A line at the bottom says so, and its button sets the status.
 - A second click on the pressed button clears your status.
 - The header shows your current status.
 - The app sends the status only on your click.

@@ -18,7 +18,7 @@ import { loadFields, saveDraft } from "../ask/data";
 import { useMeta } from "../meta";
 import { replyKey } from "../review/data";
 import type { Focus } from "../review/useReview";
-import { useSettings } from "../shell/data";
+import { read, refusal, useSettings } from "../shell/data";
 import { chipText, fromText, parseWaitsFor, THREAD_DELETED, WAITS_HELP, type WaitsFor, waitsFill, waitsText } from "./notes-model";
 import type { ThreadModel } from "./threads";
 
@@ -29,11 +29,7 @@ export const notesKey = (pr: number) => ["pr", pr, "notes"] as const;
 export const useNotes = (pr: number) =>
   useQuery({
     queryKey: notesKey(pr),
-    queryFn: async () => {
-      const res = await api.api.prs[":id"].notes.$get(param(pr));
-      if (!res.ok) throw new Error((await res.text()) || `Request failed (${res.status}).`);
-      return (await res.json()) as NoteDto[];
-    },
+    queryFn: async () => read<NoteDto[]>(await api.api.prs[":id"].notes.$get(param(pr))),
   });
 
 // A note change answers with the note, with the current note of a 409, or with the error sentence.
@@ -47,7 +43,7 @@ async function changed(res: Response): Promise<NoteChange> {
     body = JSON.parse(text);
   } catch {}
   if (res.status === 409 && body.note) return { conflict: body as NoteConflict };
-  return { error: body.error ?? (text || `Request failed (${res.status}).`) };
+  return { error: refusal(res.status, text).message };
 }
 
 const STALE = "The note changed in another place. The current note is shown.";

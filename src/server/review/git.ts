@@ -278,6 +278,12 @@ export async function exclusive<T>(cache: string, f: () => Promise<T>): Promise<
   }
 }
 
+// The sentence of a failed git command: the end of its stderr, or that git printed none. code: the exit code or the signal.
+export function gitFailed(cmd: string, code: number | string | null | undefined, stderr: string): string {
+  const why = stderr.trim().slice(-STDERR_TAIL);
+  return `git ${cmd} failed (exit ${code})${why ? `: ${why}` : ". Git gave no reason."}`;
+}
+
 // Returns stdout. A non-zero exit throws a GitError with the stderr tail. signal: an abort kills git.
 export async function git(
   args: string[],
@@ -350,7 +356,7 @@ async function spawnGit(
   if (code !== 0) {
     // Bun gives signalCode only when a signal ended the process: here the time limit (SIGKILL) or the abort (SIGTERM).
     if (p.signalCode !== null) throw stopped();
-    throw new GitError(`git ${cmd} failed (exit ${code}): ${err.trim().slice(-STDERR_TAIL)}`);
+    throw new GitError(gitFailed(cmd, code, err));
   }
   return out;
 }

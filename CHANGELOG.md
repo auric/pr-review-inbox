@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Pull request: Approve and Needs work in the header now check for new commits first. When the pull request has commits that the page did not show, the status does not go out. A line says why, and its button sends the status.
+- Notes and threads: after a restart of the app, a note or a resolve that fails now asks you to reload the page. Before, it showed the code "session_stale" or an HTTP number.
+- Fix: "Send again" and "Change it anyway" keep your pasted build or test output after a page reload.
+- Build a Jira task: when the server refuses your answer to an allow request or to a command change, the reason stays when you leave the task and come back.
+- Build a Jira task: a repair run that deleted a file with git no longer stops the app from putting the files back. The patch file keeps the delete.
+- Git errors: when git fails and prints no reason, the message says so. Before, it ended after a colon.
 - Inbox: a review that you posted with comments only, without Approve or Needs work, now counts as your review. The pull request leaves "Needs you" and no longer says "asked for your review". New commits bring it back with "New commits since your review" and a notification. It also comes back when someone removes you as a reviewer and adds you again.
 - Inbox: the row of a pull request of another person now says "You commented last" instead of "You replied last".
 - Pull request: on your own open pull request that Claude never reviewed, a hint offers "Review now". One click starts the review with the named profile. "Dismiss for this pull request" hides the hint.

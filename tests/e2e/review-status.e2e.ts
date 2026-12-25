@@ -65,6 +65,41 @@ test("approve, then needs work, then clear: each click sets the status on Bitbuc
   await shows(false, false);
 });
 
+test("a push after the page showed the PR holds Approve back; the line sends it, and so does the header with the new commit", async ({
+  page,
+}) => {
+  await connect(page, A);
+  const review = page.getByRole("group", { name: "Your review" });
+  const approve = review.getByRole("button", { name: "Approve", exact: true });
+  const line = page.locator("[data-after-post='failed']");
+  await expect(approve).toBeEnabled();
+  // The push comes between the click and the check, so no sync shows it first.
+  await page.route("**/live-head", async (route) => {
+    await control("state", { push: true });
+    await route.continue();
+  });
+  let sent = 0;
+  await page.route("**/review-status", async (route) => {
+    sent++;
+    await route.continue();
+  });
+  await approve.click();
+  await expect(line).toContainText("Your approval was not sent. The source branch has new commits that you did not see. Read them first.");
+  await expect(approve).toHaveAttribute("aria-pressed", "false");
+  expect(sent).toBe(0);
+  await line.getByRole("button", { name: "Approve" }).click();
+  await expect(approve).toHaveAttribute("aria-pressed", "true");
+  await expect(line).toHaveCount(0);
+
+  // The page shows the new commit now, so the header needs no second click.
+  await page.reload();
+  await expect(title(page)).toHaveText(A);
+  await review.getByRole("button", { name: "Needs work", exact: true }).click();
+  await expect(review.getByRole("button", { name: "Needs work", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(line).toHaveCount(0);
+  expect(sent).toBe(2);
+});
+
 test("the author of a pull request gets no review buttons", async ({ page }) => {
   await connect(page, D, { author: true });
   await expect(page.locator("[data-review]")).toHaveCount(0);

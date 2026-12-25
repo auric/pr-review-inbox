@@ -112,6 +112,52 @@ describe("the answer to a repository request (add-repo.md section 5.3)", () => {
   });
 });
 
+describe("the answer to an allow request or to a command proposal", () => {
+  const PROPOSAL = {
+    n: 0,
+    id: "test",
+    repo: null,
+    name: "Unit tests",
+    kind: "test",
+    old: null,
+    argv: ["bun", "test"],
+    timeoutSec: 600,
+    why: "",
+    stale: false,
+  };
+  const building = { parts: [{ ...part, state: "implementing" as const }] };
+  const asks = {
+    allow: {
+      ...building,
+      blocked: { kind: "allow" as const, step: 9, text: "Needs you: Claude asks to allow a command." },
+      allowAsk: { step: 9, requests: [{ pattern: "bun *", command: "bun x", reason: "" }], warning: false },
+    },
+    commands: {
+      ...building,
+      blocked: { kind: "command" as const, step: 9, text: "Needs you: Claude proposes a command." },
+      commandAsk: { step: 9, proposals: [PROPOSAL] },
+    },
+  } as unknown as Record<"allow" | "commands", Partial<TaskDto>>;
+  const sent = (kind: string, step: number, mutationFn: () => Promise<unknown>) => {
+    const client = new QueryClient();
+    const m = client.getMutationCache().build(client, { mutationKey: ["step-answer", 1], mutationFn });
+    return { client, done: m.execute({ kind, step, decisions: [] } as never).catch(() => {}) };
+  };
+  const refuse = () => Promise.reject(new ApiError(409, "The plan does not allow it."));
+
+  test.each(["allow", "commands"] as const)("%s: a new mount keeps the error of its own step only", async (kind) => {
+    const now = sent(kind, 9, refuse);
+    await now.done;
+    expect(html(asks[kind], now.client)).toMatch(/role="alert"[^>]*>(<[^>]*>)*The plan does not allow it\./);
+    const old = sent(kind, 4, refuse);
+    await old.done;
+    expect(html(asks[kind], old.client)).not.toContain("does not allow it");
+    expect(html(asks[kind], sent(kind, 9, () => new Promise(() => {})).client)).toMatch(
+      /data-primary[^>]* disabled=""|disabled=""[^>]* data-primary/,
+    );
+  });
+});
+
 describe("the Task view shows the status first", () => {
   // build-record.md section 15.8.
   test("comments that wait for the push have one line under the status, and the status names it", () => {

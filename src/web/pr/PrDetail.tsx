@@ -769,6 +769,7 @@ export function PrDetail({
       <div hidden={explain}>
         <Header
           pr={pr}
+          head={head ?? null}
           strip={
             data && diffCtx ? (
               <Strip

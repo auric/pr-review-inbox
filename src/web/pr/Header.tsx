@@ -4,6 +4,7 @@
 // Detail header (plan pr-view-v4 2.1 to 2.3): the key link, the title, the byline, the action bar, and the status strip.
 // The action bar sticks to the top of the pane. When the title leaves the view, the bar shows the key and the title.
 // Rule 2.1: each name of a server object opens that object. The key "PROJ/repo #id" opens the PR (decision D1).
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   BookOpenText,
@@ -51,7 +52,7 @@ import { archived } from "../../shared/views";
 import type { ConsultUi } from "../consult/Consult";
 import { useNarrow } from "../lib/media";
 import { useMeta } from "../meta";
-import { useAfterPost } from "../publish/afterPost";
+import { setStatusAfter, useAfterPost } from "../publish/afterPost";
 import { canReview } from "../publish/StatusAfterPost";
 import { repliesButton } from "../review/model";
 import type { RepliesMenu } from "../review/ReplyDraft";
@@ -374,7 +375,9 @@ function MovedItems({ moved }: { moved: Moved }) {
 
 // BRIEF section 9 backlog: the review status of a reviewer on an open PR. A click on the pressed button clears the status.
 // No key: a single-letter key must never approve. A pressed Approve is no filled button, so it does not look like the main button.
-function ReviewButtons({ pr, forge }: { pr: PrRow; forge: string }) {
+// head: the source commit that the page shows, or null before the first read. A new status needs it. A clear needs no check.
+function ReviewButtons({ pr, head, forge }: { pr: PrRow; head: string | null; forge: string }) {
+  const qc = useQueryClient();
   const review = useReviewStatus();
   // A status that waits for the comments of a post must not overwrite a later click here.
   const after = useAfterPost(pr.id);
@@ -382,7 +385,6 @@ function ReviewButtons({ pr, forge }: { pr: PrRow; forge: string }) {
   const sending = review.isPending ? review.variables.status : after?.state === "waiting" ? after.status : null;
   const button = (status: Exclude<ReviewStatus, "UNAPPROVED">, word: string, hint: { off: string; on: string }, Icon: typeof Check) => {
     const pressed = pr.status === status;
-    const next = pressed ? "UNAPPROVED" : status;
     return (
       <Hint label={pressed ? hint.on : hint.off}>
         <Button
@@ -391,8 +393,10 @@ function ReviewButtons({ pr, forge }: { pr: PrRow; forge: string }) {
           className={cn(pressed && status === "APPROVED" && "border-foreground bg-secondary font-semibold")}
           data-review={status}
           aria-pressed={pressed}
-          disabled={sending !== null}
-          onClick={() => review.mutate({ id: pr.id, status: next })}
+          disabled={sending !== null || (!pressed && head === null)}
+          onClick={() =>
+            pressed ? review.mutate({ id: pr.id, status: "UNAPPROVED" }) : void setStatusAfter(qc, pr, { ids: null, status, head })
+          }
         >
           {sending !== null && (sending === status || (pressed && sending === "UNAPPROVED")) ? (
             <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
@@ -592,6 +596,8 @@ export function Strip(p: {
 // (plan 4.3, the z key). onTaskIds: opens Settings, Task IDs. onExplain: opens the Explain page (review-v2 spec.md section 3.1).
 export function Header(props: {
   pr: PrRow;
+  // The source commit that the page shows.
+  head: string | null;
   strip: ReactNode;
   onLeave: () => void;
   askOpen: boolean;
@@ -720,7 +726,7 @@ export function Header(props: {
         {props.links}
       </header>
       <ActionBar top={top} label={key} title={title}>
-        <ReviewButtons pr={pr} forge={forge} />
+        <ReviewButtons pr={pr} head={props.head} forge={forge} />
         {/* A page of less than 1100 px shows Ask and Explain as icons, so the title keeps its room (ui-polish-design.md section 3). */}
         {!narrow && (
           <>

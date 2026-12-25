@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CloneDto, CloneProblem, FixCommitDto, FixCommitState, FixMode } from "../../shared/dto";
 import { applyEdits, deniedPath, fold, type Located, locate, prepareFile } from "./edits";
-import { GitError, git, userGitEnv } from "./git";
+import { GitError, git, gitFailed, userGitEnv } from "./git";
 import { inside } from "./paths";
 import { repoPath } from "./validate";
 import { cachePath, diffArgs, gitSetup, locked, longPath } from "./workspace";
@@ -43,7 +43,8 @@ const inClone = (path: string, args: string[], stdin?: string) => git(args, { cw
 // The error of git (2.56, lockfile.c unable_to_lock_message) when another process holds the index. For the same case,
 // `update-index -q --refresh` exits 128 with no text (builtin/update-index.c). A failed hook gives exit 1 (builtin/commit.c), so its
 // stderr never matches. shortcut: a git with translated messages gets no retry, except for the refresh.
-const INDEX_LOCKED = /^git update-index failed \(exit 128\): $|^git \S+ failed \(exit 128\): [\s\S]*index\.lock': File exists/;
+const INDEX_LOCKED =
+  /^git update-index failed \(exit 128\)\. Git gave no reason\.$|^git \S+ failed \(exit 128\): [\s\S]*index\.lock': File exists/;
 export const indexLocked = (e: unknown) => e instanceof GitError && INDEX_LOCKED.test(e.message);
 const LOCK_MS = 3_000;
 const LOCK_PAUSE_MS = 100;
@@ -183,7 +184,7 @@ export async function blobBytes(cache: string, env: Record<string, string>, sha:
     killSignal: "SIGKILL",
   });
   const [bytes, err, code] = await Promise.all([new Response(p.stdout).bytes(), new Response(p.stderr).text(), p.exited]);
-  if (code !== 0) throw new GitError(`git cat-file failed (exit ${code ?? p.signalCode}): ${err.trim().slice(-2000)}`);
+  if (code !== 0) throw new GitError(gitFailed("cat-file", code ?? p.signalCode, err));
   return bytes;
 }
 

@@ -15,7 +15,7 @@ import type {
   ThreadResolveInput,
 } from "../../shared/dto";
 import { api } from "../api";
-import { ApiError, read } from "../shell/data";
+import { ApiError, read, refusal } from "../shell/data";
 
 const param = (id: number) => ({ param: { id: String(id) } });
 
@@ -75,7 +75,7 @@ export async function setThreadResolved(pr: number, input: ThreadResolveInput): 
   try {
     body = JSON.parse(text);
   } catch {}
-  return { error: body.error ?? `The request failed (HTTP ${res.status}).`, reason: body.reason ?? null };
+  return { error: refusal(res.status, text).message, reason: body.reason ?? null };
 }
 
 // general: the findings of a failed inline post go into the next general comment.

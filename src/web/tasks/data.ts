@@ -570,11 +570,12 @@ export function useTaskAction(t: TaskDto | undefined, kept?: { mutationKey: read
   });
 }
 
-// add-repo.md section 5.3: the answer to a repository request. An add can take minutes, and the user can open another task meanwhile. So
-// the running send and its error live in the mutation cache and not in the view, until the next send or an edit of the form.
-export function useRepoAnswer(t: TaskDto) {
+// The answer to a request of a step: repo-ask (add-repo.md section 5.3), or step-answer for an allow request and a command proposal. An
+// add can take minutes, and the user can open another task meanwhile. So the running send and its error live in the mutation cache and
+// not in the view, until the next send or an edit of the form.
+export function useKeptAnswer(t: TaskDto, name: "repo-ask" | "step-answer") {
   const cache = useQueryClient().getMutationCache();
-  const mutationKey = ["repo-ask", t.id];
+  const mutationKey = [name, t.id];
   const { mutate } = useTaskAction(t, { mutationKey, gcTime: Number.POSITIVE_INFINITY });
   const last = useMutationState({ filters: { mutationKey, exact: true } }).at(-1);
   const clear = () => {

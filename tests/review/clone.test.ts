@@ -1432,7 +1432,8 @@ describe("index.lock of another program", () => {
   const LOCKED = "index.lock': File exists.";
   // The first git command of Apply and Undo that meets the lock. With -q it exits without a text.
   // The index refresh takes the lock only when an entry needs it. Else the next git command reports the lock.
-  const REFRESH = /^git update-index failed \(exit 128\): $|^git \S+ failed \(exit 128\): [\s\S]*index\.lock': File exists/;
+  const REFRESH =
+    /^git update-index failed \(exit 128\)\. Git gave no reason\.$|^git \S+ failed \(exit 128\): [\s\S]*index\.lock': File exists/;
 
   test(
     "Apply and Undo in a linked worktree wait for a lock that goes away",

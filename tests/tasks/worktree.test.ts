@@ -35,6 +35,7 @@ import {
   freeBranch,
   gitFileOk,
   gitLinkOk,
+  gitSync,
   headOf,
   hooksDir,
   inside,
@@ -257,6 +258,59 @@ describe("task worktree", () => {
     },
     SLOW,
   );
+
+  test(
+    "the patch that blocks holds a staged delete, a plain delete, and a file that is ignored now, and it applies",
+    async () => {
+      const s = await setup({ "src/bin.dat": "a\0b\n", "src/old.txt": "old\n" });
+      const wt = await s.open();
+      await wtGit(wt, ["rm", "-q", "src/bin.dat"]);
+      rmSync(join(wt.repo, "src", "old.txt"));
+      writeFileSync(join(wt.repo, "README.md"), "changed\n");
+      writeFileSync(join(wt.repo, ".gitignore"), "*.log\n");
+      writeFileSync(join(wt.repo, "run.log"), "log\n");
+      const before = await status(wt);
+      const paths = ["src/bin.dat", "src/old.txt", "README.md", ".gitignore", "run.log"];
+      const [one, two] = [join(s.root, "patches", "sync.patch"), join(s.root, "patches", "async.patch")];
+      expect(savePatchSync(wt, one, paths)).toBe(one);
+      // The index of the worktree does not change.
+      expect(await status(wt)).toEqual(before);
+      expect(await savePatch(wt, two, paths)).toBe(two);
+      expect(readFileSync(one, "utf8")).toBe(readFileSync(two, "utf8"));
+      // Only deletes: no path is on the disk.
+      const gone = join(s.root, "patches", "gone.patch");
+      expect(savePatchSync(wt, gone, ["src/bin.dat"])).toBe(gone);
+      expect(readFileSync(gone, "utf8")).toContain("deleted file mode");
+
+      await resetWorktree(wt, s.base);
+      rmSync(join(wt.repo, "run.log"));
+      expect(existsSync(join(wt.repo, "src", "bin.dat"))).toBe(true);
+      await wtGit(wt, ["apply", one]);
+      expect(existsSync(join(wt.repo, "src", "bin.dat"))).toBe(false);
+      expect(existsSync(join(wt.repo, "src", "old.txt"))).toBe(false);
+      expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("changed\n");
+      expect(readFileSync(join(wt.repo, "run.log"), "utf8")).toBe("log\n");
+    },
+    SLOW,
+  );
+
+  test("a git command that fails without a text says so, and one with a text keeps it", async () => {
+    const s = await setup();
+    const env = s.r.env;
+    const quiet = ["-C", s.clone, "rev-parse", "-q", "--verify", "no-such-ref"];
+    const loud = ["-C", s.clone, "rev-parse", "--verify", "no-such-ref"];
+    const said = async (f: () => unknown) => {
+      try {
+        await f();
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    for (const run of [(a: string[]) => git(a, { env }), (a: string[]) => gitSync(a, env)]) {
+      expect(await said(() => run(quiet))).toMatch(/^git \S+ failed \(exit 1\)\. Git gave no reason\.$/);
+      expect(await said(() => run(loud))).toMatch(/^git \S+ failed \(exit 128\): fatal: Needed a single revision$/);
+    }
+  });
 
   test(
     "the git folder has an empty objects folder, and an open adds it to an old layout",

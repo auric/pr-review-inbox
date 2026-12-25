@@ -485,7 +485,6 @@ describe("Tell Claude", () => {
     short: "Claude",
     drafts: new Map(),
     outputs: new Map(),
-    sent: new Map(),
     send: async () => null,
     resend: () => {},
   };
@@ -543,6 +542,7 @@ describe("Tell Claude", () => {
     const one = html(at([kept, first]));
     expect(one).toContain("The build fails now.");
     expect(one).toContain("pasted output 12 KB");
+    expect(one).not.toContain("without the pasted output");
     expect(one).toContain("Claude kept its fix:");
     expect(one).toContain("src/a.ts:3 declares it.");
     expect(one).toContain("Change it anyway");

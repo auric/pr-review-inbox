@@ -294,11 +294,9 @@ export function useFix(
   const [accepting, setAccepting] = useState(false);
   // The typed "Why not fix it?" text, and the typed text and pasted output of each "Tell …" field, by cardKey. The browser keeps them.
   const [reasons] = useState(() => draftStore(`rl:why:${pr.id}`));
-  // sent: the output that each follow-up of this page took.
   const told = useRef({
     drafts: draftStore(`rl:tell:${pr.id}`),
     outputs: draftStore(`rl:tell-output:${pr.id}`),
-    sent: new Map<number, string>(),
   });
   const sessionsOn = useSettings().data?.sessions === true;
   // Criterion 11: the app reads the transcript list only with the opt-in on, while screen 1 shows.
@@ -515,7 +513,7 @@ export function useFix(
 
   // "Tell …": a follow-up on the earlier results of these targets. The panel stays open, and the cards keep the earlier result. Resolves
   // to null when the run started, else to the reason, which shows under the field.
-  const tellRun = async (at: FixTarget[], text: string, output: string, anyway: boolean, focus: string): Promise<string | null> => {
+  const tellRun = async (at: FixTarget[], tell: FixTellInput, anyway: boolean, focus: string): Promise<string | null> => {
     if (start.isPending) return "Another fix run starts now. Try again.";
     const why = fixReason({ rows: at.length, ticked: at.length, synced: o.synced, profile: o.profile, busy: o.busy });
     if (why.kind !== "ok") return why.text;
@@ -527,10 +525,9 @@ export function useFix(
         threads: threads.length ? threads : undefined,
         findings: findings.length ? findings : undefined,
         anyway,
-        tell: { text, ...(output && { output }) },
+        tell,
       });
       if ("conflict" in r) return o.refused(r.conflict);
-      if (output) told.current.sent.set(r.run.id, output);
       setAsked({ run: r.run.id, threads, findings, tell: true });
       // The new edits bring their own default choices.
       unpick(threads);
@@ -545,13 +542,14 @@ export function useFix(
   // "Send again" repeats a failed run for all its targets. "Change it anyway" names one point.
   const resend = async (t: FixTarget, run: number, anyway: boolean, focus: string) => {
     const old = list?.find((f) => f.run.id === run)?.run;
-    if (!old?.tell) return;
+    const tell = old && againTell(old);
+    if (!old?.tell || !tell) return;
     const all = [
       ...old.tell.threads.map((id): FixTarget => ({ kind: "thread", id })),
       ...old.tell.findings.map((id): FixTarget => ({ kind: "finding", id })),
     ];
     const at = old.status === "failed" || old.status === "cancelled" ? all : [t];
-    const why = await tellRun(at, old.tell.text, told.current.sent.get(run) ?? "", anyway, focus);
+    const why = await tellRun(at, tell, anyway, focus);
     if (why !== null) toast.add({ title: "The follow-up did not start", description: why });
   };
 
@@ -682,7 +680,7 @@ export function useFix(
     (focus: (t: FixTarget | undefined) => string): TellActs => ({
       short: meta.runner.short,
       ...told.current,
-      send: (at, text, output) => acts.current.tellRun(at, text, output, false, focus(at[0])),
+      send: (at, text, output) => acts.current.tellRun(at, { text, ...(output && { output }) }, false, focus(at[0])),
       resend: (t, turn, anyway) => void acts.current.resend(t, turn.run, anyway, focus(t)),
     }),
     [meta],

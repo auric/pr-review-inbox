@@ -49,7 +49,7 @@ import {
   takePlanChange,
   undoPlanChange,
   useAdvice,
-  useRepoAnswer,
+  useKeptAnswer,
   useTask,
   useTaskAction,
   useTaskRun,
@@ -216,7 +216,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const profileName = meta.profiles.find((p) => p.id === profileId)?.name;
   const act = useTaskAction(t);
   // A send of its own, so Stop can go out beside a long add.
-  const repoAct = useRepoAnswer(t);
+  const repoAct = useKeptAnswer(t, "repo-ask");
+  const stepAct = useKeptAnswer(t, "step-answer");
   const [errorText, setErrorText] = useState<string | null>(null);
   // spec.md section 6.16.8: the task_pr ID whose merge commit the forge did not name. The pointer button then sends newest.
   const [newest, setNewest] = useState<number | null>(null);
@@ -315,7 +316,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
 
   const send = (a: TaskAction, after?: (dto: TaskDto) => void) => {
     setErrorText(null);
-    act.mutate(a, {
+    const kept = a.kind === "allow" || a.kind === "commands";
+    if (!kept) stepAct.clear();
+    (kept ? stepAct.send : act.mutate)(a, {
       onSuccess: (dto) => {
         // task-commands.md R8: the commands that "Also save it for new tasks" kept in the task only.
         const note = (dto as TaskDto & { defaultsNote?: string }).defaultsNote;
@@ -325,6 +328,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         after?.(dto);
       },
       onError: (e) => {
+        // The error stays with the answer, also after the user leaves the view.
+        if (kept) return;
         if (!(e instanceof ApiError && e.field === "branch")) return setErrorText(e.message);
         const field = document.getElementById("task-prefix") ? "task-prefix" : "task-prefix-chip";
         showProblem({ text: e.message, field }, setPlanProblem);
@@ -523,7 +528,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const rowFocus = useRowFocus();
   const errorRow =
     showsGroups && comments.some((c) => c.groups.some((g) => g.threads.some((x) => rowId(c.pr, x.thread) === rowError?.row)));
-  const statusError = errorText ?? (errorRow ? null : (rowError?.text ?? null));
+  // An answer to an earlier request of the task says nothing about this one.
+  const answer = stepAct.sent;
+  const askStep = (t.allowAsk ?? t.commandAsk)?.step;
+  const answerError =
+    (answer?.kind === "allow" || answer?.kind === "commands") && answer.step === askStep ? (stepAct.error?.message ?? null) : null;
+  const statusError = errorText ?? answerError ?? (errorRow ? null : (rowError?.text ?? null));
   // A talk whose row does not show, for example while a step of the task runs.
   const loose = comments.flatMap((c) =>
     c.talks.filter((x) => !showsGroups || !c.groups.some((g) => g.threads.some((y) => y.thread === x.thread))),
@@ -827,7 +837,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const openPrAction = [view.primary, ...view.more].some((a) => a?.kind === "open-pr");
 
   // After Stop, the request is gone and its add still ends on the server. The new main button takes the focus, so it is on.
-  const busy = act.isPending || (repoAct.pending && t.repoAsk !== null) || posting;
+  const busy = act.isPending || stepAct.pending || (repoAct.pending && t.repoAsk !== null) || posting;
   const primary = view.primary;
   const gone = goneBase(t);
   // An action with a part acts on that part, else on the part that the view shows.

@@ -259,6 +259,16 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   await expect(form).toBeVisible();
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Continue");
+  // A refused answer keeps its error after a look at another view.
+  const refused = page.locator("[data-task]").getByText("The server refused the answer.");
+  await page.route("**/allow", (route) => route.fulfill({ status: 409, json: { error: "The server refused the answer." } }));
+  await primary(page).click();
+  await expect(refused).toBeVisible();
+  await page.locator("#nav-archive").click();
+  await expect(form).toHaveCount(0);
+  await page.locator("#nav-tasks").click();
+  await expect(refused).toBeVisible();
+  await page.unroute("**/allow");
   for (const a of ASKS) {
     const row = form.locator(`[data-allow-ask='${a.pattern}']`);
     await expect(row).toContainText(a.command);

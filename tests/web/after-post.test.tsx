@@ -109,6 +109,13 @@ describe("the status after a post", () => {
     expect(stored(7)).toBeNull();
   });
 
+  test("a click in the header with a new head holds the status back, with no word about comments", async () => {
+    head = "b".repeat(40);
+    await run({ ids: null, status: "APPROVED" });
+    expect(calls).toEqual(["head"]);
+    expect(stored(7)?.text).toBe("Your approval was not sent. The source branch has new commits that you did not see. Read them first.");
+  });
+
   test("a refused status says that the comments are posted, and it is not sent again", async () => {
     refuse = "Only a reviewer can approve this pull request.";
     await run();
