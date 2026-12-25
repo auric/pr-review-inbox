@@ -1444,7 +1444,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
         setGrant(s, true);
         poke(s);
         await w.rest(() => held(s) !== undefined);
-        const hold = `The checks used a new file that is not in the commit: ${file}. Look at it, then open the PR.`;
+        const hold = `The checks used a new file that is not in the commit: ${file}. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.`;
         expect([opening(s), held(s)]).toEqual([[], hold]);
         // A new run of the checks does not forget it.
         await checksAgain(s);
