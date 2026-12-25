@@ -19,6 +19,7 @@ import {
   ExternalLink,
   FileDiff,
   History,
+  Hourglass,
   Link,
   LoaderCircle,
   Mail,
@@ -487,7 +488,7 @@ const jump = "rl-hit inline-flex cursor-pointer items-center gap-1.5 rounded und
 // Status strip (plan pr-view-v4 2.3): one line of jumps. Each part is a button. Only "No comments yet" is text.
 // since: the last visit before this one. fresh: the new messages. open: the threads that are not resolved.
 // files: the count of Files, null while no list is known. changed: Files holds changes since your review.
-// answering: a question runs while Ask is closed (plan 2.4).
+// answering: a question runs while Ask is closed (plan 2.4). waits: a review waits for a run slot (review-queue.md section 6).
 export function Strip(p: {
   your: number;
   fresh: number;
@@ -499,12 +500,14 @@ export function Strip(p: {
   files: number | null;
   changed: boolean;
   answering: boolean;
+  waits: boolean;
   onYour: () => void;
   onNew: () => void;
   onThreads: () => void;
   onDrafts: () => void;
   onFiles: () => void;
   onAnswering: () => void;
+  onWaits: () => void;
 }) {
   return (
     <>
@@ -563,6 +566,14 @@ export function Strip(p: {
           <button type="button" aria-keyshortcuts="q" onClick={p.onAnswering} className={jump}>
             <LoaderCircle aria-hidden className="size-[15px] animate-spin motion-reduce:animate-none" />
             Answering…
+          </button>
+        </Hint>
+      )}
+      {p.waits && (
+        <Hint label="Go to the waiting review">
+          <button type="button" onClick={p.onWaits} className={jump}>
+            <Hourglass aria-hidden className="size-[15px]" />
+            Review waits
           </button>
         </Hint>
       )}

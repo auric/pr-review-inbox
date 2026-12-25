@@ -687,6 +687,8 @@ export function BriefComposer(props: {
   mode: BriefMode;
   // Why Start cannot begin now, such as a running run. The server still decides (A14).
   blocked: string | null;
+  // Every run slot is in use, in words. A review then waits for a free one, and an Explain run cannot start.
+  full: string | null;
   starting: boolean;
   // setup: the checks and the volume for this run only.
   onStart: (setup: RunSetup) => void;
@@ -771,7 +773,7 @@ export function BriefComposer(props: {
   // The server check is the real guard. This shows a skill that GET /api/skills already misses.
   const skillList = useSkills(!!chosen?.alwaysSkills.length).data;
   const lost = skillList && chosen?.alwaysSkills.find((id) => !skillList.has(id));
-  const blocked = props.blocked ?? (lost ? alwaysSkillError(lost) : null);
+  const blocked = props.blocked ?? (chosen?.explain ? props.full : null) ?? (lost ? alwaysSkillError(lost) : null);
   const start = async () => {
     if (props.starting) return;
     if (blocked) {
@@ -941,7 +943,8 @@ export function BriefComposer(props: {
           Cancel
         </Button>
         <span id="brief-foot" className="ml-1.5 text-xs text-muted-foreground">
-          {blocked ?? "Ctrl+Enter starts the review. Esc closes the brief."}
+          {blocked ??
+            (props.full ? `${props.full} This review waits for a free slot.` : "Ctrl+Enter starts the review. Esc closes the brief.")}
         </span>
       </div>
     </section>

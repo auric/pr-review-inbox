@@ -11,12 +11,15 @@ import type {
   BriefInput,
   ItemActionInput,
   ItemConflict,
+  QueueCancelInput,
   ReviewItemDto,
+  ReviewQueueInput,
   RunConflict,
   RunDetail,
   RunDto,
   RunSetup,
   RunSlotsDto,
+  RunWaitDto,
   SettingsDto,
 } from "../../shared/dto";
 import { api } from "../api";
@@ -62,6 +65,8 @@ export function reviewHintDismissed(pr: number): boolean {
 export function dismissReviewHint(pr: number) {
   try {
     localStorage.setItem(hintKey(pr), "1");
+    // The browser sends this event to the other tabs only. The line above the list counts again (shell/ReviewAll.tsx).
+    dispatchEvent(new StorageEvent("storage", { key: hintKey(pr) }));
   } catch {}
 }
 
@@ -103,15 +108,27 @@ export const usePrRuns = (pr: number) =>
 export const useRuns = () => useQuery({ queryKey: ["runs"], queryFn: async () => read<RunDto[]>(await api.api.runs.$get()) });
 
 // GET /api/runs/slots (spec.md section 6.26): the run limit and the pool runs, oldest first.
-export const useRunSlots = () =>
-  useQuery({ queryKey: ["runs", "slots"], queryFn: async () => read<RunSlotsDto>(await api.api.runs.slots.$get()) });
+const SLOTS = ["runs", "slots"] as const;
+export const slotsOf = (qc: QueryClient) => qc.getQueryData<RunSlotsDto>(SLOTS);
+export const useRunSlots = () => useQuery({ queryKey: SLOTS, queryFn: async () => read<RunSlotsDto>(await api.api.runs.slots.$get()) });
+
+// docs/plans/review-v2/review-queue.md section 7. Both answers hold the new slots, so the page shows them before the live update.
+const useQueue = <A>(post: (a: A) => Promise<RunSlotsDto>) => {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: post, onSuccess: (s) => void qc.setQueryData(SLOTS, s) });
+};
+// The click of the confirm "Review pull requests".
+export const useQueueReviews = () =>
+  useQueue(async (json: ReviewQueueInput) => read<RunSlotsDto>(await api.api.runs.queue.$post({ json })));
+export const useQueueCancel = () =>
+  useQueue(async (json: QueueCancelInput) => read<RunSlotsDto>(await api.api.runs.queue.cancel.$post({ json })));
 
 // The server frees the slot of a run before or with its end write (jobs.ts). So an ended run holds no slot. The slots can refetch
 // after the run detail. While a run row shows the end, the start controls (useSlots) must not refuse a start.
 export async function getRun(qc: QueryClient, id: number) {
   const d = await read<RunDetail>(await api.api.runs[":id"].$get(param(id)));
   if (d.run.status !== "running")
-    qc.setQueryData<RunSlotsDto>(["runs", "slots"], (s) =>
+    qc.setQueryData<RunSlotsDto>(SLOTS, (s) =>
       s?.running.some((r) => r.run === id)
         ? { ...s, running: s.running.filter((r) => r.run !== id), stops: Math.max(0, s.stops - 1) }
         : undefined,
@@ -144,7 +161,9 @@ export const useReplyDrafts = (pr: number) =>
     queryFn: async () => read<ReviewItemDto[]>(await api.api.prs[":id"]["reply-drafts"].$get(param(pr))),
   });
 
+// waiting: a review or a re-review only. No run exists yet (docs/plans/review-v2/review-queue.md section 7).
 export type StartResult = { run: RunDto } | { conflict: RunConflict };
+export type ReviewStartResult = StartResult | RunWaitDto;
 
 // 409 with `running` names the run of the PR, or the oldest run of a full pool (A14, spec.md section 6.26). Any other 409 is an error.
 export async function started(res: {
@@ -176,13 +195,22 @@ export function showStarted(qc: QueryClient, pr: number, run: RunDto) {
   ]);
 }
 
-export function useStart<A>(pr: number, post: (a: A) => Promise<StartResult>) {
+// A 202 of a review start holds the run, or its place in the waiting list.
+export async function reviewStarted(res: Parameters<typeof started>[0]): Promise<ReviewStartResult> {
+  if (res.status !== 202) return started(res);
+  const body = await read<RunDto | RunWaitDto>(res);
+  return "waiting" in body ? body : { run: body };
+}
+
+export function useStart<A, R extends ReviewStartResult = StartResult>(pr: number, post: (a: A) => Promise<R>) {
   const qc = useQueryClient();
-  return useMutation({
+  return useMutation<R, Error, A>({
     mutationFn: post,
     onSuccess: (r) => {
+      // The caller moves the focus to the waiting note, so the slots come first.
+      if ("waiting" in r) return qc.invalidateQueries({ queryKey: SLOTS });
       // A refused start shows that the slots data is old.
-      if (!("run" in r)) return void qc.invalidateQueries({ queryKey: ["runs", "slots"] });
+      if (!("run" in r)) return void qc.invalidateQueries({ queryKey: SLOTS });
       showStarted(qc, pr, r.run);
       qc.invalidateQueries({ queryKey: ["runs"] });
     },
@@ -203,11 +231,11 @@ const reviewArgs = (pr: number, { profile, setup = {} }: ReviewStart) => ({
 
 // POST /api/prs/:id/review runs the stored brief.
 export const useStartReview = (pr: number) =>
-  useStart(pr, async (o: ReviewStart) => started(await api.api.prs[":id"].review.$post(reviewArgs(pr, o))));
+  useStart(pr, async (o: ReviewStart) => reviewStarted(await api.api.prs[":id"].review.$post(reviewArgs(pr, o))));
 
 // POST /api/prs/:id/rereview (plan r2 S-RR) reviews the commits since the newest review run and carries its open items.
 export const useStartRereview = (pr: number) =>
-  useStart(pr, async (o: ReviewStart) => started(await api.api.prs[":id"].rereview.$post(reviewArgs(pr, o))));
+  useStart(pr, async (o: ReviewStart) => reviewStarted(await api.api.prs[":id"].rereview.$post(reviewArgs(pr, o))));
 
 // POST /api/prs/:id/reply-run runs the stored brief as reply drafts. Absent threads: every thread where it is my turn.
 // bulk: threads holds the threads of Draft replies that need a reply draft, not a pick (dto.ts replyRunInput).

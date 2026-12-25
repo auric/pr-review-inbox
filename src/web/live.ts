@@ -11,13 +11,16 @@ export const liveEvents = new EventTarget();
 // The queries that one "changed" event makes stale.
 // The diff keys stay out: diffRefresh refetches them when the source head changes. A review run fills the missing code, so an index that asks for it refetches.
 // tasks: the tasks of docs/plans/review-v2/spec.md section 6.11. PrRow.taskLine holds the task status, so a task change refetches the PR list.
-export function changedFilters(data: { prs?: number[]; runs?: number[]; tasks?: number[] }): InvalidateQueryFilters[] {
+// queue: the waiting reviews of GET /api/runs/slots changed (docs/plans/review-v2/review-queue.md section 7).
+export type Changed = { prs?: number[]; runs?: number[]; tasks?: number[]; queue?: true };
+export function changedFilters(data: Changed): InvalidateQueryFilters[] {
   const prs = data.prs ?? [];
   const runs = data.runs ?? [];
   const tasks = data.tasks ?? [];
   const out: InvalidateQueryFilters[] = [];
+  if (data.queue) out.push({ queryKey: ["runs", "slots"] });
   // A run event without PRs is a log update. The PR list does not change with it.
-  if (prs.length || (!runs.length && !tasks.length)) out.push({ queryKey: ["prs"] }, { queryKey: ["status"] });
+  if (prs.length || (!runs.length && !tasks.length && !data.queue)) out.push({ queryKey: ["prs"] }, { queryKey: ["status"] });
   if (tasks.length) out.push({ queryKey: ["tasks"] }, ...tasks.map((id) => ({ queryKey: ["task", id] })));
   // A task run event is a log update, so it leaves the PR list as it is.
   // PrDetail.task says which replies the task takes, so Close, Undo, and Drop of a task change the open PR, its drafts, and its post plan.
@@ -58,10 +61,7 @@ export const diffRefresh = (
   before !== undefined && head !== undefined && before !== head ? { queryKey: ["pr", pr, "diff"] } : null;
 
 // resync: the stream reconnected or moved to another tab. Messages in the gap are lost.
-export type LiveMessage =
-  | { type: "changed"; data: { prs?: number[]; runs?: number[]; tasks?: number[] } }
-  | { type: "events" }
-  | { type: "resync" };
+export type LiveMessage = { type: "changed"; data: Changed } | { type: "events" } | { type: "resync" };
 
 type Qc = Pick<QueryClient, "invalidateQueries" | "cancelQueries">;
 
@@ -115,7 +115,7 @@ export function connectLive(qc: Qc, env: LiveEnv): () => void {
       };
       let opened = false;
       es.addEventListener("changed", (e) => {
-        let data: { prs?: number[]; runs?: number[]; tasks?: number[] } = {};
+        let data: Changed = {};
         try {
           data = JSON.parse((e as MessageEvent<string>).data);
         } catch {}

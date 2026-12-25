@@ -32,7 +32,7 @@ test("the PR number has its own part that never shortens, and the draft count ke
     checkpoint: {},
     reviewers: [],
   } as unknown as PrRow;
-  const props = { title: "Needs you", count: 1, updated: 0, query: "", groups: [{ id: "flat", label: "", rows: [row] }] };
+  const props = { title: "Needs you", count: 1, updated: 0, query: "", groups: [{ id: "flat", label: "", rows: [row] }], marks: new Map() };
   const html = renderToStaticMarkup(<ListPane {...(props as unknown as ComponentProps<typeof ListPane>)} />);
   expect(html).toMatch(/data-pr-number="[^"]*" class="shrink-0 [^"]*">#(<!-- -->)?1001</);
   expect(html).toMatch(/title="PROJ1\/sample-repo-2 #1001" class="[^"]*truncate[^"]*">PROJ1\/sample-repo-2</);

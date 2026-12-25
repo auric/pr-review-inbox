@@ -84,6 +84,8 @@ export function ListPane(props: {
   runs: ReadonlyMap<number, RunDto> | null;
   // The Ready to post view: what each row posts and how many drafts cannot post. Its why-line names the comments (prototype/v3 whyPost).
   ready: ReadonlyMap<number, ReadyLine> | null;
+  // "Waits 3 of 6" or "Reviewing" of each PR (review-all.ts rowMarks).
+  marks: ReadonlyMap<number, string>;
   // The Archive view: each row names why it is there and has a Restore button.
   onRestore: ((p: PrRow) => void) | null;
   candidate: PrRef | null;
@@ -119,6 +121,7 @@ export function ListPane(props: {
           hints={hints}
           run={props.runs?.get(p.id)}
           ready={props.ready?.get(p.id)}
+          mark={props.marks.get(p.id)}
           selected={p.id === props.selected}
           onSelect={props.onSelect}
           onOpen={props.onOpen}
@@ -322,6 +325,7 @@ const Row = memo(function Row({
   hints,
   run,
   ready,
+  mark,
   selected,
   onSelect,
   onOpen,
@@ -334,6 +338,7 @@ const Row = memo(function Row({
   hints: Hints;
   run: RunDto | undefined;
   ready: ReadyLine | undefined;
+  mark: string | undefined;
   selected: boolean;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
@@ -353,6 +358,47 @@ const Row = memo(function Row({
   const commits = onRestore ? null : rereviewText(p);
   // The chip and the Restore button sit over the end of the last line.
   const pad = commits ? "pr-32" : onRestore ? "pr-24" : undefined;
+  const line = ready ? (
+    <span className={cn("min-w-0 truncate text-sm text-ink-2", pad)}>
+      {ready.posts && (
+        <>
+          <b className="font-semibold text-foreground">Ready:</b> {ready.posts}
+        </>
+      )}
+      {ready.posts && ready.blocked && " · "}
+      {ready.blocked}
+    </span>
+  ) : run ? (
+    <RunWhyLine run={run} className={pad} />
+  ) : (
+    <span className={cn("flex min-w-0 items-baseline gap-2 text-sm text-ink-2", pad)}>
+      {w.closed && <b className="shrink-0 font-semibold text-foreground">{w.closed}</b>}
+      {w.turn?.kind === "your" && (
+        <span className="inline-flex shrink-0 items-center gap-1.5 self-center font-semibold whitespace-nowrap text-turn">
+          <Reply aria-hidden className="size-[15px]" />
+          {w.turn.text}
+        </span>
+      )}
+      {w.turn?.kind === "wait" && (
+        <span className="inline-flex self-center">
+          <IconHint hints={hints} label={w.turn.text} icon={Hourglass} />
+        </span>
+      )}
+      {(w.lead || w.text) && (
+        <span className="min-w-0 truncate">
+          {w.lead && <b className="font-semibold text-foreground">{w.lead}</b>}
+          {w.lead && w.text && " "}
+          {w.text}
+        </span>
+      )}
+      {p.unread > 0 && !onRestore && (
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 self-center text-xs font-semibold whitespace-nowrap text-foreground">
+          <span aria-hidden className="size-[7px] rounded-full bg-foreground" />
+          {p.unread} new
+        </span>
+      )}
+    </span>
+  );
   return (
     <li className={cn((onRestore || commits) && "relative")}>
       <button
@@ -474,46 +520,15 @@ const Row = memo(function Row({
             {rowTitle(p)}
           </span>
         )}
-        {ready ? (
-          <span className={cn("min-w-0 truncate text-sm text-ink-2", pad)}>
-            {ready.posts && (
-              <>
-                <b className="font-semibold text-foreground">Ready:</b> {ready.posts}
-              </>
-            )}
-            {ready.posts && ready.blocked && " · "}
-            {ready.blocked}
+        {mark && run?.status !== "running" ? (
+          <span className="flex min-w-0 items-center gap-2 *:last:flex-1">
+            <Badge variant="quiet" data-review-mark className="h-auto rounded-sm border-rule-strong px-1.5 py-0 text-xs font-semibold">
+              {mark}
+            </Badge>{" "}
+            {line}
           </span>
-        ) : run ? (
-          <RunWhyLine run={run} className={pad} />
         ) : (
-          <span className={cn("flex min-w-0 items-baseline gap-2 text-sm text-ink-2", pad)}>
-            {w.closed && <b className="shrink-0 font-semibold text-foreground">{w.closed}</b>}
-            {w.turn?.kind === "your" && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 self-center font-semibold whitespace-nowrap text-turn">
-                <Reply aria-hidden className="size-[15px]" />
-                {w.turn.text}
-              </span>
-            )}
-            {w.turn?.kind === "wait" && (
-              <span className="inline-flex self-center">
-                <IconHint hints={hints} label={w.turn.text} icon={Hourglass} />
-              </span>
-            )}
-            {(w.lead || w.text) && (
-              <span className="min-w-0 truncate">
-                {w.lead && <b className="font-semibold text-foreground">{w.lead}</b>}
-                {w.lead && w.text && " "}
-                {w.text}
-              </span>
-            )}
-            {p.unread > 0 && !onRestore && (
-              <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 self-center text-xs font-semibold whitespace-nowrap text-foreground">
-                <span aria-hidden className="size-[7px] rounded-full bg-foreground" />
-                {p.unread} new
-              </span>
-            )}
-          </span>
+          line
         )}
       </button>
       {onRestore && (

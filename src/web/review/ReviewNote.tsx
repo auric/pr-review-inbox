@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The hint on your own PR without a review (docs/plans/review-v2/review-queue.md D16 and T15).
+// The one note above the first section of a PR: the review waits (T11), it did not start (T13), or the hint on your own PR without a review
+// (docs/plans/review-v2/review-queue.md D16 and T15).
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { BriefDto, MetaDto, PrRow, RunDto } from "../../shared/dto";
+import type { BriefDto, MetaDto, PrRow, ReviewQueueDto, RunDto } from "../../shared/dto";
 import { archived } from "../../shared/views";
 import type { ThreadModel } from "../pr/threads";
-import { dismissReviewHint, loadLastProfile, reviewHintDismissed } from "./data";
+import { failText } from "../shell/model";
+import { dismissReviewHint, loadLastProfile, reviewHintDismissed, useQueueCancel } from "./data";
 import { briefProfile, profileOf } from "./model";
 
 // runs: they show a click and a run end before the PR refetches. An archived PR gets no sync, so its head can be old.
@@ -28,6 +30,46 @@ export const hintText = (runner: string, pr: Pick<PrRow, "reviewers">, threads: 
 export function hintProfile(brief: BriefDto, last: string | null, profiles: MetaDto["profiles"]) {
   const p = profileOf(profiles, briefProfile(brief, last, profiles).profile);
   return p?.explain ? profiles.find((x) => !x.explain) : p;
+}
+
+// T11 and T13. null: the review of the PR does not wait, and none was left out.
+export function queueNote(q: ReviewQueueDto | undefined, pr: number): { waits: boolean; text: string } | null {
+  const i = q?.waiting.findIndex((w) => w.pr === pr) ?? -1;
+  if (q && i >= 0) return { waits: true, text: `The review waits, place ${i + 1} of ${q.waiting.length}. It starts when a run ends.` };
+  const left = q?.left.find((l) => l.pr === pr);
+  return left ? { waits: false, text: `The review did not start: ${left.why}` } : null;
+}
+
+// The status text leaves out the place, so a new place gives no announcement.
+export function QueueNote({ pr, note, onDone }: { pr: number; note: ReturnType<typeof queueNote>; onDone: (waited: boolean) => void }) {
+  const cancel = useQueueCancel();
+  return (
+    <>
+      <div role="status" className="sr-only">
+        {note && (note.waits ? "The review waits for a free run slot." : note.text)}
+      </div>
+      {note && (
+        <Alert role="note" id="review-note" tabIndex={-1} data-review-note={note.waits ? "waits" : "left"} className="mt-4 max-w-[760px]">
+          <AlertTitle>{note.text}</AlertTitle>
+          {cancel.error && (
+            <p role="alert" className="m-0 text-sm text-destructive">
+              {failText(cancel.error)}
+            </p>
+          )}
+          <div className="mt-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate({ pr }, { onSuccess: () => onDone(note.waits) })}
+            >
+              {note.waits ? "Cancel" : "OK"}
+            </Button>
+          </div>
+        </Alert>
+      )}
+    </>
+  );
 }
 
 // brief undefined: it still loads. The text keeps its line, so the page does not move.

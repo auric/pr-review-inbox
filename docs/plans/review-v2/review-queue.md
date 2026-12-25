@@ -1,6 +1,6 @@
 # Review all waiting, and a hint on your own PRs (design, 2026-12-24)
 
-Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 and RQ2 are built, and RQ0 is done (spec.md section 6.39). RQ3 and RQ4 are not built. Push RQ2 only together with RQ3. No paid run and no probe ran. Section 14 lists what is not verified.
+Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 to RQ3 are built, and RQ0 is done (spec.md section 6.39). RQ4 is not built. Push RQ2 only together with RQ3. No paid run and no probe ran. Section 14 lists what is not verified.
 
 ## 1. Answer
 
@@ -82,8 +82,8 @@ No run starts twice:
 | T1 | Line above the list | "3 pull requests wait for your review. 5 of yours have no review of the newest commit." Button: "Review them…" |
 | T2 | The same line while reviews wait | "2 reviews run, 6 wait." Button: "Cancel all" |
 | T3 | The same line after a stop | "6 reviews did not start: your <runner> usage limit is reached." or "PROJ/repo #12 did not start: it merged." Button: "OK" |
-| T4 | Confirm, title and note | "Review pull requests". "<runner> reviews them from top to bottom, 2 at a time. One run slot stays free for your questions and fixes. Nothing posts to <forge>." |
-| T5 | Confirm, limit 1 | "<runner> reviews them one after the other. Runs at once is 1, so questions and fixes wait until the reviews end or you click Cancel all." |
+| T4 | Confirm, title and note | "Review pull requests". "<runner> reviews them from top to bottom, at most 2 at a time. They leave one run slot free for your questions and fixes. A review that you start yourself can take that slot. Nothing posts to <forge>." |
+| T5 | Confirm, limit 1 | "<runner> reviews them one after the other. Runs at once is 1, so your questions and fixes cannot start until the reviews end. Cancel all ends the wait of the reviews that did not start. Nothing posts to <forge>." |
 | T6 | Confirm, group heads | "Wait for your review" and "Your pull requests" |
 | T7 | Confirm, row notes | "First review", "New commits", "Its task reviewed this commit", "You dismissed the hint" |
 | T8 | Confirm, usage | "Rough usage: about 11M tokens and 31 minutes. Your last 14 reviews with this profile used about 1.4M tokens and 8 minutes each." Without data: "No review with this profile in your last 50 runs, so there is no estimate." |

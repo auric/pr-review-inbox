@@ -25,12 +25,12 @@ import { failText, prKey } from "../shell/model";
 import { BriefComposer, ReviewButton } from "./Brief";
 import { Talk, type TalkCtx, TalkMenu, ThreadTalk } from "./Discuss";
 import { type DraftCtx, Drafts } from "./Drafts";
-import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
+import { useCancelRun, usePrRuns, useReplyDrafts, useRun, useRunSlots } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
 import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
 import { DraftRepliesButton, type Held, heldText, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
-import { ReviewHint } from "./ReviewNote";
+import { QueueNote, queueNote, ReviewHint } from "./ReviewNote";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
 import { TaskChips } from "./TaskChips";
@@ -76,14 +76,16 @@ export type ReviewApi = {
 export type ReviewUi = {
   // The run buttons and the main button (pr/lead.ts). filled: leadAttrs. post: the Post button while it leads.
   action: (lead: Lead, filled: boolean, post: ReactNode) => ReactNode;
-  // The drafts that wait for a decision, for the lead. rereview: the server takes a re-review. reviewing: a review runs or starts.
+  // The drafts that wait for a decision, for the lead. rereview: the server takes a re-review. reviewing: a review runs, starts, or waits.
   open: number;
   rereview: boolean;
   reviewing: boolean;
+  // A review of this PR waits for a run slot.
+  waits: boolean;
   // Draft replies for the More menu of a narrow layout, where the action bar leaves out its button. null: the PR has no thread.
   replies: RepliesMenu | null;
   brief: ReactNode;
-  // Above the first section: the hint on your own PR without a review.
+  // Above the first section: the waiting review, the review that did not start, or the hint on your own PR without a review.
   hint: ReactNode;
   // The review row, and the rows of the other run kinds. Without a review row, run holds every row and runs shows nothing.
   run: ReactNode;
@@ -532,6 +534,8 @@ export function useReview(
     busy: triage.busy,
   });
   const { rr } = st;
+  const queued = queueNote(useRunSlots().data?.queue, pr.id);
+  const waits = queued?.waits ?? false;
   const open = list.filter(undecided).length + openReplies.length;
   const loaded =
     runsSettled && (!latest || run.isError || (run.data?.run.id === latest.id && (run.isFetchedAfterMount || !run.isFetching)));
@@ -608,7 +612,8 @@ export function useReview(
     ),
     open,
     rereview: "since" in rr,
-    reviewing: st.starting || !!prRuns?.some((r) => r.kind === "review" && r.status === "running"),
+    waits,
+    reviewing: waits || st.starting || !!prRuns?.some((r) => r.kind === "review" && r.status === "running"),
     // Plan r3 Feature C: every run kind reads the fetched task text. While the brief is closed, its task row shows here.
     brief: st.composer ? (
       st.brief.data ? (
@@ -619,6 +624,7 @@ export function useReview(
           meta={meta}
           mode={st.mode}
           blocked={st.blocked}
+          full={st.full}
           starting={st.starting}
           onStart={st.startNow}
           onClose={st.closeBrief}
@@ -643,20 +649,32 @@ export function useReview(
       />
     ),
     // The brief has its own Start, with a note that can still be unsaved.
-    hint: !st.composer && !st.brief.isLoadingError && (
-      <ReviewHint
-        pr={pr}
-        meta={meta}
-        runs={prRuns}
-        threads={o.threads}
-        brief={st.brief.data}
-        starting={st.starting}
-        onStart={st.reviewWith}
-        onDismissed={() => {
-          announce("Hint dismissed.");
-          st.focusReview();
-        }}
-      />
+    hint: (
+      <>
+        <QueueNote
+          pr={pr.id}
+          note={queued}
+          onDone={(waited) => {
+            if (waited) announce("The review no longer waits.");
+            st.focusReview();
+          }}
+        />
+        {!queued && !st.composer && !st.brief.isLoadingError && (
+          <ReviewHint
+            pr={pr}
+            meta={meta}
+            runs={prRuns}
+            threads={o.threads}
+            brief={st.brief.data}
+            starting={st.starting}
+            onStart={st.reviewWith}
+            onDismissed={() => {
+              announce("Hint dismissed.");
+              st.focusReview();
+            }}
+          />
+        )}
+      </>
     ),
     run: record("review"),
     runs: record("rest"),

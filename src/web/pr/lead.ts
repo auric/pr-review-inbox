@@ -9,7 +9,7 @@ export type LeadInput = {
   open: number;
   // The posts of the post plan. An accepted draft that cannot post is not one of them.
   posts: number;
-  // A review runs or starts.
+  // A review runs, starts, or waits for a run slot.
   reviewing: boolean;
   // Your own pull request.
   own: boolean;

@@ -1808,6 +1808,7 @@ export const queueCancelInput = z.union([
   z.strictObject({ left: z.literal(true) }),
   z.strictObject({}),
 ]);
+export type QueueCancelInput = z.infer<typeof queueCancelInput>;
 
 // model: the model of a run without --model, from ANTHROPIC_MODEL. null: the Claude Code default, which the app cannot see.
 // effort: the effort of a run without --effort, by model choice. Key "": no --model. The other keys: each alias and each profile model text.

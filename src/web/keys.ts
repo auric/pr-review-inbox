@@ -248,7 +248,10 @@ export const HELP_KEYS: { group: string; keys: { keys: string[]; second?: string
   {
     group: "AI review",
     keys: [
-      { keys: ["r"], text: "Open the review brief: task, your note, and profile. Its Start button starts the review." },
+      {
+        keys: ["r"],
+        text: "Open the review brief: task, your note, and profile. Its Start button starts the review. With every run slot in use, the review waits.",
+      },
       { keys: ["c"], text: "Open the review brief for only the commits since the last review. Its open drafts carry over." },
       { keys: ["q"], text: "Ask a question about this pull request. The answer stays here. Nothing posts." },
       { keys: ["w"], text: "Open the walkthrough of this pull request: Explain this PR. Esc goes back to the pull request." },

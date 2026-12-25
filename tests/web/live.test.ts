@@ -33,6 +33,11 @@ describe("live event keys", () => {
     expect(changedFilters({ prs: [1], tasks: [2] }).filter((f) => f.queryKey?.[0] === "tasks")).toHaveLength(1);
   });
 
+  test("a change of the waiting reviews refetches the run slots only", async () => {
+    const keys: QueryKey[] = [["runs"], ["runs", "slots"], ["runs", "pr", 1], ["prs"], ["status"], ["meta"]];
+    expect(await stale(changedFilters({ queue: true }), undefined, keys)).toEqual(['["runs","slots"]']);
+  });
+
   test("a PR event refetches a diff index that asks for the code", async () => {
     expect(await stale(changedFilters({ prs: [1] }), { fetch: true })).toContain('["pr",1,"diff",null]');
   });

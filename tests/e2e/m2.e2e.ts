@@ -327,9 +327,9 @@ test("two pages share one run: the brief of the second page cannot start while i
   await expect(page.locator("#nav-runs")).toHaveAccessibleName("Review runs: 1");
 });
 
-// docs/plans/review-v2/parallel-runs.md section 3.6 (AC-B196, AC-B221): a run on another pull request leaves a free slot. With the limit
-// 1, the brief of another pull request names the limit and the running run, and Start waits until the run ends.
-test("a full run pool names the limit and the running run, and a run end frees Start", async ({ page }) => {
+// docs/plans/review-v2/review-queue.md sections 4 to 6: a run on another pull request leaves a free slot. With the limit 1, the brief of
+// another pull request says that the review waits. Start puts it in the waiting list, and the run end starts it.
+test("with a full run pool, Start makes the review wait, Cancel ends the wait, and a run end starts it", async ({ page }) => {
   await control("claude", { stream: "tree", hang: true });
   await connect(page);
   await startWithBrief(page);
@@ -367,19 +367,36 @@ test("a full run pool names the limit and the running run, and a run end frees S
   expect((await call("PUT", "/api/settings", { baseUrl: s.baseUrl, runLimits: { runsAtOnce: 1 } })).status).toBe(200);
   await page.reload();
   await openOther();
-  const full = /^Claude runs 1 run at once, your limit\. Running: Review of \S+ #1001\.$/;
-  await expect(start).toHaveAttribute("aria-disabled", "true");
-  await expect(start).toHaveAccessibleDescription(full);
+  await expect(start).not.toHaveAttribute("aria-disabled", "true");
+  await expect(start).toHaveAccessibleDescription("Claude runs 1 run at once, your limit. This review waits for a free slot.");
+  const note = page.locator("#review-note");
+  const started = async () => ((await call("GET", "/api/runs")).json as unknown[]).length;
+  const other = page.locator("[data-row]", { hasText: OTHER }).first();
   await page.getByLabel("Your note").press("Control+Enter");
-  await expect(page.locator("[data-slot=toast-title]", { hasText: "Claude runs 1 run at once, your limit." })).toBeVisible();
+  await expect(note).toBeFocused();
+  await expect(note).toContainText("The review waits, place 1 of 1. It starts when a run ends.");
+  await expect(page.locator("#brief")).toHaveCount(0);
+  await expect(page.locator("section[aria-label='Details']").getByRole("button", { name: "Review waits" })).toBeVisible();
+  await expect(other).toContainText("Waits 1 of 1");
+  await expect(page.locator("[data-review-all='waits']")).toContainText("1 review runs, 1 waits.");
+  expect(await started()).toBe(1);
+  await note.getByRole("button", { name: "Cancel" }).click();
+  await expect(note).toHaveCount(0);
+  await expect(page.locator("#review-btn")).toBeFocused();
+  await expect(page.locator("[data-review-all='waits']")).toHaveCount(0);
+
+  await page.keyboard.press("r");
+  await start.click();
+  await expect(note).toBeFocused();
   const slots = (await call("GET", "/api/runs/slots")).json as { limit: number; running: { run: number; pr: number }[] };
   expect(slots.limit).toBe(1);
   expect(slots.running).toHaveLength(1);
-
-  // The run end comes through the live update: Start frees without a reload.
+  // The run end comes through the live update: the review starts without a reload and without a click.
   expect((await call("POST", `/api/runs/${slots.running[0]?.run}/cancel`)).status).toBeLessThan(300);
-  await expect(start).not.toHaveAttribute("aria-disabled", "true", { timeout: RUN_MS });
-  await expect(start).toHaveAccessibleDescription("Ctrl+Enter starts the review. Esc closes the brief.");
+  await expect(runRow(page)).toHaveAttribute("data-run-state", "running", { timeout: RUN_MS });
+  await expect(note).toHaveCount(0);
+  await expect(other).toContainText("Reviewing");
+  expect(await started()).toBe(2);
 });
 
 // A new Bitbucket origin opens another database and cancels the runs. Their end write fails on the closed database, so no live update

@@ -42,13 +42,13 @@ import {
   type SettingsSection,
   writeUrl,
 } from "./lib/route";
-import { useLive } from "./live";
+import { liveEvents, useLive } from "./live";
 import { useMeta } from "./meta";
 import { useClaims, useWatched } from "./notify";
 import { type DetailApi, type DetailAt, type DetailPatch, PrDetail } from "./pr/PrDetail";
 import { useReadyToPost } from "./publish/data";
 import { readyLine } from "./publish/model";
-import { useRuns } from "./review/data";
+import { slotsOf, useRuns } from "./review/data";
 import { latestByPr, opensFindings, runRows } from "./review/model";
 import { trackerOf } from "./review/tasks";
 import type { SettingsAt } from "./settings/Settings";
@@ -89,6 +89,8 @@ import {
   unreadTotal,
   viewCounts,
 } from "./shell/model";
+import { ReviewAll, useRowMarks } from "./shell/ReviewAll";
+import { goneText } from "./shell/review-all";
 import { Sidebar, useNow } from "./shell/Sidebar";
 import { Splitter } from "./shell/Splitter";
 import { useNotifyOffer } from "./shell/useNotifyOffer";
@@ -108,8 +110,14 @@ const HelpSheet = helpView.Component;
 const TaskList = taskListView.Component;
 const TaskView = taskView.Component;
 
+const waitingCount = (qc: QueryClient) => slotsOf(qc)?.queue?.waiting.length ?? 0;
+
 export function App() {
-  const [stale, setStale] = useState(false);
+  // The service restarted: the count of the reviews that waited before it (T10). null: it did not restart.
+  const [stale, setStale] = useState<number | null>(null);
+  // After a reconnect, the empty list of a new service can arrive before its refusal of this page. So the count is taken at the reconnect
+  // and stays until the service takes a request.
+  const before = useRef<number | null>(null);
   const [qc] = useState(
     () =>
       new QueryClient({
@@ -117,9 +125,25 @@ export function App() {
           // A stopped server shows its state at once. The live channel refetches after it reconnects.
           queries: { retry },
         },
-        mutationCache: new MutationCache({ onError: (e) => isStale(e) && setStale(true) }),
+        mutationCache: new MutationCache({
+          onSuccess: () => {
+            before.current = null;
+          },
+          onError: (e) => {
+            if (!isStale(e)) return;
+            const n = before.current ?? waitingCount(qc);
+            setStale((old) => old ?? n);
+          },
+        }),
       }),
   );
+  useEffect(() => {
+    const note = () => {
+      before.current ??= waitingCount(qc);
+    };
+    liveEvents.addEventListener("events", note);
+    return () => liveEvents.removeEventListener("events", note);
+  }, [qc]);
   useLive(qc);
   return (
     <QueryClientProvider client={qc}>
@@ -196,7 +220,7 @@ const EMPTY: Record<Exclude<ListView, "post" | "tasks">, string> = {
   archive: "Nothing is archived.",
 };
 
-function Shell({ stale }: { stale: boolean }) {
+function Shell({ stale }: { stale: number | null }) {
   const meta = useMeta();
   const prs = usePrs();
   const status = useStatus();
@@ -273,6 +297,7 @@ function Shell({ stale }: { stale: boolean }) {
   const all = prs.data ?? [];
   const forge = meta.data?.forge.name ?? "";
   const runs = useRuns().data;
+  const marks = useRowMarks();
   const taskRows = useTasks().data;
   const needTasks = taskRows?.filter((r) => rowStatus(r).needsYou).length ?? 0;
   const tasksView = view === "tasks";
@@ -773,6 +798,14 @@ function Shell({ stale }: { stale: boolean }) {
     <>
       <Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />
       {offer}
+      {stale === null && (
+        <ReviewAll
+          prs={all}
+          runs={runs}
+          meta={meta.data}
+          offer={!repo && !query.trim() && (view === "needs" || view === "reviewing" || view === "mine")}
+        />
+      )}
     </>
   );
   return (
@@ -873,6 +906,7 @@ function Shell({ stale }: { stale: boolean }) {
             forge={forge}
             runs={aiView && view === "runs" ? latest : null}
             ready={aiView && view === "post" ? readyWhy : null}
+            marks={marks}
             onRestore={archiveView ? onRestore : null}
             candidate={candidate}
             following={follow.isPending}
@@ -1110,17 +1144,17 @@ function Banner({
   forge,
   onSettings,
 }: {
-  stale: boolean;
+  stale: number | null;
   status: Status | undefined;
   now: number;
   forge: string;
   onSettings: () => void;
 }) {
   const box = "m-3 mb-0 w-auto";
-  if (stale) {
+  if (stale !== null) {
     return (
       <Alert className={box}>
-        <AlertTitle>The service restarted. Reload the page.</AlertTitle>
+        <AlertTitle>The service restarted. Reload the page.{goneText(stale)}</AlertTitle>
         <AlertAction>
           <Button size="sm" onClick={() => location.reload()}>
             Reload

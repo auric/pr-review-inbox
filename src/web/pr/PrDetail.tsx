@@ -782,12 +782,14 @@ export function PrDetail({
                 files={files}
                 changed={diff.since !== null && !noChange(diffIndex)}
                 answering={answering && !askOpen}
+                waits={review.waits}
                 onYour={nextYour}
                 onNew={() => nextNew(1)}
                 onThreads={goThreads}
                 onDrafts={review.api.drafts}
                 onFiles={diff.firstRow}
                 onAnswering={() => openAsk()}
+                onWaits={() => focusAfter({ id: "review-note", block: "nearest", flash: false })}
               />
             ) : null
           }
