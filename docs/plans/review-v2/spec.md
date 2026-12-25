@@ -2387,6 +2387,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 - A colleague pushed to the task branch after the update: the next push fails the lease (section 6.8). "Get their commits" then fetches and merges the remote head, because a rebase drops the merge commit of the update.
 - The base was deleted: the pre-flight blocks with "Pick a base branch" (section 6.16.7). Update stays hidden.
 - A submodule PR merged, and the parent points at the merge commit (pointer_state merged_commit): the submodule takes no update. The parent update keeps that gitlink.
+- A submodule PR merged, and the submodule holds a commit by hand: the update keeps the gitlink of the parent. The gitlink moves only to a commit that the base branch on the server holds. The commit by hand stays in the submodule.
 - Two tabs send "Tell Claude": the version check lets one through. The other gets 409 with the current task and keeps its text.
 - The CLI hits the usage limit in an instruct or resolve step: the instruct step waits with the reason usage and keeps its work (sections 6.18.1 and 6.25.9). The update aborts. Both show the CLI text.
 - A follow-up run fails or reaches its turn cap twice: it waits with error/run or stuck and keeps its work (section 6.18.1, Run end). This replaces the earlier rule that gave back the reason before the send.

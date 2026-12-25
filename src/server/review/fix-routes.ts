@@ -141,7 +141,7 @@ const SQL = {
     LEFT JOIN repo_clone c ON c.project = k.project AND c.repo = k.repo ORDER BY k.project, k.repo`,
   // The newest target commit of a repository: the target head of its newest PR, else the base commit of its newest task.
   repoHead: `SELECT COALESCE(
-      (SELECT target_head FROM pull_request WHERE project = $project AND repo = $repo AND target_head IS NOT NULL ORDER BY id DESC LIMIT 1),
+      (SELECT target_head FROM pull_request WHERE project = $project AND repo = $repo AND target_head IS NOT NULL ORDER BY pr_id DESC LIMIT 1),
       (SELECT COALESCE(base_commit, pinned) FROM task_repo WHERE project = $project AND repo = $repo
         AND COALESCE(base_commit, pinned) IS NOT NULL ORDER BY id DESC LIMIT 1)) AS head`,
   // A repository of a PR or a task. A task repository can have no stored PR.

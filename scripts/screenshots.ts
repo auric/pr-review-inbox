@@ -508,7 +508,12 @@ async function shots(browser: Browser) {
   await webApp.locator("[data-read-repo]").first().waitFor();
   await rest();
   await save(page, "settings-read-repos", webApp.locator("[data-read-repos]"));
+  // The page marks the new message of this PR as read after about 1 s, so the inbox shots below have no unread row on top.
   await page.goto(`${BASE}/`);
+  await openPr(page, "Drop the legacy export endpoint");
+  await row(page, "Drop the legacy export endpoint").getByText("1 new").waitFor({ state: "detached" });
+  // The PR has Needs work of the user, so it is not in Needs you.
+  await page.goto(`${BASE}/reviewing`);
   await openPr(page, "Show build status on the release page");
   const header = page.locator("section[aria-label='Details'] header");
   await header.locator("[data-read-repo]").first().waitFor();

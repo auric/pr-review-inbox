@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Build a Jira task: the suggested reviewers come from your newest pull request in the repository. Before, an older pull request that the app stored later could win.
+- Build a Jira task: "Update from <base>" no longer points a repository at a commit that is only on your computer. This happened after your own commit in a submodule whose pull request merged.
+- Settings, Instructions and linked repositories: the preview reads the target commit of the newest pull request. Before, it could read the commit of an older one.
 - Build a Jira task: the Task view shows where the repositories of the task are on your disk. "Folders on this computer" lists the branch and the path of each one, with "Copy path" and "Open folder".
 - Inbox: your review status no longer decides if a pull request is in "Needs you". After Needs work, the pull request leaves "Needs you". After Approve, new commits bring it back and offer a new review. New messages and threads that wait for you count as before.
 - Pull request: when a review does not start from the brief or from "Review now", the reason stays at the button. Before, it showed for a short time only.

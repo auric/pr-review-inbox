@@ -1268,7 +1268,7 @@ export function defaultReviewers(db: Database, t: TaskRow, project = t.project, 
   const r = db
     .query(
       `SELECT reviewers_json FROM pull_request WHERE project = $project AND repo = $repo AND my_role = 'AUTHOR'
-        AND reviewers_json IS NOT NULL ORDER BY id DESC LIMIT 1`,
+        AND reviewers_json IS NOT NULL ORDER BY pr_id DESC LIMIT 1`,
     )
     .get({ project, repo }) as { reviewers_json: string } | null;
   const list = r ? (JSON.parse(r.reviewers_json) as { slug: string; login?: string | null }[]) : [];

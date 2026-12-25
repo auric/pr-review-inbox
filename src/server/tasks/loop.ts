@@ -316,6 +316,7 @@ import {
   dropSetupMark,
   firstFree,
   freeBranch,
+  gitlinkAt,
   headOf,
   keepHead,
   keepLocked,
@@ -4852,6 +4853,14 @@ export function createLoop(opts: LoopOptions) {
           patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), preHeads: heads } });
         }
         await byHand(tree, at);
+        // A commit by hand in a merged submodule goes out with no PR. The parent keeps its pointer, unless the base branch on the server
+        // holds that commit.
+        const target = async (kid: RepoTree) => {
+          const head = await headOf(kid.wt as Worktree);
+          if (!pins.some((x) => x.task_repo === kid.row.id)) return head;
+          const old = await gitlinkAt(wt, at, kid.row.path as string);
+          return !old || old === head || (await headOnBase(id, kid, head)) ? head : old;
+        };
         if (p) {
           const o = { ...p, baseCommit: r.baseCommit, key: ctx.label, base: r.base, full: tree.full };
           let n = 0;
@@ -4871,7 +4880,7 @@ export function createLoop(opts: LoopOptions) {
                 const parent = { wt, name: repoName(r), base: r.base, newBaseHead: at.newBaseHead };
                 links.set(
                   g,
-                  await pointerFor(dataDir, parent, { path: g, name: repoName(kid.row), cache: kid.wt.cache, head: await headOf(kid.wt) }),
+                  await pointerFor(dataDir, parent, { path: g, name: repoName(kid.row), cache: kid.wt.cache, head: await target(kid) }),
                 );
               }
               if (stop.files.length) {
@@ -4892,7 +4901,7 @@ export function createLoop(opts: LoopOptions) {
           await commitPointer(
             wt,
             kid.row.path as string,
-            await headOf(kid.wt as Worktree),
+            await target(kid),
             `${ctx.label}: point ${kid.row.path} at the updated task branch`,
             who,
           );

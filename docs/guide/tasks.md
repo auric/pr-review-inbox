@@ -182,7 +182,7 @@ A part that changed no test file gets the note "Claude added or changed no test 
 
 The task view always says in one sentence who must act, with one main button.
 
-![The change is ready and checked by Claude: the status with Push and open the PR, the step strip, the closed Task setup, the Tell Claude box, the change with its commit, the decisions Claude made with their reasons and Change, and the Outside Claude checklist](../screenshots/task-build.webp)
+![The change is ready and checked by Claude: the status with Push and open the PR, the step strip, the closed Task setup and Folders on this computer, the Tell Claude box, the change with its commit, the decisions Claude made with their reasons and Change, and the Outside Claude checklist](../screenshots/task-build.webp)
 
 ### Points of the own review
 
@@ -303,7 +303,7 @@ When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. 
 - The Log tab shows the run as "Find a fix", with the cause, the quote, and what Claude says.
 - A part gets three of these runs after its last start. Then the button goes, and the task says "Change the commands in More, Commands of this task."
 
-![Continue: fix the checks as the main button after a search, and the Find a fix row with its cause in the Log tab](../screenshots/task-repair.webp)
+![Continue: fix the checks as the main button after a search, and the Find a fix row in the Log tab](../screenshots/task-repair.webp)
 
 ### Command changes that Claude proposes
 

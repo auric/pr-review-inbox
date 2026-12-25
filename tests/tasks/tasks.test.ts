@@ -782,6 +782,15 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
       expect([preview.status, preview.body.target, preview.body.text.includes("LIB-RULES")]).toEqual([200, "off", true]);
       const repoPreview = await h.json<InstructionPreviewDto>("/api/repos/PROJ/repo/instructions/preview");
       expect([repoPreview.body.target, repoPreview.body.text.includes("Name each lock")]).toEqual(["read", true]);
+      // An older PR that the app stored later: its target commit is not the newest one.
+      h.db
+        .query(
+          `INSERT INTO pull_request (project, repo, pr_id, title, state, target_head)
+            SELECT project, repo, pr_id - 1, 'Older', 'MERGED', $gone FROM pull_request WHERE id = $pr`,
+        )
+        .run({ pr: h.pr, gone: "f".repeat(40) });
+      const later = await h.json<InstructionPreviewDto>("/api/repos/PROJ/repo/instructions/preview");
+      expect([later.body.target, later.body.text.includes("Name each lock")]).toEqual(["read", true]);
       expect((await h.json("/api/repos/PROJ/none/instructions", { method: "PUT", body: lib })).status).toBe(404);
       expect((await h.json("/api/repos/PROJ/lib/instructions", { method: "PUT", body: { ...lib, extra: 1 } })).status).toBe(400);
       expect((await h.json("/api/repos/..%2Fx/lib/instructions", { method: "PUT", body: lib })).status).toBe(400);

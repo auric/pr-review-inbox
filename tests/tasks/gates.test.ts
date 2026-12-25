@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
 import { partGate, startable, syncParts } from "../../src/server/tasks/gates";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
-import { taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { defaultReviewers, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 
 for (const m of ["tasks/gates", "tasks/tasks"])
   console.log(`gates.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -80,6 +80,18 @@ function task(
   return { id, parts: ids };
 }
 const stateOf = (part: number) => (db.query("SELECT state FROM task_part WHERE id = $part").get({ part }) as { state: string }).state;
+
+test("the default reviewers come from the newest own PR, not from an older PR that the app stored later (spec.md section 6.9)", () => {
+  const { id } = task([]);
+  const own = (n: number, slug: string) =>
+    db
+      .query(`INSERT INTO pull_request (project, repo, pr_id, title, my_role, state, reviewers_json)
+        VALUES ('PROJ', 'late', $n, 'x', 'AUTHOR', 'MERGED', $json)`)
+      .run({ n, json: JSON.stringify([{ slug }]) });
+  own(20, "newest");
+  own(3, "older");
+  expect(defaultReviewers(db, taskRow(db, id) as TaskRow, "PROJ", "late")).toEqual(["newest"]);
+});
 
 describe("partGate (spec.md sections 6.10 and 6.20.11, AC-B84)", () => {
   test("approvals and NEEDS_WORK decide; a failed or running build passes and why names it", () => {

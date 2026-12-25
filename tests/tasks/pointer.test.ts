@@ -674,9 +674,10 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
   );
 
   test(
-    "a commit by hand in a merged submodule neither stops the update nor gets lost in it",
+    "a commit by hand in a merged submodule neither stops the update nor gets lost in it, and the parent does not point at it",
     async () => {
       const { s } = await opened({ appBase: "develop" });
+      const pointer = rowOf(dto(s), "lib").head as string;
       const { sync } = syncOf(s);
       await mergeLib(s);
       await sync.syncNow();
@@ -689,6 +690,42 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
       expect(s.blocked()).toBeNull();
       expect(s.steps().findLast((x) => x.kind === "update")?.detail.update?.result).toBe("green");
       expect(await headOf(lib)).toBe(head as string);
+      // The commit is only on this computer, so nobody else could check out a parent that points at it.
+      expect(await gitlinkAt(await s.wt(), "HEAD", "lib")).toBe(pointer);
+    },
+    SLOW,
+  );
+
+  test(
+    "a merge by hand in a merged submodule does not move the pointer, and a fast-forward to the merge commit on the server does",
+    async () => {
+      const { s } = await opened({ appBase: "develop" });
+      const { sync } = syncOf(s);
+      const pointer = rowOf(dto(s), "lib").head as string;
+      const merge = await mergeLib(s);
+      await sync.syncNow();
+      const lib = (await s.tree("lib")).wt as Worktree;
+      const libGit = (...args: string[]) =>
+        git(["-C", lib.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...args], { env: lib.env });
+      const linkOf = async () => gitlinkAt(await s.wt(), "HEAD", "lib");
+      const update = async () => {
+        expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+        await s.loop.idle(s.task);
+      };
+      await libGit("fetch", "-q", s.m.lib.remote, "main");
+      await libGit("merge", "-q", "--no-ff", "-m", "by hand", merge);
+      const mine = await headOf(lib);
+      expect(mine).not.toBe(merge);
+      await remoteCommit(s.m.app, "develop", { "base.txt": "base\n" });
+      await update();
+      expect(s.blocked()).toBeNull();
+      expect([await headOf(lib), await linkOf()]).toEqual([mine, pointer]);
+
+      await libGit("reset", "-q", "--hard", merge);
+      await remoteCommit(s.m.app, "develop", { "base.txt": "newer\n" });
+      await update();
+      expect(s.blocked()).toBeNull();
+      expect([await headOf(lib), await linkOf()]).toEqual([merge, merge]);
     },
     SLOW,
   );
