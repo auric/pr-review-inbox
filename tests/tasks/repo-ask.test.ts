@@ -4,7 +4,7 @@
 // docs/plans/review-v2/add-repo.md (WAR-2, AC-WAR1 to AC-WAR10): a run asks for another repository, the user adds it or goes on without
 // it, and the next run goes on. Temp bare remotes, the fake Bitbucket, and the fake CLI. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { syncParts } from "../../src/server/tasks/gates";
@@ -14,7 +14,7 @@ import { renderLevel, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { NO_REPO_ASK, REPO_ADD_STOPPED, REPO_ASK_ENDED } from "../../src/server/tasks/repo-ask";
 import { createTaskService, recoverTasks, TASK_CHANGED, taskDto } from "../../src/server/tasks/tasks";
-import { implementJsonSchema } from "../../src/shared/task";
+import { implementJsonSchema, LEFT_CHANGES } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
 import { key } from "../support/fake-bitbucket";
 import { CRITIC_LINE, type FakeScenario } from "../support/fake-claude";
@@ -828,6 +828,173 @@ describe("a request while the PR is open", () => {
       await loop.idle(s.task);
       await late(s, "instruct");
       await loop.shutdown();
+    },
+    SLOW,
+  );
+
+  // spec.md section 6.18.2: every other reason that stops a follow-up and then lets it run again.
+  const MORE = { ...FEATURE, text: `${FEATURE.text}// client\n` };
+  const QUESTION: Entry = {
+    implement: implement({ done: false, question: { text: "Which name?", why: "Two fit.", options: [], recommended: null } }),
+  };
+  const COMMAND: Entry = {
+    implement: implement({ done: false, allowRequest: [{ pattern: "make build", command: "make build", reason: "It builds." }] }),
+  };
+  const answer = (s: S) => {
+    const q = s.db.query("SELECT id FROM task_question WHERE task = $t AND state = 'open'").get({ t: s.task }) as { id: number };
+    return s.loop.answer(s.db, s.task, { version: s.t().version, answers: [{ question: q.id, text: "client" }] });
+  };
+  const choose = (choice: "once" | "refuse") => (s: S) => {
+    const step = s.blocked()?.step as number;
+    return s.loop.allow(s.db, s.task, { version: s.t().version, step, decisions: [{ pattern: "make build", choice }] });
+  };
+  const goes = (s: S) => s.loop.resume(s.db, s.task, { version: s.t().version });
+  const reasons = [
+    { name: "a question", kind: "question", entry: QUESTION, act: answer },
+    { name: "an allowed command", kind: "allow", entry: COMMAND, act: choose("once") },
+    { name: "a refused command", kind: "allow", entry: COMMAND, act: choose("refuse") },
+    { name: "a failed run", kind: "error", entry: null, act: goes },
+  ] as const;
+  type Reason = (typeof reasons)[number];
+
+  async function stopped(r: Reason, writes: NonNullable<Entry["writes"]>, dirty = false) {
+    const { s, pr } = await opened({});
+    const empty = join(s.root, "empty.jsonl");
+    writeFileSync(empty, "");
+    s.scenario({ "implement:instruct": [{ ...(r.entry ?? { fixture: empty, exitCode: 1 }), writes }, { implement: implement() }] });
+    const file = join((await s.wt()).repo, "src", "feature.ts");
+    if (dirty) writeFileSync(file, MORE.text);
+    expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change the client too." }).status).toBe(202);
+    await s.loop.idle(s.task);
+    expect([s.blocked()?.kind, s.t().state]).toEqual([r.kind, "ready"]);
+    const act = async () => {
+      const got = await r.act(s);
+      expect([200, 202]).toContain(got.status);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.t().state, s.loop.running(s.task)]).toEqual([null, "ready", false]);
+    };
+    const sync = (state: string) => {
+      s.db
+        .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1)")
+        .run({ t: s.task });
+      s.db.query("UPDATE pull_request SET state = $s WHERE id = $id").run({ id: pr, s: state });
+      expect(syncParts(s.db, [pr])).toEqual([s.task]);
+    };
+    return { s, act, sync, file };
+  }
+  const lastSend = (s: S) => s.steps().findLast((x) => x.kind === "instruct")?.detail.instruct;
+
+  for (const r of reasons) {
+    test(
+      `after ${r.name}, the kept changes of a message go into a checked commit, also when the next run adds none`,
+      async () => {
+        const { s, act } = await stopped(r, [MORE]);
+        const head = s.part().head;
+        await act();
+        expect(calls(s, "instruct")).toHaveLength(2);
+        expect(s.part().head).not.toBe(head);
+        expect(lastSend(s)).toMatchObject({ result: "done", committed: true });
+        expect(rowStatus(taskDto(s.db, s.t())).text).toBe("Needs you: push the new commits");
+      },
+      SLOW,
+    );
+
+    for (const [state, name] of [
+      ["MERGED", "merged"],
+      ["DECLINED", "declined"],
+    ] as const)
+      test(
+        `after ${r.name}, no run starts on a part whose PR is ${name}, and the page names the folder of the changes`,
+        async () => {
+          const { s, act, sync, file } = await stopped(r, [MORE]);
+          const steps = s.steps().length;
+          sync(state);
+          await act();
+          expect([s.part().state, s.steps().length, calls(s, "instruct").length]).toEqual([name, steps, 1]);
+          expect(readFileSync(file, "utf8")).toBe(MORE.text);
+          expect(taskDto(s.db, s.t()).steps.filter((x) => x.detail.notes.includes(LEFT_CHANGES))).toHaveLength(1);
+        },
+        SLOW,
+      );
+  }
+
+  test(
+    "a message that changed nothing in both runs commits no change of another origin",
+    async () => {
+      const { s, act } = await stopped(reasons[0], [], true);
+      const head = s.part().head;
+      await act();
+      expect([s.part().head, lastSend(s)?.result]).toEqual([head, "no_change"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a merge with no change in the folder gives no line about changes",
+    async () => {
+      const { s, act, sync } = await stopped(reasons[0], []);
+      sync("MERGED");
+      await act();
+      expect(calls(s, "instruct")).toHaveLength(1);
+      expect(notes(s)).not.toContain(LEFT_CHANGES);
+    },
+    SLOW,
+  );
+
+  for (const accept of [true, false])
+    test(
+      `${accept ? "Accept" : "Reject"} of a plan change starts no run on a merged part`,
+      async () => {
+        const plan = { path: `repo/specs/${KEY}/notes.md`, text: "A note.\n" };
+        const { s, pr } = await opened({
+          "implement:instruct": [{ writes: [plan], implement: implement({ done: false, specChange: "A note." }) }, THEN],
+        });
+        expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add a note." }).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(s.blocked()?.kind).toBe("spec_change");
+        s.db
+          .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1)")
+          .run({ t: s.task });
+        s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: pr });
+        syncParts(s.db, [pr]);
+        expect((await s.loop.specChange(s.db, s.task, s.blocked()?.step as number, { version: s.t().version, accept })).status).toBe(200);
+        await s.loop.idle(s.task);
+        expect([s.blocked(), s.t().state, calls(s, "instruct").length]).toEqual([null, "ready", 1]);
+        expect(notes(s)).not.toContain(LEFT_CHANGES);
+      },
+      SLOW,
+    );
+
+  test(
+    '"Fix it anyway" starts no run on a merged part',
+    async () => {
+      const { s, pr } = await opened({});
+      const build = s.steps().find((x) => x.kind === "implement")?.id as number;
+      const run = (s.db.query("SELECT run FROM task_step WHERE kind = 'review' AND run IS NOT NULL LIMIT 1").get() as { run: number }).run;
+      const point = (
+        s.db
+          .query(
+            "INSERT INTO review_item (run, kind, payload_json, body, status) VALUES ($run, 'finding', '{}', 'A point.', 'new') RETURNING id",
+          )
+          .get({ run }) as { id: number }
+      ).id;
+      s.db
+        .query(
+          `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, step, point, asked_at)
+          VALUES ($t, 'loop', 1, 0, 'A point.', '', 'choice', '["Accept","Fix it anyway"]', NULL, $step, $point, 1)`,
+        )
+        .run({ t: s.task, step: build, point });
+      const b = { kind: "question", step: build, text: "Needs you: Claude pushed back on 1 point." };
+      s.db.query("UPDATE task SET blocked_json = $b WHERE id = $t").run({ t: s.task, b: JSON.stringify(b) });
+      s.db
+        .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1)")
+        .run({ t: s.task });
+      s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: pr });
+      syncParts(s.db, [pr]);
+      const q = s.db.query("SELECT id FROM task_question WHERE point = $point").get({ point }) as { id: number };
+      expect(s.loop.answer(s.db, s.task, { version: s.t().version, answers: [{ question: q.id, choice: 1 }] }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.steps().filter((x) => x.item === "pushback").length]).toEqual([null, 0]);
     },
     SLOW,
   );

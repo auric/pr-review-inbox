@@ -1030,6 +1030,9 @@ export const outDetail = z.object({
 });
 export type OutDetail = z.infer<typeof outDetail>;
 
+// spec.md section 6.18.2: the note of a follow-up that does not run again, because its PR merged or was declined.
+export const LEFT_CHANGES = "The last changes of Claude are not committed, and they are in the folder under “Folders on this computer”.";
+
 // task_step.detail_json. Every key has a default, so an older row still parses.
 export const stepDetail = z.object({
   commands: z
@@ -1093,6 +1096,8 @@ export const stepDetail = z.object({
   // the step, without the files of the setup mark, so a continuation counts the kept changes as its own.
   checked: z.boolean().default(false),
   dirtyBefore: z.array(z.string()).default([]),
+  // spec.md section 6.18.2: a run of a follow-up that ended with the same files as at its start. false also in a row that an app stop cut.
+  same: z.boolean().default(false),
   // An old tests step whose refused changes the loop reset (AC-B10). Only old rows set it.
   redo: z.boolean().default(false),
   // part-session.md section 2.2: a session run. id: the session ID of its init, null when the run sent none. resumed: the run forked the

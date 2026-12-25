@@ -43,6 +43,7 @@ import {
   type FoundItem,
   GRANT_BASE,
   GRANT_BASE_HERE,
+  LEFT_CHANGES,
   PART_STATE_TEXT,
   PATCH_LOST,
   type PlanProblem,
@@ -826,6 +827,16 @@ function sendNote(t: TaskDto, part: number | null, runner: string): string | nul
   return first.send.detail.notes.at(-1) ?? null;
 }
 
+// spec.md section 6.18.2: the PR of a part merged or was declined while a follow-up waited for the user, and its folder holds changes.
+const leftNote = (t: Pick<TaskDto, "steps" | "parts">) => {
+  const ended = new Set(t.parts.filter((p) => p.state === "merged" || p.state === "declined").map((p) => p.id));
+  return t.steps.some((s) => s.part !== null && ended.has(s.part) && s.detail.notes.includes(LEFT_CHANGES)) ? LEFT_CHANGES : null;
+};
+const hasForm = (t: TaskDto) => {
+  const kind = t.blocked?.kind;
+  return kind === "repo" || kind === "allow" || kind === "spec_change" || (kind === "question" && openQuestions(t, "loop").length > 0);
+};
+
 // The Log tab result of a send (spec.md section 6.18.1, Step history).
 export function sendResult(g: SendGroup, runner: string): string {
   const v = verdictText(g.send);
@@ -1378,7 +1389,7 @@ export function taskView(
 ): TaskView {
   const R = o.runner;
   const run = runningStep(t);
-  const base = { detail: null, lines: [], more: [], needsYou: false, running: false } satisfies Partial<TaskView>;
+  const base = { detail: leftNote(t), lines: [], more: [], needsYou: false, running: false } satisfies Partial<TaskView>;
   const working = (status: string, more: Action[], screen: Screen = "build"): TaskView => ({
     ...base,
     status,
@@ -1473,8 +1484,8 @@ export function taskView(
   const prs = o.part ? [o.part] : codeParts(t);
   const last = prs.at(-1);
   const after = mergedLate(t, part);
-  // add-repo.md section 4.1: an open request for a repository keeps its form after a merge or a decline.
-  if (t.state === "ready" && !after.length && b?.kind !== "repo") {
+  // A reason with its own form keeps it after a merge or a decline, because only the form ends the reason.
+  if (t.state === "ready" && !after.length && !hasForm(t)) {
     const open = t.external.filter((x) => x.state === "open").length;
     const merged = prs.length > 0 && prs.every((p) => p.prState === "MERGED" || p.state === "merged" || p.state === "abandoned");
     // docs/plans/task-builder-v2.md section 11.1: a merged task waits for its checklist. Each row has its own Done and Waive.
@@ -2973,7 +2984,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
   };
   // codeParts leaves out the spec part, so the view of the spec part names it as its part.
   const own = { ...o, name, others: t.working && !narrow.working, ...(p.kind === "spec" && { part: p }) };
-  const base = { detail: null, lines: [], needsYou: false, running: false } satisfies Partial<TaskView>;
+  const base = { detail: leftNote(narrow), lines: [], needsYou: false, running: false } satisfies Partial<TaskView>;
   const goPr: Action = { kind: "go-pr", label: "Go to the PR" };
   const drop = dropOf(t, p);
   const b = t.blocked;

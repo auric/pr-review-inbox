@@ -51,6 +51,7 @@ import {
   type InstructDetail,
   keptOutput,
   LARGE_REPOS_TEXT,
+  LEFT_CHANGES,
   limitText,
   nameClash,
   nameClashText,
@@ -1142,7 +1143,7 @@ const Q = {
     ORDER BY id DESC LIMIT 1`,
   follow: `SELECT id, kind, item FROM task_step WHERE part = $part AND state = 'waiting' AND ${FOLLOW} ORDER BY id LIMIT 1`,
   newestFollow: `SELECT id, item FROM task_step WHERE part = $part AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
-  lastFollow: `SELECT id FROM task_step WHERE part = $part AND item = $item AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
+  lastFollow: `SELECT id, part FROM task_step WHERE part = $part AND item = $item AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
   openFollow: `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND state IN ('waiting', 'running') AND ${FOLLOW}`,
   // ps4-plan.md WP-7: a waiting row that never ran takes the next ID when newer rows of its part exist. The guards read rows by ID order.
   renew: `UPDATE task_step SET id = (SELECT MAX(id) + 1 FROM task_step), ord = (SELECT MAX(ord) + 1 FROM task_step WHERE task = $task),
@@ -1303,6 +1304,11 @@ function workOf(db: Database, part: number) {
   );
   return { marks, reset, all, kept: all.filter((w) => !reset || w.id > reset.id) };
 }
+
+// spec.md section 6.18.2: an earlier run of the same follow-up changed files, and the worktree still holds them with no commit. It does
+// not matter why the follow-up runs again.
+const keptWork = (db: Database, part: number, kind: StepMode, item: string | null) =>
+  workOf(db, part).kept.some((w) => w.kind === kind && w.item === item && !w.detail.same);
 
 // A changed submodule or added repository with access edit: its task branch head differs from its base and the diff is not empty
 // (spec.md section 6.16.6, Changed repositories).
@@ -1799,11 +1805,11 @@ export function createLoop(opts: LoopOptions) {
       const joined = !!session && mode !== "resolve";
       const cont = joined && !repair ? await freshFiles(c, session?.resume != null) : null;
       // check-fix.md item 1: a fix run that changes no file stops the fixes. spec.md section 6.18.2: a send that changes no file commits
-      // nothing. A run that continues a cut run finishes kept changes, so it may change none. The command-made set after the run stays
-      // out of the compare (fix-setup-checks.md section 4.2).
-      // add-repo.md section 4.1: a follow-up that asked for a repository kept its changes for this run, so this run may change none too.
-      const asked = isFollow({ kind: mode, item }) && workOf(c.db, c.part.id).all.some((w) => w.item === item && w.detail.repoAsk);
-      const snap = (mode === "fix" || mode === "instruct") && !repair && !look && !o.extra?.length && !asked ? await seen(c.trees) : null;
+      // nothing. A run that continues a cut run finishes kept changes, so it may change none, and so may a follow-up that runs again
+      // (keptWork). The command-made set after the run stays out of the compare (fix-setup-checks.md section 4.2).
+      const follow = isFollow({ kind: mode, item });
+      const finishes = !!o.extra?.length || (follow && keptWork(c.db, c.part.id, mode, item));
+      const snap = (mode === "fix" || mode === "instruct") && !repair && !look ? await seen(c.trees) : null;
       const answers = stepAnswers(c.db, c.id);
       // spec.md section 6.17: the task text and the included files as they are at this step. Section 6.20.3: a part gets the files of the
       // task and of its own sub-tasks only.
@@ -1898,8 +1904,10 @@ export function createLoop(opts: LoopOptions) {
       }
       await s.done;
       changed(c.id);
-      const unchanged = snap !== null && sameSeen(snap, await seen(c.trees), madeSet(c.db, c.part.id, c.wt, { untracked: true }));
-      return { r: out as StepOutcome | null, shell, unchanged };
+      const same = snap !== null && sameSeen(snap, await seen(c.trees), madeSet(c.db, c.part.id, c.wt, { untracked: true }));
+      const r = out as StepOutcome | null;
+      if (same && follow && r) patchStep(c.db, r.step, { same });
+      return { r, shell, unchanged: same && !finishes };
     }
   }
 
@@ -4483,6 +4491,7 @@ export function createLoop(opts: LoopOptions) {
     const queued = !!part && db.query(Q.follow).get({ part: part.id }) !== null;
     if (part && (queued || (BUILT_PARTS.has(part.state) && !part.adopted))) goPart(db, id, part.id, before);
     else if (taskRow(db, id)?.state === "implementing") kick(db, id, reset);
+    if (part && partEnded(db, id, part.id)) void partWork(id, part.id, () => noteLeft(db, id, part)).then(() => changed(id));
   }
 
   // ---------- Tell Claude and Update from the base branch (spec.md section 6.18) ----------
@@ -4514,6 +4523,24 @@ export function createLoop(opts: LoopOptions) {
     if (r.item === "pushback" || r.item === "points") patchStep(db, next, { findings });
     return next;
   };
+  // The user acted on the reason that stopped a follow-up. The sync can store a merge or a decline while the reason waits, and no run
+  // starts on such a part. goOn then calls noteLeft.
+  const runAgain = (db: Database, id: number, row: Pick<StepRow, "id" | "part">, at = now()) => {
+    if (!partEnded(db, id, row.part)) requeue(db, id, row.id, at);
+  };
+  // The folder of an ended part can hold work that no commit has. The check changes nothing on disk.
+  async function noteLeft(db: Database, id: number, part: PartRow) {
+    const row = db.query(Q.newestFollow).get({ part: part.id }) as { id: number } | null;
+    if (!row || stepDetailOf(db, row.id).notes.includes(LEFT_CHANGES)) return;
+    try {
+      const c = await context(db, taskRow(db, id) as TaskRow, part, "instruct", true);
+      const own = appFiles(c);
+      if ((await dirty(c.trees)).some((p) => !own.has(p)))
+        patchStep(db, row.id, { notes: [...stepDetailOf(db, row.id).notes, LEFT_CHANGES] });
+    } catch (e) {
+      log(`Task ${id}: could not read the folder of part ${part.ord}: ${noUrl((e as Error).message)}`);
+    }
+  }
   const lastBefore = (db: Database, part: number, row: number) =>
     (db.query("SELECT MAX(id) AS id FROM task_step WHERE part = $part AND id < $row").get({ part, row }) as { id: number | null }).id ??
     row;
@@ -5394,7 +5421,7 @@ export function createLoop(opts: LoopOptions) {
       if (b) setBlocked(db, { task: id, version: t.version }, null, now());
       if (!free(db, id)) return false;
       // fix-setup-checks.md section 6.2: a repair run that failed, was cut twice, or that a restart cut runs once more, as a follow-up.
-      if (step && (isFollow(step) || isRepair(step)) && step.state !== "ok") requeue(db, id, step.id);
+      if (step && (isFollow(step) || isRepair(step)) && step.state !== "ok") runAgain(db, id, step);
       return true;
     })();
     if (go) goOn(db, id, partOf(db, b), reset, b);
@@ -5987,6 +6014,7 @@ export function createLoop(opts: LoopOptions) {
           forced.set(part, [...(forced.get(part) ?? []), q.point]);
         }
         for (const [part, findings] of forced) {
+          if (partEnded(db, id, part)) continue;
           const attempt = (db.query(Q.attempt).get({ part, kind: "fix", item: "pushback" }) as { n: number }).n;
           const row = insertStep(db, { task: id, part, kind: "fix", item: "pushback", attempt, state: "waiting" }, at);
           patchStep(db, row, { findings });
@@ -5996,7 +6024,7 @@ export function createLoop(opts: LoopOptions) {
         setBlocked(db, { task: id, version: t.version }, own ? null : first, at);
         if (!free(db, id)) return false;
         // A push-back question asks about a judging run that already committed, so that run does not run again.
-        if (asked && isFollow(asked) && !open.some((q) => q.step === asked.id && q.point !== null)) requeue(db, id, asked.id, at);
+        if (asked && isFollow(asked) && !open.some((q) => q.step === asked.id && q.point !== null)) runAgain(db, id, asked, at);
         return true;
       })();
       if (go) goOn(db, id, asked?.part ?? null, true);
@@ -6043,7 +6071,7 @@ export function createLoop(opts: LoopOptions) {
         setBlocked(db, { task: id, version: t.version }, null, at);
         // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
         if (!free(db, id)) return false;
-        if (asked && isFollow(asked)) requeue(db, id, asked.id, at);
+        if (asked && isFollow(asked)) runAgain(db, id, asked, at);
         return true;
       })();
       if (go) goOn(db, id, asked?.part ?? null, true);
@@ -6092,7 +6120,7 @@ export function createLoop(opts: LoopOptions) {
           setBlocked(db, { task: id, version: cur.version }, null, at);
           if (!free(db, id)) return { go: false };
           // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
-          if (isFollow(asked) && !over) requeue(db, id, asked.id, at);
+          if (isFollow(asked)) runAgain(db, id, asked, at);
           return { go: true };
         })();
       let out: ReturnType<typeof decide>;
@@ -6248,7 +6276,8 @@ export function createLoop(opts: LoopOptions) {
       if (!row || !part) return conflict(db, id, "No change to the spec waits for this step.");
       const detail = JSON.parse(row.detail_json) as { specChange?: { paths: string[] } | null; notes?: string[] };
       const note = (...s: string[]) => ({ specChange: detail.specChange ?? null, notes: [...(detail.notes ?? []), ...s] });
-      const sent = row.item === null ? null : (db.query(Q.lastFollow).get({ part: part.id, item: row.item }) as { id: number } | null);
+      const sent =
+        row.item === null ? null : (db.query(Q.lastFollow).get({ part: part.id, item: row.item }) as Pick<StepRow, "id" | "part"> | null);
       const again = (go: boolean) => {
         if (go) goOn(db, id, part.id, !input.accept);
         changed(id);
@@ -6257,7 +6286,7 @@ export function createLoop(opts: LoopOptions) {
       // A follow-up runs again as a new row (spec.md section 6.18.2).
       const queue = () => {
         if (!free(db, id)) return false;
-        if (sent) requeue(db, id, sent.id);
+        if (sent) runAgain(db, id, sent);
         return true;
       };
       if (!input.accept) {

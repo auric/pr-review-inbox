@@ -28,6 +28,7 @@ import type {
 import {
   type CiLook,
   type CommandProposal,
+  LEFT_CHANGES,
   PATCH_LOST,
   REASON_EXITS,
   REPAIR_REASONS,
@@ -588,6 +589,40 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       expect([v.status, v.primary?.kind, v.second?.kind, v.needsYou]).toEqual([text, "add-repo", "refuse-repo", true]);
       expect(tellBox(t)).toBe("none");
     }
+  });
+
+  test("spec.md section 6.18.2: a question, a command request, and a plan change keep their form after a merge or a decline", () => {
+    const ended = [
+      part({ state: "merged", remotePr: 101, prState: "MERGED" }),
+      part({ state: "declined", remotePr: 101, prState: "DECLINED" }),
+    ];
+    const allowAsk = { step: 4, requests: [], shellWarned: true } as unknown as TaskDto["allowAsk"];
+    for (const p of ended) {
+      const at = (kind: "question" | "allow" | "spec_change", o: Partial<TaskDto> = {}) =>
+        view(building({ state: "ready", parts: [p], blocked: { kind, step: 4, text: "Needs you." }, ...o }));
+      expect(at("question", { questions: [question({ id: 9, source: "loop", step: 4 })] }).primary?.kind).toBe("answer");
+      expect(at("allow", { allowAsk }).primary?.kind).toBe("allow");
+      expect(at("spec_change").primary?.kind).toBe("review-change");
+      // The app question with no open question row has no form, so the end of the PR comes first.
+      expect(at("question").primary?.kind).toBe("close");
+    }
+  });
+
+  test("spec.md section 6.18.2: the page names the folder of the changes that an ended part left, and only then", () => {
+    const at = (p: Parameters<typeof part>[0], o: Partial<TaskDto> = {}, notes = [LEFT_CHANGES]) =>
+      view(
+        building({
+          ...{ state: "ready", parts: [part({ remotePr: 101, ...p })] },
+          ...{ steps: [step({ id: 4, kind: "instruct", state: "ok", part: part().id, detail: stepDetail.parse({ notes }) })] },
+          ...o,
+        }),
+      ).detail;
+    expect(at({ state: "merged", prState: "MERGED" })).toBe(LEFT_CHANGES);
+    expect(at({ state: "declined", prState: "DECLINED" })).toBe(LEFT_CHANGES);
+    expect(at({ state: "merged", prState: "MERGED" }, { state: "done" })).toBe(LEFT_CHANGES);
+    expect(at({ state: "merged", prState: "MERGED" }, {}, [])).toBeNull();
+    // A declined PR that opened again can take the next run.
+    expect(at({ state: "pr_open", prState: "OPEN" })).toBeNull();
   });
 
   test("AC-B375: blocked blocker: Continue, then Go on without these fixes, See why, and Stop", () => {

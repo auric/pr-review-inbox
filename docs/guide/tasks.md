@@ -230,6 +230,7 @@ After a step changed a path that Claude may not change, the app undoes only that
 - "Copy path" copies the path. "Open folder" opens the folder in the file manager.
 - These folders belong to the app. You can read the files there at any time. Do not commit in them while Claude works.
 - A part that did not start, or whose folder is gone, has no row. The line shows only when at least one folder exists.
+- A pull request can merge or be declined while Claude waits for your answer. Your answer then starts no new run. When the folder holds changes that are not committed, the page says so under the status.
 
 ### The Log tab
 

@@ -578,7 +578,7 @@ Decisions of the build:
 - The sentence of the 409 is "The PR merged, so Claude cannot work on this part. Click “Go on without it”." or "The PR was declined, so Claude cannot work on this part. Click “Go on without it”." The app checks the part before the reads and again in the transaction.
 - The Task view and the list showed the request in a ready task already. Only a merged part with an open checklist and a declined part hid the form. `taskView` in `model.ts` now shows it there too.
 - A merge that ends the task also ends the request. Then each answer gives "No repository request waits for your choice."
-- A follow-up that asked keeps its changes. When the next run adds no change, the app still checks and commits the kept ones (`runStep`). Before, they stayed in the worktree without a commit.
+- A follow-up that asked keeps its changes. When the next run adds no change, the app still checks and commits the kept ones (`keptWork`, spec.md section 6.18.2). Before, they stayed in the worktree without a commit.
 
 ### 12.7 WAR-6: what is left
 
