@@ -321,7 +321,7 @@ test("the note of the PR page has one button: Cancel while the review waits, OK 
 
 describe("the brief with every run slot in use", () => {
   const full = "Claude runs 3 runs at once, your limit.";
-  const brief = (chosen: string, o: { full: string | null; blocked?: string }) =>
+  const brief = (chosen: string, o: { full?: string | null; blocked?: string; refusal?: string }) =>
     render(
       undefined,
       <BriefComposer
@@ -343,6 +343,12 @@ describe("the brief with every run slot in use", () => {
     expect(text(html)).toEndWith(`${full} This review waits for a free slot.`);
     expect(start(html)).toContain("data-primary");
     expect(start(html)).not.toContain('aria-disabled="true"');
+  });
+  test("the reason of a refused start stays above Start review, and the button names it", () => {
+    const html = brief("general", { refusal: "The review did not start: The disk is full." });
+    expect(text(html)).toContain("The review did not start: The disk is full.");
+    expect(html).toContain('role="alert" id="brief-refusal"');
+    expect(start(html)).toContain('aria-describedby="brief-refusal brief-foot"');
   });
   test("an Explain profile cannot start", () => {
     const html = brief("explain", { full });

@@ -626,6 +626,7 @@ export function useReview(
           blocked={st.blocked}
           full={st.full}
           starting={st.starting}
+          refusal={st.refusal}
           onStart={st.startNow}
           onClose={st.closeBrief}
           onSettings={o.onSettings}
@@ -667,6 +668,7 @@ export function useReview(
             threads={o.threads}
             brief={st.brief.data}
             starting={st.starting}
+            refusal={st.refusal}
             onStart={st.reviewWith}
             onDismissed={() => {
               announce("Hint dismissed.");

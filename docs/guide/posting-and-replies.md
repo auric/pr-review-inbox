@@ -204,4 +204,4 @@ You can set the status together with your comments. The post confirm shows "Your
 - The status goes out last, and only when every comment is posted. The app first checks that the pull request has no commits that you did not see.
 - When a comment fails or its outcome is unknown, the status does not go out. A line at the bottom says why, and its button sets the status.
 - When Bitbucket refuses the status, your comments stay posted.
-- Keep the page open until the status shows in the header. After a page reload, the line tells you that the status did not go out. After you close the page, no line tells you.
+- Keep the page open until the status shows in the header. When you close or reload the page before that, the status does not go out. The line on the pull request then tells you, and its button sets the status.

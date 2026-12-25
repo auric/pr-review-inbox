@@ -690,6 +690,8 @@ export function BriefComposer(props: {
   // Every run slot is in use, in words. A review then waits for a free one, and an Explain run cannot start.
   full: string | null;
   starting: boolean;
+  // Why the server refused the last start.
+  refusal: string | null;
   // setup: the checks and the volume for this run only.
   onStart: (setup: RunSetup) => void;
   onClose: () => void;
@@ -917,13 +919,18 @@ export function BriefComposer(props: {
       </div>
       {chosen && <Setup profile={setup} explain={chosen.explain} patch={ownSetup} onChange={setOwnSetup} onSave={saveSetup} />}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        {props.refusal && (
+          <p role="alert" id="brief-refusal" className="m-0 basis-full text-sm text-destructive [overflow-wrap:anywhere]">
+            {props.refusal}
+          </p>
+        )}
         <Button
           size="sm"
           data-primary
           disabled={props.starting || !!blocked}
           focusableWhenDisabled
           className="aria-disabled:cursor-default aria-disabled:opacity-50"
-          aria-describedby="brief-foot"
+          aria-describedby={props.refusal ? "brief-refusal brief-foot" : "brief-foot"}
           aria-keyshortcuts="Control+Enter"
           title="Key: Ctrl+Enter"
           onClick={() => void start()}

@@ -266,7 +266,7 @@ export function usePostBar(
       if (r.existing) toast.add({ title: "These comments were posted from another page already. Nothing was posted again." });
       if (r.warning) toast.add({ title: r.warning });
       o.onPosted(r.posts);
-      if (status) void setStatusAfter(qc, pr, { ids: r.posts.map((p) => p.id), status, head: seen.current });
+      if (status && seen.current) void setStatusAfter(qc, pr, { ids: r.posts.map((p) => p.id), status, head: seen.current });
     } catch (e) {
       const msg = (e as Error).message;
       // 409: the plan or the source branch changed. The dialog shows the new plan and the reason.

@@ -124,7 +124,8 @@ test("a refused start says why and keeps the hint", async ({ page }) => {
   await expect(now(page)).toBeEnabled();
   await page.route(/\/api\/prs\/\d+\/review\b/, (r) => r.fulfill({ status: 500, json: { error: "The disk is full." } }));
   await now(page).click();
-  await expect(page.getByText("The review did not start")).toBeVisible();
+  await expect(hint(page).getByRole("alert")).toContainText("The review did not start: The disk is full.");
+  await expect(page.locator("[data-slot='toast']", { hasText: "did not start" })).toHaveCount(0);
   await page.unroute(/\/api\/prs\/\d+\/review\b/);
   await expect(now(page)).toBeEnabled();
   await now(page).click();

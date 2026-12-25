@@ -478,7 +478,7 @@ test("an Always use skill shows on its chip, goes first, and blocks the review w
   await expect(brief.getByRole("button", { name: "Start review" })).toBeEnabled();
   await testCheckSkill(false);
   await brief.getByRole("button", { name: "Start review" }).click();
-  await expect(page.locator("[data-slot='toast']", { hasText: "The review did not start" })).toContainText(ALWAYS_ERROR);
+  await expect(brief.locator("#brief-refusal")).toContainText(`The review did not start: ${ALWAYS_ERROR}`);
   expect((await runs(request)).length).toBe(before);
   await page.keyboard.press("Escape");
   await expect(brief).toHaveCount(0);

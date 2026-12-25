@@ -64,7 +64,7 @@ function scoped(scope: string) {
   const where = `(${scope}) AND ($id IS NULL OR p.id = $id)`;
   return {
     rows: `SELECT p.id, p.project, p.repo, p.pr_id, p.title, p.author_slug, p.author_name, p.my_role, p.state, p.my_status,
-      ${REVIEWED_HEAD} AS last_reviewed, ${ASKED_AGAIN} AS asked_again, p.source_head, p.target_head, p.source_branch, p.target_branch, p.web_url, b.source_url AS source_branch_url, b.target_url AS target_branch_url, b.author_url,
+      ${REVIEWED_HEAD} AS last_reviewed, p.last_reviewed_commit, ${ASKED_AGAIN} AS asked_again, p.source_head, p.target_head, p.source_branch, p.target_branch, p.web_url, b.source_url AS source_branch_url, b.target_url AS target_branch_url, b.author_url,
       p.on_dashboard, p.followed, p.archived_at, p.reviewers_json, p.seen_at,
       (SELECT COUNT(*) FROM comment c WHERE ${UNREAD}) AS unread,
       MAX(COALESCE(p.updated_date, 0), COALESCE((SELECT MAX(c.updated_at) FROM comment c WHERE c.pr = p.id), 0)) AS last_activity,
@@ -108,7 +108,7 @@ const SQL = {
     WHERE pr = $pr AND comment_id = $id AND (ack_version IS NULL OR ack_version < MIN(version, $version))`,
   follow: "UPDATE pull_request SET followed = $followed, archived_at = IIF($followed = 1, NULL, archived_at) WHERE id = $id",
   reviewTarget: "SELECT project, repo, pr_id, my_role, state FROM pull_request WHERE id = $id",
-  myStatus: "UPDATE pull_request SET my_status = $status WHERE id = $id",
+  myStatus: "UPDATE pull_request SET my_status = $status, last_reviewed_commit = $commit WHERE id = $id",
   archive: "UPDATE pull_request SET archived_at = IIF($archived = 1, COALESCE(archived_at, $now), NULL) WHERE id = $id",
   followState: "SELECT id, followed, archived_at FROM pull_request WHERE id = $id",
   seen: "UPDATE pull_request SET seen_at = $now WHERE id = $id",
@@ -168,6 +168,7 @@ type RawRow = RawBuild & {
   my_status: string | null;
   // REVIEWED_HEAD, not the column last_reviewed_commit.
   last_reviewed: string | null;
+  last_reviewed_commit: string | null;
   asked_again: number;
   source_head: string | null;
   target_head: string | null;
@@ -248,6 +249,8 @@ function turnsOf(msgs: Msg[], me: string, prAuthor: boolean): Turns {
 function dueOf(r: RawRow): "review" | "commits" | null {
   if (r.state !== "OPEN" || r.my_role !== "REVIEWER") return null;
   if (r.my_status === "UNAPPROVED" && (!r.last_reviewed || r.asked_again)) return "review";
+  // Without a commit from Bitbucket, no head tells what the status covers. An older post would then make the review due for ever.
+  if (r.my_status !== "UNAPPROVED" && !r.last_reviewed_commit) return null;
   return r.last_reviewed && r.last_reviewed !== r.source_head ? "commits" : null;
 }
 
@@ -509,9 +512,9 @@ export type ReviewTarget = { project: string; repo: string; pr_id: number; my_ro
 
 export const reviewTarget = (db: Database, id: number) => db.query(SQL.reviewTarget).get({ id }) as ReviewTarget | null;
 
-// The status that Bitbucket reported after a review status change. The next sync writes the full reviewer list.
-export function setMyStatus(db: Database, id: number, status: string | null): void {
-  db.query(SQL.myStatus).run({ id, status });
+// The status and its commit that Bitbucket reported after a review status change. The next sync writes the full reviewer list.
+export function setMyStatus(db: Database, id: number, status: string | null, commit: string | null): void {
+  db.query(SQL.myStatus).run({ id, status, commit });
 }
 
 export function setArchived(db: Database, id: number, archived: boolean, now: number): FollowState | null {

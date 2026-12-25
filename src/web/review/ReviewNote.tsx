@@ -80,6 +80,8 @@ export function ReviewHint(o: {
   threads: ThreadModel[];
   brief: BriefDto | undefined;
   starting: boolean;
+  // Why the server refused the last start.
+  refusal: string | null;
   onStart: (profile: string) => void;
   onDismissed: () => void;
 }) {
@@ -91,12 +93,18 @@ export function ReviewHint(o: {
     <Alert role="note" data-review-hint className="mt-4 max-w-[760px]">
       <AlertTitle>{hintText(meta.runner.short, pr, o.threads)}</AlertTitle>
       <AlertDescription>Profile: {profile ? `${profile.name}.` : "…"}</AlertDescription>
+      {o.refusal && (
+        <p role="alert" id="hint-refusal" className="m-0 text-sm text-destructive [overflow-wrap:anywhere]">
+          {o.refusal}
+        </p>
+      )}
       <div className="mt-1.5 flex flex-wrap gap-2">
         <Button
           size="sm"
           variant="outline"
           disabled={!profile || o.starting}
           focusableWhenDisabled
+          aria-describedby={o.refusal ? "hint-refusal" : undefined}
           onClick={() => profile && o.onStart(profile.id)}
         >
           Review now

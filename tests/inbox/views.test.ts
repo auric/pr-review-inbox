@@ -48,22 +48,19 @@ const row = (o: Partial<PrRow>): PrRow => ({
 const views = (r: PrRow) => (Object.keys(VIEWS) as (keyof typeof VIEWS)[]).filter((v) => VIEWS[v](r));
 
 describe("view predicates", () => {
-  test("an open review without a status needs me while my review is due", () => {
-    for (const group of ["review", "commits"] as const) expect(views(row({ group }))).toEqual(["needs", "reviewing", "following"]);
-    expect(views(row({}))).toEqual(["reviewing", "following"]);
-    expect(views(row({ unread: 2, group: "comments" }))).toEqual(["needs", "reviewing", "following"]);
-  });
-
-  test("an open review with Needs work needs me", () => {
-    for (const group of ["quiet", "waiting", "commits"] as const)
-      expect(views(row({ status: "NEEDS_WORK", group }))).toEqual(["needs", "reviewing", "following"]);
-  });
-
-  test("an approved review needs me only with unread messages", () => {
-    expect(views(row({ status: "APPROVED" }))).toEqual(["reviewing", "following"]);
-    expect(views(row({ status: "APPROVED", group: "commits" }))).toEqual(["reviewing", "following"]);
-    expect(views(row({ status: "APPROVED", unread: 2 }))).toEqual(["needs", "reviewing", "following"]);
-  });
+  test.each(["UNAPPROVED", "NEEDS_WORK", "APPROVED"])(
+    "an open review with %s needs me while my review is due or with my turn",
+    (status) => {
+      for (const o of [
+        { group: "review" },
+        { group: "commits" },
+        { unread: 2, group: "comments" },
+        { yourTurn: 1, group: "your" },
+      ] as const)
+        expect(views(row({ status, ...o }))).toEqual(["needs", "reviewing", "following"]);
+      for (const group of ["quiet", "waiting"] as const) expect(views(row({ status, group }))).toEqual(["reviewing", "following"]);
+    },
+  );
 
   test("my own PR shows in My PRs", () => {
     expect(views(row({ role: "AUTHOR", status: null }))).toEqual(["mine", "following"]);

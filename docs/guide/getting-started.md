@@ -110,8 +110,9 @@ Changes save by themselves. The connection forms have a Save button, because Sav
 
 - The inbox shows every open pull request that needs you, with unread marks and a reason per row.
 - Your review counts when you posted comments of it from the app, or when you set Approve or Needs work.
-- After comments without a status, or after Approve, the pull request leaves "Needs you" and stays under Reviewing. With Needs work, it stays in "Needs you".
-- A pull request with comments only comes back to "Needs you" with new commits, or when someone removes you as a reviewer and adds you again. An approved one does not come back with new commits. A new message for you brings back each of them.
+- After your review, the pull request leaves "Needs you" and stays under Reviewing. This is the same for comments only, Approve, and Needs work.
+- It comes back to "Needs you" with new commits, with a new message, or while a thread waits for you. It also comes back when someone removes you as a reviewer and adds you again.
+- When Bitbucket records no commit for your Approve or Needs work, new commits do not bring the pull request back.
 - These do not count as your review: a review by Claude that you did not post, and a reply alone. Comments that you wrote on the Bitbucket page count only when Bitbucket records a reviewed commit for you.
 - The app tracks each discussion per message: new comments, edits, replies, and deletions. Read state survives restarts.
 - A message counts as read when at least half of it stays on screen for about 1 second, or when you leave the pull request while it is on screen. A message that you only scroll past stays unread.

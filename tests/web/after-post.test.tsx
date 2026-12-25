@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PrRow } from "../../src/shared/dto";
 
-const g = globalThis as { document?: unknown; sessionStorage?: unknown };
+const g = globalThis as { document?: unknown; localStorage?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { closeAfterPost, postLabel, setStatusAfter, stored } = await import("../../src/web/publish/afterPost");
@@ -15,9 +15,23 @@ const { AfterPostLine, StatusChoice, canReview } = await import("../../src/web/p
 if (stub) delete g.document;
 
 const realFetch = globalThis.fetch;
-const realStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+const realStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const realLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
 const kept = new Map<string, string>();
-Object.defineProperty(globalThis, "sessionStorage", {
+// The locks that the open tabs hold.
+const held = new Set<string>();
+Object.defineProperty(navigator, "locks", {
+  configurable: true,
+  value: {
+    query: async () => ({ held: [...held].map((name) => ({ name })) }),
+    request: async (name: string, _: unknown, run: (lock: object | null) => Promise<void>) => {
+      if (held.has(name)) return run(null);
+      held.add(name);
+      await run({ name }).finally(() => held.delete(name));
+    },
+  },
+});
+Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
   value: {
     getItem: (k: string) => kept.get(k) ?? null,
@@ -27,8 +41,10 @@ Object.defineProperty(globalThis, "sessionStorage", {
 });
 afterAll(() => {
   globalThis.fetch = realFetch;
-  if (realStorage) Object.defineProperty(globalThis, "sessionStorage", realStorage);
-  else delete g.sessionStorage;
+  if (realStorage) Object.defineProperty(globalThis, "localStorage", realStorage);
+  else delete g.localStorage;
+  if (realLocks) Object.defineProperty(navigator, "locks", realLocks);
+  else delete (navigator as { locks?: unknown }).locks;
 });
 
 const pr = { id: 7, project: "PROJ", repo: "app", prId: 3, role: "REVIEWER", state: "OPEN", status: "UNAPPROVED" } as PrRow;
@@ -45,6 +61,7 @@ beforeEach(() => {
   refuse = null;
   calls = [];
   kept.clear();
+  held.clear();
 });
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
@@ -75,7 +92,7 @@ describe("the status after a post", () => {
     ];
     await run();
     expect(calls).toEqual(["posts", "posts", "head", "set NEEDS_WORK"]);
-    expect(stored(7)).toBeNull();
+    expect(await stored(7)).toBeNull();
   });
 
   test.each([
@@ -85,49 +102,57 @@ describe("the status after a post", () => {
     rounds = [["confirmed", state]];
     await run();
     expect(calls).toEqual(["posts"]);
-    expect(stored(7)).toMatchObject({ state: "failed", status: "NEEDS_WORK", head: HEAD, text: `Needs work was not set. ${why}` });
+    expect(await stored(7)).toMatchObject({ state: "failed", status: "NEEDS_WORK", head: HEAD, text: `Needs work was not set. ${why}` });
   });
 
   test("a dropped comment holds the status back", async () => {
     rounds = [["confirmed"]];
     await run();
     expect(sets()).toEqual([]);
-    expect(stored(7)?.text).toContain("A comment was dropped.");
+    expect((await stored(7))?.text).toContain("A comment was dropped.");
   });
 
   test("a new head holds the status back. The next click of the user sets it", async () => {
     head = "b".repeat(40);
     await run({ status: "APPROVED" });
     expect(calls).toEqual(["posts", "head"]);
-    const a = stored(7);
+    const a = await stored(7);
     expect(a?.text).toBe(
       "Your approval was not sent. The comments are posted. The source branch has new commits that you did not see. Read them first.",
     );
-    expect(a?.head).toBeNull();
-    await run({ ids: null, status: "APPROVED", head: a?.head ?? null });
+    // A second push, after the line named the first one, holds the status back too.
+    const seen = a?.head as string;
+    head = "c".repeat(40);
+    await run({ ids: null, status: "APPROVED", head: seen });
+    expect(sets()).toEqual([]);
+    await run({ ids: null, status: "APPROVED", head: (await stored(7))?.head as string });
     expect(sets()).toEqual(["set APPROVED"]);
-    expect(stored(7)).toBeNull();
+    expect(await stored(7)).toBeNull();
   });
 
   test("a click in the header with a new head holds the status back, with no word about comments", async () => {
     head = "b".repeat(40);
     await run({ ids: null, status: "APPROVED" });
     expect(calls).toEqual(["head"]);
-    expect(stored(7)?.text).toBe("Your approval was not sent. The source branch has new commits that you did not see. Read them first.");
+    expect((await stored(7))?.text).toBe(
+      "Your approval was not sent. The source branch has new commits that you did not see. Read them first.",
+    );
   });
 
   test("a refused status says that the comments are posted, and it is not sent again", async () => {
     refuse = "Only a reviewer can approve this pull request.";
     await run();
     expect(sets()).toHaveLength(1);
-    expect(stored(7)?.text).toStartWith("Needs work was not set. The comments are posted. Only a reviewer can approve this pull request.");
+    expect((await stored(7))?.text).toStartWith(
+      "Needs work was not set. The comments are posted. Only a reviewer can approve this pull request.",
+    );
   });
 
   test("the button of the line makes no claim about the comments", async () => {
     refuse = "Refused.";
     await run({ ids: null });
     expect(calls).toEqual(["head", "set NEEDS_WORK"]);
-    expect(stored(7)?.text).not.toContain("comments");
+    expect((await stored(7))?.text).not.toContain("comments");
   });
 
   test("two calls at once give one status", async () => {
@@ -135,14 +160,26 @@ describe("the status after a post", () => {
     expect(sets()).toHaveLength(1);
   });
 
-  test("a page load during the wait says that the status did not go out", () => {
+  test("a second tab shows the wait of the first one and sends nothing, and the closed first tab leaves the reason", async () => {
+    const wait = { state: "waiting", status: "APPROVED", head: HEAD, text: "Your approval goes out after 2 comments." };
+    kept.set("rl:after-post:7", JSON.stringify(wait));
+    held.add("rl:after-post:7");
+    expect(await stored(7)).toMatchObject(wait);
+    await run();
+    expect(calls).toEqual([]);
+    held.clear();
+    expect(await stored(7)).toMatchObject({ state: "failed", head: HEAD });
+    expect(calls).toEqual([]);
+  });
+
+  test("a page load during the wait says that the status did not go out", async () => {
     kept.set("rl:after-post:7", JSON.stringify({ state: "waiting", status: "APPROVED", head: HEAD, text: "" }));
-    expect(stored(7)).toMatchObject({
+    expect(await stored(7)).toMatchObject({
       state: "failed",
-      text: "Your approval was not sent. The page was loaded again before the app sent it.",
+      text: "Your approval was not sent. The page was closed or loaded again before the app sent it.",
     });
     closeAfterPost(new QueryClient(), 7);
-    expect(stored(7)).toBeNull();
+    expect(await stored(7)).toBeNull();
   });
 });
 
@@ -170,7 +207,7 @@ describe("the choice in the confirm", () => {
     expect(canReview(pr)).toBe(true);
     expect(canReview({ ...pr, role: "AUTHOR" })).toBe(false);
     expect(canReview({ ...pr, state: "MERGED" })).toBe(false);
-    const a = { state: "failed", status: "APPROVED", head: null, text: "T." } as const;
+    const a = { state: "failed", status: "APPROVED", head: HEAD, text: "T." } as const;
     const line = (p: PrRow) =>
       renderToStaticMarkup(
         <QueryClientProvider client={new QueryClient()}>

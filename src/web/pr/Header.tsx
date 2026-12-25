@@ -394,9 +394,10 @@ function ReviewButtons({ pr, head, forge }: { pr: PrRow; head: string | null; fo
           data-review={status}
           aria-pressed={pressed}
           disabled={sending !== null || (!pressed && head === null)}
-          onClick={() =>
-            pressed ? review.mutate({ id: pr.id, status: "UNAPPROVED" }) : void setStatusAfter(qc, pr, { ids: null, status, head })
-          }
+          onClick={() => {
+            if (pressed) review.mutate({ id: pr.id, status: "UNAPPROVED" });
+            else if (head !== null) void setStatusAfter(qc, pr, { ids: null, status, head });
+          }}
         >
           {sending !== null && (sending === status || (pressed && sending === "UNAPPROVED")) ? (
             <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />

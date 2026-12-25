@@ -13,7 +13,7 @@ import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
 import { createPrOpener, strayText } from "../../src/server/tasks/pr";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
+import { commitStep, gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
@@ -559,6 +559,26 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
       if (pr) pr.state = "DECLINED";
       await sync.syncNow();
       expect(rowOf(dto(s), "lib")).toMatchObject({ state: "declined", error });
+    },
+    SLOW,
+  );
+
+  test(
+    "a commit by hand in a merged submodule neither stops the update nor gets lost in it",
+    async () => {
+      const { s } = await opened({ appBase: "develop" });
+      const { sync } = syncOf(s);
+      await mergeLib(s);
+      await sync.syncNow();
+      const lib = (await s.tree("lib")).wt as Worktree;
+      writeFileSync(join(lib.repo, "lib.c"), "int lib = 9;\n");
+      const head = await commitStep(lib, "by hand", WHO, ["lib.c"]);
+      await remoteCommit(s.m.app, "develop", { "base.txt": "base\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      expect(s.steps().findLast((x) => x.kind === "update")?.detail.update?.result).toBe("green");
+      expect(await headOf(lib)).toBe(head as string);
     },
     SLOW,
   );

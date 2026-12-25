@@ -40,6 +40,37 @@ async function confirmOpen(page: Page) {
   return box;
 }
 
+test("a closed tab sends no status, and the pull request says so in a new tab", async ({ page, context }) => {
+  await confirmOpen(page);
+  await choice(page).getByText("Approve", { exact: true }).click();
+  let sent = 0;
+  await context.route("**/review-status", async (route) => {
+    sent++;
+    await route.continue();
+  });
+  // The page never learns that the comments are posted.
+  await page.route("**/live-head", () => {});
+  await page.getByRole("button", { name: "Post 2 and approve" }).click();
+  await expect.poll(async () => (await posts()).length).toBe(2);
+  const open = async () => {
+    const tab = await context.newPage();
+    await openApp(tab);
+    // The posted comments take the pull request out of Needs you.
+    await tab.getByRole("button", { name: /^Reviewing/ }).click();
+    await tab.locator("[data-row]", { hasText: TITLE }).first().click();
+    return tab;
+  };
+  const second = await open();
+  await expect(second.locator("[data-after-post='waiting']")).toBeVisible();
+  await page.close();
+  await expect(line(second)).toContainText("Your approval was not sent. The page was closed or loaded again before the app sent it.");
+  expect(sent).toBe(0);
+  await line(second).getByRole("button", { name: "Approve" }).click();
+  await expect(header(second, "Approve")).toHaveAttribute("aria-pressed", "true");
+  await expect(line(second)).toHaveCount(0);
+  expect(sent).toBe(1);
+});
+
 test("Needs work goes out after the comments. The keyboard picks it, a new confirm starts with no choice, and 390 px has room", async ({
   page,
 }) => {

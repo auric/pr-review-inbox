@@ -12,10 +12,13 @@ import { ForgeError } from "../../src/server/bitbucket/client";
 import { NotReviewer, reviewProblem } from "../../src/server/bitbucket/errors";
 import { createBitbucketProvider } from "../../src/server/bitbucket/provider";
 import { writeConfig } from "../../src/server/config";
+import { listPrs } from "../../src/server/inbox/queries";
 import { createLive, type LiveEvent } from "../../src/server/live";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import type { SyncEngine } from "../../src/server/sync/engine";
+import type { PrRow } from "../../src/shared/dto";
+import { VIEWS } from "../../src/shared/views";
 import { FAKE_TOKEN, FAKE_USER, type FakeBitbucket, key, reviewWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { asUsername, type RawPr, REVIEW_PR_PATH, reviewPr } from "../support/scenarios";
 
@@ -162,7 +165,7 @@ async function app(row: { my_role?: string; state?: string } = {}) {
     };
   };
   const stored = () => (db.query("SELECT my_status FROM pull_request WHERE id = $id").get({ id }) as { my_status: string }).my_status;
-  return { ...f, id, post, stored, events, syncs };
+  return { ...f, db, id, post, stored, events, syncs };
 }
 
 describe("POST /api/prs/:id/review-status", () => {
@@ -209,6 +212,19 @@ describe("POST /api/prs/:id/review-status", () => {
     expect(h.stored()).toBe("UNAPPROVED");
     expect(h.syncs.count).toBe(1);
   });
+
+  test.each(["APPROVED", "NEEDS_WORK"])(
+    "%s at the newest commit takes the pull request out of Needs you before the next sync",
+    async (status) => {
+      const h = await app();
+      h.db.query("UPDATE pull_request SET source_head = 'new', last_reviewed_commit = 'old', followed = 1").run();
+      const needs = () => VIEWS.needs(listPrs(h.db, FAKE_USER)[0] as PrRow);
+      expect(needs()).toBe(true);
+      Object.assign(h.pr.reviewers[0] as object, { lastReviewedCommit: "new" });
+      expect((await h.post(status)).status).toBe(200);
+      expect(needs()).toBe(false);
+    },
+  );
 
   test("a write that Bitbucket accepts without effect gives 502 and stores the status of the read", async () => {
     const h = await app();

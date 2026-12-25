@@ -568,7 +568,8 @@ Review due. The inbox decides with one rule if my review of the PR of another pe
 - My last reviewed commit is the newer one of two heads: the head of my last confirmed review post, and `last_reviewed_commit` of Bitbucket (Approve or Needs work). "Since your review" in Files uses the same commit (docs/plans/diff-since-review.md section 3).
 - These do not count: a review by Claude that I did not post, a discarded draft, a failed or unknown post, and a reply alone. A comment that I wrote outside the app counts only when Bitbucket then reports a `last_reviewed_commit`.
 - "Asked again" means that a sync saw me added as a reviewer after my last review post, and my status is UNAPPROVED. Bitbucket has no call for a re-request, and it gives no time for a status. So the app cannot see a removal and a new request between two syncs, or a request in a comment text. It cannot tell who took a status back.
-- Needs you holds a followed PR with unread messages or with my turn in a thread. For an open PR that I review, my status decides the rest. UNAPPROVED: it is there while my review is due. NEEDS_WORK: it is always there, also when Needs work goes out with posted comments. APPROVED: it is not there, also with new commits.
+- Needs you holds a followed PR with unread messages or with my turn in a thread. It also holds an open PR while my review of it is due. My status does not decide (user decision of 2026-12-25). After Approve or Needs work the PR leaves, and new commits bring it back.
+- When Bitbucket reports a status without a `last_reviewed_commit`, the app cannot see which commit the status covers. Then new commits alone do not make my review due.
 - The app never sets a status by itself.
 
 The column "In Needs you" is for a PR without unread messages and without my turn.

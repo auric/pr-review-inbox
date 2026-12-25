@@ -18,6 +18,7 @@ import {
 } from "../../shared/dto";
 import { isMe } from "../../shared/me";
 import { parsePrUrl } from "../../shared/pr-url";
+import type { Reviewer } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { reviewProblem } from "../bitbucket/errors";
 import type { Live } from "../live";
@@ -155,19 +156,20 @@ export function createInboxRoutes(opts: { settings: Settings; sync: SyncEngine; 
       if (!provider) return c.json(unconfigured, 409);
       const at = { project: t.project, repo: t.repo, id: t.pr_id };
       const { status } = c.req.valid("json");
-      let after: string | null;
+      let mine: Reviewer | undefined;
       try {
         const pr = await provider.setReviewStatus(at, s.me, status);
-        after = pr.reviewers.find((r) => isMe(r, s.me))?.status ?? null;
+        mine = pr.reviewers.find((r) => isMe(r, s.me));
       } catch (e) {
         return c.json<ApiError>({ error: reviewProblem(e, at) }, 502);
       } finally {
         // The next cycle writes the reviewer list and the activities.
         void sync.syncNow();
       }
+      const after = mine?.status ?? null;
       // A settings change during the request switched the database. The ID belongs to the old origin.
       if (settings.db() === s.db) {
-        setMyStatus(s.db, id, after);
+        setMyStatus(s.db, id, after, mine?.lastReviewedCommit ?? null);
         changed(id);
       }
       if (after !== status) {

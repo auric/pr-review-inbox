@@ -7,16 +7,9 @@ import type { Group, PrRow } from "./dto";
 const open = (p: PrRow) => p.state === "OPEN";
 
 export const VIEWS = {
-  // prototype/v3 VIEWS.needs. A read your-turn thread keeps the PR here (user decision). Without a status, the PR is here only while your
-  // review is due (BRIEF.md section 7, "Review due"). A group that hides a due review has your turn.
-  needs: (p: PrRow) =>
-    p.followed &&
-    (p.unread > 0 ||
-      p.yourTurn > 0 ||
-      (open(p) &&
-        p.role === "REVIEWER" &&
-        p.status !== "APPROVED" &&
-        (p.status !== "UNAPPROVED" || p.group === "review" || p.group === "commits"))),
+  // prototype/v3 VIEWS.needs. A read your-turn thread keeps the PR here (user decision). Your review status decides nothing: the groups
+  // review and commits say that your review is due (BRIEF.md section 7, "Review due"). A group that hides a due review has your turn.
+  needs: (p: PrRow) => p.followed && (p.unread > 0 || p.yourTurn > 0 || p.group === "review" || p.group === "commits"),
   reviewing: (p: PrRow) => open(p) && p.role === "REVIEWER" && (p.onDashboard || p.followed),
   mine: (p: PrRow) => open(p) && p.role === "AUTHOR" && (p.onDashboard || p.followed),
   // D1: every followed PR in any state.

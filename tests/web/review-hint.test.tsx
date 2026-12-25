@@ -72,7 +72,7 @@ test("hintProfile: the profile of the brief, else the last used one, never an Ex
 });
 
 describe("ReviewHint", () => {
-  const html = (b: BriefDto | undefined, profiles = ALL, starting = false) =>
+  const html = (b: BriefDto | undefined, profiles = ALL, starting = false, refusal: string | null = null) =>
     renderToStaticMarkup(
       <ReviewHint
         pr={pr()}
@@ -81,6 +81,7 @@ describe("ReviewHint", () => {
         threads={[]}
         brief={b}
         starting={starting}
+        refusal={refusal}
         onStart={() => {}}
         onDismissed={() => {}}
       />,
@@ -92,6 +93,13 @@ describe("ReviewHint", () => {
       .trim();
     expect(text).toBe("Review it before your colleagues do. Profile: GENERAL. Review now Dismiss for this pull request");
     expect(html(brief())).not.toContain('aria-disabled="true"');
+  });
+  test("the reason of a refused start stays at Review now, and the button names it", () => {
+    const h = html(brief(), ALL, false, "The review did not start: The disk is full.");
+    expect(h).toContain('role="alert" id="hint-refusal"');
+    expect(h).toContain("The review did not start: The disk is full.");
+    expect(h).toContain('aria-describedby="hint-refusal"');
+    expect(html(brief())).not.toContain("hint-refusal");
   });
   test("while the brief loads or a review starts, it keeps its place and Review now is off", () => {
     expect(html(undefined)).toMatch(/Profile: (<!-- -->)?…/);

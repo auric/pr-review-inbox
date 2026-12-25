@@ -965,6 +965,7 @@ describe("PrRow.toReview (review-queue.md D14 and D16)", () => {
     ["your first review is due, and Claude reviewed it", {}, [{}], null],
     ["you approved it", { my_status: "APPROVED", last_reviewed_commit: "head1" }, [], null],
     ["new commits after your review", { my_status: "NEEDS_WORK", last_reviewed_commit: "head0" }, [{ head: "head0" }], AGAIN],
+    ["new commits after your approval", { my_status: "APPROVED", last_reviewed_commit: "head0" }, [{ head: "head0" }], AGAIN],
     ["neither author nor reviewer", { my_role: null, my_status: null }, [], null],
   ];
   const addRun = (db: Database, pr: number | null, o: Run, task: number | null = null) =>
@@ -1081,7 +1082,7 @@ describe("a posted review without Approve or Needs work", () => {
       { my_status: "NEEDS_WORK", last_reviewed_commit: "head0" },
       (h, p) => postAt(h.db, p, "head1"),
       "quiet",
-      true,
+      false,
     ],
     [
       "a post at an older head, then a verdict at a head that the commit list does not hold yet",
@@ -1134,16 +1135,26 @@ describe("a posted review without Approve or Needs work", () => {
       "quiet",
       false,
     ],
-    ["Needs work at the head", { my_status: "NEEDS_WORK", last_reviewed_commit: "head1" }, () => {}, "quiet", true],
+    ["Needs work at the head", { my_status: "NEEDS_WORK", last_reviewed_commit: "head1" }, () => {}, "quiet", false],
     ["Needs work, then new commits", { my_status: "NEEDS_WORK", last_reviewed_commit: "head0" }, () => {}, "commits", true],
     [
       "comments posted with Needs work",
       { my_status: "NEEDS_WORK", last_reviewed_commit: null },
       (h, p) => postAt(h.db, p, "head1"),
       "quiet",
-      true,
+      false,
     ],
-    ["approved, then new commits", { my_status: "APPROVED", last_reviewed_commit: "head0" }, () => {}, "commits", false],
+    ["approved, then new commits", { my_status: "APPROVED", last_reviewed_commit: "head0" }, () => {}, "commits", true],
+    ["approved at the head", { my_status: "APPROVED", last_reviewed_commit: "head1" }, () => {}, "quiet", false],
+    ...["APPROVED", "NEEDS_WORK"].map(
+      (my_status): Case => [
+        `${my_status} without a commit, and an older post`,
+        { my_status, last_reviewed_commit: null },
+        (h, p) => postAt(h.db, p, "head0"),
+        "quiet",
+        false,
+      ],
+    ),
     ["a status that was taken back at the head", { my_status: "UNAPPROVED", last_reviewed_commit: "head1" }, () => {}, "quiet", false],
     ["a status that a push reset", { my_status: "UNAPPROVED", last_reviewed_commit: "head0" }, () => {}, "commits", true],
     ["my own PR", { my_role: "AUTHOR", my_status: null, author_slug: ME }, (h, p) => postAt(h.db, p, "head0"), "waiting", false],

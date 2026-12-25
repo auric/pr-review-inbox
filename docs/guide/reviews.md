@@ -7,7 +7,7 @@ A review runs your Claude Code CLI on a sanitized snapshot of the pull request. 
 1. Open a pull request and press `r` to open the review brief.
 2. Check the task, add a note, and set the checks and the volume.
 3. With two or more review profiles, pick one.
-4. Click Start review, or press `Ctrl+Enter`.
+4. Click Start review, or press `Ctrl+Enter`. When the review does not start, the reason stays above the button.
 
 On your own open pull request without a review by Claude, a hint offers "Review now". One click starts the review with the profile that the hint names, without the brief. "Dismiss for this pull request" hides the hint for that pull request in this browser. The hint does not show when the review of a Jira task already covered the newest commit.
 

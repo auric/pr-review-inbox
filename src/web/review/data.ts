@@ -7,6 +7,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 import type {
+  AskDto,
   BriefDto,
   BriefInput,
   ItemActionInput,
@@ -133,6 +134,10 @@ export async function getRun(qc: QueryClient, id: number) {
         ? { ...s, running: s.running.filter((r) => r.run !== id), stops: Math.max(0, s.stops - 1) }
         : undefined,
     );
+  // The Ask panel must not show an ended question as running. Only the asks list holds the answer, so it reads again.
+  const asks = ["pr", d.run.pr, "asks"];
+  if (d.run.status !== "running" && qc.getQueryData<AskDto[]>(asks)?.some((a) => a.run.id === id && a.run.status === "running"))
+    void qc.invalidateQueries({ queryKey: asks });
   return d;
 }
 

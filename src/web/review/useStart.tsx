@@ -67,6 +67,14 @@ export function useStart(
 
   const slotTaken = (c: RunConflict) => toast.add({ title: refused(c) });
 
+  // Why the server refused the last start of the open brief or of the hint. It shows at their button until the next start.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // atButton: false for Start again of a run row, which has no such line. The user can also close the brief before the answer comes.
+  const notStarted = (atButton: boolean, title: string, text: string) =>
+    atButton && document.querySelector("#brief, [data-review-hint]")
+      ? setRefusal(`${title}: ${text}`)
+      : toast.add({ title, description: text });
+
   // review-queue.md section 6: the focus goes to the waiting note. A tick can start the review, or leave it out, before the slots refetch.
   const waits = () => {
     const q = slotsOf(qc)?.queue;
@@ -80,36 +88,40 @@ export function useStart(
   // A review runs the stored brief. Its profile becomes the last used one (decision D2).
   // sent: a double click comes before the render that shows isPending.
   const sent = useRef(false);
-  const runNow = (from: ReviewStart = {}) => {
+  const runNow = (from: ReviewStart = {}, atButton = true) => {
     if (sent.current) return;
     sent.current = true;
+    setRefusal(null);
+    const title = "The review did not start";
     start.mutate(from, {
       onSettled: () => {
         sent.current = false;
       },
       onSuccess: (r) => {
-        if ("conflict" in r) return slotTaken(r.conflict);
+        if ("conflict" in r) return notStarted(atButton, title, refused(r.conflict));
         if ("waiting" in r) return waits();
         saveLastProfile(r.run.profile);
         setComposer(null);
         focusAfter({ id: "runline-log", block: "nearest", flash: false });
       },
-      onError: (e) => toast.add({ title: "The review did not start", description: failText(e) }),
+      onError: (e) => notStarted(atButton, title, failText(e)),
     });
   };
 
   const rr = rereviewState(latest, brief.data, meta.profiles);
-  const rereviewNow = (from: ReviewStart = {}) => {
+  const rereviewNow = (from: ReviewStart = {}, atButton = true) => {
     if (startRereview.isPending) return;
+    setRefusal(null);
+    const title = "The review of the new commits did not start";
     startRereview.mutate(from, {
       onSuccess: (r) => {
-        if ("conflict" in r) return slotTaken(r.conflict);
+        if ("conflict" in r) return notStarted(atButton, title, refused(r.conflict));
         if ("waiting" in r) return waits();
         saveLastProfile(r.run.profile);
         setComposer(null);
         focusAfter({ id: "runline-log", block: "nearest", flash: false });
       },
-      onError: (e) => toast.add({ title: "The review of the new commits did not start", description: failText(e) }),
+      onError: (e) => notStarted(atButton, title, failText(e)),
     });
   };
 
@@ -134,12 +146,14 @@ export function useStart(
   // An open brief keeps its note and only changes the review that Start begins.
   const openBrief = (next: NonNullable<Composer> = { kind: "review" }) => {
     if (composer) document.getElementById("brief-note")?.focus();
+    setRefusal(null);
     setComposer(next);
   };
   // A narrow layout can have Review in More (Header.tsx MoreMenu).
   const focusReview = () =>
     focusAfter({ id: document.getElementById("review-btn") ? "review-btn" : "more-btn", block: "nearest", flash: false });
   const closeBrief = () => {
+    setRefusal(null);
     setComposer(null);
     focusReview();
   };
@@ -171,6 +185,7 @@ export function useStart(
     busy,
     slotTaken,
     refused,
+    refusal,
     starting: start.isPending || startRereview.isPending,
     drafting: startReplies.isPending,
     rereviewPending: startRereview.isPending,
@@ -180,8 +195,8 @@ export function useStart(
     startAgain: (r: RunDto) => {
       if (r.again) return draftReplies(r.again.threads, !!r.again.bulk, r.profile);
       const { rereview, from } = againStart(r);
-      if (rereview) rereviewNow(from);
-      else runNow(from);
+      if (rereview) rereviewNow(from, false);
+      else runNow(from, false);
     },
     draftReplies,
     composer,

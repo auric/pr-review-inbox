@@ -3,6 +3,11 @@
 ## Unreleased
 
 - Build a Jira task: the Task view shows where the repositories of the task are on your disk. "Folders on this computer" lists the branch and the path of each one, with "Copy path" and "Open folder".
+- Inbox: your review status no longer decides if a pull request is in "Needs you". After Needs work, the pull request leaves "Needs you". After Approve, new commits bring it back and offer a new review. New messages and threads that wait for you count as before.
+- Pull request: when a review does not start from the brief or from "Review now", the reason stays at the button. Before, it showed for a short time only.
+- Posting: when you close the page before Approve or Needs work goes out after your comments, the pull request says so when you open it again. A button sends the status.
+- Approve and Needs work: after a line told you about new commits, its button checks again. Commits that came after the line hold the status back too.
+- Ask: an ended question no longer shows as running for a moment.
 - Pull request: Approve and Needs work in the header now check for new commits first. When the pull request has commits that the page did not show, the status does not go out. A line says why, and its button sends the status.
 - Build a Jira task: the Spec tab shows the size lines, the tasks, and the steps outside Claude of a plan file as lists with check boxes. Before, the lines ran together, and a task showed a raw "[ ]". Copy and Edit still use the text of the file.
 - Settings, Repository commands and rules: an open repository has no empty gap above its first setting.
