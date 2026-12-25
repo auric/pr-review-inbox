@@ -1031,9 +1031,9 @@ purpose is a new field of StepDetail.session, which section 5.3 already adds. Th
 | baseline | no baseline row exists, and no Claude run ran yet; or the newest baseline row is changed (another app build, setup list, or check list ran it), HEAD equals its head, and the worktree has no change but the app files (spec.md section 6.7, Baseline). The new row holds the current values, so the fact ends. | loop.ts factsOf, baseAgain |
 | follow | a waiting row of this part with kind instruct, or kind fix with item points or pushback | the instruct row of a send (loop.ts:2930-2933) |
 | run | the part is implementing, and it has open tasks or a cut build run | cutBy loop.ts:571-582 |
-| checks | the worktree holds work, or no green gate exists at HEAD | checksDone loop.ts:1142-1151 |
+| checks | a worktree of the part holds work, or no green gate exists at HEAD. A gate that started with work in any worktree gets its HEAD only after its commit, so a gate without its commit does not count. | loop.ts gateDone, clean |
 | critic | the part is implementing, an ok build commit exists after the restart mark, and no critic row (ok or failed) exists after the mark. A cancelled critic runs again. A critic that an app restart cut ends cancelled, so it runs again. | new (2.7) |
-| review | a commit after the last ok own review holds work of a Claude run. Only rows after the restart mark count, the own review rows are those with item review, and a green update row with a resolve run counts as such a commit. | loop.ts:2297-2298 (Q57); spec.md 6.7, Own review |
+| review | a commit after the last ok own review holds work of a Claude run. Only rows after the restart mark count, the own review rows are those with item review, and an update row with a resolve run, with green or red checks and not undone, counts as such a commit. The guard checks comes first, so the review waits for green checks. | tasks.ts workCommit, loop.ts reviewDue (Q57); spec.md 6.7, Own review |
 | firstCut | the run reached its turn cap or process cap, and no earlier cut of this purpose follows the last commit | new (2.2, Cut runs) |
 | continuesLeft | the build run left open tasks, this driver made fewer than AUTO_CONTINUES (2) automatic continues, and the part is under its cost limit | buildRun c.continues, partBudget (opus55-prompting.md section 9) |
 | afterUpdate | the gate runs after an update | loop.ts:2289-2294 |
@@ -1092,7 +1092,7 @@ App-only commits need no review: the plan commit, the line-end repair, a clean m
 | updating, resolving | STOPPED | none | idle | abort; reason update "you stopped it" (loop) |
 | resolving | RUN_DONE | none | updating | git add, then rebase --continue or commit (loop) |
 
-After an update, CHECKS_GREEN goes to idle. GO then reviews only when a resolve run wrote code (guard review). This keeps Q57.
+After an update, CHECKS_GREEN goes to idle. GO then reviews only when a resolve run wrote code (guard review). After CHECKS_RED, the next green gate gives the same GO. This keeps Q57.
 
 **Phases per part state.**
 

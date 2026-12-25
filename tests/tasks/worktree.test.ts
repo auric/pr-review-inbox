@@ -28,13 +28,14 @@ import { checkEnv } from "../../src/server/tasks/checks";
 import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
 import { shellEnv } from "../../src/server/tasks/shell";
-import { commitPointer, continueUpdate, gitlinkAt, mergeInto } from "../../src/server/tasks/update";
+import { commitPointer, continueUpdate, mergeInto } from "../../src/server/tasks/update";
 import {
   branchName,
   commitStep,
   freeBranch,
   gitFileOk,
   gitLinkOk,
+  gitlinkAt,
   gitSync,
   headOf,
   hooksDir,

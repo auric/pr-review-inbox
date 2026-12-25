@@ -432,3 +432,95 @@ test("spec.md section 6.25 (AC-B156): two parts that build at once both ask; bot
   expect((await taskRemote()).creates).toEqual([]);
   expect(UX2.exec(await screenText(page))).toBeNull();
 });
+
+test("two ready parts: each shows its own review points, and Fix all runs in the part on the screen", async ({ page }) => {
+  test.setTimeout(420_000);
+  const minor = (file: string, body: string, anchorText: string) => ({
+    path: file,
+    side: "new",
+    line: 1,
+    lineEnd: null,
+    anchorText,
+    severity: "minor",
+    category: "Maintainability",
+    body,
+    evidence: `${file}:1 has only the key.`,
+    evidenceStatus: "code",
+    confidence: "high",
+    agent: null,
+    trigger: "A reader of the file learns only the key.",
+  });
+  const review = (findings: unknown[]) => ({ summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings });
+  const build = (key: string, file: string, testText: string, findings: unknown[]) => ({
+    when: file,
+    seq: {
+      "implement:build": [
+        {
+          writes: [
+            { path: `repo/tests/${key.toLowerCase()}.test.ts`, text: testText },
+            { path: `repo/${file}`, text: `# ${key}\n` },
+          ],
+          ticks: { path: "*", ids: ["*"] },
+        },
+      ],
+      "implement:fix": [{ writes: [{ path: `repo/${file}`, text: `# ${key}\n\nThe fix.\n` }] }],
+      review: [{ review: review(findings) }, { review: review([]) }],
+    },
+  });
+  await control("claude", {
+    stream: "task",
+    interview: { done: true, summary: "Two sub-tasks need code. ABC-12 has a PR.", questions: [], unknowns: [], coverage: NO_COVERAGE },
+    spec: SPEC,
+    review: review([]),
+    match: [
+      build("ABC-13", "FLUSH.md", FLUSH_TEST, []),
+      build("ABC-14", "WAIT.md", WAIT_TEST, [minor("WAIT.md", "Say what the wait measures.", "# ABC-14")]),
+    ],
+  });
+  await prepare(page);
+  await page.getByRole("button", { name: /^Tasks: / }).click();
+  await page.getByRole("button", { name: "Build a Jira task" }).click();
+  const form = page.getByRole("form", { name: "Build a Jira task" });
+  await form.getByLabel("Jira key").fill("ABC-10");
+  await pickRepo(form, "PROJ1/sample-repo-2");
+  await form.getByRole("button", { name: "Read the task" }).click();
+  await form.getByRole("button", { name: "Build this task" }).click();
+  await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  const id = Number(new URL(page.url()).pathname.split("/").pop());
+  await expect(status(page)).toHaveText("The plan is ready: 4 sub-tasks, 2 to build, about 300 changed lines.", { timeout: 90_000 });
+  await page.getByLabel("Open PRs at once").fill("3");
+  await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
+  await page.getByLabel("Prefix", { exact: true }).fill("task/");
+  await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
+  for (const key of ["ABC-13", "ABC-14"])
+    await expect(row(page, key)).toContainText("Ready. Push it and open its PR.", { timeout: 240_000 });
+
+  type Dto = { parts: { id: number; keys: string[]; head: string; points: { path: string }[] }[]; steps: { part: number; kind: string }[] };
+  const dto = async () => (await api(page, "GET", `/api/tasks/${id}`)).json as Dto;
+  const partOf = (d: Dto, key: string) => d.parts.find((p) => p.keys.includes(key)) as Dto["parts"][number];
+  const before = await dto();
+  const open = (key: string) =>
+    row(page, key)
+      .getByRole("button", { name: new RegExp(`^${key}`) })
+      .click();
+  const points = page.getByText(/^\S+'s own review left 1 point:$/);
+  const fix = page.getByRole("button", { name: "Fix the point" });
+  await open("ABC-13");
+  await expect(status(page)).toHaveText(/^ABC-13 \(\d of 3\) is ready/);
+  await expect(points).toHaveCount(0);
+  await expect(fix).toHaveCount(0);
+  await open("ABC-14");
+  await expect(points).toBeVisible();
+  await expect(page.getByRole("list", { name: "Points of the own review" })).toContainText("WAIT.md:1");
+  const sent = page.waitForRequest((r) => /\/parts\/\d+\/fix$/.test(r.url()) && r.method() === "POST");
+  await fix.click();
+  expect((await sent).url()).toContain(`/parts/${partOf(before, "ABC-14").id}/fix`);
+  await expect.poll(async () => partOf(await dto(), "ABC-14").points.length, { timeout: 180_000 }).toBe(0);
+  await expect(row(page, "ABC-14")).toContainText("Ready. Push it and open its PR.", { timeout: 180_000 });
+  const after = await dto();
+  expect(partOf(after, "ABC-13").head).toBe(partOf(before, "ABC-13").head);
+  expect(partOf(after, "ABC-14").head).not.toBe(partOf(before, "ABC-14").head);
+  expect(after.steps.filter((s) => s.kind === "fix").map((s) => s.part)).toEqual([partOf(after, "ABC-14").id]);
+  await expect(points).toHaveCount(0);
+});

@@ -1571,7 +1571,7 @@ export function taskView(
     const n = prs.length;
     const more: Action[] = [
       { kind: "show-diff", label: "Show the diff" },
-      ...(t.points.length ? [{ kind: "fix-points" as const, label: fixPointsLabel(t.points.length) }] : []),
+      ...(part.points.length ? [{ kind: "fix-points" as const, label: fixPointsLabel(part.points.length) }] : []),
       ...againOf(t, part),
     ];
     // The open-pr click opens the confirm dialog. Only its "Push and open PR" pushes (OpenPrDialog.tsx).

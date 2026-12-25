@@ -3220,7 +3220,7 @@ describe("Fix these too judges its points (pushback.md section 6.23)", () => {
       });
       await s.build();
       expect(s.part().state).toBe("self_reviewed");
-      const [, minor] = taskDto(s.db, s.t()).points.map((p) => p.id) as [number, number];
+      const [, minor] = (taskDto(s.db, s.t()).parts[0]?.points ?? []).map((p) => p.id) as [number, number];
       expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: s.t().version }).status).toBe(202);
       await s.loop.idle(s.task);
       const fix = s.steps().find((x) => x.kind === "fix" && x.item === "points") as Step;
@@ -3257,7 +3257,7 @@ describe("Fix these too judges its points (pushback.md section 6.23)", () => {
         },
       });
       await s.build();
-      const [first, second, third] = taskDto(s.db, s.t()).points.map((p) => p.id) as [number, number, number];
+      const [first, second, third] = (taskDto(s.db, s.t()).parts[0]?.points ?? []).map((p) => p.id) as [number, number, number];
       const v = s.t().version;
       expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: v, points: [first, 999_999] }).status).toBe(400);
       expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: v, points: [second, third] }).status).toBe(202);

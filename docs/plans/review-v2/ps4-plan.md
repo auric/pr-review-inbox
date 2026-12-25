@@ -72,7 +72,7 @@ Sources: part-session.md sections 2 to 9, spec.md section 6.28, `machine.ts`, `l
 |---|---|---|
 | follow | a waiting row of the part with kind `instruct`, or kind `fix` with item `points` or `pushback` | 3 |
 | critic | part implementing, an ok build commit after the restart mark, and no critic row (ok or failed) after the mark. A cancelled critic runs again. A critic that an app restart cut ends cancelled (tasks.ts SQL.failSteps). | 6 |
-| review | the PS3 rule, plus: only rows after the restart mark; `Q.reviewsAfter` reads item `review` only; a resolved green `update` row counts as a commit of Claude's work (Q57) | 4, 5, 6 |
+| review | the PS3 rule, plus: only rows after the restart mark; `Q.reviewsAfter` reads item `review` only; a resolved `update` row, green or red and not undone, counts as a commit of Claude's work (Q57) | 4, 5, 6 |
 | baseline | unchanged; the restart mark does not affect it | none |
 | claudeRan | only rows after the restart mark | 4 |
 | afterUpdate | only the update driver passes it | 5 |
@@ -245,7 +245,7 @@ held and usage live in `blocked_json`. The restart mark is a `commit` row. The c
 - AC-B354. RESERVED has no RESTART, UPDATE, or CONFLICT. No REASON_EXITS entry is planned for PS4. Each option of REASON_EXITS parses in taskResumeInput.
 - AC-B355. An update sends UPDATE, then CONFLICT and RUN_DONE for each resolve stop, then CLEAN. Then it sends CHECKS_GREEN, or CHECKS_RED with afterUpdate. An abort sends WAIT with the reason update. A Stop sends STOPPED.
 - AC-B356. Red checks after an update give red/update. Continue starts the fix runs with the tries from 0, in implementing and in ready.
-- AC-B357. A green update with a resolve run makes the own review due through GO, also after a restart.
+- AC-B357. An update with a resolve run makes the own review due through GO after green checks, also after a restart.
 - AC-B358. With the resume and resolve gates on, each resolve run forks the session without Bash and Agent, and the heads move to the heads after the update. Else the resolve run is new and keeps no transcript.
 - AC-B359. GO runs the critic once after the first build commit. Kept points start one judging run. A push-back gives a Log line only. A failed or cut critic gives a note and CLEAN.
 - AC-B360. A clean critic does not skip the own review.

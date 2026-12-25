@@ -12,8 +12,17 @@ import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { pushTaskBranch } from "../../src/server/tasks/push";
 import { recoverTasks, taskDto, UPDATE_RESTART } from "../../src/server/tasks/tasks";
-import { gitlinkAt, inMerge, inRebase, markerLeft } from "../../src/server/tasks/update";
-import { commitStep, readSetupMark, setupHash, status, type Worktree, writeSetupMark, wtGit } from "../../src/server/tasks/worktree";
+import { inMerge, inRebase, markerLeft } from "../../src/server/tasks/update";
+import {
+  commitStep,
+  gitlinkAt,
+  readSetupMark,
+  setupHash,
+  status,
+  type Worktree,
+  writeSetupMark,
+  wtGit,
+} from "../../src/server/tasks/worktree";
 import { MERGE_CONFLICTED, RESOLVE_STOPS } from "../../src/shared/task";
 import { readRecords } from "../support/fake-claude";
 import {

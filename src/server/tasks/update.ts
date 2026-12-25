@@ -19,6 +19,7 @@ import {
   commitIndex,
   deepestFirst,
   gitLinkOk,
+  gitlinkAt,
   headOf,
   type IgnoredSnapshot,
   ignoredChanges,
@@ -244,12 +245,6 @@ export async function continueUpdate(
 export async function setGitlink(wt: Worktree, path: string, commit: string) {
   if (!HASH.test(commit)) throw new UpdateAbort(`Invalid commit hash: ${commit}`);
   await wtGit(wt, ["update-index", "--cacheinfo", `160000,${commit},${path}`]);
-}
-
-// The gitlink of path in a commit of the worktree, or null.
-export async function gitlinkAt(wt: Worktree, commit: string, path: string): Promise<string | null> {
-  const out = await wtGit(wt, ["ls-tree", "-z", commit, "--", path]);
-  return /^160000 commit ([0-9a-f]{40}(?:[0-9a-f]{24})?)\t/.exec(out)?.[1] ?? null;
 }
 
 // spec.md section 6.18.3, Pointer: a gitlink conflict resolves to the new submodule head when the gitlink of the parent's new base head

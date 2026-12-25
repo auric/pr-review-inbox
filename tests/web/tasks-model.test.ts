@@ -343,8 +343,12 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
   test("implementing, ready: Your change is ready with its facts, Open the PR, Fix these too, and Start this part again", () => {
     const v = view(
       building({
-        parts: [part({ state: "self_reviewed" })],
-        points: [{ id: 3, severity: "minor", path: "src/a.ts", line: 2, text: "Name the lock." }],
+        parts: [
+          part({
+            state: "self_reviewed",
+            points: [{ id: 3, severity: "minor", path: "src/a.ts", line: 2, text: "Name the lock." }],
+          }),
+        ],
       }),
     );
     expect(shape(v)).toEqual({
@@ -3701,7 +3705,7 @@ describe("part-session.md section 2.17: the ready row", () => {
 
   test("More: Show the diff, Fix these too with points, and Start this part again before the first push", () => {
     const points = [{ id: 3, severity: "minor" as const, path: "src/a.ts", line: 2, text: "Name the lock." }];
-    expect(ready({}, { points }).more.map((a) => [a.kind, a.label])).toEqual([
+    expect(ready({ points }).more.map((a) => [a.kind, a.label])).toEqual([
       ["show-diff", "Show the diff"],
       ["fix-points", "Fix the point"],
       ["restart", "Start this part again"],

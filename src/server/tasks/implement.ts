@@ -76,6 +76,7 @@ import {
 import { leadLines, pinOf, runAgents } from "./agents";
 import { type Capabilities, capabilityLines, manifest } from "./capabilities";
 import { checkGit, diskDiff, diskSnap, diskSnapOf, type GitSnap, hooksNote, movedText, restoreHooks, snapGit, stopGit } from "./gitstate";
+import { MARK } from "./machine";
 import { RECORD_FILE } from "./record";
 import { fullPath, reposFile, taskRepos } from "./repos";
 import type { StepShell } from "./shell";
@@ -94,6 +95,7 @@ import {
   freePatch,
   gitFileOk,
   gitLinkOk,
+  gitlinkAt,
   headOf,
   type IgnoredSnapshot,
   ignoredChanges,
@@ -101,6 +103,7 @@ import {
   ignoredSnapshotSync,
   inside,
   linksOn,
+  lockedAt,
   newFiles,
   noneChanges,
   partDir,
@@ -554,7 +557,7 @@ export async function undoTrees(
       if (!t.wt) {
         if (p.none.length) await clearNone(trees, t);
       } else if (lockedTree(t)) {
-        if (p.check?.changed.length || p.own.length) await resetWorktree(t.wt, t.row.pinned as string, p.check?.links);
+        if (p.check?.changed.length || p.own.length) await resetWorktree(t.wt, await lockedAt(trees, t, last), p.check?.links);
       } else await undoPaths(t.wt, p.own, t.row.role === "main" ? (p.check?.ignored ?? []) : []);
     }
     const main = tc.parts.find((p) => p.tree.row.role === "main")?.check;
@@ -1368,8 +1371,6 @@ async function untracked(dir: string, wts: readonly Worktree[]): Promise<string[
 
 const foldPath = (p: string) => p.split("/").map(fold).join("/");
 
-// ps4-plan.md section 1 item 5: the restart mark of a part. The guards of GO read only the rows after it. The baseline is exempt.
-export const MARK = "COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)";
 const MADE_SQL = `SELECT json_extract(detail_json, '$.made') AS made, json_extract(detail_json, '$.madeNew') AS madeNew,
   json_extract(detail_json, '$.written') AS written FROM task_step
   WHERE part = $part AND id > ${MARK} AND kind IN ('check', ${CLAUDE_STEPS.map((k) => `'${k}'`).join(", ")})`;
@@ -1422,6 +1423,34 @@ export function madeSet(
 // patches leave them out. The commits use their own rules.
 export const appFileSet = (db: Database, part: number, wt: Worktree, written: readonly string[] = []) =>
   new Set([...(readSetupMark(wt)?.files ?? []), ...madeSet(db, part, wt, { untracked: true, written })]);
+
+const START = {
+  pr: "SELECT base_commit, head FROM task_pr WHERE part = $part AND task_repo = $repo",
+  main: `SELECT COALESCE(p.head, p.pushed, p.base_commit, t.base_commit) AS head FROM task_part p JOIN task t ON t.id = p.task
+    WHERE p.id = $part`,
+};
+
+// spec.md section 6.16.6, Start commit: the commit where the changes of this part start in a submodule or an added repository. The parts
+// of a task share the task_repo row, and an update or a pointer move of another part changes it. So the row is the last resort only.
+// 1. task_pr.base_commit, when the part has commits there, or the worktree is still at that commit.
+// 2. A submodule: its gitlink in the recorded head of its parent. A commit that a crash left out of the rows still counts as a change.
+// 3. An added repository: the commit of its base branch that the part branch holds.
+export async function startOf(db: Database, part: number, trees: readonly RepoTree[], t: RepoTree): Promise<string | null> {
+  const recorded = (repo: number) => db.query(START.pr).get({ part, repo }) as { base_commit: string; head: string | null } | null;
+  const { row, wt } = t;
+  const pr = recorded(row.id);
+  if (pr && (pr.head !== pr.base_commit || (wt && (await headOf(wt)) === pr.base_commit))) return pr.base_commit;
+  const shared = row.base_commit ?? row.pinned;
+  if (row.role === "added")
+    return shared && wt ? (await wtGit(wt, ["merge-base", shared, "HEAD"]).catch(() => "")).trim() || shared : shared;
+  const up = trees.find((x) => x.row.id === row.parent);
+  if (!up?.wt || !row.path) return shared;
+  const at =
+    up.row.role === "main"
+      ? (db.query(START.main).get({ part }) as { head: string | null }).head
+      : (recorded(up.row.id)?.head ?? (await startOf(db, part, trees, up)));
+  return (at && (await gitlinkAt(up.wt, at, row.path))) || shared;
+}
 
 // The new files of a shell step that StepDetail.bashFiles holds, and that context/failure.md of the next step lists.
 export const BASH_FILES_MAX = 20;
@@ -1503,14 +1532,15 @@ export async function commitTask(i: {
   };
   // spec.md section 6.16.6, Commit step: deepest repository first, one message. The parent's `git add -u` then takes the new gitlink. An
   // added repository is no child of the main repository, so a step can change it alone: the main head then stays.
-  const subs: { tree: RepoTree; commit: string }[] = [];
+  const subs: { tree: RepoTree; base: string; commit: string }[] = [];
   for (const t of trees ? deepestFirst(trees) : []) {
     if (t.row.role === "main" || !t.wt || t.row.access !== "edit") continue;
     const from = await headOf(t.wt);
+    const base = (await startOf(i.db, i.part, trees ?? [], t)) ?? from;
     const commit = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full));
     if (!commit) continue;
     await count(t.wt, from, commit);
-    subs.push({ tree: t, commit });
+    subs.push({ tree: t, base, commit });
   }
   const last = await headOf(i.wt);
   const made = await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""));
@@ -1538,7 +1568,7 @@ export async function commitTask(i: {
         repo: s.tree.row.id,
         branch: s.tree.wt?.branch ?? "",
         base: s.tree.row.base_branch ?? "",
-        commit: s.tree.row.base_commit ?? (s.tree.row.pinned as string),
+        commit: s.base,
         head: s.commit,
       });
     return id;
@@ -1547,10 +1577,12 @@ export async function commitTask(i: {
   return { status: "committed", commit, step, commits };
 }
 
-// spec.md section 6.16.9: task_pr holds a changed repository other than the main one. The head moves with each commit.
+// spec.md section 6.16.9: task_pr holds a changed repository other than the main one. The head moves with each commit. A row without
+// commits of the part takes the new start commit: an update moved the submodule with its parent.
 const TASK_PR_SQL = `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, state)
   VALUES ($part, $repo, $branch, $base, $commit, $head, 'changed')
-  ON CONFLICT (part, task_repo) DO UPDATE SET head = excluded.head`;
+  ON CONFLICT (part, task_repo) DO UPDATE SET head = excluded.head,
+    base_commit = CASE WHEN task_pr.head = task_pr.base_commit THEN excluded.base_commit ELSE task_pr.base_commit END`;
 
 // ---------- One Claude step ----------
 
@@ -1711,13 +1743,19 @@ const undoNotes = (u: Undo, problems: readonly PathProblem[], plan: boolean) => 
 ];
 
 // spec.md section 6.7: the repositories whose project instructions a step gets. The main repository at its base commit, then each
-// submodule or added repository with access edit at its base or pinned commit. allow: the Files lines of the step, from the main root.
-export function instructionRepos(db: Database, task: number, allow: readonly string[]): InstructionRepo[] {
+// submodule or added repository with access edit at its start commit in this part. allow: the Files lines of the step, from the main
+// root. starts: startOf of each worktree, by task_repo ID. A row without one takes its base or pinned commit.
+export function instructionRepos(
+  db: Database,
+  task: number,
+  allow: readonly string[],
+  starts: ReadonlyMap<number, string> = new Map(),
+): InstructionRepo[] {
   const t = taskRow(db, task);
   if (!t) return [];
   const rows = taskRepos(db, t);
   return rows.flatMap((r): InstructionRepo[] => {
-    const commit = r.base_commit ?? r.pinned;
+    const commit = starts.get(r.id) ?? r.base_commit ?? r.pinned;
     if (!r.project || !r.repo || !commit) return [];
     if (r.role === "main") return [{ project: r.project, repo: r.repo, commit, path: null, paths: [...allow] }];
     if (r.access !== "edit") return [];
@@ -1931,6 +1969,11 @@ export async function startStep(i: StepInput): Promise<StepStart> {
     })();
     return { status: 409, blocked: b };
   }
+  const starts = new Map<number, string>();
+  for (const t of trees ?? []) {
+    const at = t.wt && t.row.role !== "main" && t.row.access === "edit" ? await startOf(db, i.part.id, trees ?? [], t) : null;
+    if (at) starts.set(t.row.id, at);
+  }
   let step = 0;
   let check: PathCheck | null = null;
   let locked: PathProblem | null = null;
@@ -1976,7 +2019,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
     head: last,
     base: i.base ?? row?.base_commit ?? last,
     context,
-    instructions: instructionRepos(db, i.task, i.allow),
+    instructions: instructionRepos(db, i.task, i.allow, starts),
     prompt: (project, lines, note) =>
       implementPrompt(
         i.mode,

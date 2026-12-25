@@ -114,7 +114,6 @@ import {
   fixAnyway,
   inDir,
   insertStep,
-  MARK,
   madeSet,
   mainPath,
   ORDER_KEPT,
@@ -126,12 +125,13 @@ import {
   runningStep,
   type StepInput,
   type StepOutcome,
+  startOf,
   startStep,
   stepAfterCommit,
   stepDetailOf,
 } from "./implement";
 import { type Answer, answerHolding, answerProblem, type QuestionRow } from "./interview";
-import { PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine, repoAskMachine } from "./machine";
+import { MARK, PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine, repoAskMachine } from "./machine";
 import { noteTaskWaits } from "./notify";
 import {
   closedTask,
@@ -196,6 +196,7 @@ import {
   docsOf,
   dropSessions,
   editDocs,
+  fromRoot,
   holdBlocked,
   instructTarget,
   keysOf,
@@ -249,8 +250,10 @@ import {
   updateBase,
   updateTarget,
   WAITING,
+  WORK_COMMIT,
   WORKING,
   waitingPart,
+  workCommit,
 } from "./tasks";
 import {
   type BaseMove,
@@ -894,7 +897,7 @@ const Q = {
     VALUES ($task, $ord, $kind, $title, $branch, $base, $pushed, $state, $now, $now) RETURNING id`,
   setBase: "UPDATE task SET base_commit = $base WHERE id = $id",
   attempt: "SELECT COALESCE(MAX(attempt), 0) + 1 AS n FROM task_step WHERE part = $part AND kind = $kind AND item = $item",
-  committed: "SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = $item AND state = 'ok'",
+  committed: "SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = $item AND state = 'ok' AND id > $after",
   // ps6-ps7-plan.md AC-B392: the comment runs of a part that judged their threads and wait for the commit of their fixes.
   undrafted: `SELECT id FROM task_step WHERE part = $part AND kind = 'instruct'
     AND json_extract(detail_json, '$.instruct.comments.verdicts') IS NOT NULL AND json_extract(detail_json, '$.instruct.comments.drafted') = 0
@@ -938,6 +941,7 @@ const Q = {
   repoBase: "UPDATE task_repo SET base_commit = $base WHERE id = $id",
   repoPin: "UPDATE task_repo SET pinned = $pinned, base_commit = $base WHERE id = $id",
   prBase: "UPDATE task_pr SET base_commit = $base, head = $head WHERE part = $part AND task_repo = $repo",
+  prBases: "SELECT task_repo, base_commit FROM task_pr WHERE part = $part",
   prHead: "UPDATE task_pr SET head = $head WHERE part = $part AND task_repo = $repo",
   pushedHead: "SELECT pushed FROM task_part WHERE id = $id",
   partHead: "UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id",
@@ -998,18 +1002,10 @@ const Q = {
     AND id > ${MARK}`,
   claudeRan: `SELECT 1 FROM task_step WHERE part = $part AND run IS NOT NULL
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve') AND ${NOT_REPAIR} AND id > ${MARK} LIMIT 1`,
-  // part-session.md section 9.3.3, guard review: the newest commit of Claude's work (no plan commit, line-end repair, plan change, or
-  // restart mark), and the own reviews after it. The last own review of one repository at one head that ended ok (spec.md section 6.7).
   buildCommit: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'build' AND state = 'ok' AND id > ${MARK}
     LIMIT 1`,
   partCommits: `SELECT id FROM task_step WHERE part = $part AND kind = 'commit' AND state = 'ok' AND item != 'restart' AND id > ${MARK}
     ORDER BY id`,
-  workCommit: `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'commit' AND state = 'ok'
-    AND item NOT IN ('plan', 'eol', 'spec', 'restart') AND id > ${MARK}`,
-  // Q57: a green update whose resolve run wrote code counts as a commit of Claude's work. An undone update left no code.
-  resolvedUpdate: `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'update' AND state = 'ok' AND id > ${MARK}
-    AND json_extract(detail_json, '$.update.result') = 'green' AND json_extract(detail_json, '$.update.resolved') = 1
-    AND COALESCE(json_extract(detail_json, '$.update.undone'), 0) = 0`,
   // ps4-plan.md section 1 item 4: a critic row is a review row with item critic. It is no own review.
   reviewsAfter: `SELECT run FROM task_step WHERE part = $part AND kind = 'review' AND item = 'review' AND state = 'ok' AND run IS NOT NULL
     AND id > $after`,
@@ -1019,7 +1015,7 @@ const Q = {
     AND id > ${MARK} LIMIT 1`,
   // The points of a review run that the user did not discard (an accepted push-back, pushback.md section 6.23.5).
   livePoints: "SELECT id, payload_json FROM review_item WHERE run = $run AND kind = 'finding' AND status <> 'discarded' ORDER BY id",
-  item: "SELECT id, payload_json FROM review_item WHERE id = $id AND kind = 'finding' AND status <> 'discarded'",
+  item: "SELECT id, run, payload_json FROM review_item WHERE id = $id AND kind = 'finding' AND status <> 'discarded'",
   setPayload: "UPDATE review_item SET payload_json = $payload, revision = revision + 1 WHERE id = $id",
   skipFix:
     "UPDATE review_item SET payload_json = json_set(payload_json, '$.skipFix', json('true')), revision = revision + 1 WHERE id = $id",
@@ -1033,6 +1029,7 @@ const Q = {
   accepted: `SELECT i.id, i.payload_json FROM review_item i JOIN task_step s ON s.run = i.run WHERE s.part = $part AND s.kind = 'review'
     AND s.item = 'review' AND i.kind = 'finding' AND i.status = 'discarded' AND json_extract(i.payload_json, '$.pushback') IS NOT NULL
     AND s.id > ${MARK} ORDER BY i.id`,
+  // The last own review of one repository at one head that ended ok (spec.md section 6.7).
   reviewAt: `SELECT s.id, s.run FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.kind = 'review'
     AND s.state = 'ok' AND r.idem_key LIKE $key ORDER BY s.id DESC LIMIT 1`,
   // An own review of one changed repository that ended ok, after the work commit at any head, or at the head of at.
@@ -1099,10 +1096,6 @@ const refusedOf = (db: Database, task: number) =>
     ),
   );
 
-// The step of the newest commit of Claude's work, 0 for none.
-const workCommit = (db: Database, part: number) =>
-  Math.max(...[Q.workCommit, Q.resolvedUpdate].map((q) => (db.query(q).get({ part }) as { id: number | null }).id ?? 0));
-
 // part-session.md section 9.3.3, guard review: the own review runs of a part after the newest commit of Claude's work. null: the part
 // has no such commit.
 function reviewsAfterWork(db: Database, part: number, after = workCommit(db, part)): number[] | null {
@@ -1143,10 +1136,11 @@ export async function backupPart(trees: readonly RepoTree[], task: number, ord: 
 }
 
 // ps4-plan.md section 1 item 6: Start again resets each edit repository to its start, as openRepoTrees made its worktree: the part base
-// for main, the base commit for an added repository, and the pinned commit for a submodule. runPart then writes the plan commit again.
-export async function resetToStart(trees: readonly RepoTree[], base: string) {
+// for main, and for each other repository its commit in starts, by task_repo ID. The shared row is the fallback. runPart then writes the
+// plan commit again.
+export async function resetToStart(trees: readonly RepoTree[], base: string, starts: ReadonlyMap<number, string>) {
   const heads = editTrees(trees).map((t) => {
-    const head = t.row.role === "main" ? base : t.row.role === "added" ? t.row.base_commit : t.row.pinned;
+    const head = t.row.role === "main" ? base : (starts.get(t.row.id) ?? (t.row.role === "added" ? t.row.base_commit : t.row.pinned));
     if (!head) throw new Error(`The repository ${t.full || "main"} has no start commit.`);
     return { taskRepo: t.row.id, head, baseCommit: null, pinned: null, baseChanged: false };
   });
@@ -1373,7 +1367,7 @@ export function createLoop(opts: LoopOptions) {
     const out: ChangedSub[] = [];
     for (const tree of c.trees) {
       if (tree.row.role === "main" || tree.row.access !== "edit" || !tree.wt) continue;
-      const base = tree.row.base_commit ?? tree.row.pinned;
+      const base = await startOf(c.db, c.part.id, c.trees, tree);
       const head = await headOf(tree.wt);
       if (!base || head === base) continue;
       if ((await wtGit(tree.wt, ["diff", "--numstat", base, head])).trim()) out.push({ tree, base, head });
@@ -2145,11 +2139,14 @@ export function createLoop(opts: LoopOptions) {
     }
   }
 
-  // The worktree has no change but the command-made set and, as new files, the app files.
+  // No worktree of the part has a change but the command-made set and, as new files, the app files.
   async function clean(c: Ctx) {
     const own = appFiles(c);
     const made = madeSet(c.db, c.part.id, c.wt);
-    return (await status(c.wt)).every((e) => (e.xy === "??" ? own : made).has(e.path));
+    for (const t of c.trees)
+      for (const e of t.wt ? await status(t.wt) : [])
+        if (!(e.xy === "??" ? own : made).has(t.full ? `${t.full}/${e.path}` : e.path)) return false;
+    return true;
   }
 
   const checksHash = (c: Ctx, kinds: readonly CommandKind[]) => setupHash(taskCommands(c.db, c.id).filter((x) => kinds.includes(x.kind)));
@@ -3474,7 +3471,7 @@ export function createLoop(opts: LoopOptions) {
   async function testNote(c: Ctx) {
     // spec-pr-path.md section 4.2: a commit of the spec part changes the plan only, also after a plan edit (section 4.5).
     if (c.part.kind === "spec") return;
-    const last = (c.db.query(Q.workCommit).get({ part: c.part.id }) as { id: number | null }).id;
+    const last = (c.db.query(WORK_COMMIT).get({ part: c.part.id }) as { id: number | null }).id;
     if (last === null) return;
     const globs = c.testGlobs ?? DEFAULT_TEST_GLOBS;
     const paths = (await wtGit(c.wt, ["diff", "--name-only", "-z", "--ignore-submodules=all", c.base, "HEAD"])).split("\0");
@@ -3667,10 +3664,10 @@ export function createLoop(opts: LoopOptions) {
       ? []
       : forced
         ? stepDetailOf(c.db, f.id).findings.flatMap((id) => {
-            const row = c.db.query(Q.item).get({ id }) as { payload_json: string } | null;
-            return row ? [{ id, payload: JSON.parse(row.payload_json) as FindingPayload }] : [];
+            const row = c.db.query(Q.item).get({ id }) as { run: number; payload_json: string } | null;
+            return row ? [{ id, payload: fromRoot(c.db, row.run, JSON.parse(row.payload_json) as FindingPayload) }] : [];
           })
-        : picked(openPoints(c.db, c.id), stepDetailOf(c.db, f.id).findings);
+        : picked(openPoints(c.db, c.part.id), stepDetailOf(c.db, f.id).findings);
     if (!info && !points.length) {
       endStep(c.db, f.id, "cancelled", { notes: [NO_POINTS] }, now());
       send(c, { type: "RUN_DONE" }, { unchanged: true });
@@ -4359,7 +4356,8 @@ export function createLoop(opts: LoopOptions) {
       return;
     }
     const info = stepDetailOf(db, f.id).instruct;
-    const committed = db.query(Q.committed).get({ part: c.part.id, item: f.item }) !== null;
+    // The items points and pushback repeat: a commit before the row is of an earlier follow-up.
+    const committed = db.query(Q.committed).get({ part: c.part.id, item: f.item, after: f.id }) !== null;
     const text = committed
       ? "Stopped after the commit. The own review did not run."
       : info?.comments
@@ -4416,7 +4414,13 @@ export function createLoop(opts: LoopOptions) {
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
       label = baseLabel(repos.map((r) => r.base));
       // Step 1: the heads of every repository before any git command that changes one.
-      pre = await headsOf(c.trees, baseOf(t, part));
+      const own = new Map(
+        (db.query(Q.prBases).all({ part: part.id }) as { task_repo: number; base_commit: string }[]).map((r) => [
+          r.task_repo,
+          r.base_commit,
+        ]),
+      );
+      pre = (await headsOf(c.trees, baseOf(t, part))).map((h) => ({ ...h, partBase: own.get(h.taskRepo) }));
       patchStep(db, row, { update: updateDetail.parse({ repos: [], preHeads: pre }) });
       // part-session.md section 2.13: the resolve runs fork the part session only when its guard holds now. A conflict stop moves HEAD.
       let joined = review.sessionGates.resolve && (await sessionOf(c, "resolve", false)).why === null;
@@ -4676,7 +4680,8 @@ export function createLoop(opts: LoopOptions) {
         } else {
           db.query(Q.repoPin).run({ id: h.taskRepo, pinned: h.pinned, base: h.baseCommit });
           db.query(Q.prHead).run({ part: c.part.id, repo: h.taskRepo, head: h.head });
-          if (h.baseCommit) db.query(Q.prBase).run({ part: c.part.id, repo: h.taskRepo, base: h.baseCommit, head: h.head });
+          const base = h.partBase ?? h.baseCommit;
+          if (base) db.query(Q.prBase).run({ part: c.part.id, repo: h.taskRepo, base, head: h.head });
         }
       }
     })();
@@ -5280,9 +5285,16 @@ export function createLoop(opts: LoopOptions) {
         error = await partWork(id, partId, async () => {
           const c = await context(db, t, part);
           const last = (db.query(Q.lastStep).get({ part: partId }) as { id: number | null }).id ?? 0;
+          // The gitlinks of the part base, and the start commit of each added repository. A failed fetch changes nothing.
+          const rows = c.trees.map((x) => x.row);
+          const starts = await pinsAt({ dataDir, remote: review.taskRemote }, t, rows, c.base);
+          for (const x of c.trees) {
+            const at = x.row.role === "added" ? await startOf(db, partId, c.trees, x) : null;
+            if (at) starts.set(x.row.id, at);
+          }
           const patch = await undo(c.trees, db, id, last);
           const ref = await backupPart(c.trees, id, part.ord);
-          await resetToStart(c.trees, c.base);
+          await resetToStart(c.trees, c.base, starts);
           return db.transaction((): string | null => {
             const cur = taskRow(db, id) as TaskRow;
             if (cur.state !== "implementing" && cur.state !== "stopped") return TASK_STATE_TEXT[cur.state];
@@ -5701,7 +5713,7 @@ export function createLoop(opts: LoopOptions) {
       if (drivers.has(id)) return conflict(db, id, BUSY);
       if (parts(db, id).find((p) => p.id === partId)?.state !== "self_reviewed")
         return conflict(db, id, "This part does not wait for its PR.");
-      const open = new Set(openPoints(db, id).map((p) => p.id));
+      const open = new Set(openPoints(db, partId).map((p) => p.id));
       if (!open.size) return conflict(db, id, NO_POINTS);
       const bad = input.points?.find((p) => !open.has(p));
       if (bad !== undefined) return { status: 400, error: `Point ${bad} does not wait for a fix.` };

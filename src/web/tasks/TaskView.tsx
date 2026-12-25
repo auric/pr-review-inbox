@@ -1750,9 +1750,10 @@ export function Content(props: {
             )}
           </div>
         )}
-        {screen === "ready" && t.points.length > 0 && part && (
+        {screen === "ready" && part && part.points.length > 0 && (
           <OwnPoints
-            points={t.points}
+            key={part.id}
+            points={part.points}
             runner={runner}
             busy={busy}
             working={t.working}

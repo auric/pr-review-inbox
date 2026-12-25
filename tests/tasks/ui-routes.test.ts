@@ -486,13 +486,13 @@ describe("the small points, the diff, and the run log", () => {
       });
       const ready = await s.build();
       const part = ready.parts[0] as TaskDto["parts"][number];
-      expect(ready.points.map((p) => [p.severity, p.path, p.line, p.text])).toEqual([
+      expect(ready.parts[0]?.points.map((p) => [p.severity, p.path, p.line, p.text])).toEqual([
         ["minor", "src/feature.ts", 1, "Name the value after what it holds."],
       ]);
       // AC-B340: a point that the user discarded is no open point.
-      const item = ready.points[0]?.id as number;
+      const item = ready.parts[0]?.points[0]?.id as number;
       s.db.query("UPDATE review_item SET status = 'discarded' WHERE id = $id").run({ id: item });
-      expect((await s.get()).points).toEqual([]);
+      expect((await s.get()).parts[0]?.points).toEqual([]);
       s.db.query("UPDATE review_item SET status = 'new' WHERE id = $id").run({ id: item });
       // A newer critic row with no finding is no own review, so the points of the own review stay.
       const critic = s.db
@@ -500,7 +500,7 @@ describe("the small points, the diff, and the run log", () => {
           VALUES ($task, 'review', 'general', '', 'critic', '', '', 'completed', 1) RETURNING id`)
         .get({ task: s.task }) as { id: number };
       const row = insertStep(s.db, { task: s.task, part: part.id, kind: "review", item: "critic", run: critic.id, state: "ok" });
-      expect((await s.get()).points.map((p) => p.id)).toEqual([item]);
+      expect((await s.get()).parts[0]?.points.map((p) => p.id)).toEqual([item]);
       s.db.query("DELETE FROM task_step WHERE id = $id").run({ id: row });
       s.db.query("DELETE FROM review_run WHERE id = $id").run({ id: critic.id });
       const r = await s.post(`/parts/${part.id}/fix`);
@@ -508,7 +508,7 @@ describe("the small points, the diff, and the run log", () => {
       const done = await s.settle();
       // ps4-plan.md AC-B341: the commit of the fix gets the own review, which finds no point now.
       expect(s.flow(done).slice(-4)).toEqual(["fix:points:ok", "check:checks:ok", "commit:points:ok", "review:review:ok"]);
-      expect([done.parts[0]?.state, done.points, done.blocked]).toEqual(["self_reviewed", [], null]);
+      expect([done.parts[0]?.state, done.parts[0]?.points, done.blocked]).toEqual(["self_reviewed", [], null]);
       expect(done.parts[0]?.head).not.toBe(part.head);
       // The part diff of the Diff tab shows the fix.
       const diff = await s.json<TaskDiffDto>(`/api/tasks/${s.task}/parts/${part.id}/diff`);

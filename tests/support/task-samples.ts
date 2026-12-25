@@ -40,6 +40,7 @@ export const part = (o: Partial<TaskPartDto> = {}): TaskPartDto => ({
   comments: null,
   ci: null,
   descriptionStale: null,
+  points: [],
   ...o,
 });
 
@@ -98,7 +99,6 @@ export function task(o: Partial<TaskDto> = {}): TaskDto {
     steps: [],
     createdAt: NOW - 30 * MIN,
     reviewers: [],
-    points: [],
     working: false,
     attachments: [],
     files: [],

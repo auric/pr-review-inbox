@@ -59,7 +59,7 @@ describe("gap 17: Skip and Start again on a shared cache (ps4-plan.md section 1 
     const snap = await snapGit([a]);
     const tree = { row: MAIN, full: "", wt: b as Worktree };
     expect(await backupPart([tree], 1, 2)).toBe("refs/rl/task/1/backup/part-2-1");
-    await resetToStart([tree], base);
+    await resetToStart([tree], base, new Map());
     expect(await backupPart([tree], 1, 2)).toBe("refs/rl/task/1/backup/part-2-2");
     await removeWorktree(b);
     // The step of part 1 ends: nothing that the app did is a change of Claude, and the entry of part 2 that went is no lost entry.

@@ -156,7 +156,7 @@ import {
   type QuestionRow,
   recommendedAnswer,
 } from "./interview";
-import { type CommandFindState, type PartEvent, type PlanCheckEvent, partMachine, type TaskEvent, taskMachine } from "./machine";
+import { type CommandFindState, MARK, type PartEvent, type PlanCheckEvent, partMachine, type TaskEvent, taskMachine } from "./machine";
 import {
   atLeast,
   checkLines,
@@ -197,6 +197,7 @@ import { blockedPush } from "./push";
 import { relatedWorkFile } from "./related";
 import {
   editRows,
+  fullPath,
   liveState,
   prRows,
   type RepoDeps,
@@ -1130,12 +1131,25 @@ export const mustFixPoint = (p: Pick<FindingPayload, "verify" | "severity" | "sk
   p.polish !== true &&
   p.preexisting !== true;
 
+// The newest commit of Claude's work: no plan commit, line-end repair, plan change, or restart mark.
+export const WORK_COMMIT = `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'commit' AND state = 'ok'
+  AND item NOT IN ('plan', 'eol', 'spec', 'restart') AND id > ${MARK}`;
+// Q57: an update whose resolve run wrote code, also with red checks, because the resolved code stays. An undone update left no code.
+const RESOLVED_UPDATE = `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'update' AND state = 'ok' AND id > ${MARK}
+  AND json_extract(detail_json, '$.update.result') IN ('green', 'red') AND json_extract(detail_json, '$.update.resolved') = 1
+  AND COALESCE(json_extract(detail_json, '$.update.undone'), 0) = 0`;
+// part-session.md section 9.3.3, guard review: the step of the newest work that needs an own review, 0 for none.
+export const workCommit = (db: Database, part: number) =>
+  Math.max(...[WORK_COMMIT, RESOLVED_UPDATE].map((q) => (db.query(q).get({ part }) as { id: number | null }).id ?? 0));
+
 // ps4-plan.md section 1 item 4: a critic row is a review row with item critic. It is no own review.
 const POINTS = {
-  review: `SELECT s.id, s.run FROM task_step s JOIN task_part p ON p.id = s.part
-    WHERE s.task = $id AND s.kind = 'review' AND s.item = 'review' AND s.state = 'ok' AND p.state = 'self_reviewed'
-    ORDER BY s.id DESC LIMIT 1`,
-  fixed: "SELECT 1 FROM task_step WHERE task = $id AND kind = 'commit' AND item = 'points' AND state = 'ok' AND id > $after",
+  part: "SELECT task, state, head FROM task_part WHERE id = $part",
+  reviews: `SELECT s.id, s.run, r.idem_key FROM task_step s JOIN review_run r ON r.id = s.run
+    WHERE s.part = $part AND s.kind = 'review' AND s.item = 'review' AND s.state = 'ok' AND s.id > ${MARK} ORDER BY s.id DESC`,
+  fixed: "SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'points' AND state = 'ok'",
+  heads: "SELECT task_repo, head FROM task_pr WHERE part = $part",
+  key: "SELECT task, idem_key FROM review_run WHERE id = $run",
   items: "SELECT id, payload_json FROM review_item WHERE run = $run AND kind = 'finding' AND status <> 'discarded' ORDER BY id",
 };
 
@@ -1148,16 +1162,54 @@ function pushbackOf(db: Database, id: number): TaskQuestionDto["point"] {
   return { id, check: p.verify?.reason ?? null, reason: b?.reason ?? "", cite: b?.cite ?? "", citeFound: b?.citeFound ?? false };
 }
 
-// The points that "Fix these too" fixes: the newest own review of a part that waits for its PR, without the points that the
-// verify phase discarded or demoted, or that the user discarded. Empty after the commit of their fix.
-export function openPoints(db: Database, id: number): (TaskPointDto & { payload: FindingPayload })[] {
-  const r = db.query(POINTS.review).get({ id }) as { id: number; run: number | null } | null;
-  if (!r?.run || db.query(POINTS.fixed).get({ id, after: r.id })) return [];
-  return (db.query(POINTS.items).all({ run: r.run }) as { id: number; payload_json: string }[]).flatMap((x) => {
-    const p = JSON.parse(x.payload_json) as FindingPayload;
-    if (p.discardedBy === "verify" || p.demoted || mustFixPoint(p)) return [];
-    return [{ id: x.id, severity: p.severity, path: p.path, line: p.line ?? null, text: p.body, payload: p }];
+// The repository and the head of an own review, from its key (loop.ts reviewRun). repo 0: the main repository.
+function reviewedOf(key: string): { repo: number; head: string | null } {
+  const m = /^task:\d+:part:\d+:review:(?:(\d+):)?([0-9a-f]{40,64}):/.exec(key);
+  return { repo: Number(m?.[1] ?? 0), head: m?.[2] ?? null };
+}
+
+// A point of a review run with its path from the main repository root. An own review of another repository names the path from the root
+// of that repository.
+export function fromRoot(db: Database, run: number, p: FindingPayload): FindingPayload {
+  const r = db.query(POINTS.key).get({ run }) as { task: number | null; idem_key: string } | null;
+  const { repo } = reviewedOf(r?.idem_key ?? "");
+  const t = repo && r?.task ? taskRow(db, r.task) : null;
+  const rows = t ? taskRepos(db, t) : [];
+  const row = rows.find((x) => x.id === repo);
+  return row ? { ...p, path: `${fullPath(rows, row)}/${p.path}` } : p;
+}
+
+// spec.md section 6.7: the points that "Fix all" fixes in one part that waits for its PR, without the points that the verify phase
+// discarded or demoted, or that the user discarded. Each repository of the part gives its own review after the newest commit of Claude's
+// work. A review at the head that the repository still has counts too, because an unchanged head gets no new review (loop.ts reviewRun).
+// Empty after the commit of their fix.
+export function openPoints(db: Database, part: number): (TaskPointDto & { payload: FindingPayload })[] {
+  const p = db.query(POINTS.part).get({ part }) as { task: number; state: PartState; head: string | null } | null;
+  if (p?.state !== "self_reviewed") return [];
+  const work = workCommit(db, part);
+  const fixed = (db.query(POINTS.fixed).get({ part }) as { id: number | null }).id ?? 0;
+  const heads = new Map(
+    (db.query(POINTS.heads).all({ part }) as { task_repo: number; head: string | null }[]).map((r) => [r.task_repo, r.head]),
+  );
+  heads.set(0, p.head);
+  const reviews = (db.query(POINTS.reviews).all({ part }) as { id: number; run: number; idem_key: string }[]).map((r) => ({
+    ...r,
+    ...reviewedOf(r.idem_key),
+  }));
+  const runs = [...new Set(reviews.map((r) => r.repo))].flatMap((repo) => {
+    const own = reviews.filter((r) => r.repo === repo && r.id > fixed);
+    return own.find((r) => r.head !== null && r.head === heads.get(repo)) ?? own.find((r) => r.id > work) ?? [];
   });
+  return runs
+    .flatMap((r) =>
+      (db.query(POINTS.items).all({ run: r.run }) as { id: number; payload_json: string }[]).flatMap((x) => {
+        const f = JSON.parse(x.payload_json) as FindingPayload;
+        if (f.discardedBy === "verify" || f.demoted || mustFixPoint(f)) return [];
+        const payload = r.repo ? fromRoot(db, r.run, f) : f;
+        return [{ id: x.id, severity: f.severity, path: payload.path, line: f.line ?? null, text: f.body, payload }];
+      }),
+    )
+    .sort((a, b) => a.id - b.id);
 }
 
 // spec.md section 6.9, Reviewers: the reviewers of the task settings, else the reviewers of your newest PR in this repository. Several
@@ -1743,9 +1795,8 @@ export function setLowerHow(db: Database, part: number, how: LowerHow) {
 export const lowerHowOf = (db: Database, part: number): LowerHow | null => lowerHows.get(db)?.get(part) ?? null;
 
 // part-session.md section 2.19: a part that committed its plan.md before PS9 (a plan commit after its restart mark) keeps that level.
-// The restart mark is implement.ts MARK, spelled out: implement.ts imports this module.
 const PLAN_COMMIT = `SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'plan'
-  AND id > COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)`;
+  AND id > ${MARK}`;
 export const committedPlan = (db: Database, part: number) => db.query(PLAN_COMMIT).get({ part }) !== null;
 
 // spec.md section 6.20.6, Plan file: the docs of one part of a parts plan. The plan holds only this part (task_part.ord is its plan part
@@ -2124,6 +2175,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       lower: lower && how ? { key: lower.name, how } : null,
       gate: partGate(db, p, approvals),
       wait: schedule?.waits.get(p.id) ?? null,
+      points: openPoints(db, p.id).map(({ payload: _, ...x }) => x),
       blocked: parseBlocked(p.blocked_json),
       // The routes set three: instructRun from the loop, comments with the user slug, and grantHold from the PR grant.
       instructRun: null,
@@ -2191,7 +2243,6 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       planReview: settingsOf(t).planReview,
     }),
     reviewers: defaultReviewers(db, t),
-    points: openPoints(db, t.id).map(({ payload: _, ...p }) => p),
     // The routes set it from the loop.
     working: false,
     attachments: taskIssue(db, t)?.issue.attachments ?? [],

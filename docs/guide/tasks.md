@@ -187,7 +187,8 @@ The task view always says in one sentence who must act, with one main button.
 
 The loop fixes only the blocker and major points that its check confirms. The other points of the own review show under "Your change" when the part is ready.
 
-- "Fix all (N)" sends all listed points to Claude in one fix run.
+- Each part lists its own points. With several repositories, the list holds the points of each repository, with the folder in the path.
+- "Fix all (N)" sends all listed points of the part to Claude in one fix run.
 - With 2 or more points, each point has a check box. Clear the box of a point to leave it out. The button then says "Fix selected (N)".
 - Claude fixes each point, or pushes back with a reason. A push-back waits as a question.
 - The app runs your commands, commits the fix, and runs its own review again.

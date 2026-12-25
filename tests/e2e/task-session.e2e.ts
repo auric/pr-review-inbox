@@ -441,7 +441,9 @@ test("Fix all lists the points with boxes; Fix selected sends one run with the t
   const selected = page.getByRole("button", { name: "Fix selected (2)" });
   await expect(selected).toBeVisible();
   const task = `/api/tasks/${new URL(page.url()).pathname.split("/").pop()}`;
-  const ids = ((await api(page, "GET", task)).json as { points: { id: number }[] }).points.map((p) => p.id);
+  const ids = ((await api(page, "GET", task)).json as { parts: { points: { id: number }[] }[] }).parts.flatMap((p) =>
+    p.points.map((x) => x.id),
+  );
   const sent = page.waitForRequest((r) => /\/parts\/\d+\/fix$/.test(r.url()) && r.method() === "POST");
   await selected.click();
   expect((await sent).postDataJSON()).toMatchObject({ points: [ids[0], ids[2]] });

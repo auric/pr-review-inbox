@@ -40,6 +40,12 @@
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.
+- Build a Jira task: "Fix all" now takes only the review points of the part that you look at. Before, a point of another part could go into the wrong branch.
+- Build a Jira task: with several repositories, the review points of every repository now show, each with its folder. Before, some points stayed hidden.
+- Build a Jira task: "Update from main" of one part no longer changes the submodules of another part. Before, the next message to the other part could stop with "which the task cannot change", or get a review of files that did not change.
+- Build a Jira task: after a merge conflict that Claude resolved, Claude's own review now also runs when the first checks were red. It starts when the checks are green.
+- Build a Jira task: a part that changed only an added repository no longer says that it is ready before the change has its commit.
+- Build a Jira task: Stop during a second "Fix all" or "Fix it anyway" now says that the fix changed nothing. Before, it said that a commit exists.
 - Build a Jira task: the first approval in a repository asks "I understand" once, in one dialog that names each point.
 - Build a Jira task: "Try again" after a failed push shows only when a new try can help. If not, the dialog says what you must do first.
 - Build a Jira task: the help of the commands is folded under "How commands run".

@@ -280,7 +280,7 @@ describe("Go on without these fixes (ps5-plan.md D3)", () => {
       const [before, at] = [count(), s.phases.length];
       // The step of the reason is the newest own review, after the newest commit.
       const newest = (s.steps().find((x) => x.id === s.blocked()?.step) as { run: number }).run;
-      expect(openPoints(s.db, s.task)).toEqual([]);
+      expect(openPoints(s.db, s.part().id)).toEqual([]);
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "without" }).status).toBe(200);
       await s.loop.idle(s.task);
       expect([s.blocked(), s.part().state, count()]).toEqual([null, "self_reviewed", before]);
@@ -289,7 +289,7 @@ describe("Go on without these fixes (ps5-plan.md D3)", () => {
       const must = payloads(s).filter((p) => p.verify?.verdict === "confirmed" && p.severity === "blocker");
       expect(must.filter((p) => p.run === newest).map((p) => p.skipFix)).toEqual([true]);
       expect(must.filter((p) => p.run !== newest).every((p) => p.skipFix === undefined)).toBe(true);
-      expect(taskDto(s.db, s.t()).points.map((p) => p.severity)).toEqual(["blocker"]);
+      expect(taskDto(s.db, s.t()).parts[0]?.points.map((p) => p.severity)).toEqual(["blocker"]);
       // A second without has no blocker.
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "without" })).toMatchObject({
         status: 409,

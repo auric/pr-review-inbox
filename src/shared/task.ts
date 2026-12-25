@@ -964,9 +964,15 @@ const repoHead = z.object({ taskRepo: z.number().int(), head: z.string() });
 // reason, or a restart of the app during the update (recovered: the app reset the repositories after that restart).
 export const updateDetail = z.object({
   repos: z.array(z.object({ taskRepo: z.number().int(), base: z.string(), mode: z.enum(["rebase", "merge"]), newBaseHead: z.string() })),
-  // baseChanged: the flag of "Pick a base branch" (spec.md section 6.16.7), which an abort and Undo restore.
+  // baseChanged: the flag of "Pick a base branch" (spec.md section 6.16.7), which an abort and Undo restore. baseCommit and pinned are of
+  // the task_repo row, which all parts share. partBase: task_pr.base_commit of this part, absent without a row and in an older update.
   preHeads: z.array(
-    repoHead.extend({ baseCommit: z.string().nullable(), pinned: z.string().nullable(), baseChanged: z.boolean().default(false) }),
+    repoHead.extend({
+      baseCommit: z.string().nullable(),
+      pinned: z.string().nullable(),
+      baseChanged: z.boolean().default(false),
+      partBase: z.string().optional(),
+    }),
   ),
   postHeads: z.array(repoHead).default([]),
   stops: z.number().int().default(0),

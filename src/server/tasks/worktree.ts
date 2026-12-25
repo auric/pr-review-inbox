@@ -908,10 +908,30 @@ export async function removeWorktree(wt: Worktree) {
 // at full that the app keeps empty, or a submodule under such a folder.
 export type RepoTree = { row: TaskRepoRow; full: string; wt: Worktree | null };
 
+// The gitlink of path in a commit of the worktree, or null.
+export async function gitlinkAt(wt: Worktree, commit: string, path: string): Promise<string | null> {
+  const out = await wtGit(wt, ["ls-tree", "-z", commit, "--", path]);
+  return /^160000 commit ([0-9a-f]{40}(?:[0-9a-f]{24})?)\t/.exec(out)?.[1] ?? null;
+}
+
+// The commit of a submodule with access read in this part: its gitlink in the last commit of its parent. All parts of a task share
+// task_repo.pinned, and each part can have another gitlink. mainLast: the last commit of the main repository.
+export async function lockedAt(trees: readonly RepoTree[], t: RepoTree, mainLast: string): Promise<string> {
+  const up = trees.find((x) => x.row.id === t.row.parent);
+  const last = !up?.wt
+    ? null
+    : up.row.role === "main"
+      ? mainLast
+      : up.row.access === "edit"
+        ? await headOf(up.wt)
+        : await lockedAt(trees, up, mainLast);
+  return (up?.wt && last && (await gitlinkAt(up.wt, last, t.row.path as string))) || (t.row.pinned as string);
+}
+
 // The worktrees of the submodules inside the main worktree, parents first: `git worktree add` from the cache of each repository at its
-// pinned commit, on the task branch for access edit, detached for access read. The gitlink folder that the parent checkout made takes
-// the worktree. An added repository gets its worktree at repos/<project>/<slug> of the part folder, on the task branch from its base
-// commit. A submodule row gets no tree when the commit of the part has no gitlink for it: the main repository gained it after the part
+// gitlink in the HEAD of the parent, on the task branch for access edit, detached for access read. The gitlink folder that the parent
+// checkout made takes the worktree. An added repository gets its worktree at repos/<project>/<slug> of the part folder, on the task branch
+// from its base commit. A submodule row gets no tree when the commit of the part has no gitlink for it: the main repository gained it after the part
 // started, or lost it before. A worktree that exists stays.
 export async function openRepoTrees(i: {
   dataDir: string;
@@ -956,10 +976,10 @@ export async function openRepoTrees(i: {
     const src = sourceOf(i.rows, row);
     const at = join(i.main.repo, ...full.split("/"));
     const cache = src.project && src.repo && cachePath(longPath(i.dataDir), { project: src.project, repo: src.repo, id: i.task });
-    if (parent.wt && !(cache && existsSync(at) && adminOf(cache, at))) {
-      if (replaced(i.rows, row) || !(await wtGit(parent.wt, ["ls-tree", "HEAD", "--", row.path as string])).startsWith("160000 ")) continue;
-    }
-    if (row.access === "none" || !parent.wt || !row.pinned || !src.project || !src.repo) {
+    const link = parent.wt && (await gitlinkAt(parent.wt, "HEAD", row.path as string));
+    if (parent.wt && !(cache && existsSync(at) && adminOf(cache, at)) && (replaced(i.rows, row) || !link)) continue;
+    const base = link ?? row.pinned;
+    if (row.access === "none" || !parent.wt || !base || !src.project || !src.repo) {
       out.push({ row, full, wt: null });
       continue;
     }
@@ -971,7 +991,7 @@ export async function openRepoTrees(i: {
       task: i.task,
       ord: i.ord,
       branch: i.branch,
-      base: row.pinned,
+      base,
       at,
       detach: row.access !== "edit",
     });
@@ -1016,7 +1036,7 @@ export async function clearNone(trees: readonly RepoTree[], t: RepoTree) {
 }
 
 // spec.md section 6.16.6, Reset: each repository returns to its last commit, deepest first. A submodule with access read returns to its
-// pinned commit. The main worktree goes last. links: the links of each worktree, as in resetWorktree. `git clean -ffd` in a parent
+// gitlink in this part. The main worktree goes last. links: the links of each worktree, as in resetWorktree. `git clean -ffd` in a parent
 // keeps the gitlink folders, because they are tracked entries.
 export async function resetTrees(trees: readonly RepoTree[], mainLast: string, links: ReadonlyMap<RepoTree, string[]> = new Map()) {
   for (const t of deepestFirst(trees)) {
@@ -1025,7 +1045,7 @@ export async function resetTrees(trees: readonly RepoTree[], mainLast: string, l
       if (t.row.access === "none" && trees.find((x) => x.row.id === t.row.parent)?.wt) await clearNone(trees, t);
       continue;
     }
-    await resetWorktree(t.wt, t.row.access === "edit" ? await headOf(t.wt) : (t.row.pinned as string), links.get(t));
+    await resetWorktree(t.wt, t.row.access === "edit" ? await headOf(t.wt) : await lockedAt(trees, t, mainLast), links.get(t));
   }
   const main = trees.find((x) => x.row.role === "main");
   if (main?.wt) await resetWorktree(main.wt, mainLast, links.get(main));

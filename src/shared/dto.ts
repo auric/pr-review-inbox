@@ -2493,6 +2493,8 @@ export type TaskPartDto = {
   lower: { key: string; how: "merge" | "squash" | "other" } | null;
   gate: { pass: boolean; why: string } | null;
   wait: string | null;
+  // The points of the own reviews of this part that "Fix all" fixes. Empty after the commit of their fix.
+  points: TaskPointDto[];
   // spec.md section 6.25: the reason that waits in this part row while TaskDto.blocked holds the reason of another part.
   blocked: TaskBlocked | null;
   // ps4-plan.md WP-7 (part-session.md section 2.9): how a Tell Claude send of this part goes while the loop works (loop.ts instructRun).
@@ -2803,8 +2805,6 @@ export type TaskDto = TaskRowDto & {
   // The reviewers that the open-PR confirm starts with (spec.md section 6.9): settings.reviewers, else the reviewers of your newest
   // PR in this repository.
   reviewers: string[];
-  // The points that "Fix all" fixes. Empty after the commit of their fix.
-  points: TaskPointDto[];
   // The build loop works on the task now, also between two steps.
   working: boolean;
   // spec.md section 6.17: the attachments that the issue of the task lists, and the files that the task downloaded. A file with

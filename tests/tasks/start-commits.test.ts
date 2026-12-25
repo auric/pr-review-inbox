@@ -6,9 +6,10 @@
 // test starts the real CLI or reaches a forge or Jira.
 import type { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Glob } from "bun";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
 import { git } from "../../src/server/review/git";
@@ -23,8 +24,9 @@ import { resolveTaskRepos, type TaskRepoRow, taskRepos } from "../../src/server/
 import { advancePart, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { type PartState, specResult } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
-import { echoSpec, readRecords } from "../support/fake-claude";
+import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
+import { point, review, until } from "./loop-fixture";
 import { depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
 
 for (const m of ["tasks/loop", "tasks/schedule", "tasks/tasks", "tasks/repos", "tasks/worktree"])
@@ -64,8 +66,8 @@ afterEach(async () => {
 });
 
 // A task K-10 in PROJ/app with the submodule lib and its nested submodule lib/deep. Part 1 (K-11) is started in the state one. Parts 2 and
-// 3 (K-12, K-13) are planned from main.
-async function setup(one: PartState, o: MultiOptions = {}) {
+// 3 (K-12, K-13) are planned from main. seq: the runs of the fake CLI, over the default ones.
+async function setup(one: PartState, o: MultiOptions & { seq?: FakeScenario["seq"] } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-pin-")));
   dirs.push(root);
   const fake = startFakeBitbucket();
@@ -82,6 +84,7 @@ async function setup(one: PartState, o: MultiOptions = {}) {
         ticks: { path: "*", ids: ["*"] },
       })),
       review: [{ review: CLEAN }],
+      ...o.seq,
     },
   });
   const dataDir = join(root, "data");
@@ -507,4 +510,165 @@ test(
     await built(s, s.parts[1], to);
   },
   SLOW,
+);
+
+// ---------- Two built parts ----------
+
+const steps = (s: S, p: number, after = 0) =>
+  (
+    s.db.query("SELECT id, kind, item, state FROM task_step WHERE part = $p AND id > $after ORDER BY id").all({ p, after }) as {
+      id: number;
+      kind: string;
+      item: string;
+      state: string;
+    }[]
+  ).map((x) => `${x.kind}:${x.item}:${x.state}`);
+const lastStep = (s: S) => (s.db.query("SELECT MAX(id) AS id FROM task_step").get() as { id: number }).id;
+const say = async (s: S, p: number, text: string) => {
+  const r = await s.loop().instruct(s.db, s.id, { version: s.t().version, part: p, text });
+  expect(r.status).toBe(202);
+  await s.loop().idle(s.id);
+};
+const update = async (s: S, p: number) => {
+  const r = await s.loop().update(s.db, s.id, p, { version: s.t().version });
+  expect(r.status).toBe(202);
+  await s.loop().idle(s.id);
+  expect(s.t().blocked_json).toBeNull();
+};
+const pointsOf = (s: S, p: number) => taskDto(s.db, s.t()).parts.find((x) => x.id === p)?.points ?? [];
+// The files of a worktree of a part: part 1 holds src/one.ts.
+const partFile = (s: S, path: string) => {
+  const f = [...new Glob(`**/part-1/${path}`).scanSync({ cwd: s.dataDir, dot: true })][0];
+  return f ? readFileSync(join(s.dataDir, f), "utf8") : null;
+};
+
+test(
+  "Fix all: the points of part 2 are not the points of part 1, and the fix runs in part 2",
+  async () => {
+    const s = await setup("self_reviewed", {
+      seq: {
+        review: [{ review: review([{ ...point("minor"), path: "src/two.ts", anchorText: "export const two = 1;" }]) }],
+        "implement:fix": [{ writes: [{ path: "repo/src/two.ts", text: "export const two = 2;\n" }] }],
+      },
+    });
+    await s.build();
+    const [one, two] = s.parts;
+    expect([s.part(one).state, s.part(two).state]).toEqual(["self_reviewed", "self_reviewed"]);
+    const head = s.part(one).head;
+    const after = lastStep(s);
+    // Part 1 has no own review, so it has no point. A point of part 2 does not run there.
+    expect(s.loop().fixPoints(s.db, s.id, one, { version: s.t().version })).toMatchObject({
+      status: 409,
+      error: "No point waits for a fix.",
+    });
+    const [id] = (s.db.query("SELECT id FROM review_item WHERE kind = 'finding'").all() as { id: number }[]).map((x) => x.id);
+    expect(s.loop().fixPoints(s.db, s.id, one, { version: s.t().version, points: [id as number] }).status).toBe(409);
+    await s.loop().idle(s.id);
+    expect([steps(s, one, after), s.part(one).head]).toEqual([[], head]);
+    expect([pointsOf(s, one), pointsOf(s, two).map((p) => p.id)]).toEqual([[], [id as number]]);
+
+    const two0 = s.part(two).head;
+    expect(s.loop().fixPoints(s.db, s.id, two, { version: s.t().version }).status).toBe(202);
+    await s.loop().idle(s.id);
+    expect(steps(s, one, after)).toEqual([]);
+    expect(steps(s, two, after)).toEqual(["fix:points:ok", "check:checks:ok", "commit:points:ok", "review:review:ok"]);
+    expect(s.part(one).head).toBe(head);
+    expect(s.part(two).head).not.toBe(two0);
+  },
+  SLOW,
+);
+
+for (const libWritable of [true, false])
+  test(
+    `an update of part 2 past a moved gitlink leaves the submodule of part 1, lib writable ${libWritable}`,
+    async () => {
+      const s = await setup("self_reviewed", {
+        libWritable,
+        seq: { "implement:instruct": [{ writes: [{ path: "repo/src/one.ts", text: "export const one = 1;\n" }] }] },
+      });
+      await s.build();
+      const [one, two] = s.parts;
+      const to = await s.move();
+      await update(s, two);
+      expect(await s.link("app", s.part(two).head, "lib")).toBe(to.lib2);
+      const after = lastStep(s);
+      await say(s, one, "Add one.");
+      expect(s.t().blocked_json).toBeNull();
+      // One own review: the submodule did not change in part 1.
+      expect(steps(s, one, after)).toEqual(["instruct:I1:ok", "check:I1:ok", "commit:I1:ok", "review:review:ok"]);
+      expect(await s.link("app", s.part(one).head, "lib")).toBe(s.m.lib.base);
+      expect(s.db.query("SELECT 1 FROM task_pr WHERE part = $one").all({ one })).toEqual([]);
+      // Only src/one.ts, and nothing of the submodule.
+      expect(s.db.query("SELECT files, lines FROM task_part WHERE id = $one").get({ one })).toEqual({ files: 1, lines: 1 });
+    },
+    SLOW,
+  );
+
+test(
+  "a reset of part 1 after an update of part 2 keeps the gitlink of part 1 in a read-only submodule, and saves the work first",
+  async () => {
+    const s = await setup("self_reviewed", {
+      libWritable: false,
+      seq: {
+        "implement:instruct": [
+          { writes: [{ path: "repo/src/one.ts", text: "export const one = 9;\n" }] },
+          { writes: [{ path: "repo/src/one.ts", text: "export const one = 8;\n" }], hang: true },
+          { writes: [{ path: "repo/src/one.ts", text: "export const one = 7;\n" }] },
+        ],
+      },
+    });
+    await s.build();
+    const [one, two] = s.parts;
+    await say(s, one, "One.");
+    await s.move();
+    await update(s, two);
+    expect((await s.loop().instruct(s.db, s.id, { version: s.t().version, part: one, text: "Two." })).status).toBe(202);
+    await until(() => partFile(s, "repo/src/one.ts")?.includes("= 8") === true);
+    expect(s.loop().stop(s.db, s.id, { version: s.t().version }).status).toBe(200);
+    await s.loop().idle(s.id);
+    expect(partFile(s, "repo/src/one.ts")).toBe("export const one = 9;\n");
+    // The reset of the locked submodule goes to the gitlink of part 1.
+    expect(partFile(s, "repo/lib/lib.c")).toBe("int lib;\n");
+    const saved = [...new Glob("**/*.patch").scanSync({ cwd: s.dataDir, dot: true })].map((f) => readFileSync(join(s.dataDir, f), "utf8"));
+    expect(saved.some((x) => x.includes("+export const one = 8;"))).toBe(true);
+    await say(s, one, "Three.");
+    expect(s.t().blocked_json).toBeNull();
+    expect(partFile(s, "repo/src/one.ts")).toBe("export const one = 7;\n");
+    expect(await s.link("app", s.part(one).head, "lib")).toBe(s.m.lib.base);
+  },
+  SLOW,
+);
+
+test(
+  "an update of part 2 keeps the start commit of lib in part 1: Undo of a red update of part 1 restores it, and Start again uses it",
+  async () => {
+    const s = await setup("self_reviewed", {
+      seq: { "implement:instruct": [{ writes: [{ path: "repo/lib/one.c", text: "int one;\n" }] }] },
+    });
+    await s.build();
+    const [one, two] = s.parts;
+    await say(s, one, "Change lib.");
+    const lib = () => s.db.query("SELECT base_commit, head FROM task_pr WHERE part = $one").get({ one });
+    const before = lib();
+    expect(before).toMatchObject({ base_commit: s.m.lib.base });
+    const to = await s.move();
+    await update(s, two);
+    expect([s.row("lib").base_commit, lib()]).toEqual([to.lib2, before]);
+
+    const check = join(dirs[0] as string, "check.ts");
+    writeFileSync(check, 'console.log("(fail) one");\nprocess.exit(1);\n');
+    expect((await s.loop().update(s.db, s.id, one, { version: s.t().version })).status).toBe(202);
+    await s.loop().idle(s.id);
+    expect([JSON.parse(s.t().blocked_json ?? "null")?.kind, lib()]).toMatchObject(["red", { base_commit: to.lib2 }]);
+    expect(await s.loop().undoUpdate(s.db, s.id, one, { version: s.t().version })).toMatchObject({ status: 200 });
+    expect(lib()).toEqual(before);
+
+    writeFileSync(check, 'console.log("1 pass");\n');
+    // Only a part that is not on the server can start again.
+    s.db.query("UPDATE task_part SET pushed = NULL WHERE id = $one").run({ one });
+    expect(await s.loop().restart(s.db, s.id, one, { version: s.t().version })).toMatchObject({ status: 200 });
+    expect([partFile(s, "repo/lib/lib.c"), partFile(s, "repo/lib/one.c")]).toEqual(["int lib;\n", null]);
+    await s.loop().idle(s.id);
+  },
+  2 * SLOW,
 );

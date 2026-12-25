@@ -516,7 +516,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
 }
 
 // One repository that "Update from <base>" can change (spec.md section 6.18.3, Repositories): the main repository, or a submodule or an
-// added repository with access edit and commits of the task. baseCommit: task.base_commit or task_repo.base_commit. head: the task
+// added repository with access edit and commits of the part. baseCommit: task.base_commit or task_pr.base_commit. head: the task
 // branch head. published: the task branch exists on the server (task_part.pushed or task_pr.pushed; Continue sets it at the start,
 // spec.md section 6.16.4).
 export type UpdateRepo = {
@@ -542,20 +542,20 @@ export function updateRepos(
   for (const row of [...rows].sort((a, b) => b.depth - a.depth)) {
     if (row.role === "main" || row.access !== "edit" || !row.project || !row.repo || !row.base_branch) continue;
     const pr = db
-      .query("SELECT head, pushed, state FROM task_pr WHERE part = $part AND task_repo = $repo")
+      .query("SELECT base_commit, head, pushed, state FROM task_pr WHERE part = $part AND task_repo = $repo")
       .get({ part: part.id, repo: row.id }) as {
+      base_commit: string;
       head: string | null;
       pushed: string | null;
       state: string;
     } | null;
-    const baseCommit = row.base_commit ?? row.pinned;
-    if (!pr?.head || pr.state === "merged" || !baseCommit || pr.head === baseCommit) continue;
+    if (!pr?.head || pr.state === "merged" || pr.head === pr.base_commit) continue;
     out.push({
       row,
       project: row.project,
       repo: row.repo,
       base: row.base_branch,
-      baseCommit,
+      baseCommit: pr.base_commit,
       head: pr.head,
       published: pr.pushed !== null,
     });
