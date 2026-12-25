@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. The first part of WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5). Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5), and the request of a run while the PR is open (WAR-4b, section 12.6). WAR-6 is not built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -86,7 +86,7 @@ Stored in `StepDetail.repoAsk.state`: open, added, refused. A request is live on
 
 A run may ask when all of these are true:
 - The task is small or medium and has no sub-tasks.
-- The part is a code part and has no PR yet.
+- The part is a code part. Its PR can be open (WAR-4b).
 - The run is an implement, fix, or instruct run, but not a repair run.
 
 | State | Event | Condition | Next | What the app does |
@@ -306,7 +306,7 @@ z.discriminatedUnion("choice", [
 
 **Known limits**
 - When only PROJ/lib changed, the dialog still lists PROJ/app with 0 files (`repos.ts:399-423`). Only the PR of the main repository moves the part on (`pr.ts:525-543`). Bitbucket probably refuses a PR without commits. This can occur today with a planned repository. WAR-2 adds a test that shows the result.
-- Fixed by the first part of WAR-4: after the first PR opened, a repository that changes for the first time got no button for its PR, because `partWait` counted only pushed rows. A run with an open PR may ask only after the last step of WAR-4.
+- Fixed by the first part of WAR-4: after the first PR opened, a repository that changes for the first time got no button for its PR, because `partWait` counted only pushed rows. Since WAR-4b, a run with an open PR may ask.
 
 ## 7. Work packages
 
@@ -378,7 +378,7 @@ Limits:
 - Risk: a long first copy looks stuck. The text and a working Stop cover it.
 
 ### WAR-4. PR of a late repository
-- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). It also covers an added repository after the main PR merged (section 4.5). The "no PR yet" condition is not changed yet. It comes later (Q13).
+- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). It also covers an added repository after the main PR merged (section 4.5). The last step is built as WAR-4b (section 12.6).
 - Files: `task-status.ts`, `web/tasks/model.ts`, `TaskView.tsx`, then the "no PR yet" condition in `loop.ts`.
 - Behavior: a changed repository without a PR beside an open PR gives "Push and open the PR for PROJ/lib…".
 - Tests: `row-waits.test.ts`, `tasks-model.test.ts`, `multi-pr.test.ts`, and the Close, Reopen, merge, and decline rows of section 4.1.
@@ -486,7 +486,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 
 ## 12. After the main PR merged, and the rest of the wave
 
-Status: design of 2026-12-25 against 730bbb1a. It waits for the answers to section 12.10. Not built.
+Status: design of 2026-12-25 against 730bbb1a. It waits for the answers to section 12.10. WAR-4b is built. The rest is not built.
 
 ### 12.1 What is true today (730bbb1a)
 
@@ -572,6 +572,13 @@ States of another repository in a merged part: **none** (no commits), **late** (
 - The answer route also takes a request in state ready (`waits`, `loop.ts:6004`).
 - After Add, the message, comment, or build fix runs again. The new repository then gets the late PR button.
 - The PR merged or was declined before the answer: "Add" gives 409. "Go on without it" clears the request and starts nothing. Section 4.1 has these rows already.
+- Status: built on 2026-12-25.
+
+Decisions of the build:
+- The sentence of the 409 is "The PR merged, so Claude cannot work on this part. Click “Go on without it”." or "The PR was declined, so Claude cannot work on this part. Click “Go on without it”." The app checks the part before the reads and again in the transaction.
+- The Task view and the list showed the request in a ready task already. Only a merged part with an open checklist and a declined part hid the form. `taskView` in `model.ts` now shows it there too.
+- A merge that ends the task also ends the request. Then each answer gives "No repository request waits for your choice."
+- A follow-up that asked keeps its changes. When the next run adds no change, the app still checks and commits the kept ones (`runStep`). Before, they stayed in the worktree without a commit.
 
 ### 12.7 WAR-6: what is left
 

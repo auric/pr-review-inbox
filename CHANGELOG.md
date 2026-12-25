@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: Claude can now ask for another repository while the pull request is open. This works from your message, from a run on the comments, and from a build fix. After "Add the repository", the run starts again, and the new repository gets its own pull request button.
 - After the pull request of a submodule merged, "Update from" takes the newer submodule commit of the base branch. Before, the update stopped or could move the submodule back to the commit of the task.
 - "Point <repo> at the merged commit" pushes nothing when the pull request of that repository merged or was declined in the meantime.
 - Build a Jira task: the suggested reviewers come from your newest pull request in the repository. Before, an older pull request that the app stored later could win.

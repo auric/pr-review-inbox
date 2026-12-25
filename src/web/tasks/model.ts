@@ -1472,7 +1472,8 @@ export function taskView(
   const prs = o.part ? [o.part] : codeParts(t);
   const last = prs.at(-1);
   const after = mergedLate(t, part);
-  if (t.state === "ready" && !after.length) {
+  // add-repo.md section 4.1: an open request for a repository keeps its form after a merge or a decline.
+  if (t.state === "ready" && !after.length && b?.kind !== "repo") {
     const open = t.external.filter((x) => x.state === "open").length;
     const merged = prs.length > 0 && prs.every((p) => p.prState === "MERGED" || p.state === "merged" || p.state === "abandoned");
     // docs/plans/task-builder-v2.md section 11.1: a merged task waits for its checklist. Each row has its own Done and Waive.

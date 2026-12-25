@@ -3370,13 +3370,13 @@ Check agent (`planCheckAgent(p, budget, subtasks)`; description "Read-only check
 
 ### 6.24 Add a repository to a running task (docs/plans/review-v2/add-repo.md, user answers of 2026-12-23)
 
-The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: WAR-0 to WAR-3, WAR-5, and the first part of WAR-4, the button for the PR of a late repository (section 6.12, row k1).
+The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: WAR-0 to WAR-5. WAR-4 has the button for the PR of a late repository (section 6.12, row k1) and the request while the PR is open (WAR-4b).
 
 #### 6.24.1 Decisions
 
 - The repository joins the task on the user's click, without a new plan approval (Q11).
 - An added repository has access edit. There are no read-only added repositories for now (Q12).
-- A small or medium task can ask before its first PR. Tasks with open PRs and sub-task parts come later (WAR-4, WAR-6). A large task stays in one repository (Q13).
+- A small or medium task can ask before its first PR and while its PR is open (WAR-4b). Sub-task parts come later (WAR-6). A large task stays in one repository (Q13).
 - No checks run in the added repository at first, and the app says so (Q14). The commands of the task run in the main repository.
 - A task takes at most 10 added repositories. A part asks at most 10 times.
 
@@ -3390,6 +3390,7 @@ The design file holds the transition tables, the checks of the add, and the cont
 - A failed check writes nothing, and the request stays open. The answer gives one sentence (add-repo.md section 4.2).
 - After the add, Claude goes on in a new session with the kept changes. It can edit both repositories.
 - "Go on without it" refuses the request, and the same session goes on. The app drops a later request for the same repository.
+- While the PR is open, the message, the comment run, or the build fix runs again after the answer. When the PR merged or was declined before the answer, the add gives 409, and "Go on without it" starts nothing.
 - "Stop" ends the request, and it ends a running add at once. The error or the running add stays at the form when the user opens another view and comes back. After "Continue", Claude can ask again.
 - The route is POST /api/tasks/:id/repo-ask with `{version, step, choice: "add" | "refuse"}`. The choice add also takes `project`, `repo`, and an optional `base`.
 - The PR dialog shows one row per changed repository. The row of an added repository says "No checks ran in this repository."
@@ -3398,7 +3399,7 @@ The design file holds the transition tables, the checks of the add, and the cont
 
 #### 6.24.3 Acceptance criteria (tests/tasks/repo-ask.test.ts)
 
-- AC-WAR1. A run with `needsRepo` in a small or medium code part without a PR makes the task wait. Its changes stay.
+- AC-WAR1. A run with `needsRepo` in a small or medium code part makes the task wait. Its changes stay.
 - AC-WAR2. A run that may not ask makes no request. The Log says why.
 - AC-WAR3. An add that passes every check writes one added row, clears the reason, and starts the next run. The server gets no branch.
 - AC-WAR4. The next run has a new session and the kept changes. It can edit both folders.
@@ -3408,6 +3409,8 @@ The design file holds the transition tables, the checks of the add, and the cont
 - AC-WAR8. "Go on without it" clears the reason. A later request for the same repository does not stop the task.
 - AC-WAR9. A request with instructions in its reason leaves `step.md` and `answers.md` without that text.
 - AC-WAR10. Both PRs open from one dialog. An added repository without a change gets no push and no PR.
+- AC-WAR11. A message, a comment run, and a build fix of a part with an open PR can ask. After the add, the run starts again, and the new repository gets its PR with one click.
+- AC-WAR12. After a merge or a decline, the add writes nothing, and "Go on without it" starts no run.
 
 ### 6.25 Reasons of parts that build at the same time (docs/plans/review-v2/queued-reasons.md, audit fix 6)
 

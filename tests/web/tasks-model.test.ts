@@ -575,6 +575,20 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(view({ ...t, repoAsk: null }))).toMatchObject({ primary: null, more: ["Stop"] });
   });
 
+  test("add-repo.md section 12.6: the request keeps its form in a ready task, also after a merge or a decline", () => {
+    const text = "Needs you: Claude needs another repository: PROJ/lib.";
+    const at = (state: "pr_open" | "merged" | "declined", prState: "OPEN" | "MERGED" | "DECLINED") =>
+      building({
+        ...{ state: "ready", parts: [part({ state, remotePr: 101, prState })] },
+        ...{ blocked: { kind: "repo", step: 4, text }, repoAsk: { step: 4, repo: "PROJ/lib", why: "The parser is there." } },
+      });
+    for (const t of [at("pr_open", "OPEN"), at("merged", "MERGED"), at("declined", "DECLINED")]) {
+      const v = view(t);
+      expect([v.status, v.primary?.kind, v.second?.kind, v.needsYou]).toEqual([text, "add-repo", "refuse-repo", true]);
+      expect(tellBox(t)).toBe("none");
+    }
+  });
+
   test("AC-B375: blocked blocker: Continue, then Go on without these fixes, See why, and Stop", () => {
     const v = view(building({ blocked: { kind: "blocker", step: 4, text: "Needs you: Claude's review of part 1 still finds 1 point." } }));
     expect(shape(v)).toMatchObject({ primary: "Continue", more: ["Go on without these fixes", "See why", "Stop"] });

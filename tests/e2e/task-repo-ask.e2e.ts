@@ -3,9 +3,20 @@
 
 // docs/plans/review-v2/add-repo.md section 2 in the UI: the build of a PROJ1/app task asks for PROJ1/client. A refused add keeps the
 // sentence of the server at the form. "Add the repository" lets the next run change both, and one click opens both PRs. "Go on without it"
-// finishes the task without it. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and temp git remotes.
+// finishes the task without it. A message on the open PR can ask too. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and temp git remotes.
 import { test as base, expect, type Page } from "@playwright/test";
-import { APP_PORT, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, JIRA_URL, openApp, taskRepos } from "./control";
+import {
+  APP_PORT,
+  type ClaudeScenario,
+  control,
+  E2E_JIRA_TOKEN,
+  E2E_TOKEN,
+  FAKE_URL,
+  JIRA_ISSUE,
+  JIRA_URL,
+  openApp,
+  taskRepos,
+} from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
@@ -92,13 +103,13 @@ async function api(page: Page, method: string, path: string, body: unknown): Pro
 const status = (page: Page) => page.locator("#task-status");
 const form = (page: Page) => page.getByRole("form", { name: /needs another repository$/ });
 
-// Builds a small task of PROJ1/app up to the request of its first run.
-async function toRequest(page: Page, second: Record<string, unknown>) {
+// Approves the plan of a small task of PROJ1/app. seq: the runs of the build and after it.
+async function build(page: Page, seq: ClaudeScenario["seq"]) {
   await control("claude", {
     stream: "task",
     spec: SPEC,
     review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
-    seq: { "implement:build": [ASKS, { ticks: { path: "*", ids: ["*"] }, ...second }] },
+    seq,
   });
   await openApp(page);
   await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
@@ -115,8 +126,15 @@ async function toRequest(page: Page, second: Record<string, unknown>) {
   await expect(status(page)).toHaveText(/^The plan is ready: small/, { timeout: 60_000 });
   await page.locator("[data-primary]").click();
   await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
-  await expect(status(page)).toHaveText(new RegExp(`^Needs you: .+ needs another repository: ${ASKED}\\.$`), { timeout: 120_000 });
 }
+// The first run asks, and the second one does the rest.
+const TICKS = { path: "*", ids: ["*"] };
+async function toRequest(page: Page, second: Record<string, unknown>) {
+  await build(page, { "implement:build": [ASKS, { ticks: TICKS, ...second }] });
+  await asks(page);
+}
+const asks = (page: Page) =>
+  expect(status(page)).toHaveText(new RegExp(`^Needs you: .+ needs another repository: ${ASKED}\\.$`), { timeout: 120_000 });
 
 test("Add the repository: the filled form, a refused add, the add, and both PRs", async ({ page }) => {
   test.setTimeout(300_000);
@@ -176,4 +194,33 @@ test("Go on without it: one click, and the task ends with the main repository on
   await expect(status(page)).toHaveText(/^Your change is ready/, { timeout: 180_000 });
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator('[data-repo-ask="refused"]')).toContainText(`asked for ${ASKED}. You went on without it.`);
+});
+
+test("A message on the open PR asks: the form and the list in a ready task, the add, and the PR of the new repository", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  const client = { writes: [{ path: `repos/${ASKED}/client.txt`, text: "app = 2\n" }] };
+  await build(page, { "implement:build": [{ writes: WRITES, ticks: TICKS }], "implement:instruct": [ASKS, client] });
+  await expect(status(page)).toHaveText(/^Your change is ready/, { timeout: 180_000 });
+  await page.locator("[data-primary]").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Push and open PR" }).click();
+  await expect.poll(async () => (await taskRepos()).creates.length, { timeout: 60_000 }).toBe(1);
+  await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+
+  const tell = page.getByRole("form", { name: /^Tell \S+$/ });
+  await tell.getByRole("textbox", { name: /^Tell \S+$/ }).fill("Change the client too.");
+  await tell.getByRole("button", { name: "Send" }).click();
+  await asks(page);
+  await expect(form(page).getByRole("combobox", { name: "Repository" })).toHaveValue(ASKED);
+  await expect(page.getByText(/^Needs you: \S+ asks for another repository$/).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Go on without it" })).toBeVisible();
+  await page.getByRole("button", { name: "Add the repository" }).click();
+  await expect(form(page)).toHaveCount(0, { timeout: 60_000 });
+  await page.getByRole("button", { name: `Push and open the PR for ${ASKED}…` }).click({ timeout: 180_000 });
+  await expect(dialog.locator(`[data-pr-row="${ASKED}"]`)).toContainText("No checks ran in this repository.");
+  expect((await taskRepos()).creates).toHaveLength(1);
+  await dialog.getByRole("button", { name: /^Push and open/ }).click();
+  await expect.poll(async () => (await taskRepos()).creates.length, { timeout: 60_000 }).toBe(2);
 });

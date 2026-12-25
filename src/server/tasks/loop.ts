@@ -188,7 +188,7 @@ import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { buildRecord } from "./record";
-import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, rowsRefuse } from "./repo-ask";
+import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, REPO_ASK_ENDED, rowsRefuse } from "./repo-ask";
 import {
   editRows,
   fullPath,
@@ -1064,10 +1064,9 @@ const Q = {
     WHERE s.part = $part AND s.id > COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit'), 0) ORDER BY s.id`,
   allowBlocks: "SELECT COUNT(*) AS n FROM task_step WHERE part = $part AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
   allowAsks: "SELECT detail_json FROM task_step WHERE task = $task AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
-  // add-repo.md section 4.1: a part whose runs may ask for a repository. WAR-4 and WAR-6 lift the PR and the sub-task limits.
+  // add-repo.md section 4.1: a part whose runs may ask for a repository. WAR-6 lifts the sub-task limit.
   mayAskRepo: `SELECT 1 FROM task_part p JOIN task t ON t.id = p.task WHERE p.id = $part AND t.size IN ('small', 'medium')
-    AND t.subtasks = 0 AND p.kind <> 'spec' AND p.remote_pr IS NULL
-    AND NOT EXISTS (SELECT 1 FROM task_pr r WHERE r.part = p.id AND r.remote_pr IS NOT NULL)`,
+    AND t.subtasks = 0 AND p.kind <> 'spec'`,
   // spec.md section 6.7, Baseline: the checks on the part base, and whether the part ran them or a Claude step already.
   baseline: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'check' AND item = 'base' AND state IN ('ok', 'failed')
     ORDER BY id DESC LIMIT 1`,
@@ -1802,7 +1801,9 @@ export function createLoop(opts: LoopOptions) {
       // check-fix.md item 1: a fix run that changes no file stops the fixes. spec.md section 6.18.2: a send that changes no file commits
       // nothing. A run that continues a cut run finishes kept changes, so it may change none. The command-made set after the run stays
       // out of the compare (fix-setup-checks.md section 4.2).
-      const snap = (mode === "fix" || mode === "instruct") && !repair && !look && !o.extra?.length ? await seen(c.trees) : null;
+      // add-repo.md section 4.1: a follow-up that asked for a repository kept its changes for this run, so this run may change none too.
+      const asked = isFollow({ kind: mode, item }) && workOf(c.db, c.part.id).all.some((w) => w.item === item && w.detail.repoAsk);
+      const snap = (mode === "fix" || mode === "instruct") && !repair && !look && !o.extra?.length && !asked ? await seen(c.trees) : null;
       const answers = stepAnswers(c.db, c.id);
       // spec.md section 6.17: the task text and the included files as they are at this step. Section 6.20.3: a part gets the files of the
       // task and of its own sub-tasks only.
@@ -6057,7 +6058,7 @@ export function createLoop(opts: LoopOptions) {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       const waits = (x: TaskRow | null) => {
-        const b = x?.state === "implementing" ? blockedOf(x) : null;
+        const b = x?.state === "implementing" || x?.state === "ready" ? blockedOf(x) : null;
         const ask = b?.kind === "repo" && b.step === input.step ? stepDetailOf(db, input.step).repoAsk : null;
         return ask?.state === "open" ? ask : null;
       };
@@ -6066,6 +6067,13 @@ export function createLoop(opts: LoopOptions) {
       if (drivers.has(id) || closing) return conflict(db, id, BUSY);
       const asked = db.query(Q.step).get({ id: input.step, task: id }) as StepRow;
       const partId = asked.part as number;
+      // The sync can store a merge or a decline at any time, also during the fetch. No run starts on such a part.
+      const ended = () => {
+        const { state } = parts(db, id).find((p) => p.id === partId) as PartRow;
+        return state === "merged" || state === "declined" ? REPO_ASK_ENDED(state) : null;
+      };
+      const over = input.choice === "add" ? ended() : null;
+      if (over) return conflict(db, id, over);
       const decide = (add: Addition | null) =>
         db.transaction(() => {
           const cur = taskRow(db, id) as TaskRow;
@@ -6073,6 +6081,8 @@ export function createLoop(opts: LoopOptions) {
           if (refusal) return refusal;
           const state = decideRepoAsk(ask.state, add ? "ADD" : "REFUSE", { live: waits(cur) !== null, ready: add !== null });
           if (state === null) return { status: 409 as const, error: TASK_CHANGED };
+          const over = ended();
+          if (add && over) return { status: 409 as const, error: over };
           const at = now();
           if (add) {
             if (!joinRepo(db, id, add, at)) throw new Error(`Task ${id} has a row of ${add.project}/${add.repo} already.`);
@@ -6082,7 +6092,7 @@ export function createLoop(opts: LoopOptions) {
           setBlocked(db, { task: id, version: cur.version }, null, at);
           if (!free(db, id)) return { go: false };
           // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
-          if (isFollow(asked)) requeue(db, id, asked.id, at);
+          if (isFollow(asked) && !over) requeue(db, id, asked.id, at);
           return { go: true };
         })();
       let out: ReturnType<typeof decide>;

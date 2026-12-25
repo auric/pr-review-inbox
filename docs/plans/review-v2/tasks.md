@@ -21,7 +21,7 @@ Update (2026-11-20): review packages outside this file. review-ledger.md holds t
 
 Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md. Later on 2026-12-10, the user moved stage 2 into the first release, so WP-LR4 runs before WP-LR3.
 
-Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1, WAR-2, and WAR-3 are built. The last step of WAR-4 and WAR-6 come later.
+Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1 to WAR-5 are built, with the last step of WAR-4 (WAR-4b). WAR-6 comes later.
 
 ## 0. Rules for every work package
 
@@ -74,7 +74,7 @@ Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md sectio
 | WLR2 | WP-LR5 (stage 3) is on hold | UL-R |
 | WAR | WAR-D ∥ WAR-0, then WAR-1, then WAR-2 ∥ WAR-3. WAR-5 and the first part of WAR-4 (built) do not wait for WAR-2. | the user answers of 2026-12-23 (add-repo.md section 1.3) |
 | UAR | User smoke docs/smoke-task.md part AR (a small task that needs a second repository) | WAR-2, WAR-3 |
-| WAR later | The last step of WAR-4 (tasks with open PRs), then WAR-6 (sub-task parts) | WAR-2, WAR-4, WAR-5 |
+| WAR later | The last step of WAR-4 (tasks with open PRs, built as WAR-4b), then WAR-6 (sub-task parts) | WAR-2, WAR-4, WAR-5 |
 | W10 | WP-B6 ∥ WP-B7: replaced by WSP (2026-12-11) | UN and UTU (the medium code PR uses the several-repository PR flow of WP-MR2) |
 | UM | User smoke part M (medium task): replaced by US-P | W10 |
 | W11 | WP-B8, then WP-B9 ∥ WP-B10 (WP-B8 and WP-B9 are built by WP-ST3 to WP-ST5 and WSA; their spec part goes to WSP) | UM |
@@ -608,7 +608,7 @@ Claude can ask for another repository during a build, and the user adds it with 
 - WAR-1. Contracts (implementer): the schemas, the blocked kind `repo`, its texts, and the request machine. Built.
 - WAR-2. Server (implementer-high): the request, the checks of the add, the route, and the lines for Claude. AC-WAR1 to AC-WAR10. Control mutation: remove the live-request check from the transaction; the Stop test (AC-WAR6) fails. Built. add-repo.md holds the decisions of the build.
 - WAR-3. Web (implementer): the request form, the Log lines, the PR dialog line, the guide, the changelog, and screenshots. Built.
-- WAR-4. PR of a late repository (implementer). The first part is built: the wait `late-pr`, the button, the dialog, and the push order. The last step lets a run with an open PR ask. It comes later and needs WAR-2.
+- WAR-4. PR of a late repository (implementer). The first part is built: the wait `late-pr`, the button, the dialog, and the push order. The last step lets a run with an open PR ask. It is built as WAR-4b (add-repo.md section 12.6).
 - WAR-5. "Add to plan" keeps the rows (implementer-high). add-repo.md holds its state.
 - WAR-6. Sub-task tasks (implementer-high). Later. Needs WAR-2, WAR-4, and WAR-5.
 - Gate UAR (user): docs/smoke-task.md part AR. Open.

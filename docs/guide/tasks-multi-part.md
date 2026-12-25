@@ -177,6 +177,12 @@ Claude can find during the build that the change also needs another repository. 
 - Claude follows the instructions and skills of the added repository, so add only a repository that you trust.
 - The Log tab keeps the request, the reason, and your answer.
 
+Claude can also ask while the pull request is open: from your message, from a run on the comments, or from a build fix. The form is the same.
+
+- After "Add the repository", that run starts again. When it changes the new repository, "Push and open the PR for PROJ/lib…" opens the missing pull request.
+- After "Go on without it", that run starts again without the new repository.
+- When the pull request merged or was declined before your answer, the app adds nothing. "Go on without it" then only removes the request.
+
 ### See the change in a submodule
 
 The Diff tab of the task shows one group of files per repository. The main repository comes first, then each submodule that the part changes. The gitlink row of the main repository has "See the changes in <path>", which moves to the group of that submodule.

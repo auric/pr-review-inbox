@@ -7,13 +7,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { syncParts } from "../../src/server/tasks/gates";
 import { ASK_REPO_LINE, insertStep, patchStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { renderLevel, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
-import { NO_REPO_ASK, REPO_ADD_STOPPED } from "../../src/server/tasks/repo-ask";
-import { recoverTasks, TASK_CHANGED, taskDto } from "../../src/server/tasks/tasks";
+import { NO_REPO_ASK, REPO_ADD_STOPPED, REPO_ASK_ENDED } from "../../src/server/tasks/repo-ask";
+import { createTaskService, recoverTasks, TASK_CHANGED, taskDto } from "../../src/server/tasks/tasks";
 import { implementJsonSchema } from "../../src/shared/task";
+import { rowStatus } from "../../src/shared/task-status";
 import { key } from "../support/fake-bitbucket";
 import { CRITIC_LINE, type FakeScenario } from "../support/fake-claude";
 import { addedTask, BRANCH, type Call, cleanup, implement, KEY, remoteCommit, SLOW, SPEC, until } from "./update-fixture";
@@ -565,6 +567,266 @@ describe("the races of the add (add-repo.md section 4.1, adding)", () => {
       expect((await add(s, {}, loop)).status).toBe(202);
       await loop.idle(s.task);
       expect([s.blocked(), s.part().state]).toEqual([null, "self_reviewed"]);
+      await loop.shutdown();
+    },
+    SLOW,
+  );
+});
+
+// add-repo.md section 12.6 (WAR-4b): the runs on a part whose PR is open.
+describe("a request while the PR is open", () => {
+  const BUILD: Entry = { writes: [FEATURE, TEST_FILE], ticks: ALL, implement: implement() };
+  const ASK: Entry = { implement: ask().implement };
+  const THEN: Entry = { writes: [LIB], implement: implement() };
+  const STATE = { app: "ready", part: "pr_open" } as const;
+
+  // A built task whose PR is open, in state ready.
+  async function opened(seq: NonNullable<FakeScenario["seq"]>, o: Parameters<typeof addedTask>[0] = {}) {
+    const s = await addedTask({ ...o, alone: true, seq: { "implement:build": [BUILD], ...seq } });
+    s.loop.build(s.db, s.task);
+    await s.loop.idle(s.task);
+    expect([s.blocked(), s.part().state]).toEqual([null, "self_reviewed"]);
+    const op = createPrOpener({
+      review: s.jobs,
+      settings: s.settings,
+      live: s.live,
+      working: s.loop.running,
+      syncNow: () => {},
+      syncWaitMs: 50,
+    });
+    const open = async (repos: string[]) => {
+      const t = taskDto(s.db, s.t());
+      const rows = t.prs.filter((p) => repos.includes(p.repo)).map((p) => ({ taskRepo: p.taskRepo, reviewers: [] }));
+      expect(await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).toMatchObject({ status: 202 });
+      await op.idle(s.task);
+    };
+    await open(["app"]);
+    const pr = (s.db.query("SELECT pr FROM task_part WHERE id = $id").get({ id: s.part().id }) as { pr: number }).pr;
+    const sync = (state: string) => {
+      s.db
+        .query(
+          "UPDATE pull_request SET source_head = $h, target_head = $t, meta_head = $h || ':' || $t, my_role = 'AUTHOR', state = $s WHERE id = $id",
+        )
+        .run({ id: pr, h: s.part().pushed, t: s.appRepo.base, s: state });
+      return syncParts(s.db, [pr]);
+    };
+    sync("OPEN");
+    expect({ app: s.t().state, part: s.part().state }).toEqual(STATE);
+    const wait = async () => {
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toMatchObject({ kind: "repo" });
+      const step = s.blocked()?.step as number;
+      expect({ app: s.t().state, part: s.part().state }).toEqual(STATE);
+      // The Task view gets the request, and the list says "Needs you".
+      const dto = taskDto(s.db, s.t());
+      expect(dto.repoAsk).toEqual({ step, repo: "PROJ/lib", why: WHY });
+      expect(rowStatus(dto)).toEqual({ text: "Needs you: Claude asks for another repository", needsYou: true });
+      return { ...s, step, op, open, pr, sync };
+    };
+    const tell = async () => {
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change the client too." }).status).toBe(202);
+      return wait();
+    };
+    return { s, pr, wait, tell };
+  }
+  type O = Awaited<ReturnType<Awaited<ReturnType<typeof opened>>["wait"]>>;
+
+  // After the add: the run ran again in both folders, and the list offers the PR of the late repository, which one click opens.
+  async function late(s: O, mode: string, main = s.part().head) {
+    expect(s.part().head).toBe(main);
+    expect([s.blocked(), s.t().state, s.part().state, calls(s, mode).length]).toEqual([null, "ready", "pr_open", 2]);
+    expect(rows(s)).toMatchObject([LIB_ROW]);
+    expect(calls(s, mode)[1]?.context["repos.md"]).toContain("- ../repos/PROJ/lib: PROJ/lib · access edit · base main");
+    expect(rowStatus(taskDto(s.db, s.t())).text).toBe("Needs you: push and open 1 more PR");
+    expect([await libBranches(s), s.forges.lib.prs.size]).toEqual(["main", 0]);
+    await s.open(["lib"]);
+    expect([s.forges.lib.prs.size, s.forges.app.prs.size, s.t().state]).toEqual([1, 1, "ready"]);
+  }
+
+  test(
+    "a message: Add runs it again, and the new repository gets its PR",
+    async () => {
+      const s = await (await opened({ "implement:instruct": [ASK, THEN] })).tell();
+      expect((await add(s)).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(calls(s, "instruct")[1]?.stdin).toContain("Change the client too.");
+      await late(s, "instruct");
+    },
+    SLOW,
+  );
+
+  test(
+    "a comment run: Add runs it again with the same comments, and the reply names the commit of the new repository",
+    async () => {
+      const point = { id: 101, verdict: "fixed", reason: "The library has it.", why: null, cite: "" };
+      const h = await opened({ "implement:comments": [ASK, { writes: [LIB], implement: implement({ points: [point] }) }] });
+      const { db } = h.s;
+      db.query(
+        `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
+          updated_at) VALUES ($pr, 101, 0, NULL, 101, 'alex', 'Alex', 'And the client?', 0, 101, 101)`,
+      ).run({ pr: h.pr });
+      const run = (
+        db
+          .query(
+            `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
+            SELECT id, 'reply', 'general', '', 'k', source_head, target_head, 'completed', 1, 1 FROM pull_request WHERE id = $pr RETURNING id`,
+          )
+          .get({ pr: h.pr }) as { id: number }
+      ).id;
+      const payload = {
+        ...{ thread: 101, action: "reply", body: "Agreed.", reason: "r", evidenceStatus: "code", judgement: "valid", group: 1 },
+        ...{ replyTo: 101, origin: "reply" },
+      };
+      db.query(
+        "INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'Agreed.', 'new', 101)",
+      ).run({
+        run,
+        p: JSON.stringify(payload),
+      });
+      const sent = h.s.loop.comments(db, h.s.task, h.s.part().id, { version: h.s.t().version, prs: [{ pr: h.pr, threads: [101] }] });
+      expect(sent.status).toBe(202);
+      const s = await h.wait();
+      expect((await add(s)).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(calls(s, "comments")[1]?.context["comments.md"]).toContain("And the client?");
+      const texts = (db.query("SELECT body FROM review_item WHERE thread = 101 ORDER BY id").all() as { body: string }[]).map(
+        (x) => x.body,
+      );
+      expect(texts.at(-1)).toMatch(/^Agreed\.\n\nFixed in \w+ of PROJ\/lib: The library has it\.$/);
+      await late(s, "comments");
+    },
+    SLOW,
+  );
+
+  test(
+    "a build fix: Add runs it again with the same log",
+    async () => {
+      const ci = { caused: "change", why: "The client is old.", lines: ["ERROR: old client"] };
+      const h = await opened({ "implement:look": [{ implement: implement({ ci }) }], "implement:ci": [ASK, THEN] });
+      const { db, loop, task } = h.s;
+      const part = h.s.part();
+      const build = { key: "app-build", name: "app build", state: "FAILED", url: null };
+      db.query("INSERT INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $head, $stats, $builds, 1)").run({
+        pr: h.pr,
+        head: part.pushed,
+        stats: JSON.stringify({ successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 }),
+        builds: JSON.stringify([build]),
+      });
+      const look = await loop.ci(db, task, part.id, { version: h.s.t().version, pr: h.pr, build: "app-build", log: "ERROR: old client\n" });
+      expect(look).toMatchObject({ status: 202 });
+      await loop.idle(task);
+      const step = h.s.steps().find((x) => x.kind === "question")?.id as number;
+      expect(await loop.ciFix(db, task, part.id, { version: h.s.t().version, step })).toMatchObject({ status: 202 });
+      const s = await h.wait();
+      expect((await add(s)).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(calls(s, "ci")[1]?.context["ci-log.md"]).toContain("ERROR: old client");
+      await late(s, "ci");
+    },
+    SLOW,
+  );
+
+  test(
+    "Go on without it: the message runs again in the main repository only",
+    async () => {
+      const s = await (
+        await opened({
+          "implement:instruct": [ASK, { writes: [{ ...FEATURE, text: `${FEATURE.text}// client\n` }], implement: implement() }],
+        })
+      ).tell();
+      const head = s.part().head;
+      expect((await refuse(s)).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.t().state, asked(s, s.step), rows(s), calls(s, "instruct").length]).toEqual([null, "ready", "refused", [], 2]);
+      expect(s.part().head).not.toBe(head);
+      expect(rowStatus(taskDto(s.db, s.t())).text).toBe("Needs you: push the new commits");
+    },
+    SLOW,
+  );
+
+  test(
+    "the changes of a message that asked go into a commit, also when the next run adds none",
+    async () => {
+      const more = { ...FEATURE, text: `${FEATURE.text}// client\n` };
+      const s = await (await opened({ "implement:instruct": [{ ...ASK, writes: [more] }, { implement: implement() }] })).tell();
+      const head = s.part().head;
+      expect((await refuse(s)).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.t().state]).toEqual([null, "ready"]);
+      expect(s.part().head).not.toBe(head);
+    },
+    SLOW,
+  );
+
+  for (const [state, name] of [
+    ["MERGED", "merged"],
+    ["DECLINED", "declined"],
+  ] as const)
+    test(
+      `the PR is ${name} before the answer: Add writes nothing, and "Go on without it" starts nothing`,
+      async () => {
+        const g = gate();
+        const s = await (await opened({ "implement:instruct": [ASK] }, { asked: async (r) => (g.on ? g.asked(r) : undefined) })).tell();
+        // An open checklist row keeps the task open after the merge.
+        s.db
+          .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1)")
+          .run({ t: s.task });
+        // The merge comes during the fetch.
+        const adding = add(s);
+        await until(() => g.reached);
+        expect(s.sync(state)).toEqual([s.task]);
+        g.on = false;
+        g.go();
+        expect(said(await adding)).toEqual([409, REPO_ASK_ENDED(name)]);
+        untouched(s);
+        expect([s.t().state, s.part().state]).toEqual(["ready", name]);
+
+        // The merge came before the click.
+        expect(said(await add(s))).toEqual([409, REPO_ASK_ENDED(name)]);
+        untouched(s);
+        const steps = s.steps().length;
+        expect((await refuse(s)).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect([s.blocked(), asked(s, s.step), s.loop.running(s.task), s.steps().length]).toEqual([null, "refused", false, steps]);
+        expect(calls(s, "instruct")).toHaveLength(1);
+      },
+      SLOW,
+    );
+
+  test(
+    "the merge that ends the task ends the request",
+    async () => {
+      const s = await (await opened({ "implement:instruct": [ASK] })).tell();
+      s.sync("MERGED");
+      expect(s.t().state).toBe("done");
+      expect([said(await add(s)), said(await refuse(s))]).toEqual([
+        [409, NO_REPO_ASK],
+        [409, NO_REPO_ASK],
+      ]);
+      expect(rowStatus(taskDto(s.db, s.t())).needsYou).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "Close and Reopen, and an app restart, keep the request; then Add works",
+    async () => {
+      const s = await (await opened({ "implement:instruct": [ASK, THEN] })).tell();
+      const tasks = createTaskService({ review: s.jobs, settings: s.settings, live: s.live });
+      expect(tasks.close(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      expect(said(await add(s))).toEqual([409, NO_REPO_ASK]);
+      expect(tasks.reopen(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      untouched(s);
+
+      await s.loop.shutdown();
+      const before = [s.t().version, s.blocked()];
+      recoverTasks(s.db, Date.now(), s.dataDir);
+      expect([s.t().version, s.blocked()]).toEqual(before as [number, never]);
+      expect(taskDto(s.db, s.t()).repoAsk).toEqual({ step: s.step, repo: "PROJ/lib", why: WHY });
+      const loop = createLoop({ review: s.jobs, settings: s.settings, live: s.live });
+      expect((await add(s, {}, loop)).status).toBe(202);
+      await loop.idle(s.task);
+      await late(s, "instruct");
       await loop.shutdown();
     },
     SLOW,

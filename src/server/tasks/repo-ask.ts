@@ -20,6 +20,8 @@ import { pathBlock, remoteBranches } from "./worktree";
 
 export const NO_REPO_ASK = "No repository request waits for your choice.";
 export const REPO_ADD_STOPPED = "Stopped. The repository was not added.";
+export const REPO_ASK_ENDED = (state: "merged" | "declined") =>
+  `The PR ${state === "merged" ? "merged" : "was declined"}, so Claude cannot work on this part. Click “Go on without it”.`;
 
 // The next state of a request, or null when the machine refuses the event.
 export function decideRepoAsk(state: RepoAskState, type: RepoAskEvent["type"], context: RepoAskContext): RepoAskState | null {
