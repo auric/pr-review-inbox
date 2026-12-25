@@ -359,6 +359,18 @@ Run this part after parts S, N, LS, and AR. In this part, the app pushes and cre
 10. Build `<KEY31>` with the tick. Expect the pull request of part 1 without a click. Expect part 2 to wait for the review of part 1. When a part waits for your click, expect no line that says that the app opens the first PR of each part. Approve part 1 as a colleague and click "Check now". Expect part 2 to build, and then its pull request without a click. Merge part 1 with a merge commit. Expect "Move" as a button and no move by itself. Close the task.
 11. Build `<KEY32>` with the tick and add `<LIB>` during the build, as in part AR. When the part is ready, expect no branch in `<REPO>` or `<LIB>` and "No checks ran in `<LIB>`. Look at the change, then open the PR." Push a commit without conflicts to the base branch of `<REPO>` from a clone of your own, click "Check now", and click "Update from `<branch>`". When the update ends, expect "No own review covers the newest commit. Look at the change, then open the PR." In the confirm, expect "No complete own review ran at this commit." only for a repository whose own review failed two times. Click the normal button and expect one pull request in each repository. Close the task.
 
+## RB. The cause of a failed build (Gate URB)
+
+Run this part with a task that has an open pull request in `<REPO>`, for example of part S, before you close it. The builds of `<REPO>` must post their status to Bitbucket. Break a build on purpose, for example with a wrong test that you send with "Tell Claude" and push.
+
+1. Wait for the failed build. Expect "Needs you: the PR build failed" and the name of each failed build in the status. Expect no run in the Log tab.
+2. Click "Let Claude find the cause". With several failed builds, expect a list with each name and no pick. With one failed build, expect no list.
+3. Paste the end of the log and click "Send to Claude". Expect "Claude looks for the cause of the red build <name>.", with "Stop" in More and "Run log" in the Log tab.
+4. Expect "This PR broke <name>: …" with lines that are in the log. Expect no new commit. Reload the page and expect the same text.
+5. Click "Let Claude fix it". Expect the checks, one commit, the own review, and "Push to `<branch>`". Check Bitbucket: no new commit before you click it.
+6. When a QA build or a build machine fails for another reason, repeat steps 2 to 4 with that build. Expect "Nothing to fix here. Something else broke <name>: …" with "Go to the build", and "Fix it anyway" in More.
+7. Start a failed build again on the build server and click "Let Claude find the cause" while it runs. Expect "<name> runs again. Ask when it ends." in the dialog.
+
 ## Record
 
 - The commit of preparation step 1, the OS, the Bun version, the `git` version, and the `claude` version.
@@ -377,6 +389,7 @@ Run this part after parts S, N, LS, and AR. In this part, the app pushes and cre
 - From part FC: the files that Claude read first, each change with its kind and whether it is right, and the turns of the run.
 - From part AR: whether Claude asked, whether the form was filled, the time of the add, and each request without need.
 - From part PG: the count of parts that opened without a click, the count that waited for a decision of Claude, and the count that waited because no checks ran. Also whether each text was good enough unread, and each push that you did not expect.
+- From part RB: the count of failed builds, each cause of Claude and whether it is right, and whether the lines prove it.
 - From part W: each agent that ran with its count of calls, each refused command of an agent, and the cost and the time of the part against part S.
 - From part V: each question and stop with its cause, the count of Claude runs by kind, the cost from the Plan tab, the count of fix runs, and the PR number. Gate U1 passes with an open PR, no impossible ask, and no fix run for an environment fault.
 - From part T2: the proposed patterns with their reasons, the count of commands Claude ran, the time of the remote build, each allow request or "no request", and what Stop left on the build host.

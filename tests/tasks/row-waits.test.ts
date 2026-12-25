@@ -221,8 +221,12 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
     ["l: sorted, before a reply", open({ sorted: 2, accepted: 1 }), ["Needs you: 2 comment groups", true, "send-comments"]],
     ["n: comments", open({ comments: 3, build: "failed" }), ["Needs you: 3 comments", true, "sort-comments"]],
     ["n: one comment", open({ comments: 1 }), ["Needs you: 1 comment", true, "sort-comments"]],
-    ["o: build", open({ build: "failed" }), ["Needs you: the PR build failed", true, "fix-build"]],
-    ["o: build in an approved PR", open({ build: "failed" }, { state: "approved" }), ["Needs you: the PR build failed", true, "fix-build"]],
+    ["o: build", open({ build: "failed" }), ["Needs you: the PR build failed", true, "find-cause"]],
+    [
+      "o: build in an approved PR",
+      open({ build: "failed" }, { state: "approved" }),
+      ["Needs you: the PR build failed", true, "find-cause"],
+    ],
     ["p: changes", open({}, { state: "changes_requested" }), ["Needs you: a reviewer asks for changes", true, "tell"]],
     ["p: comments first", open({ comments: 1 }, { state: "changes_requested" }), ["Needs you: 1 comment", true, "sort-comments"]],
     ["a: a step runs", open({ running: true, unpushed: true, comments: 2 }), ["Working on the PR", false, null]],
@@ -246,6 +250,15 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
       .query("INSERT INTO task_step (task, part, ord, kind, state, detail_json, started_at) VALUES ($id, $p, 1, 'instruct', 'ok', $d, 1)")
       .run({ id: h.id, p: h.ids[0] as number, d: JSON.stringify({ needsBase: { reason: "The parser is only on main." } }) });
     expect(h.look()).toEqual(["Needs you: update from the base branch", true, "update"]);
+  });
+
+  test("o: the build of a submodule PR failed, and the build of the main PR passed", () => {
+    const h = setup("ready", "one", [open({ build: "passed" })]);
+    const lib = h.lib({ build: "failed" });
+    expect(h.look()).toEqual(["Needs you: the PR build failed", true, "find-cause"]);
+    // A merged PR needs nobody.
+    h.db.query("UPDATE task_pr SET state = 'merged', pointer_state = 'merged_commit' WHERE pr = $lib").run({ lib });
+    expect(h.look()).toEqual(["Waiting for review", false, "go-pr"]);
   });
 
   test("e, f: a PR of a submodule that did not open, then its merge", () => {
@@ -312,7 +325,7 @@ describe("a task with several PRs (spec.md section 6.12, Several parts)", () => 
 
   test("two parts wait: the first one and 1 more", () => {
     const h = setup("ready", "parts", [open({ build: "failed" }), { state: "declined", pr: { declined: true } }]);
-    expect(h.look()).toEqual(["Needs you: the PR build failed, and 1 more", true, "fix-build"]);
+    expect(h.look()).toEqual(["Needs you: the PR build failed, and 1 more", true, "find-cause"]);
   });
 
   test("a part ready for its PR click comes before an earlier part with comments", () => {
@@ -377,7 +390,7 @@ describe("a task with several PRs (spec.md section 6.12, Several parts)", () => 
         .query("INSERT INTO task_subtask (task, key, ord, summary, category, read_at) VALUES ($id, $key, $i, 'S', $category, 1)")
         .run({ id: h.id, key, i, category });
     }
-    expect(h.look()).toEqual(["Needs you: the PR build failed", true, "fix-build"]);
+    expect(h.look()).toEqual(["Needs you: the PR build failed", true, "find-cause"]);
   });
 });
 

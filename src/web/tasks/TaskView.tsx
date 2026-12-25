@@ -21,7 +21,6 @@ import { taskUrl } from "../../shared/links";
 import { type TaskDoc, taskProfileId } from "../../shared/task";
 import type { Layer } from "../keys";
 import { formatRoute, listRoute, type PrRef } from "../lib/route";
-import { namedBuild } from "../pr/build";
 import { BuildLine, webLink } from "../pr/Header";
 import { useRun } from "../review/data";
 import { LimitText, type OpenSettings } from "../review/LimitText";
@@ -59,7 +58,6 @@ import { LogTab, stepId } from "./LogTab";
 import {
   type Action,
   type ActionKind,
-  buildCi,
   type CommentPicks,
   closeConfirm,
   closed as closedPart,
@@ -101,7 +99,9 @@ import {
   questionPart,
   questionSource,
   REPO_ASK_FORM,
+  type RedBuild,
   readyNotes,
+  redBuilds,
   replyPlace,
   replyPosts,
   replyText,
@@ -129,6 +129,7 @@ import { GrantFolder, GrantPoints, OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
+import { RedList, RedProof } from "./RedBuilds";
 import { RepoAskForm, type RepoPick } from "./RepoAsk";
 import { useRowFocus } from "./RowTalk";
 import { SortLine, TalkLine } from "./SortLine";
@@ -299,8 +300,10 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const [limitOpen, setLimitOpen] = useState(false);
   // The commands dialog: late is "Change the time limit", all is "Commands of this task", and line is the same one from FindLine.
   const [timeOpen, setTimeOpen] = useState<"late" | "all" | "line" | null>(null);
-  // The part of the open "Let <runner> find the cause" dialog.
-  const [ciPart, setCiPart] = useState<number | null>(null);
+  // The open "Let <runner> find the cause" dialog: its part, the builds to pick from, and the control that opened it.
+  const [ciAsk, setCiAsk] = useState<{ part: number; builds: RedBuild[]; from: Element | null } | null>(null);
+  // The refusal of a click in the row of another failed build (RedBuilds.tsx).
+  const [redError, setRedError] = useState<{ id: string; text: string } | null>(null);
   const [limit, setLimit] = useState("");
   const [runLog, setRunLog] = useState<{ run: number; pr: boolean; raw: boolean; n: number } | null>(null);
   // pr: a run of a PR, such as a sort. The task route refuses it, and its live events name the run, not the task.
@@ -596,7 +599,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     });
   };
 
-  const run = (kind: ActionKind, target = part, pr?: number) => {
+  // row: the row of the build that has the button. Its refusal shows there.
+  const run = (kind: ActionKind, target = part, pr?: number, red?: RedBuild, row?: string) => {
     if (
       target &&
       (kind === "tell" || (subs && ["start-now", "wait-merge", "drop", "push", "move", "push-move", "tracker-move"].includes(kind)))
@@ -740,11 +744,26 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         return target && askPost(target, kind === "push-post");
       case "find-cause":
         setErrorText(null);
-        return target && setCiPart(target.id);
-      case "fix-build": {
-        const ci = target && failedStatus && buildCi(target, failedStatus);
-        return ci && send({ kind: "ci-fix", part: target.id, step: ci.step });
-      }
+        setRedError(null);
+        return (
+          target &&
+          setCiAsk({
+            part: target.id,
+            builds: red ? [red] : redBuilds(t, target).list.filter((b) => b.askable),
+            from: document.activeElement,
+          })
+        );
+      case "fix-build":
+        setErrorText(null);
+        setRedError(null);
+        return (
+          target &&
+          red?.ci &&
+          act.mutate(
+            { kind: "ci-fix", part: target.id, step: red.ci.step },
+            { onError: (e) => (row === undefined ? setErrorText(e.message) : setRedError({ id: row, text: e.message })) },
+          )
+        );
       case "update":
         return target && send({ kind: "update", part: target.id });
       case "undo-update":
@@ -867,11 +886,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // An action with a part acts on that part, else on the part that the view shows.
   const partFor = (a: Action) => (a.part === undefined ? part : (t.parts.find((x) => x.id === a.part) ?? null));
   // go-build is a link to the page of the failed build (BuildStatus.url). It opens only in the browser.
-  const failedBuild = prBuild(t);
-  const failedStatus = failedBuild && namedBuild(failedBuild);
-  const buildName = failedStatus?.name ?? null;
-  const ciPr = t.parts.find((p) => p.id === ciPart)?.pr ?? null;
-  const buildHref = webLink((failedBuild && namedBuild(failedBuild)?.url) ?? null);
+  const buildHref = webLink(view.red?.shown?.url ?? null);
   const external = { target: "_blank", rel: "noopener noreferrer" } as const;
   const button = (a: Action) =>
     a.kind === "go-build" && buildHref ? (
@@ -916,7 +931,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         {a.label}
       </Button>
     ) : (
-      <Button ref={primaryRef} data-primary disabled={busy} onClick={() => run(a.kind, partFor(a), a.pr)}>
+      <Button
+        ref={primaryRef}
+        data-primary
+        // "Push to <branch>" can be wider than a narrow page.
+        className="h-auto min-h-8 max-w-full py-1 whitespace-normal [overflow-wrap:anywhere]"
+        disabled={busy}
+        onClick={() => run(a.kind, partFor(a), a.pr, a.red)}
+      >
         {a.kind === "move" && part && retry === part.id ? "Try again" : a.label}
       </Button>
     );
@@ -993,6 +1015,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               <LimitText text={view.status} onOpen={onSection} />
             </p>
           </div>
+          {view.red?.shown?.ci && <RedProof ci={view.red.shown.ci} name={view.red.shown.name} />}
           {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
           {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
           {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
@@ -1141,7 +1164,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                           </DropdownMenuItem>
                         )
                       ) : (
-                        <DropdownMenuItem key={`${a.kind}-${a.pr ?? ""}`} onClick={() => run(a.kind, partFor(a), a.pr)}>
+                        <DropdownMenuItem key={`${a.kind}-${a.pr ?? ""}`} onClick={() => run(a.kind, partFor(a), a.pr, a.red)}>
                           {a.label}
                         </DropdownMenuItem>
                       ),
@@ -1151,6 +1174,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               </DropdownMenu>
             )}
           </div>
+        )}
+        {view.red && view.red.others.length > 0 && (
+          <RedList
+            rows={view.red.others}
+            title={view.red.shown ? "Other failed builds" : "Failed builds"}
+            busy={busy}
+            error={redError}
+            onAct={(a, id) => run(a.kind, partFor(a), a.pr, a.red, id)}
+          />
         )}
         {grant !== null && (
           <div data-task-grant className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-2">
@@ -1403,12 +1435,21 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           {...(timeOpen === "line" && { finalFocus: () => document.getElementById("task-status") })}
         />
       )}
-      {ciPart !== null && ciPr !== null && (
+      {ciAsk && (
         <CiLogDialog
           runner={runner}
-          build={buildName}
-          onSend={(log) => act.mutateAsync({ kind: "ci", part: ciPart, pr: ciPr, build: failedStatus?.key ?? buildName, log })}
-          onClose={() => setCiPart(null)}
+          builds={ciAsk.builds}
+          onSend={(b, log) => act.mutateAsync({ kind: "ci", part: ciAsk.part, pr: b.pr, build: b.build, log })}
+          onClose={() => setCiAsk(null)}
+          // A menu item is gone after the close. After Send, the opener is gone too.
+          finalFocus={() =>
+            ciAsk.from instanceof HTMLElement &&
+            ciAsk.from.isConnected &&
+            !ciAsk.from.closest("[role=menu]") &&
+            ciAsk.from !== document.body
+              ? ciAsk.from
+              : (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))
+          }
         />
       )}
       {source && <JiraMoveDialog task={t.id} source={source} tracker={trackerName} issue={moving} onClose={() => setMoving(null)} />}

@@ -420,18 +420,28 @@ A commit after the pull request opened stays local until you click "Push to <bra
 
 While the task waits for the review, the status also gives the Bitbucket build: "The build runs." or "The build passed.". A build line under the status links to the build page.
 
-When the build fails, the status says "The build of your PR failed: <name>." and the task needs you. To let Claude look at it:
+When a build fails, the status names it, for example "The build of your PR failed: app build." With several failed builds, it names each one: "2 builds of your PR failed: app build, QA tests." The build of a submodule pull request counts too. With several pull requests, the repository name comes first. Nothing starts by itself. To let Claude look at a failed build:
 
 1. Click "Let Claude find the cause".
-2. Paste the end of the build log into the dialog. The app keeps only the last 64 KB of the log.
-3. Click "Send to Claude".
+2. With several failed builds, pick one.
+3. Paste the end of its build log into the dialog. The app keeps only the last 64 KB of the log.
+4. Click "Send to Claude".
 
-The app reads no build server. Claude reads the log as data in the session of the part and finds the cause. In this run it can only read files.
+The app reads no build server. Claude reads the log as data in the session of the part and finds the cause. In this run it can only read files. "Stop" is in More, and "Run log" in the Log tab shows the run.
 
-- When this PR broke the build, the view says "This PR broke <name>: <reason>." Click "Let Claude fix it". The app then runs your commands, commits the fix, and runs its own review. After that, the view offers "Push to <branch>". Nothing pushes before that click.
-- When something else broke the build, the view says "Nothing to fix here. Something else broke <name>: <reason>." with "Go to the build", which opens the build page in your browser. "Fix it anyway" is in More.
-- When the log does not show the cause, the view says "Claude cannot tell what broke <name>: <reason>." The same buttons apply.
-- The view and the Log show the lines that prove the cause. The app drops a line that is not in the log.
+| The view says | What you can do |
+| --- | --- |
+| "This PR broke <name>: <reason>." | Click "Let Claude fix it". |
+| "Nothing to fix here. Something else broke <name>: <reason>." | Click "Go to the build" to open the build page. "Fix it anyway" is in More. |
+| "Claude cannot tell what broke <name>: <reason>." | The same buttons apply. |
+| "Claude could not look for the cause of <name>: <reason>." | Click "Try again" and paste the log again. |
+| "Claude changed no file for <name>: <reason>." | The fix found nothing to change. Click "Go to the build". |
+
+- Below the text, the view shows the log lines that prove the cause and the builds of the target branch. The app drops a line that is not in the log.
+- "Other failed builds" lists each other failed build with its own text and buttons.
+- A cause stays until the pull request has a new commit or the build is green. "Look for the cause again" asks once more.
+- After "Let Claude fix it" or "Fix it anyway", the app runs your commands, commits the fix, and runs its own review. Then the view offers "Push to <branch>". Nothing pushes before that click.
+- When the build is green or runs again at your click, the app says so next to the button and starts nothing.
 
 ### Tell Claude
 

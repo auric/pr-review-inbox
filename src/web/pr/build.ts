@@ -39,8 +39,6 @@ export function namedBuilds(b: BuildDto): BuildStatus[] {
   return list.length === 1 ? list : [];
 }
 
-export const namedBuild = (b: BuildDto): BuildStatus | null => namedBuilds(b)[0] ?? null;
-
 // "Build failed: app build, QA tests. 2 failed, 1 passed." A hint of a list row.
 export function buildHint(b: BuildDto): string {
   const names = namedBuilds(b).map((s) => s.name);

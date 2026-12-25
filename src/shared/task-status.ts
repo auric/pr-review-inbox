@@ -61,6 +61,7 @@ export function phaseRow<T extends Pick<TaskStepDto, "kind" | "state" | "part">>
 
 // ---------- The wait of a part with a PR (spec.md section 6.12, the part wait table) ----------
 
+type PrFacts = Pick<TaskPrDto, "id" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same">;
 // The facts of one part. The Task view takes them from TaskPartDto, and the server from its rows (tasks.ts partWaits).
 export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "adopted" | "head" | "pushed" | "prState" | "bases"> & {
   // The part holds a reason, or a step of it waits or runs.
@@ -68,7 +69,7 @@ export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "ado
   // The lower part merged, and a base check told how.
   lower: boolean;
   // The PR rows of the part (TaskDto.prs).
-  prs: readonly Pick<TaskPrDto, "id" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same">[];
+  prs: readonly (PrFacts & Pick<TaskPrDto, "build">)[];
   // Claude asked for the newest base (TaskDto.needsBase).
   asked: boolean;
   comments: readonly SortFacts[] | null;
@@ -106,16 +107,16 @@ export const commentSums = (comments: readonly SortFacts[]) => ({
 });
 
 // The PR rows that did not open, and the merged submodule PR whose parent still points at the task branch commit. One row is no list.
-export const failedPrs = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T[] =>
+export const failedPrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
   rows.length > 1 ? rows.filter((r) => r.state === "failed" && r.remotePr === null) : [];
-export const pointerRow = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T | null =>
+export const pointerRow = <T extends PrFacts>(rows: readonly T[]): T | null =>
   rows.length > 1
     ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
 // The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4). A merged main PR cannot take
 // the new pin of a submodule, so after that merge only an added repository counts.
-export const latePrs = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T[] => {
+export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] => {
   const main = rows.find((r) => r.role === "main" && r.remotePr !== null);
   if (!main) return [];
   return rows.filter((r) => r.remotePr === null && r.head !== null && !r.same && (main.state !== "merged" || r.role === "added"));
@@ -144,6 +145,10 @@ export const childPushes = <T extends PushRow>(rows: readonly T[], parents: read
       parents.some((p) => p.role === "main" || (p.path !== null && r.path?.startsWith(`${p.path}/`))),
   );
 
+// jenkins-logs.md section 2: the PRs of the other repositories of a part whose builds count.
+export const openSubPrs = <T extends Pick<TaskPrDto, "role" | "state" | "remotePr">>(rows: readonly T[]): T[] =>
+  rows.filter((r) => r.role !== "main" && r.remotePr !== null && r.state !== "merged" && r.state !== "declined");
+
 // The first match of the table. The Task view shows its main button from the same result, so the row never contradicts it.
 export function partWait(p: PartFacts): PartWait | null {
   const wait = (kind: PartWaitKind, n: number | null = null, head: string | null = null): PartWait => ({ part: p.id, kind, n, head });
@@ -170,7 +175,8 @@ export function partWait(p: PartFacts): PartWait | null {
   if (c.fresh) return wait("comments", c.fresh);
   // Nothing to do until the sort ends.
   if (sortRuns(p.comments ?? [])) return null;
-  if (p.kind !== "spec" && p.build?.state === "failed") return wait("build", null, p.build.head);
+  const red = [p, ...openSubPrs(p.prs)].find((x) => x.build?.state === "failed")?.build;
+  if (p.kind !== "spec" && red) return wait("build", null, red.head);
   if (p.state === "changes_requested") return wait("changes");
   return null;
 }

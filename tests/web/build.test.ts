@@ -4,7 +4,7 @@
 // docs/plans/ci-builds.md, Layer A, UI: the words of a build status.
 import { describe, expect, test } from "bun:test";
 import type { BuildDto } from "../../src/shared/dto";
-import { buildHint, countsText, namedBuild, namedBuilds } from "../../src/web/pr/build";
+import { buildHint, countsText, namedBuilds } from "../../src/web/pr/build";
 
 console.log(`build.test.ts imported from ${Bun.resolveSync("../../src/web/pr/build", import.meta.dir)}`);
 
@@ -29,12 +29,14 @@ describe("build words", () => {
     );
   });
 
-  test("namedBuild: the first failed, else the first running, else the only one", () => {
-    expect(namedBuild(dto())?.name).toBe("unit tests");
-    expect(namedBuild(dto({ state: "running" }))?.name).toBe("deploy");
-    expect(namedBuild(dto({ state: "passed" }))).toBeNull();
-    expect(namedBuild(dto({ state: "passed", builds: [{ name: "lint", state: "SUCCESSFUL", url: null }] }))?.name).toBe("lint");
-    expect(namedBuild(dto({ builds: null }))).toBeNull();
+  test("namedBuilds: the failed ones, else the first running, else the only one", () => {
+    expect(namedBuilds(dto()).map((s) => s.name)).toEqual(["unit tests"]);
+    expect(namedBuilds(dto({ state: "running" })).map((s) => s.name)).toEqual(["deploy"]);
+    expect(namedBuilds(dto({ state: "passed" }))).toEqual([]);
+    expect(namedBuilds(dto({ state: "passed", builds: [{ name: "lint", state: "SUCCESSFUL", url: null }] })).map((s) => s.name)).toEqual([
+      "lint",
+    ]);
+    expect(namedBuilds(dto({ builds: null }))).toEqual([]);
   });
 
   test("two failed builds: each one by name with its own link, also from a stored row without keys", () => {

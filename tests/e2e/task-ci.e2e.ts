@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/jenkins-logs.md section 2 (AC-JL9): a red build of a task PR in the browser. A small task opens its PR, and the
-// fake Bitbucket reports a failed build of the pushed head. "Let Claude find the cause" opens the paste dialog. The look says that
-// something else broke the build, so the row offers "Go to the build", with "Fix it anyway" in More. The fix changes the code: the
-// checks, the commit, and the own review run, and the row offers "Push to <branch>". Nothing pushes before that click. No URL outside
-// the app. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
+// docs/plans/review-v2/jenkins-logs.md section 2 (AC-JL9, AC-JL11 to AC-JL13): the red builds of a task PR in the browser. A small task
+// opens its PR, and the fake Bitbucket reports two failed builds of the pushed head. The user picks the QA build and pastes its log. The
+// look says that something else broke it, and the finding stays after a reload. "Fix it anyway" changes the code, and the push waits for
+// its click. Then one build of the new head fails, the dialog shows no list, and the look finds the cause in the PR. The fix waits for its
+// click, and so does the push. No URL outside the app. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a
+// local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import type { FakeBuild } from "../support/fake-bitbucket";
 import {
@@ -64,22 +65,24 @@ test("the README title says that the app works", () => expect(readFileSync("READ
 `;
 // The build page of the failed build. The link opens only in the browser, and the test never follows it.
 const BUILD_URL = "https://ci.example.invalid/job/app/7/";
+const QA_URL = "https://ci.example.invalid/job/qa/12/";
 const MIRROR = "ERROR: cannot reach the package mirror";
-const LOG = `> bun install\n${MIRROR}\nBuild failed.\n`;
-// The look: something else broke the build. delayMs: the wait after each stream line, so the working row shows for a few seconds.
-const OTHER = {
+const TITLE = "ERROR: the title has an unknown word";
+const LOG = `> bun install\n${MIRROR}\n${TITLE}\nBuild failed.\n`;
+// The answer of a look. delayMs: the wait after each stream line, so the working row shows for a few seconds.
+const look = (caused: "other" | "change", why: string, line: string) => ({
   delayMs: 1000,
   implement: {
-    summary: "The package mirror did not answer.",
+    summary: why,
     done: true,
     tests: [],
     question: null,
     specChange: "",
     notes: [],
     coverage: NO_COVERAGE,
-    ci: { caused: "other", why: "The package mirror did not answer.", lines: [MIRROR] },
+    ci: { caused, why, lines: [line] },
   },
-};
+});
 const CLAUDE = {
   stream: "task",
   spec: SPEC,
@@ -94,8 +97,14 @@ const CLAUDE = {
         ticks: { path: "*", ids: ["*"] },
       },
     ],
-    "implement:look": [OTHER],
-    "implement:ci": [{ writes: [{ path: "repo/README.md", text: "# Sample works and builds\n" }] }],
+    "implement:look": [
+      look("other", "The package mirror did not answer.", MIRROR),
+      look("change", "The new title has a word that the build does not know.", TITLE),
+    ],
+    "implement:ci": [
+      { writes: [{ path: "repo/README.md", text: "# Sample works and builds\n" }] },
+      { writes: [{ path: "repo/README.md", text: "# Sample works again\n" }] },
+    ],
   },
 } satisfies ClaudeScenario;
 
@@ -145,15 +154,10 @@ const more = async (page: Page, item: RegExp) => {
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: item }).click();
 };
-async function paste(page: Page) {
-  const dialog = page.getByRole("dialog", { name: /^Let \S+ find the cause$/ });
-  await expect(dialog).toContainText("app build");
-  await dialog.getByLabel("End of the build log").fill(LOG);
-  await dialog.getByRole("button", { name: /^Send to \S+$/ }).click();
-  await expect(dialog).toBeHidden();
-}
+const causeDialog = (page: Page) => page.getByRole("dialog", { name: /^Let \S+ find the cause$/ });
+const sendLog = (page: Page) => causeDialog(page).getByRole("button", { name: /^Send to \S+$/ });
 
-test("a red build of a task PR: paste the log, a cause outside the PR changes nothing, and the fix waits for Push", async ({ page }) => {
+test("the red builds of a task PR: pick one, see its cause first, and each fix and each push wait for a click", async ({ page }) => {
   test.setTimeout(600_000);
   await control("claude", CLAUDE);
   await openApp(page);
@@ -188,53 +192,108 @@ test("a red build of a task PR: paste the log, a cause outside the PR changes no
   const pushed = (await taskRemote()).heads[branch] as string;
   expect(pushed).toBeTruthy();
 
-  // 2. The build of the pushed head fails. The row offers "Let Claude find the cause" first, and "Go to the build" in More.
+  // 2. Two builds of the pushed head fail. The status names both.
   // A created PR of the fake reports a zero source head. With an empty thread list, the task PR reports its real heads from now on.
   await taskPrComments([]);
-  await setBuilds(pushed, [{ key: "app", state: "FAILED", name: "app build", url: BUILD_URL }]);
+  const app = (state: string) => ({ key: "app", state, name: "app build", url: BUILD_URL });
+  const qa = { key: "qa", state: "FAILED", name: "QA tests", url: QA_URL };
+  await setBuilds(pushed, [app("FAILED"), qa]);
   await control("state", {});
-  await expect(status(page)).toHaveText("The build of your PR failed: app build.", { timeout: 60_000 });
+  const both = "2 builds of your PR failed: app build, QA tests.";
+  await expect(status(page)).toHaveText(both, { timeout: 60_000 });
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: the PR build failed");
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText(/^Let \S+ find the cause$/);
 
-  // 3. The paste dialog: an empty log gets its sentence, and Cancel sends nothing.
+  // 3. The dialog: a build and a log are necessary, and Cancel sends nothing. The focus goes back to the button.
   await primary(page).click();
-  const dialog = page.getByRole("dialog", { name: /^Let \S+ find the cause$/ });
-  await dialog.getByRole("button", { name: /^Send to \S+$/ }).click();
+  const dialog = causeDialog(page);
+  await sendLog(page).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Pick a failed build.");
+  const picker = dialog.getByRole("group", { name: "Failed build" });
+  await expect(picker.getByRole("radio")).toHaveCount(2);
+  await picker.getByRole("radio", { name: "app build" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(picker.getByRole("radio", { name: "QA tests" })).toBeChecked();
+  await sendLog(page).click();
   await expect(dialog.getByRole("alert")).toHaveText("Paste the end of the build log.");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(status(page)).toHaveText("The build of your PR failed: app build.");
+  await expect(primary(page)).toBeFocused();
+  await expect(status(page)).toHaveText(both);
 
-  // 4. The look: Claude reads the log and says that something else broke the build. No file changes, so no commit.
-  await primary(page).click();
-  await paste(page);
-  await expect(status(page)).toHaveText(/^\S+ looks for the cause of the red build app build\.$/, { timeout: 60_000 });
-  await expect(status(page)).toHaveText("Nothing to fix here. Something else broke app build: The package mirror did not answer.", {
-    timeout: 120_000,
-  });
+  // 4. The look at the QA build: something else broke it. No file changes, so no commit. The finding stays after a reload.
+  await page.keyboard.press("Enter");
+  await picker.getByRole("radio", { name: "QA tests" }).check();
+  await dialog.getByLabel("End of the build log").fill(LOG);
+  await sendLog(page).click();
+  await expect(dialog).toBeHidden();
+  await expect(status(page)).toHaveText(/^\S+ looks for the cause of the red build QA tests\.$/, { timeout: 60_000 });
+  const nothing = "Nothing to fix here. Something else broke QA tests: The package mirror did not answer.";
+  await expect(status(page)).toHaveText(nothing, { timeout: 120_000 });
+  await page.reload();
+  await expect(status(page)).toHaveText(nothing);
+  await expect(page.getByRole("group", { name: "Lines of the log of QA tests" })).toHaveText(MIRROR);
   // "Go to the build" is a link to the build page in a new tab. The test does not follow it.
-  const go = page.getByRole("link", { name: /^Go to the build/ });
-  await expect(go).toHaveAttribute("href", BUILD_URL.replace(/\/$/, ""));
-  await expect(go).toHaveAttribute("target", "_blank");
+  await expect(primary(page)).toHaveText(/^Go to the build/);
+  await expect(primary(page)).toHaveAttribute("href", QA_URL.replace(/\/$/, ""));
+  await expect(primary(page)).toHaveAttribute("target", "_blank");
   await page.getByRole("tab", { name: "Log" }).click();
   const row = page.locator("[data-task-item]").first();
   await expect(row).toContainText("Cause of a red build");
   await expect(row.locator("code").filter({ hasText: MIRROR })).toBeVisible();
   expect((await taskRemote()).heads[branch]).toBe(pushed);
 
-  // 5. The fix that the user still wants. The checks, the commit, and the own review run. Nothing pushes by itself.
+  // 5. The other failed build has its own row. It is green on the server by the time of Send, and the dialog says so.
+  const other = page.getByRole("region", { name: "Other failed builds" }).getByRole("listitem");
+  await expect(other).toHaveCount(1);
+  await expect(other).toContainText("app build failed.");
+  await other.getByRole("button", { name: /find the cause/ }).click();
+  await expect(dialog).toContainText("app build");
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await dialog.getByLabel("End of the build log").fill(LOG);
+  await setBuilds(pushed, [app("SUCCESSFUL"), qa]);
+  await sendLog(page).click();
+  await expect(dialog.getByRole("alert")).toHaveText("app build is green now. There is nothing to fix.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("region", { name: "Other failed builds" })).toHaveCount(0, { timeout: 60_000 });
+  await expect(status(page)).toHaveText(nothing);
+
+  // 6. The fix that the user still wants. The checks, the commit, and the own review run. Nothing pushes by itself.
   await more(page, /^Fix it anyway$/);
-  await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });
+  const waits = "Your change has new commits that are not on the server yet.";
+  await expect(status(page)).toHaveText(waits, { timeout: 180_000 });
   await expect(primary(page)).toHaveText(`Push to ${branch}`);
   await expect(page.locator("[data-send]").first()).toContainText("Red build");
   expect((await taskRemote()).heads[branch]).toBe(pushed);
 
-  // 6. Push to <branch> pushes the fix. After the sync reads the new PR head, it has no build yet.
+  // 7. Push to <branch> pushes the fix. After the sync reads the new PR head, it has no build yet.
   await primary(page).click();
   await expect.poll(async () => (await taskRemote()).heads[branch], { timeout: 60_000 }).not.toBe(pushed);
   await control("state", {});
   await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.", { timeout: 60_000 });
+
+  // 8. One build of the new head fails, so the dialog has no list. The cause is in the PR, and no file changes before the click.
+  const second = (await taskRemote()).heads[branch] as string;
+  await setBuilds(second, [app("FAILED")]);
+  await control("state", {});
+  await expect(status(page)).toHaveText("The build of your PR failed: app build.", { timeout: 60_000 });
+  await primary(page).click();
+  await expect(dialog).toContainText("the failed build “app build”");
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await dialog.getByLabel("End of the build log").fill(LOG);
+  await sendLog(page).click();
+  await expect(status(page)).toHaveText("This PR broke app build: The new title has a word that the build does not know.", {
+    timeout: 120_000,
+  });
+  await expect(page.getByRole("group", { name: "Lines of the log of app build" })).toHaveText(TITLE);
+  await expect(primary(page)).toHaveText(/^Let \S+ fix it$/);
+  await expect(primary(page)).toBeFocused();
+
+  // 9. The fix after the click. The push waits for its own click.
+  await primary(page).click();
+  await expect(status(page)).toHaveText(waits, { timeout: 180_000 });
+  await expect(primary(page)).toHaveText(`Push to ${branch}`);
+  expect((await taskRemote()).heads[branch]).toBe(second);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });

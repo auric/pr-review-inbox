@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-import type { BuildStatus } from "../../shared/build";
 // The Task view model (docs/plans/review-v2/spec.md sections 6.12 and 7): one status sentence that names who acts or what the app
 // waits for, at most one primary action, and the More actions, per state. Pure: tests/web/tasks-model.test.ts has one test per row.
 // runner: the short name of the CLI from meta, because UI code names no product (tests/ui/names.test.ts).
@@ -71,6 +70,7 @@ import {
   hasPost,
   latePrs,
   openGroups,
+  openSubPrs,
   type PartFacts,
   partWait,
   partWaits,
@@ -83,7 +83,7 @@ import {
   toPost,
   unsorted,
 } from "../../shared/task-status";
-import { namedBuild } from "../pr/build";
+import { namedBuilds } from "../pr/build";
 import { attachmentRows, sizeText } from "../review/tasks";
 import type { TaskAction } from "./data";
 
@@ -190,7 +190,8 @@ export type ActionKind =
 export const REPO_ASK_FORM = "task-repo-ask";
 // part: the task_part ID of an action that acts on one part. Absent: the part that the view shows. pr: the pull request that "Go to
 // PR" opens, of a part with several PRs (PartCommentsDto.pr).
-export type Action = { kind: ActionKind; label: string; part?: number; pr?: number };
+// red: the failed build that find-cause, fix-build, and go-build act on. find-cause without it lets the user pick one.
+export type Action = { kind: ActionKind; label: string; part?: number; pr?: number; red?: RedBuild };
 
 // The request of an action that sends at once. part: the part of the action. null: the action opens a form, a dialog, or a tab first,
 // or it needs a part (TaskView.tsx run).
@@ -238,6 +239,8 @@ export type TaskView = {
   second?: Action;
   more: Action[];
   screen: Screen;
+  // jenkins-logs.md section 2. shown: the failed build that the status, the primary, and More name. others: the rest, each with its row.
+  red?: { shown: RedRow | null; others: RedRow[] };
   // The user must act. The Tasks row and the page title say so.
   needsYou: boolean;
   // A step runs now.
@@ -311,9 +314,83 @@ export const prBuild = (t: Pick<TaskDto, "parts">): BuildDto | null => {
   const p = codeParts(t).at(-1);
   return p?.remotePr != null ? p.build : null;
 };
-// The state of one build of the newest PR of a part (TaskPartDto.ci).
-export const buildCi = (p: Pick<TaskPartDto, "pr" | "ci"> | undefined, b: BuildStatus): PartCiDto | undefined =>
-  p?.ci.find((c) => c.pr === p.pr && (c.build.key ? c.build.key === b.key : c.build.name === b.name));
+// jenkins-logs.md sections 2 and 4: one failed build of an open PR of a part. build: as TaskCiInput. name: with several open PRs, the
+// repository comes first; "" when the app holds no list of the builds. askable: the server takes a look or a fix now.
+export type RedBuild = {
+  pr: number;
+  build: string | null;
+  name: string;
+  url: string | null;
+  askable: boolean;
+  ci: PartCiDto | undefined;
+};
+// text: the sentence of its state. acts: the main button first.
+export type RedRow = RedBuild & { text: string; acts: Action[] };
+
+type RedTask = Pick<TaskDto, "prs" | "project" | "repo" | "blocked">;
+// count: also the failed builds that the stored list leaves out. prs: the open PRs of the part.
+export function redBuilds(t: RedTask, part: TaskPartDto): { list: RedBuild[]; count: number; prs: number } {
+  const main = part.remotePr !== null && !closed(part) ? [{ ...part, project: t.project, repo: t.repo }] : [];
+  const prs = part.kind === "spec" ? [] : [...main, ...openSubPrs(partRows(t, part))];
+  let count = 0;
+  const list = prs.flatMap((r): RedBuild[] => {
+    const { pr, build: b } = r;
+    if (pr === null || b?.state !== "failed") return [];
+    const ci = part.ci.filter((c) => c.pr === pr);
+    const named = namedBuilds(b);
+    count += Math.max(b.counts.failed, named.length);
+    // Until the sync reads the new PR head, the build is of an older commit than the pushed one.
+    const askable = !part.adopted && !t.blocked && r.head === r.pushed && r.pushed === b.head;
+    const repo = prs.length > 1 ? `${prName(r)} ` : "";
+    if (!named.length) {
+      const last = ci[0]?.build;
+      return [{ pr, build: null, name: `${repo}${last?.name ?? ""}`.trim(), url: last?.url ?? null, askable, ci: ci[0] }];
+    }
+    return named.map((s) => ({
+      pr,
+      build: s.key ?? s.name,
+      name: repo + s.name,
+      url: s.url,
+      askable,
+      ci: ci.find((c) => (c.build.key ? c.build.key === s.key : c.build.name === s.name)),
+    }));
+  });
+  return { list, count, prs: prs.length };
+}
+
+export function redRow(b: RedBuild, part: number, R: string): RedRow {
+  const { ci, name } = b;
+  const said = (text: string) =>
+    oneLine(text)
+      .trim()
+      .replace(/[^.?!]$/, "$&.");
+  const find = (label: string): Action[] => (b.askable ? [{ kind: "find-cause", label, part, red: b }] : []);
+  const fix = (label: string): Action[] => (b.askable ? [{ kind: "fix-build", label, part, red: b }] : []);
+  // BuildStatus.url is http(s) only, else null.
+  const go: Action[] = b.url ? [{ kind: "go-build", label: "Go to the build", red: b }] : [];
+  const again = find("Look for the cause again");
+  const row = (text: string, ...acts: Action[]): RedRow => ({ ...b, text, acts });
+  switch (ci?.state) {
+    case "change":
+      return row(`${CAUSED_TEXT(ci.state, name, R)}: ${said(ci.why ?? "")}`, ...fix(`Let ${R} fix it`), ...go, ...again);
+    case "other":
+    case "unclear":
+      return row(`${CAUSED_TEXT(ci.state, name, R)}: ${said(ci.why ?? "")}`, ...go, ...fix("Fix it anyway"), ...again);
+    case "failed":
+      return row(`${R} could not look for the cause of ${name}: ${said(ci.error ?? "The run failed.")}`, ...find("Try again"), ...go);
+    case "no_change":
+      return row(`${R} changed no file for ${name}${ci.summary ? `: ${said(ci.summary)}` : "."}`, ...go, ...again);
+    case "looking":
+      return row(`${R} looks for the cause of the red build ${name}.`, ...go);
+    // No step of the part runs while this row shows, so the fix ended with no result.
+    case "fixing":
+      return row(`${R} did not finish the fix of ${name}. The cause: ${said(ci.why ?? "")}`, ...fix("Try the fix again"), ...go, ...again);
+    case "fixed":
+      return row(`${R} changed the code for ${name}. The build runs again after the push.`, ...go);
+    default:
+      return row(name ? `${name} failed.` : "A build failed.", ...find(`Let ${R} find the cause`), ...go);
+  }
+}
 // Each loop question has its own round, and one answer submit takes every open loop question (spec.md section 6.25.4).
 export const openQuestions = (t: Pick<TaskDto, "questions">, source: TaskQuestionDto["source"]): TaskQuestionDto[] => {
   const open = t.questions.filter((q) => q.source === source && q.answer === null);
@@ -1733,43 +1810,25 @@ export function taskView(
   if (!wants && sortRuns(cs)) return wait(`Nothing to do while ${R} sorts the comments.`, null, [...goPrs, CLOSE], "pr", false);
   // docs/plans/ci-builds.md, Layer A: the build of the newest PR.
   const build = prBuild(t);
-  if (build && wants === "build") {
-    const failed = namedBuild(build);
-    const owner = prs.at(-1);
-    // jenkins-logs.md section 5, JL-1: the runner reads the pasted end of the log (POST /parts/:part/ci). The server refuses an adopted
-    // part and a build of another commit than the pushed one, which shows until the sync reads the new PR head.
-    const askable = owner && !owner.adopted && owner.pushed === build.head;
-    const find = (label: string): Action[] => (askable ? [{ kind: "find-cause", label, part: owner.id }] : []);
-    const fix = (label: string): Action[] => (askable ? [{ kind: "fix-build", label, part: owner.id }] : []);
-    // BuildStatus.url is http(s) only, else null.
-    const go: Action[] = failed?.url ? [{ kind: "go-build", label: "Go to the build" }] : [];
+  const red = last && wants === "build" ? redBuilds(t, last) : null;
+  if (last && red?.list.length) {
+    const { list, count, prs: open } = red;
+    const reds = list.map((b) => redRow(b, last.id, R));
     const tail = [goPr, ...(update ? [update] : []), CLOSE];
     const row = (status: string, acts: Action[]) => wait(status, acts[0] ?? null, acts.slice(1), "pr", true);
-    const again = find("Look for the cause again");
-    // The state of this build at this commit (TaskPartDto.ci).
-    const ci = failed ? buildCi(owner, failed) : undefined;
-    const name = failed?.name ?? "";
-    const said = (text: string) =>
-      oneLine(text)
-        .trim()
-        .replace(/[^.?!]$/, "$&.");
-    if (ci?.state === "change" || ci?.state === "other" || ci?.state === "unclear") {
-      const acts = ci.state === "change" ? [...fix(`Let ${R} fix it`), ...go] : [...go, ...fix("Fix it anyway")];
-      const detail = [...ci.lines.map((l) => `“${l.trim()}”`), ci.target].filter(Boolean).join(" ");
-      return {
-        ...row(`${CAUSED_TEXT(ci.state, name, R)}: ${said(ci.why ?? "")}`, [...acts, ...again, ...tail]),
-        detail: detail || null,
-      };
+    // The newest answer has the status and the main button. TaskPartDto.ci lists the newest look first.
+    const shown =
+      last.ci.flatMap((c) => reds.find((b) => b.ci === c && c.state !== "fixed") ?? [])[0] ?? (reds.length === 1 ? reds[0] : undefined);
+    if (shown) {
+      const status = shown.ci ? shown.text : `The build of your PR failed${shown.name && `: ${shown.name}`}.`;
+      const v = row(status, [...shown.acts, ...tail]);
+      return { ...v, ...(shown.ci && { detail: null }), red: { shown, others: reds.filter((b) => b !== shown) } };
     }
-    if (ci?.state === "failed")
-      return row(`${R} could not look for the cause of ${name}: ${said(ci.error ?? "The run failed.")}`, [
-        ...find("Try again"),
-        ...go,
-        ...tail,
-      ]);
-    if (ci?.state === "no_change")
-      return row(`${R} changed no file for ${name}${ci.summary ? `: ${said(ci.summary)}` : "."}`, [...go, ...again, ...tail]);
-    return row(`The build of your PR failed${failed ? `: ${failed.name}` : ""}.`, [...find(`Let ${R} find the cause`), ...go, ...tail]);
+    const names = reds.flatMap((b) => b.name || []);
+    const more = names.length && count > names.length ? [`and ${count - names.length} more`] : [];
+    const find: Action[] = reds.some((b) => b.askable) ? [{ kind: "find-cause", label: `Let ${R} find the cause`, part: last.id }] : [];
+    const text = `${plural(count, "build")} of your ${open > 1 ? "PRs" : "PR"} failed${names.length ? `: ${[...names, ...more].join(", ")}` : ""}.`;
+    return { ...row(text, [...find, ...tail]), red: { shown: null, others: [] } };
   }
   if (part && wants === "changes")
     return wait(
@@ -1798,6 +1857,11 @@ export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
   const view = withClose(t, withPosts(part, withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)), o.picks));
+  // A row with a finding stays below each other wait of the PR.
+  if (part && !view.red && view.screen === "pr" && !view.running) {
+    const others = redBuilds(t, part).list.flatMap((b) => (b.ci ? redRow(b, part.id, o.runner) : []));
+    if (others.length) return { focused, part, view: { ...view, red: { shown: null, others } } };
+  }
   return { focused, part, view };
 }
 

@@ -827,7 +827,7 @@ describe("rules over every row (spec.md section 7.1)", () => {
 // ---------- Tell Claude and Update from the base branch (spec.md section 6.18, WP-TU2) ----------
 
 const REL = "release/2.1";
-const PR_PART = { state: "pr_open" as const, remotePr: 101, prState: "OPEN", pushed: "a".repeat(40), waiting: ["Anna Lee"] };
+const PR_PART = { state: "pr_open" as const, pr: 5, remotePr: 101, prState: "OPEN", pushed: "a".repeat(40), waiting: ["Anna Lee"] };
 const moved = (n = 5, o: Partial<TaskDto["bases"][number]> = {}) => [
   { taskRepo: 1, branch: REL, newCommits: n, conflicted: false, changed: false, ...o },
 ];
@@ -4529,7 +4529,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
 
   // task-comments.md section 3.4: a reason or a conflict never stops an earlier answer.
   test("a blocked part keeps Post N replies in the More menu, and a running step does not", () => {
-    const at = (t: TaskDto) => shownView(t, null, { runner: R, forge: "Bitbucket", tracker: "Tracker", now: NOW }).view;
+    const at = (t: TaskDto) => shownView(t, null, SUB_OPTS).view;
     const red = { kind: "red" as const, step: null, text: "Needs you: the tests fail." };
     const labels = (v: TaskView) => v.more.map((a) => a.label);
     const blocked = at({ ...withC({ groups: finals(2) }), blocked: red });
@@ -4745,14 +4745,15 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
       more: ["Fix it anyway", "Look for the cause again", "Go to the PR", "Close the task"],
       screen: "pr",
     });
-    expect([other.needsYou, other.detail]).toEqual([true, "“ERROR: cannot reach the package mirror” On main: app build failed."]);
+    expect([other.needsYou, other.detail]).toEqual([true, null]);
+    expect(other.red?.shown?.ci?.lines).toEqual(["ERROR: cannot reach the package mirror"]);
     const change = view(red({ ci: ci({ state: "change", why: "The test needs the new name.", lines: [], target: null }) }));
     expect(shape(change)).toMatchObject({
       status: "This PR broke app build: The test needs the new name.",
       primary: "Let Claude fix it",
       more: ["Go to the build", "Look for the cause again", "Go to the PR", "Close the task"],
     });
-    expect([change.primary?.kind, change.primary?.part, change.detail]).toEqual(["fix-build", 7, null]);
+    expect([change.primary?.kind, change.primary?.part, change.primary?.red?.ci?.step]).toEqual(["fix-build", 7, 30]);
     expect(shape(view(red({ ci: ci({ state: "unclear", why: "Claude gave no cause." }) })))).toMatchObject({
       status: "Claude cannot tell what broke app build: Claude gave no cause.",
       primary: "Go to the build",
@@ -4770,6 +4771,105 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
     expect([same.status, same.primary?.kind]).toEqual(["Claude changed no file for app build: The mirror is down.", "go-build"]);
     for (const o of [{ pr: 99 }, { build: { name: "QA tests", url: null } }])
       expect(view(red({ ci: ci(o) })).status).toBe("The build of your PR failed: app build.");
+  });
+
+  // The QA build of the same commit, and a red build of the PR of a submodule.
+  const twoRed = (url: string | null = "https://ci.example.invalid/job/qa/12/"): BuildDto => ({
+    ...failedBuild(),
+    counts: { successful: 1, inProgress: 0, failed: 2, cancelled: 0, unknown: 0 },
+    builds: [
+      { key: "app", name: "app build", state: "FAILED", url: URL_7 },
+      { key: "qa", name: "QA tests", state: "FAILED", url },
+      { key: "mac", name: "macOS build", state: "SUCCESSFUL", url: null },
+    ],
+  });
+  const QA = { build: { key: "qa", name: "QA tests", url: null } };
+
+  test("two red builds: the status names both, and one button lets the user pick; a cut or missing list still counts them", () => {
+    const v = view(red({ build: twoRed() }));
+    expect(shape(v)).toEqual({
+      status: "2 builds of your PR failed: app build, QA tests.",
+      primary: "Let Claude find the cause",
+      more: ["Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect([v.primary?.red, v.red]).toEqual([undefined, { shown: null, others: [] }]);
+    const cut = { ...twoRed(), counts: { ...twoRed().counts, failed: 5 } };
+    expect(view(red({ build: cut })).status).toBe("5 builds of your PR failed: app build, QA tests, and 3 more.");
+    const none = view(red({ build: { ...failedBuild(), builds: null }, ci: ci() }));
+    expect([none.status, none.red?.shown?.build]).toEqual([
+      "Nothing to fix here. Something else broke app build: The package mirror is down.",
+      null,
+    ]);
+  });
+
+  test("one finding of two red builds: it has the status and the main button, and the other build keeps its own row", () => {
+    const v = view(red({ build: twoRed(), ci: ci(QA) }));
+    expect([v.status, v.primary?.label, v.red?.shown?.name]).toEqual([
+      "Nothing to fix here. Something else broke QA tests: The package mirror is down.",
+      "Go to the build",
+      "QA tests",
+    ]);
+    expect(v.red?.others.map((b) => [b.text, b.acts.map((a) => a.label)])).toEqual([
+      ["app build failed.", ["Let Claude find the cause", "Go to the build"]],
+    ]);
+    // The newest look decides, and the older finding stays with its fix.
+    const app = {
+      build: { key: "app", name: "app build", url: null },
+      step: 29,
+      state: "change" as const,
+      why: "The test needs the new name.",
+    };
+    const both = view(red({ build: twoRed(), ci: [...ci(QA), ...ci(app)] }));
+    expect(both.red?.shown?.name).toBe("QA tests");
+    expect(both.red?.others.map((b) => [b.text, b.acts[0]?.label, b.acts[0]?.red?.ci?.step])).toEqual([
+      ["This PR broke app build: The test needs the new name.", "Let Claude fix it", 29],
+    ]);
+  });
+
+  test("a red build of a submodule PR waits for the user too, and with several PRs the repository name comes first", () => {
+    const sub = { ...opened(LIB, 12), build: { ...failedBuild(), head: LIB.head as string } };
+    const main = { ...opened(MAIN, 101), pr: 5 };
+    const t = (o: Partial<TaskPartDto>, lib: TaskPrDto = sub) =>
+      building({ state: "ready", repos: REPOS, prs: [lib, main], parts: [part({ ...PR_PART, ...o })] });
+    const v = view(t({}));
+    expect([v.status, v.needsYou, v.primary?.red?.pr]).toEqual([
+      "The build of your PR failed: PROJ/lib app build.",
+      true,
+      sub.pr as number,
+    ]);
+    expect(view(t({ build: twoRed() })).status).toBe(
+      "3 builds of your PRs failed: PROJ/repo app build, PROJ/repo QA tests, PROJ/lib app build.",
+    );
+    expect(view(t({ ci: ci({ pr: sub.pr as number }) })).status).toBe(
+      "Nothing to fix here. Something else broke PROJ/lib app build: The package mirror is down.",
+    );
+    // A merged PR needs nobody.
+    expect(view(t({}, { ...sub, state: "merged", pointer: "merged_commit" })).primary?.kind).toBe("go-pr");
+  });
+
+  test("a finding stays below another wait of the PR; before the push it offers no look and no fix", () => {
+    const at = (o: Partial<TaskPartDto>) => {
+      const t = red({ build: twoRed(), ci: [...ci({ ...QA, state: "fixed" }), ...ci({ step: 29 })], ...o });
+      return shownView(t, null, SUB_OPTS).view;
+    };
+    const push = at({ head: "d".repeat(40) });
+    expect(push.primary?.kind).toBe("push");
+    expect(push.red?.others.map((b) => [b.text, b.acts.map((a) => a.kind)])).toEqual([
+      ["Nothing to fix here. Something else broke app build: The package mirror is down.", ["go-build"]],
+      ["Claude changed the code for QA tests. The build runs again after the push.", ["go-build"]],
+    ]);
+    // A red build without a look has no row here. The build line names it.
+    expect(at({ head: "d".repeat(40), ci: [] }).red).toBeUndefined();
+  });
+
+  test("a fix that ended with no result keeps the cause", () => {
+    const v = view(red({ ci: ci({ state: "fixing" }) }));
+    expect([v.status, v.primary?.label, v.primary?.kind]).toEqual([
+      "Claude did not finish the fix of app build. The cause: The package mirror is down.",
+      "Try the fix again",
+      "fix-build",
+    ]);
   });
 
   test("the Log row of a look names it, with the finding and its lines, or with the error", () => {

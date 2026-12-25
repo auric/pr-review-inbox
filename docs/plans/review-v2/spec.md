@@ -1799,7 +1799,7 @@ Build status rows (docs/plans/ci-builds.md, Layer A). They come after the "not p
 
 | Case | Status sentence | Needs you | Primary |
 |---|---|---|---|
-| a build failed | "The build of your PR failed: <name>." | yes | "Go to the PR" |
+| a build failed | "The build of your PR failed: <name>.", or "2 builds of your PR failed: <name>, <name>." With a finding: its sentence (section 6.28, AC-JL9 to AC-JL12) | yes | Let Claude find the cause, or the button of the finding |
 | a build runs | "Waiting for <names>. The build runs." | no | "Go to the PR" |
 | all builds passed | "Waiting for <names>. The build passed." | no | "Go to the PR" |
 
@@ -1862,7 +1862,7 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 | l | comment groups that take a choice (task-comments.md section 3.1) | "Needs you: 3 comment groups" | Send N groups to Claude, else Post N replies |
 | m | accepted replies that can post | "Needs you: 2 replies to post" | Post 2 replies |
 | n | comments that wait for a sort, while no sort of their PR runs | "Needs you: 3 comments" | Sort the comments |
-| o | the build of the PR head failed (not for the spec part) | "Needs you: the PR build failed" | Let Claude find the cause, or Go to the build |
+| o | a build of the head of an open PR of the part failed, also of a submodule PR (not for the spec part) | "Needs you: the PR build failed" | Let Claude find the cause, or Go to the build |
 | p | a reviewer asks for changes | "Needs you: a reviewer asks for changes" | Tell Claude |
 | q | nothing of these | no part wait | Go to the PR |
 
@@ -3704,8 +3704,11 @@ Acceptance criteria of JL-1:
 - AC-JL6: The look and the fix take the part session. A resume that fails before any tool call looks once more in a new session. The turns and the cost of a look count for the part.
 - AC-JL7: The fix reads the finding and the saved log, runs the gate, and makes one commit and the own review. Nothing pushes by itself: the part then waits for "Push to <branch>". The prompt forbids log text in the code, a commit message, and a PR text.
 - AC-JL8: The user can start the fix of each finding, also of "something else" and "not clear". A fix that changes no file makes no commit and shows the summary of Claude. A Stop gives the finding back.
-- AC-JL9: The Task view shows the build of the newest code part with an open PR. "Let Claude find the cause" opens the paste dialog. A finding shows its reason, its lines, and the target branch line. The main button is "Let Claude fix it" for "This PR broke <name>", else "Go to the build" with "Fix it anyway" in More. "Look for the cause again" is in More. A failed look has "Try again". The Log tab names the look "Cause of a red build". The names of several red builds and the picker come with JL-2.
+- AC-JL9: "Let Claude find the cause" opens the paste dialog. A finding shows its reason, its lines, and the target branch line, also after a reload. The main button is "Let Claude fix it" for "This PR broke <name>", else "Go to the build" with "Fix it anyway" in More. "Look for the cause again" is in More. A failed look has "Try again". The Log tab names the look "Cause of a red build".
 - AC-JL10: A look is no request for the PR grant, so no end of it holds the grant (section 6.38, G14). The grant and the next part wait only until the look ends. Then they go on without a click. The fix is a request like each other one.
+- AC-JL11: The Task view names each failed build of each open PR of the part, also of a submodule PR. With several open PRs, the repository name comes first. With several failed builds and no finding, the status names them all, and the dialog has a radio button per build and no default. With one failed build, the dialog shows no list.
+- AC-JL12: With several failed builds, the build with the newest answer has the status and the main button. Each other failed build has a row with its own text, lines, and buttons. A finding stays in view while another reason of the part comes first.
+- AC-JL13: A refusal of a look shows in the dialog and keeps the pasted log. A refusal of a fix shows as text at its button. After the dialog closes, the focus goes back to the button that opened it, else to the main button.
 
 ### 6.29 Agent file library (docs/plans/review-v2/agent-workflow.md sections 3.4 to 3.6, 3.10; AW1)
 
