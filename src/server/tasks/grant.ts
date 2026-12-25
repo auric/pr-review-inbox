@@ -5,6 +5,7 @@
 // each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G13 hold. Every state follows from the
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
+import { join } from "node:path";
 import type { FindingPayload } from "../../shared/review";
 import { GRANT_BASE, type PartKind } from "../../shared/task";
 import type { Live } from "../live";
@@ -19,11 +20,12 @@ import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
 import { defaultReviewers, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
+import { partDir } from "./worktree";
 
 const Q = {
   granted: "SELECT id FROM task WHERE state = 'implementing' AND json_extract(settings_json, '$.autoOpen') = 1 ORDER BY id",
   waiting: "SELECT id FROM task_part WHERE task = $task AND state = 'self_reviewed' ORDER BY ord",
-  part: `SELECT id, kind, title, branch, base_branch, base_commit, state, head, pushed, lines, files, pr, remote_pr, blocked_json
+  part: `SELECT id, ord, kind, title, branch, base_branch, base_commit, state, head, pushed, lines, files, pr, remote_pr, blocked_json
     FROM task_part WHERE id = $part AND task = $task`,
   busy: "SELECT 1 FROM task_step WHERE task = $task AND state IN ('waiting', 'running')",
   tried: `SELECT json_extract(detail_json, '$.notes[0]') AS note FROM task_step WHERE part = $part AND kind IN ('push', 'pr')
@@ -54,10 +56,11 @@ const Q = {
   lastStep: "SELECT MAX(id) AS id FROM task_step WHERE task = $task",
 };
 
-type Part = Parameters<typeof prRows>[2] & { kind: PartKind; blocked_json: string | null };
+type Part = Parameters<typeof prRows>[2] & { ord: number; kind: PartKind; blocked_json: string | null };
 // The part waits for the user's click. text: the sentence of TaskPartDto.grantHold. null: the page shows another reason, the error of the
-// row that failed or a wait of another kind. questions, problems: TaskPartDto.grantQuestions and grantProblems. failed: the opening failed at the current commit.
-type Hold = { text: string | null; questions?: string[]; problems?: string[]; failed?: boolean };
+// row that failed or a wait of another kind. questions, problems, folder: TaskPartDto.grantQuestions, grantProblems, and grantFolder.
+// failed: the opening failed at the current commit.
+type Hold = { text: string | null; questions?: string[]; problems?: string[]; folder?: string; failed?: boolean };
 // gate: the last gate row, null for none. stamp: it differs when the task moved.
 type Ready = { t: TaskRow; part: Part; rows: PrRow[]; gate: { head: string | null; ran: number } | null; stamp: string };
 
@@ -210,13 +213,16 @@ export function createGrant(deps: GrantDeps) {
   }
 
   // G13: the checks saw files that the push does not send.
-  async function leftOut(db: Database, g: Ready): Promise<string | null> {
+  async function leftOut(db: Database, g: Ready): Promise<Hold | null> {
     if (g.part.kind === "spec") return null;
     const files = await loop.leftFiles(db, g.t.id, g.part.id);
     if (!files.length) return null;
-    return files.length === 1
-      ? `The checks used a new file that is not in the commit: ${files[0]}. Look at it, then open the PR.`
-      : `The checks used new files that are not in the commit: ${names(files, "files")}. Look at them, then open the PR.`;
+    const text =
+      files.length === 1
+        ? `The checks used a new file that is not in the commit: ${files[0]}. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.`
+        : `The checks used new files that are not in the commit: ${names(files, "files")}. The PR will not have them. If they belong to the change, tell Claude to add them. If not, open the PR.`;
+    // The paths start at the folder of the main repository, also for an added repository (repos.ts fullPath).
+    return { text, folder: join(partDir(deps.review.dataDir, db, g.t.id, g.part.ord), "repo") };
   }
 
   // G10: the commands run in the work tree of the main repository. A submodule sits inside it, and an added repository does not.
@@ -252,7 +258,7 @@ export function createGrant(deps: GrantDeps) {
     const files = due ? null : await leftOut(db, g);
     if (moved()) return "again";
     if (due) return { text: due };
-    const hold = unreviewed(db, g) ?? (files === null ? null : { text: files });
+    const hold = unreviewed(db, g) ?? files;
     if (hold) return hold;
     const repos = unchecked(g);
     if (repos.length) return { text: `No checks ran in ${names(repos, "repositories")}. Look at the change, then open the PR.` };
@@ -306,7 +312,13 @@ export function createGrant(deps: GrantDeps) {
       const { head } = db.query(Q.part).get({ part: partId, task: id }) as Part;
       // AC-PRG28: one notice, of the failed opening or of the wait for the click.
       const failed = end.failed === true && noteUnopened(db, id, partId, now());
-      const changed = setGrantHold(db, partId, { head, text: end.text, questions: end.questions, problems: end.problems });
+      const changed = setGrantHold(db, partId, {
+        head,
+        text: end.text,
+        questions: end.questions,
+        problems: end.problems,
+        folder: end.folder,
+      });
       if (noteTaskWaits(db, [id], now(), { me: me(), on: loop.running }) || failed) deps.live.broadcast("events", { count: 1 });
       if (changed) deps.live.broadcast("changed", { tasks: [id] });
     }

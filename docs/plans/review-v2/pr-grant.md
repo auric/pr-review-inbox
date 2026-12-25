@@ -115,8 +115,8 @@ Two points of the old row are out of date:
 | G12, unsettled major point | The own review has a possible problem that it could not confirm. Look at it, or open the PR. |
 | G12, open question | The own review has an open question. Answer it in Tell Claude, or open the PR. |
 | G12, without fixes | You went on without fixes for some review points. Look at them, then open the PR. |
-| G13, one file | The checks used a new file that is not in the commit: <file>. Look at it, then open the PR. |
-| G13, more files | The checks used new files that are not in the commit: <files>. Look at them, then open the PR. |
+| G13, one file | The checks used a new file that is not in the commit: <file>. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR. |
+| G13, more files | The checks used new files that are not in the commit: <files>. The PR will not have them. If they belong to the change, tell Claude to add them. If not, open the PR. |
 | The line end repair | The app changed line endings after the checks. Look at the change, then open the PR. |
 | Stop during the opening | You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest. |
 
@@ -292,7 +292,7 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - The app's own review did not finish, or did not check a blocker or major point.
 - You clicked "Go on without these fixes".
 - No own review covers the last commit, for example after an update from the base branch.
-- The checks used a new file that is not in the commit.
+- The checks used a new file that is not in the commit. The pull request will not have it. The Task view names the file and shows its folder with a copy button. If the file belongs to the change, tell Claude to add it.
 - No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
 - The app corrected line endings after the checks.
 - You stopped or changed the task while the app opened its pull requests.

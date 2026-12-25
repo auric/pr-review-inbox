@@ -200,6 +200,7 @@ test("the stop works while the app writes the PR text, and the button comes back
       grantHold: text,
       grantProblems: ["The lock can stay after an error."],
       grantQuestions: ["Which limit is right?"],
+      grantFolder: "/data/part-1/repo",
       points: [{ id: 1, severity: "minor", path: "README.md", line: 1, text: "An error between the two calls keeps the lock." }],
     });
     for (const r of t.prs) r.noReview = true;
@@ -207,6 +208,8 @@ test("the stop works while the app writes the PR text, and the button comes back
   });
   await page.reload();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
+  await expect(page.locator("[data-grant-folder]")).toContainText("/data/part-1/repo");
+  await expect(page.getByRole("button", { name: "Copy the folder path" })).toBeVisible();
   const open = page.getByRole("list", { name: "What the own review left open" });
   await expect(open.getByRole("listitem")).toHaveText([/^Problem.*The lock can stay/, /^Question.*Which limit/]);
   await page.getByRole("button", { name: "Show the points of the own review" }).click();

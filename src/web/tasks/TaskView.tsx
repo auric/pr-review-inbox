@@ -124,7 +124,7 @@ import {
   withoutSpecConfirm,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
-import { GrantPoints, OwnPoints } from "./OwnPoints";
+import { GrantFolder, GrantPoints, OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
@@ -987,6 +987,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             </p>
           </div>
           {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
+          {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
           {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
           {waiting && (
             <p id="task-comments-line" className="m-0 text-sm text-ink-2">

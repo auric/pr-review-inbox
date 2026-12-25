@@ -1456,8 +1456,8 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
 
 // spec.md section 6.38: the parts that the PR grant leaves to the user's click, per database, at the head that it checked. text: the
 // sentence of TaskPartDto.grantHold, null for a wait that needs none. The grant finds them again after a restart. Returns true for a change.
-// questions, problems: TaskPartDto.grantQuestions and grantProblems.
-type GrantHold = { head: string | null; text: string | null; questions?: string[]; problems?: string[] };
+// questions, problems, folder: TaskPartDto.grantQuestions, grantProblems, and grantFolder.
+type GrantHold = { head: string | null; text: string | null; questions?: string[]; problems?: string[]; folder?: string };
 const grantHolds = new WeakMap<Database, Map<number, GrantHold>>();
 export function setGrantHold(db: Database, part: number, hold: GrantHold | null): boolean {
   const all = grantHolds.get(db) ?? new Map<number, GrantHold>();

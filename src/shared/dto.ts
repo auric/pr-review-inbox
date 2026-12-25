@@ -2519,6 +2519,8 @@ export type TaskPartDto = {
   // grantQuestions: its open questions. grantProblems: the titles of the blocker and major points that its check step could not settle.
   grantQuestions?: string[];
   grantProblems?: string[];
+  // The folder of the app that holds the files of the sentence, only while grantHold names new files that are not in the commit.
+  grantFolder?: string;
 };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a

@@ -223,6 +223,7 @@ export function createTaskRoutes(opts: {
             grantHold: hold?.text ?? undefined,
             grantQuestions: hold?.questions,
             grantProblems: hold?.problems,
+            grantFolder: hold?.folder,
           };
         })
       : t.parts;

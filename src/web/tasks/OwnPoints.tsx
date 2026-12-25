@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { TaskPartDto, TaskPointDto } from "../../shared/dto";
 import { ClampText } from "../components/ClampText";
+import { CopyButton } from "../lib/CopyButton";
 import { fixPointsLabel } from "./model";
 
 const placeOf = (p: TaskPointDto) => `${p.path}${p.line === null ? "" : `:${p.line}`}`;
@@ -37,6 +38,14 @@ export function GrantPoints({ part, onPoints }: { part: TaskPartDto; onPoints: (
     </div>
   );
 }
+
+// Where the new files of grantHold are (spec.md AC-PRG33).
+export const GrantFolder = ({ path }: { path: string }) => (
+  <p data-grant-folder className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+    Folder of the app: <code translate="no">{path}</code>
+    <CopyButton text={path} label="Copy the folder path" title="Copy the folder path" className="ml-1 align-middle" />
+  </p>
+);
 
 // The points of the own review that the loop does not fix. One click fixes all ticked points in one run. points: absent when all
 // points are ticked, so the run also takes the points of the same review that the list does not show yet.

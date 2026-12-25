@@ -2019,8 +2019,12 @@ export function grantOf(t: TaskDto, p: TaskPartDto, others = false): { opens: bo
   return error ? { opens: false, text: `The app could not open this PR: ${error}` } : null;
 }
 
+// pr-grant.md guard G1: the app opens nothing while a reason waits. The run slot and an armed usage limit end without the user.
+const needsUser = (b: TaskBlocked | null) => b !== null && b.kind !== "slot" && !(b.kind === "usage" && b.armed);
+
 // The line beside "Stop opening PRs by itself". null: no grant, or no part is left that the app can open by itself. Empty: the view of the
-// shown part already says that the app opens its PR, or only parts are left that wait for the click, so only the button shows.
+// shown part already says that the app opens its PR, the build waits for the user, or only parts are left that wait for the user. So only
+// the button shows.
 export function grantLine(t: TaskDto, part: TaskPartDto | null): string | null {
   if (t.settings.autoOpen !== true || (t.state !== "implementing" && t.state !== "ready" && t.state !== "stopped")) return null;
   const left = t.parts.filter(
@@ -2028,10 +2032,14 @@ export function grantLine(t: TaskDto, part: TaskPartDto | null): string | null {
   );
   if (!left.length && !t.plan?.adding) return null;
   if (part && !t.working && grantOf(t, part)?.opens) return "";
-  const held = t.parts.filter((p) =>
-    t.progress.waits.some((w) => w.part === p.id && !w.auto && (w.kind === "open-pr" || w.kind === "open-failed")),
+  if (t.state === "stopped" || needsUser(t.blocked)) return "";
+  // noReview: guard G12 holds this commit, also before the server sends the wait.
+  const held = t.parts.filter(
+    (p) =>
+      t.progress.waits.some((w) => w.part === p.id && !w.auto && (w.kind === "open-pr" || w.kind === "open-failed")) ||
+      (left.includes(p) && partRows(t, p).some((r) => r.noReview)),
   );
-  if (left.every((p) => held.includes(p)) && !t.plan?.adding) return "";
+  if (left.every((p) => held.includes(p) || needsUser(p.blocked)) && !t.plan?.adding) return "";
   if (!held.length)
     return t.parts.length > 1
       ? "The app opens the first PR of each part by itself when the part is ready."

@@ -377,13 +377,13 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - The setup, the checks, or the own review are not up to date. Click "Run the checks again" in More.
 - You clicked "Go on without these fixes".
 - No own review covers the last commit, for example after an update from the base branch.
-- The checks used a new file that is not in the commit.
+- The checks used a new file that is not in the commit. The pull request will not have it. The Task view names the file and shows its folder with a copy button. If the file belongs to the change, tell Claude to add it.
 - No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
 - The app corrected line endings after the checks.
 - You stopped or changed the task while the app opened its pull requests.
 - The part goes on with a branch that was already on the server.
 
-In a task with several parts, the other parts still open by themselves. The line beside "Stop opening PRs by itself" names a part that waits for your click. While the app works on another part, your click must wait for the end of that work.
+In a task with several parts, the other parts still open by themselves. The line beside "Stop opening PRs by itself" names a part that waits for your click. While the task is stopped or needs you, only the button shows. While the app works on another part, your click must wait for the end of that work.
 
 To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.
 

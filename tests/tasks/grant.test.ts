@@ -6,7 +6,7 @@
 // test reaches a forge or starts the real CLI. The route tests are in pr-text.test.ts.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { createGrant } from "../../src/server/tasks/grant";
@@ -312,14 +312,14 @@ describe("the PR grant (spec.md section 6.38)", () => {
           "G13 file that is gone",
           () => setGate(JSON.stringify({ ...JSON.parse(gate.d), newFiles: ["src/gen.ts", "src/feature.ts"] })),
           () => setGate(gate.d),
-          "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.",
+          "The checks used a new file that is not in the commit: src/gen.ts. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.",
         ],
         // The file came after the last checks.
         [
           "G13 file outside the commit",
           write,
           () => rmSync(lost),
-          "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.",
+          "The checks used a new file that is not in the commit: src/gen.ts. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.",
         ],
         ["G8 main pushed", () => run("UPDATE task_part SET pushed = head"), () => run("UPDATE task_part SET pushed = NULL"), onServer],
         ["G8 submodule pushed", () => run(lib, { v: "0".repeat(40), p: part }), () => run(lib, { v: null, p: part }), onServer],
@@ -764,7 +764,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const s = await reviewed(await multiTask({ forge: true }));
       writeFileSync(
         join(s.root, "check.ts"),
-        `import { existsSync } from "node:fs";
+        `import { existsSync, existsSync } from "node:fs";
         const ok = existsSync("src/gen.ts");
         console.log(ok ? "1 pass" : "FAIL no src/gen.ts");
         process.exit(ok ? 0 : 1);`,
@@ -780,10 +780,13 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect([s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", null]);
       const w = wire(s);
       setGrant(s, true);
-      const hold = "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.";
+      const hold =
+        "The checks used a new file that is not in the commit: src/gen.ts. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.";
       poke(s);
       await w.rest(() => held(s) !== undefined);
       expect([opening(s), held(s)]).toEqual([[], hold]);
+      const { folder } = grantHoldOf(s.db, s.part()) ?? {};
+      expect(existsSync(join(folder ?? "", "src/gen.ts"))).toBe(true);
       // The checks were green with the file, so its end does not end the hold.
       rmSync(join((await s.wt()).repo, "src/gen.ts"));
       const next = w.make();

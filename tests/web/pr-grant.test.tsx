@@ -7,9 +7,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskDto, TaskPartDto, TaskPrDto, TaskQuestionDto, TaskStepDto } from "../../src/shared/dto";
-import { GRANT_BASE, stepDetail } from "../../src/shared/task";
+import { BLOCKED_KINDS, GRANT_BASE, stepDetail } from "../../src/shared/task";
 import { grantLine as lineOf, NO_REVIEW, noReviewText, rowStatus, shownView, subtaskRows } from "../../src/web/tasks/model";
-import { GrantPoints } from "../../src/web/tasks/OwnPoints";
+import { GrantFolder, GrantPoints } from "../../src/web/tasks/OwnPoints";
 import { dropPlanForm, keepPlanForm, loadPlanForm } from "../../src/web/tasks/plan-form";
 import { NOW, PLAN, part, prRow, step, task } from "../support/task-samples";
 
@@ -228,6 +228,12 @@ describe("the Task view with the PR grant", () => {
     expect(line(at(7, 8, 9))).toBe("");
   });
 
+  test("a new file that is not in the commit: its folder with a copy button", () => {
+    const html = renderToStaticMarkup(<GrantFolder path="C:/data/part-1/repo" />);
+    expect(html).toContain("C:/data/part-1/repo</code>");
+    expect(html).toContain('aria-label="Copy the folder path"');
+  });
+
   test("a second failed own review: the whole reason and Continue", () => {
     const text =
       "Needs you: the own review of part 1 failed again at the same commit. The review failed. Continue goes on without a complete own review of PROJ/repo.";
@@ -247,6 +253,18 @@ describe("the Task view with the PR grant", () => {
     expect(grantLine(ready())).toBe("");
     expect(grantLine(ready({ settings: {} }))).toBeNull();
     expect(grantLine(ready({ state: "ready" }, { state: "pr_open", remotePr: 4, pushed: HEAD }))).toBeNull();
+    // The build waits for the user, so the line does not promise a PR (pr-grant.md guard G1).
+    const why = (kind: NonNullable<TaskDto["blocked"]>["kind"], o = {}) =>
+      grantLine(ready({ blocked: { kind, step: null, text: "Needs you.", ...o }, ...waits() }, { state: "implementing" }));
+    for (const kind of BLOCKED_KINDS) expect([kind, why(kind)]).toEqual([kind, kind === "slot" ? text : ""]);
+    // An armed usage limit ends without a click.
+    expect(why("usage", { armed: true })).toBe(text);
+    expect(grantLine(ready({ state: "stopped", stoppedFrom: "implementing", ...waits() }, { state: "implementing" }))).toBe("");
+    const hold = { kind: "held" as const, step: null, text: "On hold." };
+    expect(grantLine(ready(waits(), { state: "implementing", blocked: hold }))).toBe("");
+    // After Continue, the app holds the commit without a complete own review.
+    const late = prRow({ taskRepo: 1, repo: "repo", noReview: true });
+    expect(grantLine(ready({ working: true, ...waits() }, {}, [late]))).toBe("");
     // The one try of the only part is used.
     expect(grantLine(ready({ steps: [step({ id: 9, kind: "push", part: 7, state: "failed" })] }))).toBeNull();
   });
