@@ -167,13 +167,13 @@ describe("why-lines", () => {
     expect(why(row({ group: "quiet" }), NOW).text).toBe("No new messages.");
   });
 
-  test("waiting names the time of my last reply", () => {
+  test("waiting names the time of my last comment on the PR of another person", () => {
     expect(why(row({ group: "waiting", waitSince: NOW - 3 * 3_600_000 }), NOW)).toMatchObject({
       turn: { kind: "wait", text: "Waiting on others" },
-      text: "You replied last, 3h ago.",
+      text: "You commented last, 3h ago.",
     });
-    expect(why(row({ group: "waiting", waitSince: NOW }), NOW).text).toBe("You replied last, just now.");
-    expect(why(row({ group: "waiting" }), NOW).text).toBe("You replied last.");
+    expect(why(row({ group: "waiting", waitSince: NOW }), NOW).text).toBe("You commented last, just now.");
+    expect(why(row({ group: "waiting" }), NOW).text).toBe("You commented last.");
   });
 
   test("my open PR without a wait thread names its review state", () => {

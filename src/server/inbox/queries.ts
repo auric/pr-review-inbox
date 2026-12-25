@@ -45,6 +45,17 @@ const hasResult = (r: string) =>
   `${r}.status <> 'running' AND ${r}.summary_json IS NOT NULL AND COALESCE(${r}.explain, ${r}.profile = 'explain') = 0`;
 const REREVIEW = `${hasResult("lr")}
       AND p.source_head IS NOT NULL AND p.source_head <> lr.source_head`;
+// Your newest posted review comment on PR p. The outbox checks the heads of a run post, but not of a reply (outbox.ts D14), so a reply
+// proves no reviewed head.
+const reviewPost = (col: string) => `(SELECT ${col} FROM post o JOIN review_run r ON r.id = o.run
+  WHERE o.pr = p.id AND o.state = 'confirmed' AND o.kind <> 'reply' AND r.kind IN ('review', 'explain') ORDER BY o.id DESC LIMIT 1)`;
+// The head of your last review of PR p: the newer one of that post and your verdict (docs/plans/diff-since-review.md section 3). ord 0 is
+// the newest commit. The commit list can be older than source_head, so a head equal to source_head comes first.
+const REVIEWED_HEAD = `(SELECT h.head FROM (SELECT ${reviewPost("r.source_head")} AS head, 0 AS pick UNION ALL SELECT p.last_reviewed_commit, 1) h
+  LEFT JOIN pr_commit c ON c.pr = p.id AND c.hash = h.head WHERE h.head IS NOT NULL
+  ORDER BY h.head IS NOT p.source_head, c.ord IS NULL, c.ord, h.pick LIMIT 1)`;
+// Bitbucket has no re-request call. The one sign is that someone added you as a reviewer again after your post.
+const ASKED_AGAIN = `EXISTS (SELECT 1 FROM event e WHERE e.pr = p.id AND e.kind = 'reviewer_added' AND e.created_at > ${reviewPost("o.created_at")})`;
 // prototype/v3 snippet(): the default length.
 const SNIPPET = 110;
 
@@ -52,8 +63,8 @@ const SNIPPET = 110;
 function scoped(scope: string) {
   const where = `(${scope}) AND ($id IS NULL OR p.id = $id)`;
   return {
-    rows: `SELECT p.id, p.project, p.repo, p.pr_id, p.title, p.author_slug, p.author_name, p.my_role, p.state, p.my_status, p.last_reviewed_commit,
-      p.source_head, p.target_head, p.source_branch, p.target_branch, p.web_url, b.source_url AS source_branch_url, b.target_url AS target_branch_url, b.author_url,
+    rows: `SELECT p.id, p.project, p.repo, p.pr_id, p.title, p.author_slug, p.author_name, p.my_role, p.state, p.my_status,
+      ${REVIEWED_HEAD} AS last_reviewed, ${ASKED_AGAIN} AS asked_again, p.source_head, p.target_head, p.source_branch, p.target_branch, p.web_url, b.source_url AS source_branch_url, b.target_url AS target_branch_url, b.author_url,
       p.on_dashboard, p.followed, p.archived_at, p.reviewers_json, p.seen_at,
       (SELECT COUNT(*) FROM comment c WHERE ${UNREAD}) AS unread,
       MAX(COALESCE(p.updated_date, 0), COALESCE((SELECT MAX(c.updated_at) FROM comment c WHERE c.pr = p.id), 0)) AS last_activity,
@@ -128,7 +139,9 @@ const SQL = {
           AND NOT EXISTS (SELECT 1 FROM review_item i JOIN review_run ir ON ir.id = i.run WHERE ir.pr = r.pr AND i.kind = 'reply'
             AND i.thread = t.value AND (i.status = 'accepted' OR (i.status = 'posted' AND i.run >= $root)))) AS decide
     FROM review_run r LEFT JOIN review_run l ON l.id = $last WHERE r.id = $root`,
-  cleanup: "DELETE FROM event WHERE claimed_at IS NOT NULL AND claimed_at < $cutoff",
+  // ASKED_AGAIN reads the reviewer_added rows of the open PRs.
+  cleanup: `DELETE FROM event WHERE claimed_at IS NOT NULL AND claimed_at < $cutoff
+    AND (kind <> 'reviewer_added' OR (SELECT state FROM pull_request WHERE id = event.pr) IS NOT 'OPEN')`,
   // part_ready and spec_approved dedupe by their row, so their claimed rows stay until the task closes. After a restart, the newest
   // needs_you row gives the last wait (tasks/notify.ts), so it also stays until the task closes.
   cleanupTask: `DELETE FROM task_event WHERE claimed_at IS NOT NULL AND claimed_at < $cutoff
@@ -137,13 +150,7 @@ const SQL = {
   description: `SELECT p.description, ${DESCRIPTION_COLUMNS} FROM pull_request p WHERE p.id = $id`,
   // Plan v3 WP13: confirmed outbox rows link a remote comment to its source.
   posted: "SELECT remote_id, run IS NOT NULL AS run, kind FROM post WHERE pr = $pr AND state = 'confirmed' AND remote_id IS NOT NULL",
-  // docs/plans/diff-since-review.md section 3. The outbox checks the heads of a run post, but not of a reply (outbox.ts D14), so a reply
-  // proves no reviewed head. ord 0 is the newest commit.
-  reviewedHead: `SELECT h.head FROM (
-      SELECT * FROM (SELECT r.source_head AS head, 0 AS pick FROM post o JOIN review_run r ON r.id = o.run
-        WHERE o.pr = $pr AND o.state = 'confirmed' AND o.kind <> 'reply' AND r.kind IN ('review', 'explain') ORDER BY o.id DESC LIMIT 1)
-      UNION ALL SELECT last_reviewed_commit, 1 FROM pull_request WHERE id = $pr AND last_reviewed_commit IS NOT NULL
-    ) h LEFT JOIN pr_commit c ON c.pr = $pr AND c.hash = h.head ORDER BY c.ord IS NULL, c.ord, h.pick LIMIT 1`,
+  reviewedHead: `SELECT ${REVIEWED_HEAD} AS head FROM pull_request p WHERE p.id = $id`,
   checkpoint: "SELECT last_complete_at, incomplete_reason, last_error FROM sync_checkpoint WHERE scope = $scope",
   part: "SELECT ord, kind FROM task_part WHERE id = $id",
 };
@@ -159,7 +166,9 @@ type RawRow = RawBuild & {
   my_role: Role | null;
   state: string | null;
   my_status: string | null;
-  last_reviewed_commit: string | null;
+  // REVIEWED_HEAD, not the column last_reviewed_commit.
+  last_reviewed: string | null;
+  asked_again: number;
   source_head: string | null;
   target_head: string | null;
   source_branch: string | null;
@@ -235,11 +244,11 @@ function turnsOf(msgs: Msg[], me: string, prAuthor: boolean): Turns {
   };
 }
 
-// Your review of the PR of another person is due: the first one, or one for new commits.
+// Your review of the PR of another person is due: the first one, or one for new commits. BRIEF.md section 7, "Review due".
 function dueOf(r: RawRow): "review" | "commits" | null {
   if (r.state !== "OPEN" || r.my_role !== "REVIEWER") return null;
-  if (r.my_status === "UNAPPROVED" && !r.last_reviewed_commit) return "review";
-  return r.last_reviewed_commit && r.last_reviewed_commit !== r.source_head ? "commits" : null;
+  if (r.my_status === "UNAPPROVED" && (!r.last_reviewed || r.asked_again)) return "review";
+  return r.last_reviewed && r.last_reviewed !== r.source_head ? "commits" : null;
 }
 
 function toReviewOf(r: RawRow, liveTask: boolean): PrRow["toReview"] {
@@ -376,6 +385,9 @@ export function listArchived(db: Database, me: string): PrRow[] {
   return selectRows(db, me, SCOPE.archived, null).sort(byArchive);
 }
 
+export const reviewedHead = (db: Database, id: number) =>
+  (db.query(SQL.reviewedHead).get({ id }) as { head: string | null } | null)?.head ?? null;
+
 // null for an unknown PR. An archived PR opens from the Archive view.
 export function prDetail(db: Database, me: string, id: number): PrDetail | null {
   const pr = selectRows(db, me, SCOPE.any, id)[0];
@@ -442,12 +454,11 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
   const takes = taken && { threads: [...taken.threads], waits: taken.waits };
   const task = live && { id: live.task, key: live.key, part: live.part, takes };
   const read = prReadRepos(db, { id, project: pr.project, repo: pr.repo });
-  const reviewed = pr.role === "AUTHOR" ? null : (db.query(SQL.reviewedHead).get({ pr: id }) as { head: string } | null);
   return {
     pr,
     description: d.description,
     sourceHead: d.source_head,
-    reviewedHead: reviewed?.head ?? null,
+    reviewedHead: pr.role === "AUTHOR" ? null : reviewedHead(db, id),
     descriptionStale: descriptionStale(d),
     comments,
     files,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inbox: a review that you posted with comments only, without Approve or Needs work, now counts as your review. The pull request leaves "Needs you" and no longer says "asked for your review". New commits bring it back with "New commits since your review" and a notification. It also comes back when someone removes you as a reviewer and adds you again.
+- Inbox: the row of a pull request of another person now says "You commented last" instead of "You replied last".
 - Pull request: on your own open pull request that Claude never reviewed, a hint offers "Review now". One click starts the review with the named profile. "Dismiss for this pull request" hides the hint.
 - Build a Jira task: after a push of fixes, the Task view shows again that the pull request of a submodule or of an added repository merged or was declined. After a submodule merge it offers "Point <repository> at the merged commit". Tasks that missed a merge correct themselves at the next sync. "Update from <base>" now leaves out a repository whose pull request merged.
 - Files: on a pull request that you reviewed, Files opens on "Since your review" with only the changes after your last review. It also works after a rebase or a force push. "All changes" shows the whole diff again. A review counts when you posted comments of it or set a verdict.

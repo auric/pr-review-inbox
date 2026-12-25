@@ -79,6 +79,21 @@ test("Needs work goes out after the comments. The keyboard picks it, a new confi
   await expect(page.locator("[data-after-post]")).toHaveCount(0);
 });
 
+test("comments without a status count as my review: the PR leaves Needs you and stays in Reviewing", async ({ page }) => {
+  const box = await confirmOpen(page);
+  const row = page.locator("[data-row]", { hasText: TITLE });
+  const needs = page.locator("#nav-needs");
+  const count = Number((await needs.getAttribute("aria-label"))?.replace("Needs you: ", ""));
+  await box.getByRole("button", { name: "Post", exact: true }).click();
+  await expect.poll(async () => (await posts()).length).toBe(2);
+  // The open PR stays in the shown list, so the count proves that it left the view.
+  await expect(needs).toHaveAttribute("aria-label", `Needs you: ${count - 1}`);
+  await page.locator("#nav-reviewing").click();
+  await expect(row).toContainText(/You commented last|No new messages/);
+  await expect(row).not.toContainText("review");
+  await expect(header(page, "Approve")).toHaveAttribute("aria-pressed", "false");
+});
+
 test("a failed comment holds the approval back, and the button of the line sends it", async ({ page }) => {
   const box = await confirmOpen(page);
   await posts({ fail: 400 });

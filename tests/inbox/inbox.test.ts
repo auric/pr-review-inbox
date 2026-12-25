@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { hc } from "hono/client";
 import { type AppType, createApp } from "../../src/server/app";
 import { dbPath, writeConfig } from "../../src/server/config";
+import { cleanupEvents } from "../../src/server/inbox/queries";
 import { createLive, type LiveEvent } from "../../src/server/live";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
@@ -1038,6 +1039,154 @@ describe("PrRow.toReview (review-queue.md D14 and D16)", () => {
   });
 });
 
+// A run at this head, and one outbox row of it. state "none": Claude reviewed, and nothing was posted.
+function postAt(db: Database, p: number, head: string, o: { kind?: string; state?: string; run?: string; at?: number } = {}) {
+  const { id: run } = db
+    .query(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, summary_json)
+      VALUES ($p, $kind, 'general', '', $key, $head, 't', 'completed', 1, '{}') RETURNING id`)
+    .get({ p, kind: o.run ?? "review", key: crypto.randomUUID(), head }) as { id: number };
+  if (o.state !== "none")
+    db.query(`INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, created_at, updated_at)
+        VALUES ($p, $run, $kind, $key, 'b', '{}', '[]', $state, $at, $at)`).run({
+      p,
+      run,
+      kind: o.kind ?? "inline",
+      key: crypto.randomUUID(),
+      state: o.state ?? "confirmed",
+      at: o.at ?? 1,
+    });
+}
+
+// BRIEF.md section 7, "Review due".
+describe("a posted review without Approve or Needs work", () => {
+  const added = (db: Database, p: number, at: number, claimed: number | null = null) =>
+    db
+      .query("INSERT INTO event (pr, kind, ref, created_at, claimed_at) VALUES ($p, 'reviewer_added', $at, $at, $claimed)")
+      .run({ p, at, claimed });
+  type H = Awaited<ReturnType<typeof setup>>;
+  const REVIEWED = { my_status: "UNAPPROVED", last_reviewed_commit: null };
+  type Case = [name: string, pr: Record<string, string | null>, prepare: (h: H, p: number) => void, group: PrRow["group"], needs: boolean];
+  const cases: Case[] = [
+    ["never reviewed", REVIEWED, () => {}, "review", true],
+    ["posted at the head", REVIEWED, (h, p) => postAt(h.db, p, "head1"), "quiet", false],
+    ["a general comment only", REVIEWED, (h, p) => postAt(h.db, p, "head1", { kind: "general" }), "quiet", false],
+    ["posted, then new commits", REVIEWED, (h, p) => postAt(h.db, p, "head0"), "commits", true],
+    ["a run without a post", REVIEWED, (h, p) => postAt(h.db, p, "head1", { state: "none" }), "review", true],
+    ["a failed post", REVIEWED, (h, p) => postAt(h.db, p, "head1", { state: "failed" }), "review", true],
+    ["a post with an unknown result", REVIEWED, (h, p) => postAt(h.db, p, "head1", { state: "unknown" }), "review", true],
+    ["a reply only", REVIEWED, (h, p) => postAt(h.db, p, "head1", { kind: "reply", run: "reply" }), "review", true],
+    ["a post on another PR", REVIEWED, (h) => postAt(h.db, h.pr({ archived_at: 1 }), "head1"), "review", true],
+    [
+      "Needs work at an older head, then a post at the head",
+      { my_status: "NEEDS_WORK", last_reviewed_commit: "head0" },
+      (h, p) => postAt(h.db, p, "head1"),
+      "quiet",
+      true,
+    ],
+    [
+      "a post at an older head, then a verdict at a head that the commit list does not hold yet",
+      { my_status: "APPROVED", last_reviewed_commit: "head1" },
+      (h, p) => {
+        postAt(h.db, p, "head0");
+        h.db.query("INSERT INTO pr_commit (pr, hash, ord, message, author_name, ts) VALUES ($p, 'head0', 0, 'm', 'A', 1)").run({ p });
+      },
+      "quiet",
+      false,
+    ],
+    [
+      "asked before the post",
+      REVIEWED,
+      (h, p) => {
+        added(h.db, p, 5);
+        postAt(h.db, p, "head1", { at: 9 });
+      },
+      "quiet",
+      false,
+    ],
+    [
+      "asked again after the post",
+      REVIEWED,
+      (h, p) => {
+        postAt(h.db, p, "head1", { at: 5 });
+        added(h.db, p, 9);
+      },
+      "review",
+      true,
+    ],
+    [
+      "asked again, then approved",
+      { my_status: "APPROVED", last_reviewed_commit: "head1" },
+      (h, p) => {
+        postAt(h.db, p, "head1", { at: 5 });
+        added(h.db, p, 9);
+      },
+      "quiet",
+      false,
+    ],
+    [
+      "asked again, then a second post",
+      REVIEWED,
+      (h, p) => {
+        postAt(h.db, p, "head1", { at: 5 });
+        added(h.db, p, 9);
+        postAt(h.db, p, "head1", { at: 12 });
+      },
+      "quiet",
+      false,
+    ],
+    ["Needs work at the head", { my_status: "NEEDS_WORK", last_reviewed_commit: "head1" }, () => {}, "quiet", true],
+    ["Needs work, then new commits", { my_status: "NEEDS_WORK", last_reviewed_commit: "head0" }, () => {}, "commits", true],
+    [
+      "comments posted with Needs work",
+      { my_status: "NEEDS_WORK", last_reviewed_commit: null },
+      (h, p) => postAt(h.db, p, "head1"),
+      "quiet",
+      true,
+    ],
+    ["approved, then new commits", { my_status: "APPROVED", last_reviewed_commit: "head0" }, () => {}, "commits", false],
+    ["a status that was taken back at the head", { my_status: "UNAPPROVED", last_reviewed_commit: "head1" }, () => {}, "quiet", false],
+    ["a status that a push reset", { my_status: "UNAPPROVED", last_reviewed_commit: "head0" }, () => {}, "commits", true],
+    ["my own PR", { my_role: "AUTHOR", my_status: null, author_slug: ME }, (h, p) => postAt(h.db, p, "head0"), "waiting", false],
+    ["not a reviewer", { my_role: null, my_status: null }, (h, p) => postAt(h.db, p, "head0"), "quiet", false],
+    ["a merged PR", { ...REVIEWED, state: "MERGED" }, (h, p) => postAt(h.db, p, "head0"), "closed", false],
+  ];
+  test.each(cases)("%s", async (_, o, prepare, group, needs) => {
+    const h = await setup();
+    const p = h.pr(o);
+    prepare(h, p);
+    const r = (await h.row(p)) as PrRow;
+    expect([r.group, VIEWS.needs(r)]).toEqual([group, needs]);
+  });
+
+  test("after your comments the row waits, a reply gives you the turn, and new commits offer a re-review", async () => {
+    const h = await setup();
+    const p = h.pr();
+    h.db.query("UPDATE pull_request SET target_head = 't' WHERE id = $p").run({ p });
+    postAt(h.db, p, "head1");
+    h.comment(p, 1, { author_slug: ME, created_at: 10, ack_version: 0 });
+    expect(await h.row(p)).toMatchObject({ group: "waiting", waitSince: 10, toReview: null });
+    h.comment(p, 2, { root_id: 1, created_at: 20 });
+    expect(await h.row(p)).toMatchObject({ group: "your" });
+    h.db.query("UPDATE comment SET thread_resolved = 1, ack_version = version").run();
+    h.db.query("UPDATE pull_request SET source_head = 'head2' WHERE id = $p").run({ p });
+    expect(await h.row(p)).toMatchObject({ group: "commits", toReview: { kind: "rereview" } });
+  });
+
+  test("a claimed review request of an open PR stays, so the PR does not leave Needs you after 30 days", async () => {
+    const h = await setup();
+    const p = h.pr();
+    postAt(h.db, p, "head1", { at: 5 });
+    added(h.db, p, 9, 10);
+    h.db.query("INSERT INTO event (pr, kind, ref, created_at, claimed_at) VALUES ($p, 'commits_pushed', 'x', 9, 10)").run({ p });
+    cleanupEvents(h.db, 31 * 86_400_000);
+    expect(h.db.query("SELECT kind FROM event").all()).toEqual([{ kind: "reviewer_added" }]);
+    expect(await h.row(p)).toMatchObject({ group: "review" });
+    h.db.query("UPDATE pull_request SET state = 'MERGED'").run();
+    cleanupEvents(h.db, 31 * 86_400_000);
+    expect(h.db.query("SELECT kind FROM event").all()).toEqual([]);
+  });
+});
+
 // docs/plans/diff-since-review.md section 3.
 describe("PrDetail.reviewedHead", () => {
   test("the nearer one of the last posted review comment and the last verdict wins", async () => {
@@ -1050,17 +1199,7 @@ describe("PrDetail.reviewedHead", () => {
           .run({ p, hash, ord });
       return p;
     };
-    const post = (p: number, head: string, o: { kind?: string; state?: string; run?: string } = {}) => {
-      const { id: run } = h.db
-        .query(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
-          VALUES ($p, $kind, 'general', '', $key, $head, 't', 'completed', 1) RETURNING id`)
-        .get({ p, kind: o.run ?? "review", key: crypto.randomUUID(), head }) as { id: number };
-      if (o.state !== "none")
-        h.db
-          .query(`INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, created_at, updated_at)
-            VALUES ($p, $run, $kind, $key, 'b', '{}', '[]', $state, 1, 1)`)
-          .run({ p, run, kind: o.kind ?? "inline", key: crypto.randomUUID(), state: o.state ?? "confirmed" });
-    };
+    const post = (p: number, head: string, o?: Parameters<typeof postAt>[3]) => postAt(h.db, p, head, o);
     const head = async (p: number) => (await h.json<PrDetail>(`/api/prs/${p}`)).body.reviewedHead;
 
     // A review by Claude without a post, a failed post, a reply, and a post of another run kind do not count.

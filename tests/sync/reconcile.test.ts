@@ -32,7 +32,7 @@ const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   title: "t",
   state: "OPEN",
   author: { slug: OTHER, name: OTHER, login: OTHER },
-  reviewers: [{ slug: ME, name: ME, login: ME, status: "UNAPPROVED", lastReviewedCommit: REVIEWED }],
+  reviewers: [{ slug: ME, name: ME, login: ME, status: "UNAPPROVED" }],
   sourceHead: NEW_HEAD,
   targetHead: "d".repeat(40),
   sourceBranch: "s",
@@ -126,24 +126,22 @@ describe("prEvents", () => {
   const before = { role: "REVIEWER", sourceHead: OLD_HEAD, initialized: true, watched: true };
 
   test("reviewer_added needs an earlier complete dashboard and a role change", () => {
-    expect(prEvents(null, pr(), ME, true)).toEqual([{ kind: "reviewer_added", ref: "3" }]);
-    expect(prEvents({ ...before, role: null, sourceHead: NEW_HEAD }, pr(), ME, true)).toEqual([{ kind: "reviewer_added", ref: "3" }]);
-    expect(prEvents(null, pr(), ME, false)).toEqual([]);
-    expect(prEvents({ ...before, sourceHead: NEW_HEAD }, pr(), ME, true)).toEqual([]);
-    expect(prEvents({ ...before, role: null, sourceHead: NEW_HEAD, watched: false }, pr(), ME, true)).toEqual([]);
+    expect(prEvents(null, pr(), ME, true, null)).toEqual([{ kind: "reviewer_added", ref: "3" }]);
+    expect(prEvents({ ...before, role: null, sourceHead: NEW_HEAD }, pr(), ME, true, null)).toEqual([{ kind: "reviewer_added", ref: "3" }]);
+    expect(prEvents(null, pr(), ME, false, null)).toEqual([]);
+    expect(prEvents({ ...before, sourceHead: NEW_HEAD }, pr(), ME, true, null)).toEqual([]);
+    expect(prEvents({ ...before, role: null, sourceHead: NEW_HEAD, watched: false }, pr(), ME, true, null)).toEqual([]);
   });
 
   test("commits_pushed needs an initialized reviewed PR with a new head", () => {
-    expect(prEvents(before, pr(), ME, false)).toEqual([{ kind: "commits_pushed", ref: NEW_HEAD }]);
-    expect(prEvents({ ...before, initialized: false }, pr(), ME, false)).toEqual([]);
-    expect(prEvents({ ...before, sourceHead: null }, pr(), ME, false)).toEqual([]);
-    expect(prEvents({ ...before, watched: false }, pr(), ME, false)).toEqual([]);
-    expect(prEvents(before, pr({ reviewers: [{ slug: ME, name: ME, login: ME, status: "UNAPPROVED" }] }), ME, false)).toEqual([]);
-    const reviewedHead = pr({ reviewers: [{ slug: ME, name: ME, login: ME, status: "APPROVED", lastReviewedCommit: NEW_HEAD }] });
-    expect(prEvents(before, reviewedHead, ME, false)).toEqual([]);
-    expect(prEvents({ ...before, role: "AUTHOR" }, pr({ author: { slug: ME, name: ME, login: ME }, reviewers: [] }), ME, false)).toEqual(
-      [],
-    );
+    expect(prEvents(before, pr(), ME, false, REVIEWED)).toEqual([{ kind: "commits_pushed", ref: NEW_HEAD }]);
+    expect(prEvents({ ...before, initialized: false }, pr(), ME, false, REVIEWED)).toEqual([]);
+    expect(prEvents({ ...before, sourceHead: null }, pr(), ME, false, REVIEWED)).toEqual([]);
+    expect(prEvents({ ...before, watched: false }, pr(), ME, false, REVIEWED)).toEqual([]);
+    expect(prEvents(before, pr(), ME, false, null)).toEqual([]);
+    expect(prEvents(before, pr(), ME, false, NEW_HEAD)).toEqual([]);
+    const own = pr({ author: { slug: ME, name: ME, login: ME }, reviewers: [] });
+    expect(prEvents({ ...before, role: "AUTHOR" }, own, ME, false, REVIEWED)).toEqual([]);
   });
 });
 

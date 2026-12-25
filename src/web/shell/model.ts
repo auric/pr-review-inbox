@@ -190,14 +190,10 @@ export function why(p: PrRow, now: number): Why {
       const when = p.waitSince === null ? null : ago(p.waitSince, now);
       // An own open PR waits without a "wait" thread (groupOf in src/server/inbox/queries.ts).
       const review = p.reviewers.length > 0 && p.reviewers.every((r) => r.status === "APPROVED") ? "Approved." : "Waiting for review.";
+      // On the PR of another person, your last message can be a review comment, not a reply.
+      const last = p.role === "AUTHOR" ? "You replied last" : "You commented last";
       const text =
-        when === null
-          ? p.role === "AUTHOR"
-            ? review
-            : "You replied last."
-          : when === "now"
-            ? "You replied last, just now."
-            : `You replied last, ${when} ago.`;
+        when === null ? (p.role === "AUTHOR" ? review : `${last}.`) : when === "now" ? `${last}, just now.` : `${last}, ${when} ago.`;
       return { ...out, turn: { kind: "wait", text: "Waiting on others" }, text };
     }
     case "closed":

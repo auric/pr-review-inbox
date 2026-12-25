@@ -759,6 +759,52 @@ describe("events", () => {
     expect(h.pr(1001)).toMatchObject({ source_head: "f".repeat(40) });
   });
 
+  test("a review that I posted without a status: new commits notify, and a new request makes the review due again", async () => {
+    const asked = () => {
+      const pr = reviewPr() as ReturnType<typeof reviewPr> & { reviewers: Record<string, unknown>[] };
+      pr.reviewers = pr.reviewers.map(({ lastReviewedCommit: _, ...r }) => ({ ...r, status: "UNAPPROVED" }));
+      return pr;
+    };
+    world.reviewer = [asked()];
+    const h = await setup();
+    await h.cycle();
+    const id = Number(h.pr(1001).id);
+    const head = String(h.pr(1001).source_head);
+    const group = () => listPrs(h.db(), FAKE_USER).find((p) => p.id === id)?.group;
+    expect(group()).toBe("review");
+    const { id: run } = h
+      .db()
+      .query(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+        VALUES ($id, 'review', 'general', '', 'r', $head, 't', 'completed', 1) RETURNING id`)
+      .get({ id, head }) as { id: number };
+    h.db()
+      .query(`INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, created_at, updated_at)
+        VALUES ($id, $run, 'inline', 'p', 'b', '{}', '[]', 'confirmed', $now, $now)`)
+      .run({ id, run, now: h.clock.t });
+    await h.cycle();
+    expect([group(), h.events()]).toEqual(["quiet", []]);
+
+    const pushed = asked();
+    pushed.fromRef.latestCommit = "f".repeat(40);
+    world.reviewer = [pushed];
+    await h.cycle();
+    await h.cycle();
+    expect([group(), h.events()]).toEqual(["commits", [{ kind: "commits_pushed", ref: "f".repeat(40), digest: 0 }]]);
+
+    // Back to the reviewed head. Then the author removes me and adds me again.
+    world.reviewer = [asked()];
+    await h.cycle();
+    expect(group()).toBe("quiet");
+    fake.routes[key("GET", REVIEW_PR_PATH)] = { status: 200, body: { ...asked(), reviewers: [] } };
+    world.reviewer = [];
+    await h.cycle();
+    expect(h.pr(1001)).toMatchObject({ my_role: null });
+    world.reviewer = [asked()];
+    await h.cycle();
+    expect(group()).toBe("review");
+    expect(h.events()).toContainEqual({ kind: "reviewer_added", ref: "4", digest: 0 });
+  });
+
   test("on a reviewed PR a new comment notifies only in a thread that holds my comment", async () => {
     world.reviewer = [reviewPr()];
     const base = byUser(inline(), 1000003, OTHER);

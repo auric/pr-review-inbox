@@ -71,13 +71,19 @@ export function reconcile(input: { stored: StoredComment[]; fetched: Comment[]; 
 export type PrBefore = { role: string | null; sourceHead: string | null; initialized: boolean; watched: boolean };
 
 // dashboardSeen: a complete dashboard was stored before this one. Only the dashboard step passes true.
-export function prEvents(before: PrBefore | null, pr: PullRequest, me: string, dashboardSeen: boolean): NewEvent[] {
+// reviewed: the head of my last review (inbox/queries.ts reviewedHead).
+export function prEvents(
+  before: PrBefore | null,
+  pr: PullRequest,
+  me: string,
+  dashboardSeen: boolean,
+  reviewed: string | null,
+): NewEvent[] {
   if (before && !before.watched) return [];
   const role = roleOf(pr, me);
   const out: NewEvent[] = [];
   if (dashboardSeen && role === "REVIEWER" && before?.role !== "REVIEWER") out.push({ kind: "reviewer_added", ref: String(pr.version) });
-  // G5 reason new_commits: last_reviewed_commit set and different from the source head.
-  const reviewed = pr.reviewers.find((r) => isMe(r, me))?.lastReviewedCommit;
+  // G5 reason new_commits: I reviewed an earlier head.
   if (
     before?.initialized &&
     before.sourceHead &&

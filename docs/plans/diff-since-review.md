@@ -27,7 +27,7 @@ Status: designed on 2026-12-24. The user approved both recommendations of sectio
 | Last run of Claude | No | You may not have read the result. |
 | Head at the last open | No | Opening a PR to read one reply would hide unread code. It also needs a migration. |
 
-**Rule.** Take both heads. The one nearer to the top of `pr_commit` wins. If a force push removed both, the posted head wins.
+**Rule.** Take both heads. The one that equals the current source head wins, because `pr_commit` can be older than the source head. Else the one nearer to the top of `pr_commit` wins. If a force push removed both, the posted head wins. Since 2026-12-25 the inbox and the notifications use the same rule (BRIEF.md section 7, "Review due").
 
 - A wrong pick can only be an older review, so the view then shows more, never less.
 - Own PRs have no value.

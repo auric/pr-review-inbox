@@ -8,6 +8,7 @@ import { isMe } from "../../shared/me";
 import type { Change, Commit, ForgeErrorInfo, IncompleteReason, PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider } from "../bitbucket/provider";
+import { reviewedHead } from "../inbox/queries";
 import { staleKeys } from "../inbox/stale";
 import type { Live } from "../live";
 import { log } from "../log";
@@ -247,7 +248,7 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
         initialized: row.initialized_at !== null,
         watched: row.followed === 1 && row.archived_at === null,
       };
-      return { id, events: addEvents(id, prEvents(before, pr, me, dashboardSeen)) };
+      return { id, events: addEvents(id, prEvents(before, pr, me, dashboardSeen, reviewedHead(db, id))) };
     };
 
     // Archive and unfollow stop polling, so a later follow must import the missed history silently.
