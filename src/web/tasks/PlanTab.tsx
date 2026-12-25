@@ -529,7 +529,7 @@ export function AddApproval(
         });
       }}
     >
-      <p className="m-0 text-sm text-ink-2">The parts of the approved plan stay as they are. The approval pushes nothing.</p>
+      <p className="m-0 text-sm text-ink-2">The parts of the approved plan stay as they are. The approval itself pushes nothing.</p>
       {t.settings.autoOpen && (
         <p className="m-0 text-sm text-ink-2">The app opens the PRs of the new parts by itself when they are ready.</p>
       )}
@@ -805,7 +805,7 @@ function SubtaskPlan(props: {
   return (
     <FieldSet className="gap-2">
       <FieldLegend className="text-sm font-semibold">Sub-tasks</FieldLegend>
-      <p className="m-0 text-sm text-ink-2">Each sub-task gets its own branch and its own PR. The approval pushes nothing.</p>
+      <p className="m-0 text-sm text-ink-2">Each sub-task gets its own branch and its own PR. The approval itself pushes nothing.</p>
       <ul aria-label="Sub-tasks of the plan" className="m-0 grid list-none gap-2 p-0">
         {rows}
       </ul>

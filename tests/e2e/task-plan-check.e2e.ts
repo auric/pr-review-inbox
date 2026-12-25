@@ -232,7 +232,7 @@ test("a task with sub-tasks shows a problem of the check under its sub-task labe
   await expect(page).toHaveURL(/\/tasks\/\d+$/);
   await expect(primary(page)).toHaveText("Approve the plan", { timeout: 90_000 });
   await expect(page.locator("[data-plan-check]")).toHaveCount(1);
-  await expect(page.locator("[data-plan-check]")).toHaveText("The plan check found 1 problem: 1 minor. The Plan tab lists them.");
+  await expect(page.locator("[data-plan-check]")).toHaveText("The plan check found 1 problem: 1 minor. The Plan tab lists it.");
 
   await page.getByRole("tab", { name: "Plan" }).click();
   const p1 = page.locator('[data-plan-problem="p1"]');

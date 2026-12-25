@@ -1268,7 +1268,7 @@ describe("the plan check rows (spec.md section 6.22.9)", () => {
     expect(checkLine(shown, R, false)).toBe("The plan check found 3 problems: 1 major, 2 minor.");
     const lost = draft(check({ state: "shown", problems: [p("p1", "major")], text: "Claude could not write the plan again: no result" }));
     expect(checkLine(lost, R)).toBe(
-      "The plan check found 1 problem: 1 major. The Plan tab lists them. Claude could not write the plan again: no result. You can still approve the plan.",
+      "The plan check found 1 problem: 1 major. The Plan tab lists it. Claude could not write the plan again: no result. You can still approve the plan.",
     );
     expect(checkLine(draft(check({ state: "repaired", sent: [p("p1", "major"), p("a1", "major")] })), R)).toBe(
       "Claude wrote the plan again to fix 2 problems of the check. The Plan tab shows the result.",
@@ -4957,6 +4957,7 @@ describe("self-approved large plans (self-approved-plans.md sections 3.1 and 5.1
 
   test("AC-SA13: the header counts the parts, and a one-PR task shows its size", () => {
     expect(partsHeader(stack([s1(), s2()]), "Tracker")).toBe("Parts: 2, one PR each");
+    expect(partsHeader(stack([s1()]), "Tracker")).toBe("Parts: 1");
     expect(partsHeader(building(), "Tracker")).toBeNull();
   });
 

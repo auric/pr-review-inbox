@@ -490,7 +490,8 @@ export function partsHeader(t: Pick<TaskDto, "subtasks" | "size" | "settings" | 
     return `Sub-tasks: ${plural(n.build, "PR")}${n.tracker ? `, ${n.tracker} done in ${tracker}` : ""}`;
   }
   // A plan for a spec PR that waits in spec_draft (spec-pr-path.md section 4.8) has no parts yet, so it shows the size.
-  return partsPlan(t) && codeParts(t).length ? `Parts: ${codeParts(t).length}, one PR each` : null;
+  const n = partsPlan(t) ? codeParts(t).length : 0;
+  return n ? `Parts: ${n}${n > 1 ? ", one PR each" : ""}` : null;
 }
 
 // spec.md section 6.20.6: a part of a parts plan targets its own base, the branch of its lower part or the task base.
@@ -1161,7 +1162,7 @@ export function checkLine(t: TaskDto, runner: string, tab = true): string | null
     case "shown": {
       const n = c.problems.length;
       const found = n
-        ? `The plan check found ${plural(n, "problem")}: ${severityCounts(c.problems)}.${more("The Plan tab lists them.")}`
+        ? `The plan check found ${plural(n, "problem")}: ${severityCounts(c.problems)}.${more(n === 1 ? "The Plan tab lists it." : "The Plan tab lists them.")}`
         : "";
       // spec.md section 6.22.6: a failed repair keeps the first plan, with its reason.
       const why = c.text ? `${sentence(c.text)} ${STILL}` : "";

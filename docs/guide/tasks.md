@@ -97,7 +97,7 @@ The plan screen shows the size, the line count, the branch that the task will us
 
 When the estimate is over your line limit, only large fits. "Change the limit" then sets a higher limit for this task, and the smaller sizes unlock.
 
-![The plan screen with the size, the branch type chips, the base branch, and the commands that the app runs, each with Runs here](../screenshots/task-plan.webp)
+![The plan screen with the tick Open the PRs when they are ready and its reviewers, the size, the branch type chips, the base branch, and the start of the commands that the app runs](../screenshots/task-plan.webp)
 
 ### Branch
 
