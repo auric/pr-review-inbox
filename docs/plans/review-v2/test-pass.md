@@ -114,6 +114,10 @@ The rules of these counts:
 - For information: d is +4.2 points (90% interval +1.1 to +8.9). j is +0.077, just above the limit of the fair test (+0.07). It compares two checks, so it holds the noise of the check too.
 - **It can never prove a gain.** The idea "tests only" came from these results, so r7 is the design set.
 
+**Why it missed the other 17 (stored data, 2026-12-25).** All 17 are minor. The run did not start for 2. It opened the file and raised nothing for 6, and 3 of these ask for more test coverage, which the text leaves out on purpose. The check dropped 1 as a duplicate. 4 need knowledge of the product or of a package. 4 are doubtful. So the text and the limit of 200 lines stay as they are for the fair test.
+
+**What counts as a test bug (fixed on 2026-12-25, before the fair test).** The path rule also takes a program that only lies in a test folder. In the first look, 13 of the 34 test bugs were in such a program. The normal review found 10 of them, and the pass found none. In real test files, the normal review found 4 of 21, and the pass found 3 more. In r10, 25 of the 26 test bugs are in files with a test name. So the rule stays, and the report also gives the numbers for files with a test name.
+
 **Fair test on r10 (29 changes, one repeat).** Same model, effort, CLI version, and no advisor. The order of the changes is random and fixed before the start.
 
 | Step | Cost | Stop when |
