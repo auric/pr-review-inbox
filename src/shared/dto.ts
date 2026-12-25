@@ -2591,6 +2591,8 @@ export type TaskPrState = "changed" | "pushed" | "pr_open" | "merged" | "decline
 export type TaskPrDto = {
   // spec.md AC-PRG43: the own review of this commit failed REVIEW_TRIES times and none is complete, so the build goes on without one.
   noReview?: true;
+  // spec.md AC-PRG69: one line for the user: the PR opened at another commit than the pushed one. Absent after the next push of the app.
+  otherHead?: string;
   id: number | null;
   part: number;
   taskRepo: number;

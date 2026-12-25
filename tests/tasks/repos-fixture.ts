@@ -77,9 +77,9 @@ export async function multiRepo(root: string, fake: FakeBitbucket, o: MultiOptio
   );
   // The fake write endpoints of each repository, for the PR tests.
   const forges: Record<string, ReturnType<typeof repoWrites>> = {
-    app: repoWrites(fake, "PROJ", "app"),
-    lib: repoWrites(fake, "PROJ", "lib", { writable: o.libWritable ?? true }),
-    deep: repoWrites(fake, "PROJ", "deep"),
+    app: repoWrites(fake, "PROJ", "app", { remote: app }),
+    lib: repoWrites(fake, "PROJ", "lib", { writable: o.libWritable ?? true, remote: lib }),
+    deep: repoWrites(fake, "PROJ", "deep", { remote: deep }),
   };
   const remotes: Record<string, string> = { app: app.remote, lib: lib.remote, deep: deep.remote };
   const remoteCalls: string[] = [];

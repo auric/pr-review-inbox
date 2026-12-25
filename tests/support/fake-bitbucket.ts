@@ -163,6 +163,7 @@ export function prLists(fake: FakeBitbucket, paths: string[]): Record<string, Ro
 // o.defaultBranch: absent gives main, null gives none. o.branches: more branch names. o.writable: false hides it from REPO_WRITE.
 // o.restrictions: the branch restriction values; absent gives HTTP 401 AuthorisationException, as Gate G15 recorded for a plain token.
 // o.clone: other clone links in place of the http and ssh links of the fake.
+// o.remote: the bare remote of the repository. A new PR then names the head of its source branch there. Absent: the null object ID.
 export function repoWrites(
   fake: FakeBitbucket,
   project = "PROJ",
@@ -173,6 +174,7 @@ export function repoWrites(
     writable?: boolean;
     restrictions?: unknown[];
     clone?: { href: string; name: string }[];
+    remote?: { remote: string; env: Record<string, string> };
   } = {},
 ) {
   const path = `/rest/api/1.0/projects/${project}/repos/${repo}`;
@@ -295,6 +297,13 @@ export function repoWrites(
     if (twin)
       return { status: 409, body: { errors: [{ message: "Only one pull request may be open for a given source and target branch." }] } };
     const pr = newPr(nextId++, body);
+    if (o.remote)
+      pr.fromRef.latestCommit = await git(["--git-dir", o.remote.remote, "rev-parse", "--verify", "-q", pr.fromRef.id], {
+        env: o.remote.env,
+      }).then(
+        (x) => x.trim(),
+        () => pr.fromRef.latestCommit,
+      );
     prs.set(pr.id, pr);
     register(pr);
     return { status: 201, body: pr };

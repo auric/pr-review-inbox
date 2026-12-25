@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 74;
+const LATEST = 75;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2452,4 +2452,53 @@ test("migration from a version-70 database keeps the run and fix commit rows wit
   } finally {
     db.close();
   }
+});
+
+// ---------- The grants from before the switch (078_grant_clear.sql, spec.md AC-PRG66) ----------
+
+test("migration from a version-73 database takes autoOpen out of each task and keeps every other setting", () => {
+  const path = join(dir, "v73.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "077");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 73");
+  const other = {
+    lineBudget: 400,
+    branchPrefix: "feature/",
+    note: 'Größe "1.50" \\ 日本',
+    nested: { autoOpen: true, list: [1, 2.5, null] },
+  };
+  const cases: [string, object, object][] = [
+    ["implementing", { autoOpen: true, ...other }, other],
+    ["done", { ...other, autoOpen: false }, other],
+    ["stopped", { autoOpen: null }, {}],
+    ["implementing", { autoOpen: true }, {}],
+    ["ready", other, other],
+    ["interview", {}, {}],
+  ];
+  const add =
+    old.query(`INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, settings_json, version, created_at,
+    updated_at) VALUES ($id, 'P', 'r', $key, 'T', $state, 'main', 'specs/', $s, 5, 1, 2)`);
+  for (const [i, [state, settings]] of cases.entries()) add.run({ id: i + 1, key: `K-${i + 1}`, state, s: JSON.stringify(settings) });
+  const before = old.query("SELECT * FROM task ORDER BY id").all() as { settings_json: string }[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    const rows = db.query("SELECT * FROM task ORDER BY id").all() as { settings_json: string }[];
+    expect(rows.map((r) => r.settings_json)).toEqual(cases.map(([, , left]) => JSON.stringify(left)));
+    // Only the settings changed, and a row without the key kept its text.
+    expect(rows.map((r) => ({ ...r, settings_json: "" }))).toMatchObject(before.map((r) => ({ ...r, settings_json: "" })));
+  } finally {
+    db.close();
+  }
+});
+
+test("078_grant_clear.sql keeps a row with NULL settings", () => {
+  const db = new Database(":memory:", { strict: true });
+  db.exec("CREATE TABLE task (id INTEGER PRIMARY KEY, settings_json TEXT); INSERT INTO task VALUES (1, NULL), (2, '{\"autoOpen\":true}')");
+  db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/078_grant_clear.sql"), "utf8"));
+  expect(db.query("SELECT settings_json AS s FROM task ORDER BY id").all()).toEqual([{ s: null }, { s: "{}" }]);
+  db.close();
 });

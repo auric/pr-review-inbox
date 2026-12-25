@@ -17,7 +17,7 @@ import { childPushes, takesPr } from "../../shared/task-status";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { writeProblem } from "../bitbucket/errors";
-import type { ForgeProvider } from "../bitbucket/provider";
+import type { CreateResult, ForgeProvider } from "../bitbucket/provider";
 import { foundOf } from "../context/task-file";
 import { followKey } from "../inbox/queries";
 import type { Live } from "../live";
@@ -57,7 +57,7 @@ import {
   taskSettingsOf,
 } from "./tasks";
 import { fetchBase } from "./update";
-import { mergeBase } from "./worktree";
+import { mergeBase, remoteBranches } from "./worktree";
 
 const MAX_ROWS = 2000;
 const MAX_LINE = 2000;
@@ -68,8 +68,9 @@ const BUSY = "Claude is still working on this task. Wait for the step to end.";
 // spec.md section 6.20.10: a lower branch deleted at its merge declines the PR on top of it (Gate G5), and the move opens it again.
 const MOVABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "declined"]);
 
-// A PR that the app created. head: the pushed commit that its description was written for, null for a PR that existed before.
-type Created = { prId: number; dropped: string[]; head: string | null };
+// A PR that the app created. head: the pushed commit that its description was written for, null for a PR that existed before. other: the
+// line of otherHead.
+type Created = { prId: number; dropped: string[]; head: string | null; other: string | null };
 
 type PartRow = {
   id: number;
@@ -384,6 +385,30 @@ const createSentence = (e: unknown, at: { project: string; repo: string }) =>
 
 const nameOf = (r: Pick<PrRow, "project" | "repo">) => `${r.project}/${r.repo}`;
 
+// spec.md AC-PRG69: the line for a new PR that is not at the commit that the app pushed, else null. The server makes the PR from the
+// branch, and somebody else can push to it. An empty head and the null object ID of git name no commit.
+const otherHead = (pr: PullRequest, pushed: string | null, at: { project: string; repo: string }) =>
+  /^0*$/.test(pr.sourceHead) || pr.sourceHead === pushed
+    ? null
+    : `PR #${pr.ref.id} of ${nameOf(at)} is not at the commit that the app pushed. Look at its commits before you merge it.`;
+const createdOf = (res: CreateResult, pushed: string, at: { project: string; repo: string }): Created => ({
+  prId: res.pr.ref.id,
+  dropped: res.status === "created" ? res.dropped : [],
+  head: res.status === "created" ? pushed : null,
+  other: otherHead(res.pr, pushed, at),
+});
+// The end of a create step.
+const openedDetail = (c: Created, into: string) => ({
+  notes: [
+    `Opened PR #${c.prId} into ${into}.`,
+    ...(c.dropped.length ? [`Bitbucket did not add these reviewers: ${c.dropped.join(", ")}.`] : []),
+    ...(c.other ? [c.other] : []),
+  ],
+  ...(c.other && { otherHead: c.other }),
+});
+// A row whose commit is on the server and that has no PR yet.
+const takesCreate = (r: PrRow) => r.remotePr === null && !!r.head && r.pushed === r.head;
+
 // Why the push of a parent stops: its commit points at a commit of r.waits that is not on the server (repos.ts prRows).
 const waitsText = (r: PrRow, rows: readonly PrRow[]) =>
   rows.some((x) => nameOf(x) === r.waits && x.state === "declined")
@@ -511,24 +536,26 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
     // spec.md section 6.16.7: the pre-flight runs again before each push.
     const main = prRows(db, t, part).filter((r) => r.role === "main");
-    const pf = await beforePush(db, t, part, main);
+    const sends = part.pushed !== head;
+    const pf = await beforePush(db, t, part, main, sends);
     if (pf) return fail(409, pf.text);
     const want = main.map((r) => r.taskRepo);
     const stray = await strayPointer(db, id, part.id, want);
     if (stray) return fail(409, stray.text);
-    let r: PushResult;
+    let r: PushResult = { status: "pushed" };
     try {
       const dataDir = longPath(deps.review.dataDir);
-      r = await pushTaskBranch({
-        cache: cachePath(dataDir, { project: t.project, repo: t.repo, id }),
-        emptyGlobal: gitSetup(dataDir).empty,
-        url: remote.url,
-        config: remote.config,
-        commit: head,
-        branch: part.branch,
-        lease: part.pushed,
-        task: pushTask(db, t, part, t.target_branch),
-      });
+      if (sends)
+        r = await pushTaskBranch({
+          cache: cachePath(dataDir, { project: t.project, repo: t.repo, id }),
+          emptyGlobal: gitSetup(dataDir).empty,
+          url: remote.url,
+          config: remote.config,
+          commit: head,
+          branch: part.branch,
+          lease: part.pushed,
+          task: pushTask(db, t, part, t.target_branch),
+        });
     } catch (e) {
       const x = thrown(part.branch, e);
       return fail(502, x.error, step, x.notes);
@@ -537,7 +564,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (refused) return fail(r.status === "failed" ? 502 : 409, refused, step, pushNotes(r, refused));
     db.transaction(() => {
       db.query(Q.pushed).run({ id: part.id, commit: head, now: now() });
-      endStep(db, step, "ok", { notes: [`Pushed ${head} to ${part.branch}.`] }, now());
+      const note = sends ? `Pushed ${head} to ${part.branch}.` : `The app pushed ${head} to ${part.branch} before.`;
+      endStep(db, step, "ok", { notes: [note] }, now());
     })();
 
     const prStep = insertStep(db, { task: id, part: part.id, kind: "pr", item: part.branch }, now());
@@ -549,7 +577,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const provider = await deps.settings.provider();
       if (!provider) return fail(409, "Configure the Bitbucket URL and token first.", prStep);
       const res = await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to: targetOf(t, part), reviewers });
-      created = { prId: res.pr.ref.id, dropped: res.status === "created" ? res.dropped : [], head: res.status === "created" ? head : null };
+      created = createdOf(res, head, t);
     } catch (e) {
       // The step must end in every case, or the task stays busy.
       log(`Task ${id}: the PR create of ${part.branch} failed: ${noUrl((e as Error).message)}`);
@@ -567,8 +595,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const error = db.transaction((): string | null => {
       db.query(Q.linked).run({ id: part.id, pr: row.id, remote: created.prId, now: now() });
       if (created.head) recordDescriptionHead(db, row.id, created.head);
-      const dropped = created.dropped.length ? [`Bitbucket did not add these reviewers: ${created.dropped.join(", ")}.`] : [];
-      endStep(db, prStep, "ok", { notes: [`Opened PR #${created.prId} into ${targetOf(t, part)}.`, ...dropped] }, now());
+      endStep(db, prStep, "ok", openedDetail(created, targetOf(t, part)), now());
       const cur = taskRow(db, id) as TaskRow;
       const p = advancePart(db, { task: id, version: cur.version, part: part.id }, { type: "PR_OPENED" }, {}, now());
       if (p.status !== 200) return p.error;
@@ -639,8 +666,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     let pf: Awaited<ReturnType<typeof preflight>>;
     try {
       // spec.md section 6.16.7: the pre-flight before each push, with the lease of each row. A merged branch takes no push.
-      const leased = merged ? all.filter((r) => want.includes(r.taskRepo)) : all;
-      pf = await beforePush(db, t, part, leased);
+      const listed = all.filter((r) => want.includes(r.taskRepo));
+      const sends = [...listed, ...childPushes(all, listed)].some((r) => r.pushed !== r.head);
+      pf = await beforePush(db, t, part, merged ? listed : all, sends);
     } catch (e) {
       pf = { kind: "preflight", step: null, text: `Needs you: the pre-flight failed. ${noUrl((e as Error).message)}` };
     } finally {
@@ -714,10 +742,12 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // The pre-flight before the pushes of rows (spec.md section 6.16.7), with the lease of each row. The app can stop after the server took a
   // push and before the app stored it. The branch is then exactly at the commit of the row, and the app stores that push here. The rules of
-  // push.ts still hold, and a branch with a PR that the app did not create is never such a push.
-  function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[]) {
+  // push.ts still hold, and a branch with a PR that the app did not create is never such a push. sends: false when the click only creates
+  // PRs. A branch that somebody else moved after the push of the app then stops nothing (AC-PRG68), because no lease is used.
+  function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[], sends = true) {
     const landed = (taskRepo: number, head: string) => {
       const r = rows.find((x) => x.taskRepo === taskRepo);
+      if (!sends && r?.head && r.pushed === r.head) return true;
       if (!r || r.head !== head) return false;
       if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return false;
       if (db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch })) return false;
@@ -775,6 +805,22 @@ export function createPrOpener(deps: OpenPrDeps) {
     return first;
   }
 
+  // spec.md AC-PRG68: why the PR grant does not create the PR of a row: its branch on the server is not at the pushed commit, or the app
+  // cannot read it. null: it can, or the row takes no create.
+  async function notAtPushed(db: Database, id: number, partId: number, taskRepo: number): Promise<string | null> {
+    const r = fresh(db, id, partId).rows.find((x) => x.taskRepo === taskRepo) as PrRow;
+    if (!takesCreate(r)) return null;
+    try {
+      const heads = await remoteBranches(deps.review.dataDir, await deps.review.taskRemote(r.project, r.repo), r.branch);
+      return heads.get(r.branch) === r.head
+        ? null
+        : `The branch ${r.branch} of ${nameOf(r)} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+    } catch (e) {
+      log(`Task ${id}: cannot read ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
+      return `The app could not read the branch ${r.branch} of ${nameOf(r)} on the server. Open the PR to go on.`;
+    }
+  }
+
   async function runRows(
     db: Database,
     id: number,
@@ -806,14 +852,17 @@ export function createPrOpener(deps: OpenPrDeps) {
     const urls = new Map<number, string>();
     let opened = 0;
     for (const taskRepo of order) {
+      // No await may come between this read and the create, so the check for a Stop comes after it.
+      const other = grant ? await notAtPushed(db, id, partId, taskRepo) : null;
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
-      if (halted()) {
-        refuse(db, id, partId, STOPPED_OPENING);
+      const stop = halted() ? STOPPED_OPENING : other;
+      if (stop) {
+        refuse(db, id, partId, stop, stop === other ? r : undefined);
         if (opened) void deps.syncNow();
         return;
       }
-      if (r.remotePr !== null || !r.head || r.pushed !== r.head) continue;
+      if (!takesCreate(r)) continue;
       const step = insertStep(db, { task: id, part: partId, kind: "pr", item: nameOf(r) }, now());
       changed(id);
       try {
@@ -832,11 +881,7 @@ export function createPrOpener(deps: OpenPrDeps) {
           reviewers: own?.reviewers ?? [],
         });
         if (res.pr.webUrl) urls.set(r.taskRepo, res.pr.webUrl);
-        const created = {
-          prId: res.pr.ref.id,
-          dropped: res.status === "created" ? res.dropped : [],
-          head: res.status === "created" ? r.head : null,
-        };
+        const created = createdOf(res, r.head as string, r);
         opened++;
         if (r.role === "main") linkMain(db, t, part, created, step);
         else linkSub(db, id, r, created, step);
@@ -860,8 +905,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     db.transaction(() => {
       db.query(Q.subLinked).run({ part: r.part, repo: r.taskRepo, pr: row.id, remote: created.prId });
       if (created.head) recordDescriptionHead(db, row.id, created.head);
-      const dropped = created.dropped.length ? [`Bitbucket did not add these reviewers: ${created.dropped.join(", ")}.`] : [];
-      endStep(db, step, "ok", { notes: [`Opened PR #${created.prId} into ${r.baseBranch} of ${nameOf(r)}.`, ...dropped] }, now());
+      endStep(db, step, "ok", openedDetail(created, `${r.baseBranch} of ${nameOf(r)}`), now());
       // add-repo.md section 4.5: the last late PR ends the task. The guard refuses while another late repository or a checklist row is left.
       const version = (taskRow(db, id) as TaskRow).version;
       if (!db.query(Q.live).get({ task: id })) advance(db, { task: id, version }, { type: "ALL_MERGED" }, {}, now());
@@ -1272,7 +1316,8 @@ export function createPrOpener(deps: OpenPrDeps) {
           const row = followKey(db, { project: t.project, repo: t.repo, pr_id: res.pr.ref.id });
           reopened(row.id, res.pr.ref.id);
           if (res.status === "created") recordDescriptionHead(db, row.id, part.pushed);
-          return end(null, `Opened PR #${res.pr.ref.id} into ${to}.`);
+          endStep(db, step, "ok", openedDetail(createdOf(res, part.pushed as string, t), to), now());
+          return null;
         }
         reopened(part.pr as number, ref.id);
       }

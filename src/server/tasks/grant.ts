@@ -30,6 +30,9 @@ const Q = {
   busy: "SELECT 1 FROM task_step WHERE task = $task AND state IN ('waiting', 'running')",
   tried: `SELECT json_extract(detail_json, '$.notes[0]') AS note FROM task_step WHERE part = $part AND kind IN ('push', 'pr')
     ORDER BY id DESC LIMIT 1`,
+  // An app end during a push or a create: tasks.ts recoverTasks ends the step without a note. The one-PR route names the branch.
+  cut: `SELECT 1 FROM task_step WHERE part = $part AND kind = $kind AND state = 'failed' AND (item = $name OR item = $branch)
+    AND COALESCE(json_array_length(detail_json, '$.notes'), 0) = 0`,
   // The newest follow-up after the last "Start again". lost: a Stop undid it, or it never ended ok. A row with nothing to fix lost nothing.
   // unchanged: it ended ok and changed no file. A fix row stores no result, so its missing commit tells.
   request: `SELECT state = 'failed' AS failed, (state IN ('cancelled', 'failed') OR json_extract(detail_json, '$.undone') = 1)
@@ -136,7 +139,8 @@ export function createGrant(deps: GrantDeps) {
     if (loop.running(id) || prs.opening(id) || db.query(Q.busy).get({ task: id })) return "wait";
     // G4, before G2: a failed row has another wait than "open-pr".
     const tried = db.query(Q.tried).get({ part: partId }) as { note: string | null } | null;
-    if (tried) return { text: NOTES.has(tried.note ?? "") ? tried.note : partly(prRows(db, t, part)), failed: openingFailed(db, partId) };
+    if (tried)
+      return { text: NOTES.has(tried.note ?? "") ? tried.note : partly(db, prRows(db, t, part)), failed: openingFailed(db, partId) };
     // G2
     if (!rowDto(db, t, me()).progress.waits.some((w) => w.part === partId && w.kind === "open-pr")) return { text: null };
     // G14
@@ -170,8 +174,9 @@ export function createGrant(deps: GrantDeps) {
     return { t, part, rows, gate, unchanged: !!request?.unchanged, stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]) };
   }
 
-  // AC-PRG42: an opening that ended between two steps, such as at an app end, has no failed row. null: a failed row has its error.
-  function partly(rows: PrRow[]): string | null {
+  // AC-PRG42: an opening that ended between two steps, such as at an app end, has no failed row. null: a failed row has its error. The
+  // server can hold a push or a PR whose step was cut, so the sentence does not deny it.
+  function partly(db: Database, rows: PrRow[]): string | null {
     if (rows.some((r) => r.state === "failed" && r.error !== null)) return null;
     const list = (of: (r: PrRow) => boolean) =>
       names(
@@ -179,12 +184,20 @@ export function createGrant(deps: GrantDeps) {
         "repositories",
       );
     const open = list((r) => r.remotePr !== null);
-    const pushed = list((r) => r.remotePr === null && r.pushed !== null);
-    const rest = list((r) => r.remotePr === null && r.pushed === null);
+    const cut = (r: PrRow, kind: "push" | "pr") => {
+      const name = `${r.project}/${r.repo}`;
+      return !!db.query(Q.cut).get({ part: r.part, kind, name, branch: r.role === "main" ? r.branch : name });
+    };
+    const pushed = list((r) => r.remotePr === null && r.pushed !== null && !cut(r, "pr"));
+    const created = list((r) => r.remotePr === null && r.pushed !== null && cut(r, "pr"));
+    const sent = list((r) => r.remotePr === null && r.pushed === null && cut(r, "push"));
+    const rest = list((r) => r.remotePr === null && r.pushed === null && !cut(r, "push"));
     return [
       "The opening stopped before the end.",
       ...(open ? [`PR open: ${open}.`] : []),
       ...(pushed ? [`Branch pushed, no PR: ${pushed}.`] : []),
+      ...(created ? [`Branch pushed, PR not confirmed: ${created}.`] : []),
+      ...(sent ? [`Push not confirmed: ${sent}.`] : []),
       ...(rest ? [`Not pushed: ${rest}.`] : []),
       "Open the PR to go on.",
     ].join(" ");

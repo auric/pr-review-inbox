@@ -320,7 +320,7 @@ export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string
   const m = await multiRepo(root, fake, other ? { extraLinks: { other: other.base }, extraModules: { other: "../other.git" } } : {});
   if (other) {
     m.remotes.other = other.remote;
-    m.forges.other = repoWrites(fake, "PROJ", "other");
+    m.forges.other = repoWrites(fake, "PROJ", "other", { remote: other });
   }
   const appBase = o.appBase ?? "main";
   if (appBase !== "main") await git(["--git-dir", m.app.remote, "update-ref", `refs/heads/${appBase}`, m.app.base], { env: m.app.env });
@@ -397,7 +397,7 @@ export async function addedTask(
   cleanups.push(() => fake.stop());
   const appRepo = await bareRepo(root, "app", { "README.md": "app\n", "src/app.ts": "export const app = 1;\n" });
   const lib = await bareRepo(root, "lib", { "lib.c": "int lib;\n", "CLAUDE.md": "lib rules\n" });
-  const forges = { app: repoWrites(fake, "PROJ", "app"), lib: repoWrites(fake, "PROJ", "lib") };
+  const forges = { app: repoWrites(fake, "PROJ", "app", { remote: appRepo }), lib: repoWrites(fake, "PROJ", "lib", { remote: lib }) };
   const remotes: Record<string, string> = { app: appRepo.remote, lib: lib.remote };
   const remote = async (project: string, repo: string) => {
     const url = remotes[repo];

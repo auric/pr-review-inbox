@@ -28,7 +28,7 @@ import { ADOPTED, advancePart, partDocsOf, type TaskRow, taskDto, taskRow } from
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDiffDto } from "../../src/shared/dto";
 import { specResult, stepDetail, type TaskBlocked } from "../../src/shared/task";
-import { FAKE_TOKEN, FAKE_USER, forgeMerge, type Reply, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
+import { FAKE_TOKEN, FAKE_USER, forgeMerge, key, type Reply, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
@@ -151,7 +151,7 @@ async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {
     seq: { review: [{ review: CLEAN }], ...o.seq },
   });
   const fake = startFakeBitbucket();
-  const w = repoWrites(fake, "PROJ", "repo");
+  const w = repoWrites(fake, "PROJ", "repo", { remote: r });
   const dataDir = join(root, "data");
   writeConfig(dataDir, { baseUrl: fake.url, userSlug: FAKE_USER, notifications: false, taskPlanCheck: false });
   const secrets = createSecrets(null);
@@ -579,6 +579,35 @@ describe("the move after the lower part merged (spec.md section 6.20.10)", () =>
     SLOW,
   );
 });
+
+test(
+  "AC-PRG69: Bitbucket refuses to open the PR of B again: the new PR at a commit of a colleague has its line",
+  async () => {
+    const s = await setup();
+    await s.mergeA({ squash: false });
+    s.merged("pr");
+    const pr = s.prOf(s.pB) as NonNullable<ReturnType<S["prOf"]>>;
+    pr.state = "DECLINED";
+    s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: s.pB });
+    await newCommit(s, s.pB, 2, B, { "src/b.txt": "b2\n" });
+    s.fake.routes[key("POST", `${s.w.path}/pull-requests/${pr.id}/reopen`)] = { status: 409, body: { errors: [{ message: "No." }] } };
+    const url = key("POST", `${s.w.path}/pull-requests`);
+    const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+    s.fake.routes[url] = async (req) => {
+      const ref = `refs/heads/${B}`;
+      await s.r.g(["update-ref", ref, await s.r.g(["commit-tree", `${ref}^{tree}`, "-p", ref, "-m", "A colleague"])]);
+      return post(req);
+    };
+    expect((await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).status).toBe(202);
+    const id = s.part(s.pB).remote_pr;
+    expect(id).not.toBe(pr.id);
+    const row = taskDto(s.db, taskRow(s.db, s.task) as NonNullable<ReturnType<typeof taskRow>>).prs.find((x) => x.part === s.pB);
+    expect(row?.otherHead).toBe(
+      `PR #${id} of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.`,
+    );
+  },
+  SLOW,
+);
 
 describe("the push guard (spec.md sections 6.20.2 and 6.20.12)", () => {
   test(

@@ -2025,6 +2025,10 @@ describe("the row states of Push and open PRs (spec.md section 6.16.8)", () => {
     expect(prRowLook(opened(LIB, 41), [], null)).toEqual({ state: "open", text: "PR #41 open" });
     expect(prRowLook({ ...opened(LIB, 41), state: "merged" }, [], null)).toEqual({ state: "open", text: "PR #41 merged" });
     expect(prRowLook({ ...LIB, state: "failed", error: "Refused." }, [], null)).toEqual({ state: "failed", text: "Failed: Refused." });
+    // spec.md AC-PRG42: an app end cut the push, so the server can hold the branch. A refused push has its note.
+    expect(prRowLook(LIB, [push(8, "failed")], null)).toEqual({ state: "waiting", text: "Push not confirmed" });
+    const refused = { ...push(8, "failed"), detail: stepDetail.parse({ notes: ["Refused."] }) };
+    expect(prRowLook(LIB, [refused], null)).toEqual({ state: "waiting", text: "Not pushed" });
   });
 
   test("a sent row waits until a step of its repository ends after the send, so an old failure does not show again", () => {

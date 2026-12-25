@@ -1019,6 +1019,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           </div>
           {view.red?.shown?.ci && <RedProof ci={view.red.shown.ci} name={view.red.shown.name} />}
           {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
+          {/* spec.md AC-PRG69: each PR that opened at another commit than the pushed one. */}
+          {(subs ? rows : t.prs).map(
+            (r) =>
+              r.otherHead && (
+                <p key={`${r.part}:${r.taskRepo}`} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                  {r.otherHead}
+                </p>
+              ),
+          )}
           {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
           {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
           {waiting && (
@@ -1866,7 +1875,8 @@ export function Content(props: {
 
   if (screen === "pr") {
     const p = partsPlan(t) ? part : [...t.parts].reverse().find((x) => x.remotePr !== null);
-    const notes = t.steps.find((s) => s.kind === "pr" && s.state === "ok")?.detail.notes ?? [];
+    // otherHead has its place under the status.
+    const { notes = [], otherHead } = t.steps.find((s) => s.kind === "pr" && s.state === "ok")?.detail ?? {};
     return box(
       <>
         {p?.remotePr != null && (
@@ -1883,11 +1893,14 @@ export function Content(props: {
           </p>
         )}
         {p && partRows(t, p).some((r) => r.noReview) && <p className="m-0 text-sm text-ink-2">{NO_REVIEW}</p>}
-        {notes.slice(1).map((n) => (
-          <p key={n} className="m-0 text-sm text-ink-2">
-            {n}
-          </p>
-        ))}
+        {notes
+          .slice(1)
+          .filter((n) => n !== otherHead)
+          .map((n) => (
+            <p key={n} className="m-0 text-sm text-ink-2">
+              {n}
+            </p>
+          ))}
       </>,
       "Pull request",
     );

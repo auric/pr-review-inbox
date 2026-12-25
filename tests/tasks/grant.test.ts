@@ -24,9 +24,9 @@ import {
   setPrGrant,
   taskDto,
 } from "../../src/server/tasks/tasks";
-import { taskDir } from "../../src/server/tasks/worktree";
+import { gitSync, taskDir } from "../../src/server/tasks/worktree";
 import { rowStatus } from "../../src/shared/task-status";
-import { key } from "../support/fake-bitbucket";
+import { key, type Reply } from "../support/fake-bitbucket";
 import { point, review } from "./loop-fixture";
 import * as fixture from "./update-fixture";
 import { BRANCH, cleanup, KEY, remoteCommit, SLOW, until } from "./update-fixture";
@@ -1859,6 +1859,170 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await tell(s, "Use blue now.");
       await w.rest(() => s.part().state === "pr_open");
       expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  // A commit of a colleague on the task branch of a remote. It blocks, so no step of the app runs in between.
+  const colleague = (r: { remote: string; env: Record<string, string> }) => {
+    const g = (...args: string[]) => gitSync(["--git-dir", r.remote, ...args], r.env).trim();
+    const ref = `refs/heads/${BRANCH}`;
+    const commit = g("commit-tree", `${ref}^{tree}`, "-p", ref, "-m", "A colleague");
+    g("update-ref", ref, commit);
+    return commit;
+  };
+  const rowOf = (s: S, repo: string) => taskDto(s.db, s.t()).prs.find((r) => r.repo === repo);
+  // Runs f once, when the create of a repository comes to the server, before the server makes the PR.
+  const atCreate = (s: S, repo: string, f: () => void) => {
+    const url = key("POST", `/rest/api/1.0/projects/PROJ/repos/${repo}/pull-requests`);
+    const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+    s.fake.routes[url] = async (req) => {
+      s.fake.routes[url] = post;
+      f();
+      return post(req);
+    };
+  };
+  const HOLDS = (repo: string) =>
+    `The branch ${BRANCH} of PROJ/${repo} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+  const OTHER = (repo: string) =>
+    `PR #101 of PROJ/${repo} is not at the commit that the app pushed. Look at its commits before you merge it.`;
+
+  for (const at of ["lib", "app"] as const)
+    test(
+      `a push of a colleague to ${at} before its create: no PR of it, and the row says why; the click opens it (AC-PRG68, AC-PRG69)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        setGrant(s, true);
+        await reviewed(s);
+        let foreign = "";
+        // The opener reads the provider after the last push, before the first create.
+        const lookup = () => {
+          if (at === "lib" && !foreign && opening(s).includes("push:PROJ/app:ok")) foreign = colleague(s.m.lib);
+        };
+        if (at === "app")
+          atCreate(s, "lib", () => {
+            foreign = colleague(s.m.app);
+          });
+        const w = wire(s, { lookup });
+        poke(s);
+        await w.rest(() => opening(s).includes(`push:PROJ/${at}:failed`) || s.part().state === "pr_open");
+        const pushes = ["push:PROJ/lib:ok", "push:PROJ/app:ok"];
+        expect(opening(s)).toEqual([...pushes, ...(at === "app" ? ["pr:PROJ/lib:ok"] : []), `push:PROJ/${at}:failed`]);
+        expect([foreign.length, s.part().state, rowOf(s, at)?.error]).toEqual([40, "self_reviewed", HOLDS(at)]);
+        expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
+        // One try, also after a restart.
+        const sent = creates(s).length;
+        const next = w.make();
+        next.recover(s.db);
+        await w.rest(undefined, next);
+        expect(creates(s)).toHaveLength(sent);
+
+        await click(s, w);
+        expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual(
+          at === "lib" ? [OTHER("lib"), undefined] : [undefined, OTHER("app")],
+        );
+        expect(await remoteHead(s.m[at])).toBe(foreign);
+      },
+      SLOW,
+    );
+
+  test(
+    "a push of a colleague during the create: the PR stays, and the part says it until the app pushes again (AC-PRG69)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      let foreign = "";
+      atCreate(s, "lib", () => {
+        foreign = colleague(s.m.lib);
+      });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open");
+      expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual([OTHER("lib"), undefined]);
+      expect(s.steps().find((x) => x.kind === "pr" && x.item === "PROJ/lib")?.detail.notes).toContain(OTHER("lib"));
+      expect([creates(s).length, await remoteHead(s.m.lib)]).toEqual([2, foreign]);
+      expect([...(s.m.forges.lib?.prs.values() ?? [])].map((p) => p.state)).toEqual(["OPEN"]);
+      const push = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" }, Date.now());
+      endStep(s.db, push, "failed", { notes: ["No."] }, Date.now());
+      expect(rowOf(s, "lib")?.otherHead).toBe(OTHER("lib"));
+      endStep(s.db, push, "ok", {}, Date.now());
+      expect(rowOf(s, "lib")?.otherHead).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "Continue on a branch: the grant waits, and the click tells about a commit of a colleague (AC-PRG11, AC-PRG69)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const { app } = s.m;
+      await git(["--git-dir", app.remote, "update-ref", `refs/heads/${BRANCH}`, app.base], { env: app.env });
+      s.db.query("UPDATE task_part SET pushed = $c").run({ c: app.base });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect([opening(s), held(s)]).toEqual([[], "A branch of this part is on the server already. Look at the change, then open the PR."]);
+      atCreate(s, "app", () => colleague(app));
+      await click(s, w);
+      expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual([undefined, OTHER("app")]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the app cannot read the branch before a create: it waits for the click, and the click needs no such read (AC-PRG68)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const real = s.jobs.taskRemote;
+      let down = 0;
+      const w = wire(s);
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (opening(s).at(-1) !== "push:PROJ/app:ok") return real(p, r);
+        down++;
+        throw new Error("The server is down.");
+      }) as typeof real;
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/lib:failed") || s.part().state === "pr_open");
+      expect(opening(s)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:ok", "push:PROJ/lib:failed"]);
+      expect([creates(s).length, down, rowOf(s, "lib")?.error]).toEqual([
+        0,
+        1,
+        `The app could not read the branch ${BRANCH} of PROJ/lib on the server. Open the PR to go on.`,
+      ]);
+      // The pre-flight of the click reads both branches. Each later read fails.
+      let reads = 0;
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (++reads > 2) throw new Error("The server is down.");
+        return real(p, r);
+      }) as typeof real;
+      await click(s, w);
+      expect(reads).toBe(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "an app end after the server took a push: the reason does not say that the branch is not there (AC-PRG42)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      // tasks.ts recoverTasks ends a cut step as failed, without a note.
+      const cut = (kind: "push" | "pr") =>
+        endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind, item: "PROJ/lib" }, Date.now()), "failed", {}, Date.now());
+      cut("push");
+      const w = wire(s);
+      setGrant(s, true);
+      w.grant.recover(s.db);
+      await w.rest(() => held(s) !== undefined);
+      const start = "The opening stopped before the end.";
+      const end = "Not pushed: PROJ/app. Open the PR to go on.";
+      expect(held(s)).toBe(`${start} Push not confirmed: PROJ/lib. ${end}`);
+      s.db.query("UPDATE task_pr SET pushed = head, state = 'pushed'").run();
+      cut("pr");
+      w.grant.recover(s.db);
+      await w.rest();
+      expect(held(s)).toBe(`${start} Branch pushed, PR not confirmed: PROJ/lib. ${end}`);
     },
     SLOW,
   );

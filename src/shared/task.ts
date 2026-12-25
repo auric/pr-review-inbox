@@ -1138,6 +1138,8 @@ export const stepDetail = z.object({
   // spec.md AC-PRG50: the commits that the app made after this row and that no commit row holds yet. A lock or an app end can stop the app
   // between such a commit and its row.
   ownCommits: z.array(z.string()).default([]),
+  // spec.md AC-PRG69: a pr or retarget row. The line of TaskPrDto.otherHead. It is in notes too.
+  otherHead: z.string().optional(),
   // task-builder-v2.md section 7.6: the files that the run left in ./out and the app kept. null: none, or a row from before.
   out: outDetail.nullable().default(null),
   // spec.md section 6.18.6.

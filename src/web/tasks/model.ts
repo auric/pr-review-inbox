@@ -2230,7 +2230,12 @@ export function prRowLook(r: TaskPrDto, steps: readonly TaskStepDto[], sentAt: n
     s.state !== "waiting";
   if (sentAt !== null && !steps.some(ended)) return { state: "waiting", text: r.waits ? `Waits for ${r.waits}` : "Waiting" };
   if (r.state === "failed") return { state: "failed", text: r.error ? `Failed: ${r.error}` : "Failed" };
-  return { state: "waiting", text: r.state === "pushed" ? "Pushed, no PR yet" : "Not pushed" };
+  if (r.state === "pushed") return { state: "waiting", text: "Pushed, no PR yet" };
+  // spec.md AC-PRG42: an app end during a push ends its step without a note, and the server can hold the branch.
+  const cut = steps.some(
+    (s) => s.part === r.part && s.kind === "push" && s.item === name && s.state === "failed" && !s.detail.notes.length,
+  );
+  return { state: "waiting", text: r.pushed === null && cut ? "Push not confirmed" : "Not pushed" };
 }
 
 // A submodule pin that a row moves: the gitlink folder and its old and new commit (TaskDiffDto subs).

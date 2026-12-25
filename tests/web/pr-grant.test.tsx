@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { TaskDto, TaskPartDto, TaskPrDto, TaskQuestionDto, TaskStepDto } from "../../src/shared/dto";
+import type { MetaDto, TaskDto, TaskPartDto, TaskPrDto, TaskQuestionDto, TaskStepDto } from "../../src/shared/dto";
 import { BLOCKED_KINDS, GRANT_BASE, stepDetail } from "../../src/shared/task";
 import { grantLine as lineOf, NO_REVIEW, noReviewText, rowStatus, shownView, subtaskRows } from "../../src/web/tasks/model";
 import { GrantFolder, GrantPoints } from "../../src/web/tasks/OwnPoints";
@@ -17,7 +17,7 @@ import { NOW, PLAN, part, prRow, step, task } from "../support/task-samples";
 const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
-const { Content } = await import("../../src/web/tasks/TaskView");
+const { Content, TaskView } = await import("../../src/web/tasks/TaskView");
 const { Assumptions } = await import("../../src/web/tasks/Assumptions");
 const { send } = await import("../../src/web/tasks/data");
 if (stub) delete g.document;
@@ -308,6 +308,40 @@ describe("no complete own review", () => {
     expect(noReviewText([lib, main])).toBe(" No complete own review of PROJ/repo ran at this commit.");
     expect(noReviewText([lib])).toBe("");
   });
+});
+
+// spec.md AC-PRG69. tests/tasks/grant.test.ts covers when the server sends the line.
+test("a PR at another commit than the pushed one: one line under the status, for one and for several repositories", () => {
+  const line = "PR #5 of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.";
+  const main = prRow({ taskRepo: 1, repo: "repo", state: "pr_open", remotePr: 5, otherHead: line });
+  const lib = prRow({ taskRepo: 2, repo: "lib", state: "pr_open", remotePr: 4 });
+  const p = { state: "pr_open" as const, remotePr: 5 };
+  const detail = stepDetail.parse({
+    notes: ["Opened PR #5 into main.", "Bitbucket did not add these reviewers: x.", line],
+    otherHead: line,
+  });
+  const steps = [step({ id: 9, kind: "pr", state: "ok", part: 7, detail })];
+  const meta = {
+    runner: { short: R },
+    forge: { name: "Forge" },
+    context: [],
+    profiles: [{ id: "general", name: "General", kind: "review" }],
+  } as unknown as MetaDto;
+  const html = (prs: TaskPrDto[]) => {
+    const client = new QueryClient();
+    const t = ready({ state: "ready", settings: {}, steps }, p, prs);
+    client.setQueryData(["task", t.id], t);
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <TaskView id={t.id} meta={meta} at={null} onPr={() => {}} onSection={() => {}} />
+      </QueryClientProvider>,
+    );
+  };
+  // The Log tab holds the note too, so the count is that of the page above it.
+  const above = (h: string) => h.slice(0, h.indexOf('role="tablist"'));
+  for (const prs of [[main], [lib, main]]) expect(above(html(prs)).split(line)).toHaveLength(2);
+  expect(html([main])).toContain("did not add these reviewers");
+  expect(above(html([{ ...main, otherHead: undefined }]))).not.toContain(line);
 });
 
 describe("the tick of the plan page", () => {

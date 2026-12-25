@@ -433,6 +433,17 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   const steps = db
     .query("SELECT kind, state, item, detail_json FROM task_step WHERE part = $part AND kind IN ('push', 'pr') ORDER BY id DESC")
     .all({ part: part.id }) as { kind: "push" | "pr"; state: string; item: string | null; detail_json: string }[];
+  // AC-PRG69: a retarget row counts only when it opened a new PR at another commit. A good push ends the line.
+  const ended = db
+    .query(
+      `SELECT item, json_extract(detail_json, '$.otherHead') AS other FROM task_step WHERE part = $part AND state = 'ok'
+      AND (kind IN ('push', 'pr') OR (kind = 'retarget' AND json_extract(detail_json, '$.otherHead') IS NOT NULL)) ORDER BY id DESC`,
+    )
+    .all({ part: part.id }) as { item: string | null; other: string | null }[];
+  const otherHead = (state: TaskPrDto["state"], items: string[]) => {
+    const text = state === "pr_open" && ended.find((s) => s.item !== null && items.includes(s.item))?.other;
+    return text ? { otherHead: text } : null;
+  };
   const newest = (items: string[]) => steps.find((s) => s.item !== null && items.includes(s.item));
   const running = (items: string[]) => {
     const s = newest(items);
@@ -470,6 +481,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       ...((p.head === p.base_commit || (p.state === "merged" && p.head !== p.pushed && p.head === p.source_head)) && {
         same: true as const,
       }),
+      ...otherHead(p.state, [`${r.project}/${r.repo}`]),
       parent: r.parent,
       depth: r.depth,
       access: r.access,
@@ -509,6 +521,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     running: running(items),
     pointer: null,
     waits: null,
+    ...otherHead(state, items),
     parent: null,
     depth: 0,
     access: main.access,

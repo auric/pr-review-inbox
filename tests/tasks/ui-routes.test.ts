@@ -126,7 +126,7 @@ async function setup(o: { seq?: FakeScenario["seq"]; budget?: number } = {}) {
     },
   });
   const fake = startFakeBitbucket();
-  const writes = repoWrites(fake, "PROJ", "repo");
+  const writes = repoWrites(fake, "PROJ", "repo", { remote: r });
   const dataDir = join(root, "data");
   writeConfig(dataDir, { baseUrl: fake.url, userSlug: FAKE_USER, notifications: false, taskPlanCheck: false });
   const secrets = createSecrets(null);
@@ -212,11 +212,18 @@ async function setup(o: { seq?: FakeScenario["seq"]; budget?: number } = {}) {
       (x) => x.trim(),
       () => null,
     );
+  // A commit of somebody else on top of the branch on the server.
+  const colleague = async (branch: string) => {
+    const g = (...args: string[]) => git(["--git-dir", r.remote, ...args], { env: r.env }).then((x) => x.trim());
+    const commit = await g("commit-tree", `refs/heads/${branch}^{tree}`, "-p", `refs/heads/${branch}`, "-m", "A colleague");
+    await g("update-ref", `refs/heads/${branch}`, commit);
+    return commit;
+  };
   const build = async () => {
     expect((await post("/resume")).status).toBe(200);
     return settle();
   };
-  return { db, task, json, get, post, settle, flow, build, writes, remoteHead, syncs: () => syncs, fake };
+  return { db, task, json, get, post, settle, flow, build, writes, remoteHead, colleague, syncs: () => syncs, fake };
 }
 
 describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
@@ -297,6 +304,27 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
       s.fake.routes[create] = real as NonNullable<typeof real>;
       const retry = await s.post(`/parts/${part.id}/pr`, { reviewers: [] });
       expect([retry.status, retry.body.state]).toEqual([200, "ready"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG69: a colleague pushed after the push of the app: the click still opens the PR, pushes nothing, and says it in one line",
+    async () => {
+      const s = await setup();
+      const ready = await s.build();
+      const part = ready.parts[0] as TaskDto["parts"][number];
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/repo/pull-requests");
+      const real = s.fake.routes[create];
+      s.fake.routes[create] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      expect((await s.post(`/parts/${part.id}/pr`, { reviewers: [] })).status).toBe(502);
+      s.fake.routes[create] = real as NonNullable<typeof real>;
+      const foreign = await s.colleague(part.branch);
+      const r = await s.post(`/parts/${part.id}/pr`, { reviewers: [] });
+      expect([r.status, r.body.state, await s.remoteHead(part.branch)]).toEqual([200, "ready", foreign]);
+      const line = "PR #101 of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.";
+      expect(r.body.prs.map((x) => x.otherHead)).toEqual([line]);
+      expect(r.body.steps.find((x) => x.kind === "push")?.detail.notes).toEqual([`The app pushed ${part.head} to ${part.branch} before.`]);
     },
     SLOW,
   );

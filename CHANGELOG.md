@@ -5,6 +5,11 @@
 - Build a Jira task: Claude can now ask for another repository while the pull request is open. This works from your message, from a run on the comments, and from a build fix. After "Add the repository", the run starts again, and the new repository gets its own pull request button.
 - Build a Jira task: Claude can change files and then ask a question or ask to run a command. The app now checks and commits these files also when the next run changes nothing more. Before, they stayed in the folder of the task.
 - Build a Jira task: when the pull request merged or was declined before your answer, your answer starts no new run. The page tells you when changes of Claude are not committed and where to find them.
+- Build a Jira task: when several parts wait for you, each of your messages now runs again after you act on every reason. Before, only the message of the first question ran, or none.
+- Build a Jira task: when the pull request merges and the task ends while Claude waits for your answer, the page tells you when changes of Claude are not committed. "Close the task" names each repository with such changes.
+- Build a Jira task: when somebody else pushed to the branch before the pull request opened, the Task view says so in one line. Before, the pull request held commits that the app never saw, and nothing told you.
+- Build a Jira task: when the app pushed a branch but opened no pull request, your next click opens it also after somebody else pushed to that branch. Before, the app refused with "Get their commits first".
+- Build a Jira task: when the app ends during a push of a submodule, "Push and open PRs" says "Push not confirmed". Before, it said "Not pushed", also when the branch was on the server.
 - After the pull request of a submodule merged, "Update from" takes the newer submodule commit of the base branch. Before, the update stopped or could move the submodule back to the commit of the task.
 - "Point <repo> at the merged commit" pushes nothing when the pull request of that repository merged or was declined in the meantime.
 - Build a Jira task: the suggested reviewers come from your newest pull request in the repository. Before, an older pull request that the app stored later could win.
