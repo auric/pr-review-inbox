@@ -192,6 +192,8 @@ export type ClaudeScenario = {
   // task: a run without subagents for the task runs (docs/plans/review-v2/spec.md section 6.2).
   stream: "tree" | "schema" | "limit" | "gaps" | "session" | "task";
   hang?: boolean;
+  // The pause before each stream line. The page gets time to leave the PR before the run ends.
+  delayMs?: number;
   replies?: unknown;
   rereview?: unknown;
   answered?: unknown;

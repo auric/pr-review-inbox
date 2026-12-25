@@ -284,7 +284,7 @@ test("a review run end notifies with its result; a failed run says why; a click 
   const word = found === "1" ? "finding" : "findings";
   await expect.poll(runNotes).toEqual([{ title: TITLE.a, body: `${KEY}: review done, ${found} ${word}`, tag: KEY }]);
 
-  await control("claude", { stream: "limit" });
+  await control("claude", { stream: "limit", delayMs: 300 });
   await review();
   await park(page);
   await expect.poll(async () => (await runNotes()).length, { timeout: 60_000 }).toBe(2);

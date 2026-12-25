@@ -163,6 +163,19 @@ export async function started(res: {
   throw new ApiError(409, body.error ?? text);
 }
 
+// The detail of a run can show its end before the runs list does (jobs.ts NOTIFY_MS). A run leaves "running" only once, so the end wins.
+export function showStarted(qc: QueryClient, pr: number, run: RunDto) {
+  qc.setQueryData<RunDto[]>(["runs", "pr", pr], (old) => [
+    run,
+    ...(old ?? [])
+      .filter((x) => x.id !== run.id)
+      .map((x) => {
+        const d = x.status === "running" ? qc.getQueryData<RunDetail>(["run", x.id])?.run : undefined;
+        return d && d.status !== "running" ? { ...d, stale: x.stale } : x;
+      }),
+  ]);
+}
+
 export function useStart<A>(pr: number, post: (a: A) => Promise<StartResult>) {
   const qc = useQueryClient();
   return useMutation({
@@ -170,7 +183,7 @@ export function useStart<A>(pr: number, post: (a: A) => Promise<StartResult>) {
     onSuccess: (r) => {
       // A refused start shows that the slots data is old.
       if (!("run" in r)) return void qc.invalidateQueries({ queryKey: ["runs", "slots"] });
-      qc.setQueryData<RunDto[]>(["runs", "pr", pr], (old) => [r.run, ...(old ?? []).filter((x) => x.id !== r.run.id)]);
+      showStarted(qc, pr, r.run);
       qc.invalidateQueries({ queryKey: ["runs"] });
     },
   });

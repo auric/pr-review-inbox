@@ -175,6 +175,7 @@ function setClaude(c: ClaudeScenario) {
     fixture: STREAMS[c.stream],
     exitCode: c.stream === "limit" ? 1 : 0,
     hang: c.hang,
+    delayMs: c.delayMs,
     replies: c.replies,
     rereview: c.rereview,
     answered: c.answered,
