@@ -92,6 +92,8 @@ export function ListPane(props: {
   following: boolean;
   followError: string | null;
   banner: React.ReactNode;
+  // It scrolls away with the rows (ReviewAll.tsx).
+  line: React.ReactNode;
   filterRef: Ref<HTMLInputElement>;
   // An empty filter result: the first other inbox view with matches, and the actions of the message.
   elsewhere: { view: View; n: number } | null;
@@ -208,6 +210,7 @@ export function ListPane(props: {
       </header>
       <div>{props.banner}</div>
       <div className="relative overflow-auto overscroll-contain" id="rows" tabIndex={-1}>
+        {props.line}
         {props.candidate && (
           <div className="grid gap-1 border-b bg-pane px-4 py-2.5">
             <button

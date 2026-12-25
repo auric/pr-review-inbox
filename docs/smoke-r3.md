@@ -1,6 +1,6 @@
 # Release 3 manual smoke test: Fix it, Jira Markdown, and Jira attachments
 
-This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md). Part Q checks the Judge comments panel and "Tell Claude…" (docs/plans/judge-panel.md, docs/plans/judge-feedback.md). Part R checks Files since your review (docs/plans/diff-since-review.md).
+This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md). Part Q checks the Judge comments panel and "Tell Claude…" (docs/plans/judge-panel.md, docs/plans/judge-feedback.md). Part R checks Files since your review (docs/plans/diff-since-review.md). Part S checks "Review them…" and the waiting reviews (docs/plans/review-v2/review-queue.md).
 
 ## Rules
 
@@ -11,7 +11,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 - Use a new, empty data folder. Never use the data folder of your daily instance.
 - The app never pushes. Each push in this test is your own `git push`.
 - Do not copy tokens, host names, code, comment text, issue text, or file names into files, issues, or chat. Record payload shapes (key names and types), counts, and tag names only.
-- Expect about fifty runs on your Claude subscription quota: eight in the gate, two in part A, one in part B, one interactive session in part D, one in part E, one in part F, one in part I, two in part J, in part K one interactive session and two session runs, two in part L, ten in part M, six in part O, six in part P, and about seven in part Q. A session run loads the full history of the session, so it can cost more than a review.
+- Expect about fifty runs on your Claude subscription quota: eight in the gate, two in part A, one in part B, one interactive session in part D, one in part E, one in part F, one in part I, two in part J, in part K one interactive session and two session runs, two in part L, ten in part M, six in part O, six in part P, about seven in part Q, and about eight in part S. A session run loads the full history of the session, so it can cost more than a review.
 - Part I sends your project instructions to Claude. Turn on the global CLAUDE.md only when it holds nothing that the approval does not cover.
 - In this document, `<BITBUCKET_URL>` is the base URL of the Bitbucket server, `<JIRA_URL>` is the base URL of the Jira server, `<TEST_PR_URL>` is the URL of the test pull request, `<KEY>` is a Jira issue key that the test pull request names, and `<CLONE>` is the absolute path of your test clone.
 
@@ -283,7 +283,7 @@ Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four p
 
 1. Open Settings, App, Run limits. Set "Runs at once" to 3. Expect "Saved. New runs use these limits." [ ] pass [ ] fail
 2. Start a review on A, B, and C within 10 s: open each one, press Shift+R, and click "Start review". Expect each run line to show a running review. (real CLI) [ ] pass [ ] fail
-3. Open D and press Shift+R. Expect "Start review" off with the note "Claude runs 3 runs at once, your limit. Running: Review of <A>, Review of <B>, and Review of <C>." Press Esc. [ ] pass [ ] fail
+3. Open D and press Shift+R. Expect "Start review" on with the note "Claude runs 3 runs at once, your limit. This review waits for a free slot." Press Esc. [ ] pass [ ] fail
 4. Open A and press q. Expect Ask off with the note "Claude is reviewing this pull request." Press Esc. [ ] pass [ ] fail
 5. Wait until the three runs end. Expect no `auth` and no `process` error on the run lines. [ ] pass [ ] fail
 6. Run `claude auth status`. Expect `"authMethod": "claude.ai"`. Start `claude` in a terminal, then exit it. Expect a normal start. [ ] pass [ ] fail
@@ -341,6 +341,22 @@ Use a test pull request of another user. The author can be a second test account
 6. Ask the author to rebase onto a newer base branch and to force-push. Expect only the real changes since your review and no change of the base branch. [ ] pass [ ] fail
 7. Close the app. Rename the cache folder of this repository in the data folder. Start the app and click "Get the code now". Expect the range, or "Bitbucket did not give commit …" with all changes. Record which one: this shows if Bitbucket gives a commit by its hash. [ ] pass [ ] fail
 
+## S. Review all waiting pull requests
+
+Part S needs five open pull requests that the approval covers and that have no review by Claude of their newest commit. Two of them are your own. The reviews post nothing. "(real CLI)" marks a step that runs `claude`. Set "Runs at once" to 3.
+
+1. Open Needs you. Expect the line above the list. Compare its two numbers with your open pull requests. Click "Review them…". Expect each pull request in the right group with the right note, "First review" or "New commits". [ ] pass [ ] fail
+2. Keep only the ticks of the five pull requests. Compare the usage text with your last runs, then click "Review 5 pull requests". Expect "2 reviews run, 3 wait." and the badges "Reviewing" and "Waits 1 of 3" on the rows. (real CLI) [ ] pass [ ] fail
+3. Ask a question on a sixth pull request. Expect it to start at once in the free slot. (real CLI) [ ] pass [ ] fail
+4. Open the pull request "Waits 3 of 3". Click Cancel. Expect "2 reviews run, 2 wait." [ ] pass [ ] fail
+5. Open a waiting pull request of another person and click "Needs work". Expect "The review did not start: you marked it Needs work." Click OK. Then clear your status. [ ] pass [ ] fail
+6. Wait until a review ends. Expect the last waiting review to start without a click, and one notification per finished review. (real CLI) [ ] pass [ ] fail
+7. Merge or decline a designated test pull request in Bitbucket while its review waits, then click "Check now". Expect the reason "it merged." or "it was declined." Mark the step as not run when you have no such pull request. [ ] pass [ ] fail
+8. Click "Review them…" and start at least three reviews. Close the app while one waits, then start it again. Expect the open tab to say "The service restarted. Reload the page." with the number of waiting reviews that are gone. Reload. Expect no run that started by itself, and the line with the same pull requests. (real CLI) [ ] pass [ ] fail
+9. Set "Runs at once" to 1. Start two reviews. Expect Ask off until the reviews end. Click "Cancel all" and expect the running review to go on. Set the limit back. (real CLI) [ ] pass [ ] fail
+10. In your next real usage limit, look at the line. Expect "did not start: your Claude usage limit is reached." and no new run. Do not cause a limit for this step. [ ] pass [ ] fail
+11. Zero-post check. Open the pull requests in Bitbucket. Expect no new comment, reply, or task from you, and only the status of step 5. [ ] pass [ ] fail
+
 ## H. Record
 
 - The build commit from the startup line.
@@ -352,6 +368,7 @@ Use a test pull request of another user. The author can be a second test account
 - From part P: the verdict of each row T10 to T14, the count of found and missing proofs from step 12, and the Bitbucket check of step 9. Record no text.
 - From part Q: the time of each run step of step 3. Record the result of step 9 and the notification count of step 6. Record no text.
 - From part R: the result of each step, and the answers of steps 3, 5, and 7. Update U117 in integration-check.md and section 9 of docs/plans/diff-since-review.md.
+- From part S: the result of each step, and the usage text of step 2 against the real usage of the reviews. Record no title.
 - From part K: the item count and the size of the copy, the count of entries per verdict, and the count of skipped rows. From steps 14 to 17: the count of listed sessions, the size and the token estimate of the picked session, the token count of the session run (hint of its time), and the count of new transcripts. Record no text and no path.
 - From part L: the gate lines of steps 2 and 4. Update U62 to U67 in integration-check.md.
 - From part N: the result of each step and the `src` path form of step 4. Update U75 to U81 in integration-check.md.

@@ -1,6 +1,6 @@
 # Review all waiting, and a hint on your own PRs (design, 2026-12-24)
 
-Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 to RQ3 are built, and RQ0 is done (spec.md section 6.39). RQ4 is not built. Push RQ2 only together with RQ3. No paid run and no probe ran. Section 14 lists what is not verified.
+Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 to RQ4 are built, and RQ0 is done (spec.md section 6.39). The user runs docs/smoke-r3.md part S. Push RQ2 only together with RQ3. No paid run and no probe ran. Section 14 lists what is not verified.
 
 ## 1. Answer
 
@@ -102,7 +102,7 @@ After a restart, an open tab shows T10 from its cached list. A closed tab loses 
 
 ## 6. UI
 
-- The line sits in the `banner` place of the list pane (App.tsx:770-775). T1 shows in Needs you, Reviewing, and My PRs, without a repository filter and without filter text. T2 and T3 show in every PR list and in Tasks.
+- The line is the first element in the scroll box of the list (`#rows`), and it scrolls away with the rows. So the list keeps its height in a low window. The rows keep their place when the line comes, changes, or goes. The sticky group heads start below the line. The sync and restart banners stay above the scroll box. T1 shows in Needs you, Reviewing, and My PRs, without a repository filter and without filter text. T2 and T3 show in every PR list and in Tasks.
 - T1 counts only the PRs that the confirm ticks. With none, the line hides.
 - The confirm is a new dialog with the existing `Dialog` and `dialogKeys` (CloneDialog.tsx:104-130). It has a tick per PR, a tick per group, and the profile radios of the brief when there are two or more review profiles. The first pick is the last used profile.
 - The estimate needs no route. It takes the median of `tokenTotal` and of the run time over the review runs of that profile in `GET /api/runs` (the 50 newest runs). The time is `ceil(n / slots) × median`.

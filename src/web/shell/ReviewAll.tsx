@@ -60,7 +60,8 @@ export function ReviewAll({ offer, ...p }: Props & { offer: boolean }) {
   const error = cancel.error && <LineError text={failText(cancel.error, "page")} />;
   const box = "m-3 mb-0 flex w-auto flex-wrap items-center justify-between gap-x-3 gap-y-1.5";
   return (
-    <>
+    // The scroll anchor is always a row, so the rows keep their place when the line comes, changes, or goes.
+    <div className="[overflow-anchor:none]">
       {/* A new count or place gives no announcement. */}
       <div role="status" className="sr-only">
         {[...left, wait && "Reviews wait for a free run slot."].filter(Boolean).join(" ")}
@@ -111,7 +112,7 @@ export function ReviewAll({ offer, ...p }: Props & { offer: boolean }) {
           <Confirm {...p} onClose={close} />
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }
 

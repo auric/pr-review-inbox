@@ -41,9 +41,12 @@ While a run holds a pull request, these buttons of that pull request are off and
 
 An example: "Claude is reviewing this pull request." While a question or a talk runs, Start review and the other buttons that hold the pull request wait too. An example: "Claude is answering a question on this pull request."
 
-When every slot is in use, the same buttons of the other pull requests are off too. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Ask of PROJ/repo #14, and Build step of ABC-7."
+When every slot is in use, the same buttons of the other pull requests are off too, except Start review. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Ask of PROJ/repo #14, and Build step of ABC-7."
 
 - The buttons come back when a run ends.
+- A review waits instead: the page says "The review waits, place 1 of 1. It starts when a run ends." "Cancel" ends the wait. See [Review all waiting pull requests](reviews.md#review-all-waiting-pull-requests).
+- Waiting reviews leave one slot free for your questions and fixes. With "Runs at once" 1, questions and fixes cannot start until the waiting reviews end.
+- A task step that waits for a slot goes before the waiting reviews.
 - Another start, such as Draft replies, that finds no free slot says so in a message.
 - A task step that finds every slot in use waits with "Waiting for a free run slot". It starts when a run ends.
 

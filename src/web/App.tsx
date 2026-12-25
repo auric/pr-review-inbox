@@ -798,15 +798,15 @@ function Shell({ stale }: { stale: number | null }) {
     <>
       <Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />
       {offer}
-      {stale === null && (
-        <ReviewAll
-          prs={all}
-          runs={runs}
-          meta={meta.data}
-          offer={!repo && !query.trim() && (view === "needs" || view === "reviewing" || view === "mine")}
-        />
-      )}
     </>
+  );
+  const line = stale === null && (
+    <ReviewAll
+      prs={all}
+      runs={runs}
+      meta={meta.data}
+      offer={!repo && !query.trim() && (view === "needs" || view === "reviewing" || view === "mine")}
+    />
   );
   return (
     <div
@@ -869,6 +869,7 @@ function Shell({ stale }: { stale: number | null }) {
               runner={meta.data.runner.short}
               profiles={meta.data.profiles}
               banner={banner}
+              line={line}
               onSelect={openTask}
               onOpen={openTask}
               onCreate={onCreateTask}
@@ -912,6 +913,7 @@ function Shell({ stale }: { stale: number | null }) {
             following={follow.isPending}
             followError={follow.error && !isStale(follow.error) ? follow.error.message : null}
             banner={banner}
+            line={line}
             filterRef={filterRef}
             elsewhere={!rows.length && !repo ? otherMatch(all, view, query) : null}
             onElsewhere={(v) => {

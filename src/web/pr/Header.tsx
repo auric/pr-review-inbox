@@ -440,9 +440,14 @@ function ActionBar({
   useEffect(() => {
     const el = top.current;
     if (!el) return;
-    const io = new IntersectionObserver(([e]) => e && setStuck(!e.isIntersecting && e.boundingClientRect.top < (e.rootBounds?.top ?? 0)), {
-      root: bar.current?.closest<HTMLElement>("[data-scroll]") ?? null,
-    });
+    // One call can hold several changes, the newest last.
+    const io = new IntersectionObserver(
+      (es) => {
+        const e = es.at(-1);
+        if (e) setStuck(!e.isIntersecting && e.boundingClientRect.top < (e.rootBounds?.top ?? 0));
+      },
+      { root: bar.current?.closest<HTMLElement>("[data-scroll]") ?? null },
+    );
     io.observe(el);
     return () => io.disconnect();
   }, [top]);

@@ -4151,7 +4151,7 @@ The guards G1 to G10 are those of pr-grant.md section 3. They are not the Bitbuc
 
 ### 6.39 Waiting reviews, and a hint on your own PR (docs/plans/review-v2/review-queue.md, approved on 2026-12-24)
 
-The design file holds the states, the texts, and the API. Built: RQ1 (`PrRow.toReview` and the hint), RQ2 (the waiting list and its routes, src/server/review/queue.ts), and RQ3 (the line, the confirm, and the waiting state on the page, src/web/shell/ReviewAll.tsx).
+The design file holds the states, the texts, and the API. Built: RQ1 (`PrRow.toReview` and the hint), RQ2 (the waiting list and its routes, src/server/review/queue.ts), RQ3 (the line, the confirm, and the waiting state on the page, src/web/shell/ReviewAll.tsx), and RQ4 (tests/e2e/review-all.e2e.ts, guide, and smoke-r3.md part S).
 
 1. AC-B543. `toReview` is set only on an open PR with both heads, without a running review and without a review result at the current head. For the PR of another person, your review must be due too. An Explain run and a failed or cancelled run are no result.
 2. AC-B544. `taskReviewed` is true only when the PR belongs to a live task whose own review ended with a result at the current head. A critic run does not count.

@@ -29,6 +29,25 @@ The profile picker lists only the review profiles, because Explain has its own p
 
 ![The review brief with the checks and the volume](../screenshots/brief.webp)
 
+## Review all waiting pull requests
+
+A line above the list counts the pull requests that have no review by Claude of their newest commit. It shows in Needs you, Reviewing, and My PRs. An example: "3 pull requests wait for your review. 5 of yours have no review of the newest commit."
+
+1. Click "Review them…".
+2. Remove the tick from each pull request that you do not want now. All have a tick at first, except your own ones with a dismissed hint or with a review by their Jira task of the same commit.
+3. With two or more review profiles, pick one. The confirm estimates the usage from your last reviews with this profile.
+4. Click "Review N pull requests", or press `Ctrl+Enter`.
+
+The reviews start from top to bottom. They leave one run slot free for your questions and fixes. The findings become drafts. Nothing posts to Bitbucket.
+
+- The line then says, for example, "2 reviews run, 6 wait." A row in the list says "Reviewing" or "Waits 3 of 6".
+- "Cancel" on the page of a pull request ends its wait. "Cancel all" ends the wait of all. A running review goes on.
+- "Start review", "Review now", and "Start again" use the same list when every run slot is in use. See [Runs on one pull request](tasks-reference.md#runs-on-one-pull-request).
+- At most 50 reviews can wait.
+- A pull request leaves the list when it merges or is declined, when you archive it, and when you set Approve or Needs work. The line gives the reason until you click OK.
+- A usage limit empties the list. Start the reviews again when the limit is over.
+- A restart of the app empties the list too, and nothing starts by itself. "Review them…" offers the same pull requests again.
+
 ## The main button
 
 The header of a pull request has one filled button, the main button. It names your next step. The first line that applies wins:

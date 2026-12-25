@@ -51,6 +51,7 @@ export function TaskList(props: {
   // The profiles from meta. The Build form picks the profile of the task from them.
   profiles: ProfileDto[];
   banner: ReactNode;
+  line: ReactNode;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
   onCreate: (input: TaskCreateInput) => Promise<void>;
@@ -102,6 +103,7 @@ export function TaskList(props: {
       </header>
       <div>{props.banner}</div>
       <div className="relative overflow-auto overscroll-contain" id="rows" tabIndex={-1}>
+        {props.line}
         {!props.rows ? (
           <div role="status" aria-busy="true" aria-label="Loading tasks">
             {[0, 1, 2].map((i) => (

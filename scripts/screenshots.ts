@@ -587,6 +587,8 @@ async function shots(browser: Browser) {
   await toTop(m.getByRole("group", { name: "Repositories", exact: true }), 64);
   await save(m, "task-repos-plan");
   await m.locator("[data-primary]").click();
+  // The first build in PROJ1/app.
+  await m.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   const openPrs = m.locator("[data-primary]", { hasText: "Open 2 PRs" });
   await openPrs.waitFor({ timeout: 3 * RUN_MS });
   await openPrs.click();
