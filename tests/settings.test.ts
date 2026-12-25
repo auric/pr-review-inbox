@@ -1627,7 +1627,7 @@ describe("task rules preview over stored PRs", () => {
           )
           .get({ prId, title: `[ABC-${prId}] Change`, description, followed, dashboard, archived }) as { id: number }
       ).id;
-    const followedOnly = insert(1, 1, 0, null, `${"a".repeat(19_999)}!`);
+    const followedOnly = insert(1, 1, 0, null, `${"a".repeat(4_000)}!`);
     const dashboardOnly = insert(2, 0, 1, null, null);
     const archived = insert(3, 1, 1, 5, null);
     const neither = insert(4, 0, 0, null, null);
@@ -1637,7 +1637,8 @@ describe("task rules preview over stored PRs", () => {
       headers: { host: `127.0.0.1:${PORT}`, origin: ORIGIN, "x-rl-session": SESSION, "content-type": "application/json" },
       body: JSON.stringify({
         rules: [
-          { source: "description", pattern: "(a+)+$" },
+          // tests/build/compiled.test.ts tells why not (a+)+$.
+          { source: "description", pattern: "((?=(a+))a)+$" },
           { source: "title", pattern: ID },
         ],
         prs: [neither, archived, dashboardOnly, followedOnly],

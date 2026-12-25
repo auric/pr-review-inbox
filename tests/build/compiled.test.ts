@@ -184,10 +184,11 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
     const plain = { rules: [{ source: "branch", pattern: ID }], sample: { branch: "bugfix/ABC-10145-name-of-ticket" }, prs: [] };
     expect((await preview(plain)).sample).toEqual([{ key: "ABC-10145", source: "branch" }]);
 
+    // This pattern needs about 5 s here. JavaScriptCore stops (a+)+$ by itself after 0.5 to 1 s, which can be within the budget of the retry.
     const t0 = performance.now();
     const redos = await preview({
-      rules: [{ source: "description", pattern: "(a+)+$" }],
-      sample: { description: `${"a".repeat(19_999)}!` },
+      rules: [{ source: "description", pattern: "((?=(a+))a)+$" }],
+      sample: { description: `${"a".repeat(4_000)}!` },
       prs: [],
     });
     const ms = Math.round(performance.now() - t0);
