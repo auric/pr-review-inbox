@@ -844,3 +844,27 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-24: request-scope not measured (eval:measure record)
 
 - request-scope: not-measured (2026-12-24). No run has measured the effect of this check rule.
+
+### 2026-12-25: reviewed language checks (`lists2`) against the current lists (Opus 5.6)
+
+- Setup: claude-opus-5-6, effort medium, prompt 2.11, CLI 2.1.354, no advisor, one repeat per arm. The control runs are stored runs with the same review instructions apart from the lists.
+- Cases: 46 local cases of 2026-12-24 with C++ or Python (58 counted bugs), and 23 older cases with C# (41 counted bugs). No case has C.
+- Found, C++ and Python cases: 50 with the current lists, 48 with `lists2`. d is -3.4 points, with a 90% interval of -10.3 to +3.3.
+- Found, C# cases: 23 with the current lists, 21 with `lists2`. d is -4.9 points, with a 90% interval of -15.4 to +2.9.
+- By language of the bug, both sets, current lists then `lists2`: C++ 15 and 14 of 25, Python 34 and 32 of 41, C# 14 and 12 of 18.
+- Judge false positives per run: 0.457 and 0.435 on the C++ and Python cases, 0.48 and 0.70 on the C# cases.
+- Usage: $158.8 and $158.9 on the C++ and Python cases, $91.0 and $92.9 on the C# cases.
+- Verdict: inconclusive in both sets. No language shows a gain. The variant stays hidden until the user decides.
+
+### 2026-12-25: pilot of an extra review of changed tests and documents (Opus 5.6)
+
+- Setup: 26 older cases, one extra review with a note that limits its report to tests and documents. The limits were fixed before the start.
+- Bugs that two earlier reviews missed: 6 of 28 found. The limit was at least 5, so it passed.
+- New wrong findings: 3. The limit was at most 1, so it failed.
+- Cost per case: $2.87. The limit was $1.34, so it failed.
+- Known bugs of the normal review, then with the extra one: tests 14 and 19 of 34, documents 10 and 14 of 22. A second normal review brings the tests from 14 to 17, so the difference between the two is small.
+- Verdict: not adopted. The split by tests and documents was read after the result, so it proves nothing. A cheaper step for tests only is designed in docs/plans/review-v2/test-pass.md.
+
+### 2026-12-25: reviewed language checks (eval:measure record)
+
+- lists2: inconclusive (2026-12-25, stored files), class arms, d -3.4 (-10.3 to +3.3) points, c 0.99 (0.94 to 1.04) whole run, j -0.022 (-0.224 to +0.196), 46 cases, 1 variant repeat. Probe: A second set with C# files, 23 cases: 21 of 41 bugs with it and 23 without it, also inconclusive. Control repeats: 1.

@@ -87,18 +87,31 @@
     "probe": "Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs."
   },
   "lists2": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
+    "state": "inconclusive",
+    "class": "arms",
+    "d": {
+      "value": -0.034,
+      "low": -0.103,
+      "high": 0.033
+    },
+    "c": {
+      "value": 0.99,
+      "low": 0.94,
+      "high": 1.04
+    },
+    "j": {
+      "value": -0.022,
+      "low": -0.224,
+      "high": 0.196
+    },
+    "costKind": "whole run",
+    "cases": 46,
+    "repeats": 1,
     "design": false,
-    "recorded": "2026-12-22",
-    "source": null,
-    "reason": "Built hidden; no eval wave measured it yet."
+    "recorded": "2026-12-25",
+    "source": "stored",
+    "reason": null,
+    "probe": "A second set with C# files, 23 cases: 21 of 41 bugs with it and 23 without it, also inconclusive."
   },
   "obligations": {
     "state": "inconclusive",

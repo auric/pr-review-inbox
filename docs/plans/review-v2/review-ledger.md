@@ -140,7 +140,7 @@ Decision values: "user decided" means that the source records a user answer. "re
 - handoff: not-measured (2026-12-02). The current eval sets cannot measure it.
 - judge-proof: not-measured (2026-12-20). Reply runs have its lines by default, and fix runs stay unmeasured. Probe: Probe G-CE-P 2026-12-20: refuse and agree 0 of 30 in each arm.
 - line-history: not-measured (2026-12-11). No eval wave measured it. Probe: Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs.
-- lists2: not-measured (2026-12-22). Built hidden; no eval wave measured it yet.
+- lists2: inconclusive (2026-12-25, stored files), class arms, d -3.4 (-10.3 to +3.3) points, c 0.99 (0.94 to 1.04) whole run, j -0.022 (-0.224 to +0.196), 46 cases, 1 variant repeat. Probe: A second set with C# files, 23 cases: 21 of 41 bugs with it and 23 without it, also inconclusive.
 - obligations: inconclusive (2026-12-04, wave files), class replay, d +1.7 (-0.9 to +4.7) points, c 1.06 (1.04 to 1.08) whole run, j +0.024 (-0.026 to +0.085), 41 cases, 2 variant repeats, design set. Probe: Probe 2026-12-04, 11 cases, 3 repeats: all 8 omissions each repeat against 8, 7, 7, no false finding, usage 1.01x.
 - request-scope: not-measured (2026-12-24). No run has measured the effect of this check rule.
 - show-unsure: inconclusive (2026-12-10, stored files), class rescore, d +5.2 (+1.0 to +9.8) points, c 1.00 (1.00 to 1.00) whole run, j +0.073 (+0.000 to +0.183), 41 cases, 2 variant repeats, design set.

@@ -1,6 +1,6 @@
 # Plan: better language checks for the review prompt
 
-Status: approved by the user's request of 2026-12-21. WP-LC1 is built with prompt 2.11. It also has the three corrections of wrong lines: C++ `atomics`, C++ `windows`, and C# `structs`. WP-LC2 is built: the hidden variant `lists2` is not measured yet. WP-LC3 waits for the measurement.
+Status: approved by the user's request of 2026-12-21. WP-LC1 is built with prompt 2.11. It also has the three corrections of wrong lines: C++ `atomics`, C++ `windows`, and C# `structs`. WP-LC2 is built. The hidden variant `lists2` was measured on 2026-12-25 and is inconclusive in both sets, with fewer bugs found in each (docs/eval/results.md). No case has C. WP-LC3 waits for the decision of the user.
 
 ## Answer
 
