@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/spec.md section 6.38, the PR grant "Open the PRs when they are ready": the guards G1 to G13 of tasks/grant.ts and
+// docs/plans/review-v2/spec.md section 6.38, the PR grant "Open the PRs when they are ready": the guards G1 to G14 of tasks/grant.ts and
 // the opening without a click. Temp bare remotes, the fake Bitbucket, and the fake CLI. The loop writes the check and review rows. No
 // test reaches a forge or starts the real CLI. The route tests are in pr-text.test.ts.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { createGrant } from "../../src/server/tasks/grant";
-import { insertStep, patchStep } from "../../src/server/tasks/implement";
+import { endStep, insertStep, patchStep } from "../../src/server/tasks/implement";
+import { NO_POINTS } from "../../src/server/tasks/loop";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { createPrOpener, EOL_AFTER_CHECKS, STOPPED_OPENING } from "../../src/server/tasks/pr";
 import { createTaskService, grantHoldOf, rowDto, setGrantHold, taskDto } from "../../src/server/tasks/tasks";
@@ -33,7 +34,7 @@ async function reviewed<T extends S>(s: T): Promise<T> {
   s.db.query("UPDATE task_part SET state = 'implementing'").run();
   s.loop.build(s.db, s.task);
   await s.loop.idle(s.task);
-  expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+  expect([s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", null]);
   return s;
 }
 
@@ -131,7 +132,7 @@ const spyPush = () => {
 
 describe("the PR grant (spec.md section 6.38)", () => {
   test(
-    "each guard alone stops the opening, and without it the app opens (AC-PRG4 to AC-PRG12, AC-PRG30, AC-PRG33 to AC-PRG35)",
+    "each guard alone stops the opening, and without it the app opens (AC-PRG4 to AC-PRG12, AC-PRG30, AC-PRG33 to AC-PRG35, AC-PRG39 to AC-PRG42)",
     async () => {
       const s = await reviewed(await multiTask({ forge: true }));
       const part = s.part().id;
@@ -147,8 +148,11 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const run = (sql: string, args: Record<string, string | number | null> = {}) => {
         s.db.query(sql).run(args);
       };
-      const step = (kind: "implement" | "push" | "pr", state: "running" | "ok" | "failed", detail: Parameters<typeof patchStep>[2] = {}) =>
-        patchStep(s.db, insertStep(s.db, { task: s.task, part, kind, item: "x", state }), detail);
+      const step = (
+        kind: "implement" | "push" | "pr" | "instruct",
+        state: "running" | "ok" | "failed" | "cancelled",
+        detail: Parameters<typeof patchStep>[2] = {},
+      ) => patchStep(s.db, insertStep(s.db, { task: s.task, part, kind, item: "x", state }), detail);
       const last = (s.db.query("SELECT MAX(id) AS id FROM task_step").get() as { id: number }).id;
       // The row of asks.ts assume.
       const assume = (source: "loop" | "interview", p: number | null) =>
@@ -177,9 +181,19 @@ describe("the PR grant (spec.md section 6.38)", () => {
           p: JSON.stringify({ ...point("blocker"), ...payload }),
           status,
         });
+      const ask = (status: string) =>
+        run(`INSERT INTO review_item (run, kind, payload_json, body, status) VALUES (${mainRun}, 'question', $p, 'x', $status)`, {
+          p: JSON.stringify({ text: "Must old clients keep working?", why: "The plan does not say." }),
+          status,
+        });
       const dropItems = () => run("DELETE FROM review_item");
       const lost = join((await s.wt()).repo, "src/gen.ts");
       const write = () => writeFileSync(lost, "export {};\n");
+      const checksDue = "The checks are not up to date with the newest commit and commands. Click Run the checks again, or open the PR.";
+      const cut = "The opening stopped before the end. Not pushed: PROJ/lib and PROJ/app. Open the PR to go on.";
+      const onServer = "A branch of this part is on the server already. Look at the change, then open the PR.";
+      const stopped = "You stopped a request for this part. Send it again, or open the PR.";
+      const unsettled = (what: string) => `The own review has a possible ${what} that it could not confirm. Look at it, or open the PR.`;
       const incomplete = "The own review of this part is not complete. Look at the change, then open the PR.";
       // The last value: the sentence of TaskPartDto.grantHold.
       const guards: [string, () => void, () => void, string?][] = [
@@ -198,25 +212,36 @@ describe("the PR grant (spec.md section 6.38)", () => {
           () => run("UPDATE task_pr SET error = NULL, state = 'changed' WHERE part = $p", { p: part }),
         ],
         ["G3 step", () => step("implement", "running"), dropSteps],
-        ["G4 push", () => step("push", "failed", { notes: ["No."] }), dropSteps],
-        ["G4 pr", () => step("pr", "failed", { notes: ["No."] }), dropSteps],
-        ["G5 checks", () => setGate(JSON.stringify({ ...JSON.parse(gate.d), head: "0".repeat(40) })), () => setGate(gate.d)],
+        ["G4 push", () => step("push", "failed", { notes: ["No."] }), dropSteps, cut],
+        ["G4 pr", () => step("pr", "failed", { notes: ["No."] }), dropSteps, cut],
+        ["G14 cancelled request", () => step("instruct", "cancelled"), dropSteps, stopped],
+        ["G14 undone request", () => step("instruct", "ok", { undone: true }), dropSteps, stopped],
+        [
+          "G14 failed request",
+          () => step("instruct", "failed"),
+          dropSteps,
+          "A request for this part did not finish. Send it again, or open the PR.",
+        ],
+        ["G5 checks", () => setGate(JSON.stringify({ ...JSON.parse(gate.d), head: "0".repeat(40) })), () => setGate(gate.d), checksDue],
         // The checks stay green at the head, so only the GO check of the loop sees these two.
         [
           "G5 own review",
           () => run("UPDATE task_step SET state = 'cancelled' WHERE kind = 'review'"),
           () => run("UPDATE task_step SET state = 'ok' WHERE kind = 'review'"),
+          "The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR.",
         ],
         [
           "G5 setup",
           () => run("UPDATE repo_task_settings SET commands_json = $c", { c: JSON.stringify([...JSON.parse(commands), setup]) }),
           () => run("UPDATE repo_task_settings SET commands_json = $c", { c: commands }),
+          "The setup is not up to date. Click Run the checks again, or open the PR.",
         ],
         // The last checks saw another commit than the one that the push would send.
         [
           "G5 part head",
           () => run("UPDATE task_part SET head = $h", { h: "1".repeat(40) }),
           () => run("UPDATE task_part SET head = $h", { h: head }),
+          "The task folder is not at the commit of this part. Look at the change, then open the PR.",
         ],
         [
           "G6 assumed",
@@ -255,25 +280,48 @@ describe("the PR grant (spec.md section 6.38)", () => {
           () => run("UPDATE review_run SET status = 'completed' WHERE kind = 'review'"),
           incomplete,
         ],
-        ["G12 no verdict", () => item({ severity: "major" }), dropItems, incomplete],
+        ["G12 no verdict", () => item({ severity: "major" }), dropItems, unsettled("problem")],
+        // The stored form of judge.ts capOf: an unsure point is minor, and finderSeverity keeps the severity of the finder.
+        [
+          "G12 unsure blocker of the finder",
+          () => item({ severity: "minor", finderSeverity: "blocker", verify: { verdict: "unsure", severity: "minor" } }),
+          dropItems,
+          unsettled("blocker"),
+        ],
+        [
+          "G12 unsure major point of the check",
+          () => item({ severity: "minor", verify: { verdict: "unsure", severity: "major" } }),
+          dropItems,
+          unsettled("problem"),
+        ],
         [
           "G12 without fixes",
           () => item({ verify: { verdict: "confirmed" }, skipFix: true }),
           dropItems,
           "You went on without fixes for some review points. Look at them, then open the PR.",
         ],
+        ["G12 open question", () => ask("new"), dropItems, "The own review has an open question. Answer it, or open the PR."],
+        // The checks saw the file, and it is gone now.
+        [
+          "G13 file that is gone",
+          () => setGate(JSON.stringify({ ...JSON.parse(gate.d), newFiles: ["src/gen.ts", "src/feature.ts"] })),
+          () => setGate(gate.d),
+          "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.",
+        ],
+        // The file came after the last checks.
         [
           "G13 file outside the commit",
           write,
           () => rmSync(lost),
           "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.",
         ],
-        ["G8 main pushed", () => run("UPDATE task_part SET pushed = head"), () => run("UPDATE task_part SET pushed = NULL")],
-        ["G8 submodule pushed", () => run(lib, { v: "0".repeat(40), p: part }), () => run(lib, { v: null, p: part })],
+        ["G8 main pushed", () => run("UPDATE task_part SET pushed = head"), () => run("UPDATE task_part SET pushed = NULL"), onServer],
+        ["G8 submodule pushed", () => run(lib, { v: "0".repeat(40), p: part }), () => run(lib, { v: null, p: part }), onServer],
         [
           "G8 no own commit",
           () => run("UPDATE task_part SET base_commit = head"),
           () => run("UPDATE task_part SET base_commit = $base", { base }),
+          "A repository of this part has no change to push. Look at the change, then open the PR.",
         ],
         [
           "G10 no command ran",
@@ -298,18 +346,29 @@ describe("the PR grant (spec.md section 6.38)", () => {
       }
       expect(through).toEqual([]);
 
-      // Control: without a guard the call goes through, and no reason stays. AC-PRG9: a decision of the interview does not count. The same
-      // for a minor point without a verdict, a blocker that the user discarded, and a new file of the checks.
+      // Control: without a guard the call goes through. AC-PRG9: a decision of the interview does not count. The same for a minor point
+      // without a confirmation, a blocker that the check settled, a blocker or a question that the user settled, a new file of the checks,
+      // a request with nothing to fix, and a stopped request before a newer one.
       assume("interview", null);
       item({ severity: "minor" });
       item({}, "discarded");
+      item({ verify: { verdict: "unsure" } }, "discarded");
+      item({ verify: { verdict: "unsure" } }, "accepted");
+      item({ severity: "minor", verify: { verdict: "unsure", severity: "minor" } });
+      item({ demoted: true, verify: { verdict: "refuted", severity: "blocker" } });
+      item({ severity: "minor", finderSeverity: "blocker", verify: { verdict: "confirmed", severity: "minor" } });
+      ask("discarded");
+      ask("accepted");
+      step("instruct", "cancelled");
+      step("instruct", "cancelled", { notes: [NO_POINTS] });
       write();
       setGate(JSON.stringify({ ...JSON.parse(gate.d), madeNew: ["src/gen.ts"] }));
       now = "control";
       poke(s);
       await w.rest(() => through.includes("control"));
       expect(through).toContain("control");
-      expect(held(s)).toBeUndefined();
+      // A refusal without a failed step has its own sentence.
+      expect(held(s)).toBe("The app did not open the PR. The test stops here.");
 
       // G9: a text run of the head works again.
       through.length = 0;
@@ -712,19 +771,26 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(r.status).toBe(202);
       await s.loop.idle(s.task);
       // The checks were green, and nothing of the loop is left to do.
-      expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+      expect([s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", null]);
       const w = wire(s);
       setGrant(s, true);
       const hold = "The checks used a new file that is not in the commit: src/gen.ts. Look at it, then open the PR.";
       poke(s);
       await w.rest(() => held(s) !== undefined);
       expect([opening(s), held(s)]).toEqual([[], hold]);
+      // The checks were green with the file, so its end does not end the hold.
+      rmSync(join((await s.wt()).repo, "src/gen.ts"));
       const next = w.make();
       setGrantHold(s.db, s.part().id, null);
       next.recover(s.db);
       await w.rest(() => held(s) !== undefined, next);
       expect([opening(s), held(s)]).toEqual([[], hold]);
-      await click(s, w);
+      // New checks without the file end it.
+      writeFileSync(join(s.root, "check.ts"), 'console.log("1 pass");');
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      await w.rest(() => s.part().state === "pr_open");
+      expect(opening(s)).toHaveLength(4);
     },
     SLOW,
   );
@@ -739,7 +805,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       poke(s);
       await w.rest(() => held(s) !== undefined);
       expect(opening(s)).toEqual([]);
-      expect(held(s)).toBe("The own review of this part is not complete. Look at the change, then open the PR.");
+      expect(held(s)).toBe("The own review has a possible blocker that it could not confirm. Look at it, or open the PR.");
       await click(s, w);
     },
     SLOW,
@@ -756,7 +822,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(s.blocked()?.kind).toBe("blocker");
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "without" }).status).toBe(200);
       await s.loop.idle(s.task);
-      expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+      expect([s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", null]);
       const w = wire(s);
       setGrant(s, true);
       poke(s);
@@ -775,7 +841,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await remoteCommit(s.m.app, "main", { "src/other.ts": "export const other = 1;\n" });
       expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
       await s.loop.idle(s.task);
-      expect([s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", false]);
+      expect([s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual(["self_reviewed", null]);
       const w = wire(s);
       setGrant(s, true);
       poke(s);
@@ -801,7 +867,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
       await s.loop.idle(s.task);
       const all = ["review:review:ok", "review:review:failed", "review:review:ok"];
-      expect([reviews(), s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual([all, "self_reviewed", false]);
+      expect([reviews(), s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([all, "self_reviewed", null]);
       const lib = s.db.query("SELECT id FROM task_repo WHERE role = 'submodule'").get() as { id: number };
       const last = s.db.query("SELECT idem_key AS k FROM review_run WHERE kind = 'review' ORDER BY id DESC").get() as { k: string };
       expect(last.k).toContain(`:review:${lib.id}:`);
@@ -812,7 +878,236 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const r = s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Again." } as Parameters<typeof s.loop.instruct>[2]);
       expect(r.status).toBe(202);
       await s.loop.idle(s.task);
-      expect([reviews().length, s.part().state, await s.loop.hasWork(s.db, s.task, s.part().id)]).toEqual([4, "self_reviewed", false]);
+      expect([reviews().length, s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([4, "self_reviewed", null]);
+    },
+    SLOW,
+  );
+
+  const HANG = { hang: true };
+  const version = (s: S) => ({ version: s.t().version });
+  const stop = async (s: S, run = true) => {
+    if (run) await until(() => s.db.query("SELECT 1 FROM task_step WHERE state = 'running' AND run IS NOT NULL").get() !== null);
+    expect(s.loop.stop(s.db, s.task, version(s)).status).toBe(200);
+    await s.loop.idle(s.task);
+  };
+
+  test(
+    "Change on a decision and Stop: the decision is an assumption again, and no PR opens until a newer request (AC-PRG39)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const options = JSON.stringify([
+        { label: "Red", detail: "r" },
+        { label: "Blue", detail: "b" },
+      ]);
+      s.db
+        .query(
+          `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, asked_at, state, part, cause)
+          VALUES ($t, 'loop', 1, 1, 'Which color?', 'It shows.', 'choice', $o, 0, 1, 'assumed', $p, 'decision')`,
+        )
+        .run({ t: s.task, p: s.part().id, o: options });
+      const w = wire(s);
+      setGrant(s, true);
+      const ask = () => s.db.query("SELECT id, state, answer_json, answered_at FROM task_question").get() as Record<string, unknown>;
+      const before = ask();
+      const change = () => s.loop.changeAsk(s.db, s.task, before.id as number, { ...version(s), action: "change", option: 1 }).status;
+      s.scenario({ "implement:instruct": [HANG] });
+      expect(change()).toBe(202);
+      expect(ask().state).toBe("overridden");
+      await stop(s);
+      expect(ask()).toEqual(before);
+      await w.rest(() => held(s) !== undefined);
+      const hold = "You stopped a request for this part. Send it again, or open the PR.";
+      expect([opening(s), held(s), words(s)]).toEqual([[], hold, NEEDS]);
+      // The same after a restart.
+      const next = w.make();
+      setGrantHold(s.db, s.part().id, null);
+      next.recover(s.db);
+      await w.rest(() => held(s) !== undefined, next);
+      expect([opening(s), held(s)]).toEqual([[], hold]);
+      // The request goes again and ends, so the opening goes on.
+      const writes = [{ path: "repo/src/feature.ts", text: "export const feature = 'works in blue';\n" }];
+      s.scenario({ "implement:instruct": [{ writes }], review: [{ review: review([]) }] });
+      expect(change()).toBe(202);
+      await s.loop.idle(s.task);
+      await w.rest(() => s.part().state === "pr_open");
+      expect([ask().state, creates(s).length]).toEqual(["overridden", 2]);
+    },
+    SLOW,
+  );
+
+  for (const at of ["run", "checks"] as const)
+    test(
+      `Tell Claude while the app prepares the opening, then Stop of the ${at}: no PR opens; the click opens it (AC-PRG39)`,
+      async () => {
+        const s = await reviewed(await multiTask({ forge: true }));
+        const w = wire(s);
+        const writes = [{ path: "repo/src/feature.ts", text: "export const feature = 'works in blue';\n" }];
+        s.scenario({ "implement:instruct": [at === "run" ? HANG : { writes }] });
+        if (at === "checks") writeFileSync(join(s.root, "check.ts"), "await Bun.sleep(300_000);");
+        const input = { ...version(s), text: "Use blue." } as Parameters<typeof s.loop.instruct>[2];
+        expect(s.loop.instruct(s.db, s.task, input).status).toBe(202);
+        setGrant(s, true);
+        poke(s);
+        if (at === "checks") await until(() => s.steps().some((x) => x.kind === "check" && x.state === "running"));
+        await stop(s, at === "run");
+        await w.rest(() => held(s) !== undefined);
+        expect([opening(s), held(s)]).toEqual([[], "You stopped a request for this part. Send it again, or open the PR."]);
+        await click(s, w);
+      },
+      SLOW,
+    );
+
+  test(
+    "a Stop of the build ends a waiting change of a decision, so the decision is an assumption again (AC-PRG39)",
+    async () => {
+      const s = await multiTask({ forge: true });
+      s.db
+        .query(
+          `INSERT INTO task_question (task, source, round, ord, text, why, kind, answer_json, answered_at, asked_at, state, part, cause)
+          VALUES ($t, 'loop', 1, 1, 'Which color?', 'It shows.', 'choice', '{"choice":1,"text":""}', 2, 1, 'overridden', $p, 'decision')`,
+        )
+        .run({ t: s.task, p: s.part().id });
+      const { id } = s.db.query("SELECT id FROM task_question").get() as { id: number };
+      const row = insertStep(s.db, { task: s.task, part: s.part().id, kind: "instruct", item: "I1", state: "waiting" }, Date.now());
+      patchStep(s.db, row, { asks: [id] });
+      s.db.query("UPDATE task SET state = 'implementing'").run();
+      expect(s.loop.stop(s.db, s.task, version(s)).status).toBe(200);
+      expect(s.db.query("SELECT state, answer_json, answered_at FROM task_question").get()).toEqual({
+        state: "assumed",
+        answer_json: null,
+        answered_at: null,
+      });
+      expect(s.steps().at(-1)?.state).toBe("cancelled");
+    },
+    SLOW,
+  );
+
+  test(
+    "a Stop during the own review after the commit: the reason names the click, and that click ends the wait (AC-PRG42)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = wire(s);
+      setGrant(s, true);
+      const writes = [{ path: "repo/src/feature.ts", text: "export const feature = 'works again';\n" }];
+      s.scenario({ "implement:instruct": [{ writes }], review: [HANG] });
+      const input = { ...version(s), text: "Again." } as Parameters<typeof s.loop.instruct>[2];
+      expect(s.loop.instruct(s.db, s.task, input).status).toBe(202);
+      await until(() => s.steps().some((x) => x.kind === "review" && x.state === "running"));
+      await stop(s);
+      await w.rest(() => held(s) !== undefined);
+      expect([opening(s), held(s)]).toEqual([
+        [],
+        "The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR.",
+      ]);
+      s.scenario({ review: [{ review: review([]) }] });
+      expect(s.loop.resume(s.db, s.task, { ...version(s), option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      await w.rest(() => s.part().state === "pr_open");
+      expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  for (const [verdict, question, sentence, open] of [
+    [
+      "question",
+      "Must old clients keep working?",
+      "The own review has an open question. Answer it, or open the PR.",
+      { questions: ["Must old clients keep working?"] },
+    ],
+    [
+      "unsure",
+      "",
+      "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.",
+      { problems: ["A blocker point in the feature."] },
+    ],
+  ] as const)
+    test(
+      `a blocker with the verdict ${verdict} of the check step holds the opening, and the reason brings its text (AC-PRG41, AC-PRG44)`,
+      async () => {
+        const v = { candidate: 1, verdict, severity: "blocker", reason: "The plan does not say.", evidence: "src/feature.ts:1" };
+        const verify = {
+          verdicts: [{ ...v, duplicateOf: null, question }],
+          coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+        };
+        const seq = { review: [{ review: review([point("blocker")]) }, { review: review([]) }], verify: [{ verify }] };
+        const s = await reviewed(await multiTask({ forge: true, seq }));
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined);
+        expect([opening(s), held(s)]).toEqual([[], sentence]);
+        const { questions, problems } = grantHoldOf(s.db, s.part()) ?? {};
+        expect({ ...(questions && { questions }), ...(problems && { problems }) }).toEqual(open as object);
+        await click(s, w);
+      },
+      SLOW,
+    );
+
+  test(
+    "after a restart between the two pushes the reason names the state of each repository (AC-PRG42)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const row = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" }, Date.now());
+      endStep(s.db, row, "ok", {}, Date.now());
+      const set = (sql: string) => s.db.query(`UPDATE task_pr SET ${sql} WHERE part = $p`).run({ p: s.part().id });
+      set("pushed = head, state = 'pushed'");
+      const w = wire(s);
+      setGrant(s, true);
+      w.grant.recover(s.db);
+      await w.rest(() => held(s) !== undefined);
+      const start = "The opening stopped before the end.";
+      expect(held(s)).toBe(`${start} Branch pushed, no PR: PROJ/lib. Not pushed: PROJ/app. Open the PR to go on.`);
+      expect([opening(s), words(s)]).toEqual([["push:PROJ/lib:ok"], NEEDS]);
+      set("remote_pr = 7, state = 'pr_open'");
+      w.grant.recover(s.db);
+      await w.rest();
+      expect(held(s)).toBe(`${start} PR open: PROJ/lib. Not pushed: PROJ/app. Open the PR to go on.`);
+    },
+    SLOW,
+  );
+
+  test(
+    "after a second failed own review of a repository at one commit, Continue goes on without it; a cancelled one does not count (AC-PRG43)",
+    async () => {
+      const bad = { exitCode: 3, stderr: "boom" };
+      for (const [name, seq] of [
+        ["PROJ/lib", [{ review: review([]) }, bad, HANG, bad]],
+        ["PROJ/app", [bad, bad, { review: review([]) }]],
+      ] as const) {
+        const s = await multiTask({ forge: true, seq: { review: [...seq] } });
+        s.db.query("UPDATE task_part SET state = 'implementing'").run();
+        s.loop.build(s.db, s.task);
+        await s.loop.idle(s.task);
+        const failed = () => s.flow().filter((f) => f === "review:review:failed").length;
+        const first = s.blocked()?.text;
+        expect([failed(), first?.startsWith("Needs you: the own review of part 1 failed. ")]).toEqual([1, true]);
+        const resume = () => expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+        resume();
+        if (name === "PROJ/lib") {
+          // The hanging CLI took its entry of seq.
+          await until(() => readFileSync(join(s.root, "calls.jsonl"), "utf8").includes("childPid"));
+          await stop(s);
+          expect(s.flow().at(-1)).toBe("review:review:cancelled");
+          resume();
+        }
+        await s.loop.idle(s.task);
+        expect([failed(), s.part().state]).toEqual([2, "implementing"]);
+        expect(s.blocked()?.text).toStartWith("Needs you: the own review of part 1 failed again at the same commit. ");
+        expect(s.blocked()?.text).toEndWith(` Continue goes on without a complete own review of ${name}.`);
+        resume();
+        await s.loop.idle(s.task);
+        // No third review of this repository. The other one has its review.
+        expect([failed(), s.blocked(), s.part().state]).toEqual([2, null, "self_reviewed"]);
+        expect(s.flow().filter((f) => f === "review:review:ok")).toHaveLength(1);
+        expect(await s.loop.dueWork(s.db, s.task, s.part().id)).toBeNull();
+        expect(taskDto(s.db, s.t()).prs.flatMap((r) => (r.noReview ? [`${r.project}/${r.repo}`] : []))).toEqual([name]);
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined);
+        expect([opening(s), held(s)]).toEqual([[], "No own review covers the newest commit. Look at the change, then open the PR."]);
+      }
     },
     SLOW,
   );

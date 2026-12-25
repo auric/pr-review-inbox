@@ -154,12 +154,12 @@ export const externalMachine = setup({ types: { events: {} as ExternalEvent } })
   },
 });
 
-export const ASK_EVENTS = ["ANSWER", "OVERRIDE"] as const;
+export const ASK_EVENTS = ["ANSWER", "OVERRIDE", "REVERT"] as const;
 export type AskEvent = { type: (typeof ASK_EVENTS)[number] };
 
 // task-builder-v2.md section 11.3, the rows that TB-5a sends. RAISE is the insert in open, and ASSUME the insert in assumed. WITHDRAW
-// waits for TB-6, so withdrawn has no row yet. ANSWER comes from the Questions form, OVERRIDE from POST /asks/:ask. An assumption that
-// an earlier CONFIRM moved stays answered.
+// waits for TB-6, so withdrawn has no row yet. ANSWER comes from the Questions form, OVERRIDE from POST /asks/:ask. REVERT comes from a
+// Stop that undid the work of that change (spec.md AC-PRG39). An assumption that an earlier CONFIRM moved stays answered.
 export const askMachine = setup({ types: { events: {} as AskEvent } }).createMachine({
   id: "ask",
   initial: "open",
@@ -167,7 +167,7 @@ export const askMachine = setup({ types: { events: {} as AskEvent } }).createMac
     open: { on: { ANSWER: "answered" } },
     assumed: { on: { OVERRIDE: "overridden" } },
     answered: { type: "final" },
-    overridden: { type: "final" },
+    overridden: { on: { REVERT: "assumed" } },
     withdrawn: { type: "final" },
   },
 });

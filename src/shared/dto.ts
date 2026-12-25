@@ -2515,6 +2515,10 @@ export type TaskPartDto = {
   // the PR grant is off, the app still works, the part has its PR, or the wait needs no reason. A failed push has its text in the error of
   // its row (TaskDto.prs). The routes set it from tasks/grant.ts.
   grantHold?: string;
+  // spec.md AC-PRG41 and AC-PRG44: what the own review of the newest commit leaves open, only while grantHold names one of the two lists.
+  // grantQuestions: its open questions. grantProblems: the titles of the blocker and major points that its check step could not settle.
+  grantQuestions?: string[];
+  grantProblems?: string[];
 };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a
@@ -2542,6 +2546,8 @@ export type TaskPrState = "changed" | "pushed" | "pr_open" | "merged" | "decline
 // create, or pointer move. running: the step of the row that runs now. pointer: the gitlink of the parent after the PR of a submodule
 // merged. reviewers: the first reviewer chips, as TaskDto.reviewers for this repository.
 export type TaskPrDto = {
+  // spec.md AC-PRG43: the own review of this commit failed REVIEW_TRIES times and none is complete, so the build goes on without one.
+  noReview?: true;
   id: number | null;
   part: number;
   taskRepo: number;
@@ -2604,8 +2610,8 @@ export type TaskStepDto = {
   state: StepState;
   attempt: number;
   item: string | null;
-  // made and madeNew stay in the database (fix-setup-checks.md section 4.2). A check can make many files.
-  detail: Omit<StepDetail, "made" | "madeNew">;
+  // made, madeNew, and newFiles stay in the database (fix-setup-checks.md section 4.2). A check can make many files.
+  detail: Omit<StepDetail, "made" | "madeNew" | "newFiles">;
   startedAt: number;
   endedAt: number | null;
 };

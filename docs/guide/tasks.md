@@ -185,7 +185,7 @@ The task view always says in one sentence who must act, with one main button.
 
 ### Points of the own review
 
-The loop fixes only the blocker and major points that its check confirms. The other points of the own review show under "Your change" when the part is ready.
+The loop fixes only the blocker and major points that its check confirms. The other points of the own review show under "Your change" when the part is ready. A possible blocker or major problem that the check could not confirm shows as minor there, and the app does not open the PR by itself while it waits.
 
 - Each part lists its own points. With several repositories, the list holds the points of each repository, with the folder in the path.
 - "Fix all (N)" sends all listed points of the part to Claude in one fix run.
@@ -262,11 +262,12 @@ The task stops and says why when it needs you:
 - The tests stay red after 3 fixes.
 - A failing check also failed before the task.
 - A fix step changed no file.
+- Its own review fails. After a second failure at the same commit, Continue goes on without a complete own review of that repository.
 - Its own review still finds a point after 2 fixes. "Go on without these fixes" lists the points under [Points of the own review](#points-of-the-own-review).
 - The change is over your line limit: "Keep one PR" or "Change the limit".
 - Claude asks a question.
 - Claude wants to change the plan.
-- A step wrote a file that the app does not commit.
+- A step wrote a file that the app does not commit. The app does not see a new file that `.gitignore` names, although your checks can use it.
 
 After the PR opened, a reason such as red tests or a review blocker has "Leave it". It brings back the reason before your instructions, or clears it.
 

@@ -5,18 +5,20 @@
 // each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G13 hold. Every state follows from the
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
+import type { FindingPayload } from "../../shared/review";
 import type { PartKind } from "../../shared/task";
 import type { Live } from "../live";
 import { log } from "../log";
 import type { ReviewJobs } from "../review/jobs";
 import { noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
-import type { TaskLoop } from "./loop";
+import { FOLLOW, NO_POINTS, type TaskLoop } from "./loop";
+import { MARK } from "./machine";
 import { noteOpened, noteTaskWaits, noteUnopened, openingFailed } from "./notify";
 import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "./pr";
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
-import { defaultReviewers, rowDto, setGrantHold, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
+import { defaultReviewers, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
 
 const Q = {
   granted: "SELECT id FROM task WHERE state = 'implementing' AND json_extract(settings_json, '$.autoOpen') = 1 ORDER BY id",
@@ -26,6 +28,10 @@ const Q = {
   busy: "SELECT 1 FROM task_step WHERE task = $task AND state IN ('waiting', 'running')",
   tried: `SELECT json_extract(detail_json, '$.notes[0]') AS note FROM task_step WHERE part = $part AND kind IN ('push', 'pr')
     ORDER BY id DESC LIMIT 1`,
+  // The newest follow-up after the last "Start again". lost: a Stop undid it, or it never ended ok. A row with nothing to fix lost nothing.
+  request: `SELECT state = 'failed' AS failed, (state IN ('cancelled', 'failed') OR json_extract(detail_json, '$.undone') = 1)
+      AND COALESCE(json_extract(detail_json, '$.notes[0]'), '') <> $none AS lost
+    FROM task_step WHERE part = $part AND ${FOLLOW} AND id > ${MARK} ORDER BY id DESC LIMIT 1`,
   assumed: "SELECT 1 FROM task_question WHERE task = $task AND part = $part AND source = 'loop' AND state = 'assumed'",
   // TaskDto.needsBase (tasks.ts needsBaseOf) reads only the newest steps, so this query reads all of them.
   asked: `SELECT 1 FROM task_step s WHERE s.task = $task AND json_extract(s.detail_json, '$.needsBase') IS NOT NULL
@@ -37,9 +43,10 @@ const Q = {
   // The own reviews of one repository at one head (loop.ts Q.reviewAt), and their points that the user did not discard.
   reviews: `SELECT r.id, r.status FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.kind = 'review'
     AND s.item = 'review' AND s.state = 'ok' AND r.idem_key LIKE $key`,
-  points: `SELECT json_extract(payload_json, '$.severity') AS severity, json_extract(payload_json, '$.verify.verdict') AS verdict,
-      json_extract(payload_json, '$.skipFix') AS skipped
-    FROM review_item WHERE run = $run AND kind = 'finding' AND status <> 'discarded'`,
+  // An item that the user accepted, posted, or discarded is not new.
+  points: "SELECT payload_json FROM review_item WHERE run = $run AND kind = 'finding' AND status = 'new' ORDER BY id",
+  questions:
+    "SELECT json_extract(payload_json, '$.text') AS text FROM review_item WHERE run = $run AND kind = 'question' AND status = 'new'",
   // The row of loop.ts Q.lastGate. ran: its commands that ran.
   gate: `SELECT json_extract(detail_json, '$.head') AS head, (SELECT COUNT(*) FROM json_each(detail_json, '$.commands') c
       WHERE COALESCE(json_extract(c.value, '$.skipped'), 0) = 0) AS ran
@@ -48,18 +55,30 @@ const Q = {
 };
 
 type Part = Parameters<typeof prRows>[2] & { kind: PartKind; blocked_json: string | null };
-// The part waits for the user's click. text: the sentence of TaskPartDto.grantHold, null for a wait that needs none. failed: the opening
-// failed at the current commit.
-type Hold = { text: string | null; failed?: boolean };
+// The part waits for the user's click. text: the sentence of TaskPartDto.grantHold. null: the page shows another reason, the error of the
+// row that failed or a wait of another kind. questions, problems: TaskPartDto.grantQuestions and grantProblems. failed: the opening failed at the current commit.
+type Hold = { text: string | null; questions?: string[]; problems?: string[]; failed?: boolean };
 // gate: the last gate row, null for none. stamp: it differs when the task moved.
 type Ready = { t: TaskRow; part: Part; rows: PrRow[]; gate: { head: string | null; ran: number } | null; stamp: string };
 
 const HOLD = {
+  stopped: "You stopped a request for this part. Send it again, or open the PR.",
+  unfinished: "A request for this part did not finish. Send it again, or open the PR.",
   assumed: "Claude made a decision during the build. Look at it, then open the PR.",
   base: "Claude asked for a newer base. Update from the base branch, or open the PR.",
   moved: "Claude moved a plan task to your checklist. Look at it, then open the PR.",
   unreviewed: "No own review covers the newest commit. Look at the change, then open the PR.",
   incomplete: "The own review of this part is not complete. Look at the change, then open the PR.",
+  question: "The own review has an open question. Answer it, or open the PR.",
+  blocker: "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.",
+  problem: "The own review has a possible problem that it could not confirm. Look at it, or open the PR.",
+  setup: "The setup is not up to date. Click Run the checks again, or open the PR.",
+  checks: "The checks are not up to date with the newest commit and commands. Click Run the checks again, or open the PR.",
+  review: "The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR.",
+  head: "The task folder is not at the commit of this part. Look at the change, then open the PR.",
+  pushed: "A branch of this part is on the server already. Look at the change, then open the PR.",
+  same: "A repository of this part has no change to push. Look at the change, then open the PR.",
+  broken: "The app could not check this part. Look at the change, then open the PR.",
   skipped: "You went on without fixes for some review points. Look at them, then open the PR.",
 };
 // The notes of a push step that the opening of the grant writes instead of a push.
@@ -76,7 +95,7 @@ export type GrantDeps = {
   settings: Settings;
   live: Pick<Live, "broadcast">;
   open: () => Database | null;
-  loop: Pick<TaskLoop, "running" | "hasWork" | "leftFiles">;
+  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles">;
   prs: Pick<PrOpener, "openRows" | "opening" | "idle">;
   now?: () => number;
 };
@@ -104,9 +123,12 @@ export function createGrant(deps: GrantDeps) {
     if (loop.running(id) || prs.opening(id) || db.query(Q.busy).get({ task: id })) return "wait";
     // G4, before G2: a failed row has another wait than "open-pr".
     const tried = db.query(Q.tried).get({ part: partId }) as { note: string | null } | null;
-    if (tried) return { text: NOTES.has(tried.note ?? "") ? tried.note : null, failed: openingFailed(db, partId) };
+    if (tried) return { text: NOTES.has(tried.note ?? "") ? tried.note : partly(prRows(db, t, part)), failed: openingFailed(db, partId) };
     // G2
     if (!rowDto(db, t, me()).progress.waits.some((w) => w.part === partId && w.kind === "open-pr")) return { text: null };
+    // G14
+    const request = db.query(Q.request).get({ part: partId, none: NO_POINTS }) as { failed: number; lost: number } | null;
+    if (request?.lost) return { text: request.failed ? HOLD.unfinished : HOLD.stopped };
     // G6
     if (db.query(Q.assumed).get({ task: id, part: partId })) return { text: HOLD.assumed };
     // G7
@@ -116,36 +138,75 @@ export function createGrant(deps: GrantDeps) {
     // G8. The main row has no "same", so its base commit tells.
     const rows = prRows(db, t, part);
     const base = part.base_commit ?? t.base_commit;
-    if (rows.some((r) => r.pushed !== null || !r.head || r.same || (r.role === "main" && r.head === base))) return { text: null };
+    if (rows.some((r) => r.pushed !== null)) return { text: HOLD.pushed };
+    if (rows.some((r) => !r.head || r.same || (r.role === "main" && r.head === base))) return { text: HOLD.same };
     const { id: step } = db.query(Q.lastStep).get({ task: id }) as { id: number };
     const gate = db.query(Q.gate).get({ part: partId }) as Ready["gate"];
     return { t, part, rows, gate, stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]) };
   }
 
-  // G5: the setup, the checks, and the own review are done at the commit that the push sends. A spec part has no gate row.
-  const passed = async (db: Database, g: Ready) =>
-    !(await loop.hasWork(db, g.t.id, g.part.id)) &&
-    (g.part.kind === "spec" || g.gate?.head === g.rows.find((r) => r.role === "main")?.head);
+  // AC-PRG42: an opening that ended between two steps, such as at an app end, has no failed row. null: a failed row has its error.
+  function partly(rows: PrRow[]): string | null {
+    if (rows.some((r) => r.state === "failed" && r.error !== null)) return null;
+    const list = (of: (r: PrRow) => boolean) =>
+      names(
+        rows.filter(of).map((r) => `${r.project}/${r.repo}`),
+        "repositories",
+      );
+    const open = list((r) => r.remotePr !== null);
+    const pushed = list((r) => r.remotePr === null && r.pushed !== null);
+    const rest = list((r) => r.remotePr === null && r.pushed === null);
+    return [
+      "The opening stopped before the end.",
+      ...(open ? [`PR open: ${open}.`] : []),
+      ...(pushed ? [`Branch pushed, no PR: ${pushed}.`] : []),
+      ...(rest ? [`Not pushed: ${rest}.`] : []),
+      "Open the PR to go on.",
+    ].join(" ");
+  }
 
-  // G12: an own review covers the pushed commit of each row, it is complete, each blocker and major point has a verdict, and the user did not
-  // choose "Go on without these fixes". It is no guard of GO: another review at the same commit would give the same result.
-  function unreviewed(db: Database, g: Ready): string | null {
+  // G5: the setup, the checks, and the own review are done at the commit that the push sends. A spec part has no gate row. A part with no
+  // gate row at all has no command, which G10 tells.
+  async function undone(db: Database, g: Ready): Promise<string | null> {
+    const due = await loop.dueWork(db, g.t.id, g.part.id);
+    if (due) return HOLD[due];
+    if (g.part.kind === "spec" || !g.gate || g.gate.head === g.rows.find((r) => r.role === "main")?.head) return null;
+    return HOLD.head;
+  }
+
+  // G12: an own review covers the pushed commit of each row, it is complete, its check step confirmed or refuted each blocker and major
+  // point, no question is open, and the user did not choose "Go on without these fixes". It is no guard of GO: another review at the same commit would give the same result.
+  function unreviewed(db: Database, g: Ready): Hold | null {
     if (g.part.kind === "spec") return null;
     let skipped = false;
     let incomplete = false;
+    const questions: string[] = [];
+    const problems: { blocker: boolean; text: string }[] = [];
     for (const r of g.rows) {
-      const key = `task:${g.t.id}:part:${g.part.id}:review:${r.role === "main" ? "" : `${r.taskRepo}:`}${r.head}:%`;
+      const key = `${ownReviewKey(g.t.id, g.part.id, r.role === "main" ? null : r.taskRepo, r.head as string)}%`;
       const runs = db.query(Q.reviews).all({ part: g.part.id, key }) as { id: number; status: string }[];
-      if (!runs.length) return HOLD.unreviewed;
+      if (!runs.length) return { text: HOLD.unreviewed };
       for (const run of runs) {
         if (run.status !== "completed") incomplete = true;
-        for (const p of db.query(Q.points).all({ run: run.id }) as { severity: string; verdict: string | null; skipped: number | null }[]) {
-          if (p.skipped) skipped = true;
-          if (p.verdict === null && (p.severity === "blocker" || p.severity === "major")) incomplete = true;
+        questions.push(...(db.query(Q.questions).all({ run: run.id }) as { text: string }[]).map((q) => q.text));
+        for (const { payload_json } of db.query(Q.points).all({ run: run.id }) as { payload_json: string }[]) {
+          const p = JSON.parse(payload_json) as FindingPayload;
+          if (p.skipFix) skipped = true;
+          if (p.verify?.verdict === "confirmed" || p.verify?.verdict === "refuted") continue;
+          // capOf stores a point that the check could not confirm as minor, so its severities before the cap count.
+          const all = [p.severity, p.finderSeverity, p.verify?.severity];
+          const blocker = all.includes("blocker");
+          if (blocker || all.includes("major")) problems.push({ blocker, text: p.title?.trim() || p.body });
         }
       }
     }
-    return incomplete ? HOLD.incomplete : skipped ? HOLD.skipped : null;
+    if (problems.length || questions.length)
+      return {
+        text: !problems.length ? HOLD.question : problems.some((p) => p.blocker) ? HOLD.blocker : HOLD.problem,
+        ...(questions.length && { questions }),
+        ...(problems.length && { problems: problems.map((p) => p.text) }),
+      };
+    return incomplete ? { text: HOLD.incomplete } : skipped ? { text: HOLD.skipped } : null;
   }
 
   // G13: the checks saw files that the push does not send.
@@ -187,12 +248,12 @@ export function createGrant(deps: GrantDeps) {
       const cur = guards(db, id, partId);
       return typeof cur === "string" || !("stamp" in cur) || cur.stamp !== g.stamp;
     };
-    const ok = await passed(db, g);
-    const files = ok ? await leftOut(db, g) : null;
+    const due = await undone(db, g);
+    const files = due ? null : await leftOut(db, g);
     if (moved()) return "again";
-    if (!ok) return { text: null };
-    const text = unreviewed(db, g) ?? files;
-    if (text) return { text };
+    if (due) return { text: due };
+    const hold = unreviewed(db, g) ?? (files === null ? null : { text: files });
+    if (hold) return hold;
     const repos = unchecked(g);
     if (repos.length) return { text: `No checks ran in ${names(repos, "repositories")}. Look at the change, then open the PR.` };
     const own = await texts(db, g);
@@ -220,7 +281,8 @@ export function createGrant(deps: GrantDeps) {
       },
     );
     // A refusal with its push step comes back as G4.
-    if (r.status !== 202) return holds() && !db.query(Q.tried).get({ part: partId }) ? { text: null } : "again";
+    if ("error" in r)
+      return holds() && !db.query(Q.tried).get({ part: partId }) ? { text: `The app did not open the PR. ${noUrl(r.error)}` } : "again";
     await prs.idle(id);
     const part = db.query(Q.part).get({ part: partId, task: id }) as Part;
     if (part.remote_pr === null) return "again";
@@ -235,7 +297,7 @@ export function createGrant(deps: GrantDeps) {
       if (closing) return;
       const end = await judge(db, id, partId).catch((e: unknown): Hold => {
         log(`Task ${id} part ${partId}: the check of the PR grant failed: ${noUrl((e as Error).message)}`);
-        return { text: null };
+        return { text: HOLD.broken };
       });
       if (end === "again") again.add(id);
       if (end === "text" && setGrantHold(db, partId, null)) deps.live.broadcast("changed", { tasks: [id] });
@@ -244,7 +306,7 @@ export function createGrant(deps: GrantDeps) {
       const { head } = db.query(Q.part).get({ part: partId, task: id }) as Part;
       // AC-PRG28: one notice, of the failed opening or of the wait for the click.
       const failed = end.failed === true && noteUnopened(db, id, partId, now());
-      const changed = setGrantHold(db, partId, { head, text: end.text });
+      const changed = setGrantHold(db, partId, { head, text: end.text, questions: end.questions, problems: end.problems });
       if (noteTaskWaits(db, [id], now(), { me: me(), on: loop.running }) || failed) deps.live.broadcast("events", { count: 1 });
       if (changed) deps.live.broadcast("changed", { tasks: [id] });
     }

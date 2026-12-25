@@ -1088,6 +1088,12 @@ export const stepDetail = z.object({
   // fix-setup-checks.md section 4.1: a check step that is not setup. The new untracked paths, from the main repository root, that its
   // commands made. The backup patches and the views of Claude's work leave them out, unless a Claude step wrote them.
   madeNew: z.array(z.string()).default([]),
+  // spec.md AC-PRG33: a check step. The untracked paths, from the main repository root, that were on disk before its commands ran, less the
+  // files of the app and of the setup and check commands.
+  newFiles: z.array(z.string()).default([]),
+  // spec.md AC-PRG39: a follow-up. asks: the decisions (task_question IDs) that its text changes. undone: a Stop undid its work.
+  asks: z.array(z.number().int()).default([]),
+  undone: z.boolean().default(false),
   // task-builder-v2.md section 7.6: the files that the run left in ./out and the app kept. null: none, or a row from before.
   out: outDetail.nullable().default(null),
   // spec.md section 6.18.6.

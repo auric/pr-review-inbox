@@ -16,7 +16,7 @@ const SQL = {
       state, blocking)
     VALUES ($task, $source, $round, $ord, $text, $why, 'choice', $options, $recommended, $step, $part, $now, 'decision', 'assumed', 0)`,
   row: "SELECT * FROM task_question WHERE id = $id AND task = $task",
-  move: "UPDATE task_question SET state = $state, answer_json = $answer, answered_at = $now WHERE id = $id AND state = $from",
+  move: "UPDATE task_question SET state = $state, answer_json = $answer, answered_at = $at WHERE id = $id AND state = $from",
   // Section 7.5: the key query reads the other tasks of the same project, repository, and Jira key.
   earlier: `SELECT q.* FROM task_question q JOIN task t ON t.id = q.task
     WHERE t.project = $project AND t.repo = $repo AND t.key = $key AND q.task <> $id AND q.state IN ('answered', 'overridden')
@@ -63,13 +63,13 @@ export function insertAssumed(
 
 export const askRow = (db: Database, task: number, ask: number) => db.query(SQL.row).get({ id: ask, task }) as AskDbRow | null;
 
-// One event of the ask machine. A refused event writes nothing.
+// One event of the ask machine. A refused event writes nothing. answer null: the ask has no answer again.
 export function moveAsk(
   db: Database,
   task: number,
   ask: number,
   event: AskEvent["type"],
-  answer: Answer,
+  answer: Answer | null,
   now: number,
 ): { status: 200 } | { status: 404 | 409; error: string } {
   const row = askRow(db, task, ask);
@@ -77,7 +77,7 @@ export function moveAsk(
   const snapshot = askMachine.resolveState({ value: row.state, context: {} });
   if (!snapshot.can({ type: event })) return { status: 409, error: STATE_TEXT[row.state] };
   const state = transition(askMachine, snapshot, { type: event })[0].value as AskState;
-  db.query(SQL.move).run({ id: ask, from: row.state, state, answer: JSON.stringify(answer), now });
+  db.query(SQL.move).run({ id: ask, from: row.state, state, answer: answer && JSON.stringify(answer), at: answer && now });
   return { status: 200 };
 }
 

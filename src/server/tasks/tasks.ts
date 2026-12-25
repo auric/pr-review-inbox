@@ -297,6 +297,15 @@ const SQL = {
   stopSends: `UPDATE task_step SET detail_json = json_set(detail_json, '$.instruct.result', 'stopped')
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct' AND state IN ('waiting', 'running')
       AND json_type(detail_json, '$.instruct') = 'object' AND json_extract(detail_json, '$.instruct.result') IS NULL`,
+  openSends: `SELECT id, part FROM task_step WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct'
+    AND state IN ('waiting', 'running')`,
+  asksFrom: `SELECT a.value AS ask FROM task_step s, json_each(s.detail_json, '$.asks') a WHERE s.part = $part AND s.id >= $from`,
+  // The own reviews of one repository at one commit that failed for a reason of the review itself.
+  reviewFails: `SELECT MAX(s.id) AS id, COUNT(*) AS n FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part
+    AND s.kind = 'review' AND s.item = 'review' AND s.state = 'failed' AND r.idem_key LIKE $key
+    AND COALESCE(r.error_kind, '') NOT IN ('usage_limit', 'auth', 'restart')`,
+  reviewOk: `SELECT 1 FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.kind = 'review' AND s.item = 'review'
+    AND s.state = 'ok' AND r.idem_key LIKE $key`,
   cancelSends: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct' AND state = 'waiting'`,
   cancelRepairs: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
@@ -307,9 +316,29 @@ const SQL = {
 
 export const SEND_STOPPED = "Stopped. The message did not run. The text is back in the box.";
 export const REPAIR_STOPPED = "Stopped. The search for a fix did not start.";
+// spec.md AC-PRG39: the work of the follow-up rows from the row `from` on is undone or never ran, so each decision that they changed is an
+// assumption again.
+export function revertAsks(db: Database, task: number, part: number, from: number, now = Date.now()) {
+  for (const { ask } of db.query(SQL.asksFrom).all({ part, from }) as { ask: number }[]) moveAsk(db, task, ask, "REVERT", null, now);
+}
+
+// The start of review_run.idem_key of the own reviews of a part at one commit. repo: the task_repo ID, null for the main repository.
+export const ownReviewKey = (task: number, part: number, repo: number | null, head: string) =>
+  `task:${task}:part:${part}:review:${repo === null ? "" : `${repo}:`}${head}:`;
+// spec.md AC-PRG43: after so many failed own reviews of one repository at one commit, the build goes on without one. Returns the step of
+// the last one, null while the review is still due or one ended ok.
+const REVIEW_TRIES = 2;
+export function reviewGivenUp(db: Database, part: number, key: string): number | null {
+  const at = { part, key: `${key}%` };
+  const r = db.query(SQL.reviewFails).get(at) as { id: number | null; n: number };
+  return r.n >= REVIEW_TRIES && !db.query(SQL.reviewOk).get(at) ? r.id : null;
+}
+
 // ps4-plan.md WP-7: a Stop of the task, a Skip, or a Start again of the part ends each message that waits for the next GO. part null:
 // every part of the task. fix-setup-checks.md section 6.2: a waiting repair row ends too.
 export function stopSends(db: Database, task: number, part: number | null, now = Date.now()) {
+  const open = db.query(SQL.openSends).all({ task, part }) as { id: number; part: number }[];
+  for (const s of open) revertAsks(db, task, s.part, s.id, now);
   db.query(SQL.stopSends).run({ task, part });
   db.query(SQL.cancelSends).run({ task, part, now, note: SEND_STOPPED });
   cancelRepairs(db, task, part, now);
@@ -1427,7 +1456,8 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
 
 // spec.md section 6.38: the parts that the PR grant leaves to the user's click, per database, at the head that it checked. text: the
 // sentence of TaskPartDto.grantHold, null for a wait that needs none. The grant finds them again after a restart. Returns true for a change.
-type GrantHold = { head: string | null; text: string | null };
+// questions, problems: TaskPartDto.grantQuestions and grantProblems.
+type GrantHold = { head: string | null; text: string | null; questions?: string[]; problems?: string[] };
 const grantHolds = new WeakMap<Database, Map<number, GrantHold>>();
 export function setGrantHold(db: Database, part: number, hold: GrantHold | null): boolean {
   const all = grantHolds.get(db) ?? new Map<number, GrantHold>();
@@ -2130,7 +2160,7 @@ const stepDtos = (db: Database, task: number) =>
     state: s.state,
     attempt: s.attempt,
     item: s.item,
-    detail: (({ made: _, madeNew: __, ...d }) => d)(stepDetail.parse(JSON.parse(s.detail_json))),
+    detail: (({ made: _, madeNew: __, newFiles: ___, ...d }) => d)(stepDetail.parse(JSON.parse(s.detail_json))),
     startedAt: s.started_at,
     endedAt: s.ended_at,
   }));
@@ -2224,6 +2254,10 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
           ...r,
           reviewers: defaultReviewers(db, t, r.project, r.repo),
           build: buildOf(db, r.pr),
+          ...(r.head &&
+            reviewGivenUp(db, p.id, ownReviewKey(t.id, p.id, r.role === "main" ? null : r.taskRepo, r.head)) !== null && {
+              noReview: true as const,
+            }),
         })),
       ),
     questions: asks.filter((q) => q.blocking === 1).map((q) => questionDto(db, q)),

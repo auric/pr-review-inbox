@@ -64,8 +64,9 @@ Two points of the old row are out of date:
 | G9 | No PR text run is still running | `pr-text.ts:155` |
 | G10 | A check ran for each changed repository that the push covers. A spec part passes | The last gate row and the PR rows, see below |
 | G11 | No build run moved a plan task of this part to the user's checklist | `task_external.plan_task` |
-| G12 | An own review at the pushed commit of each row, complete, with a verdict for each blocker and major point, and without "Go on without these fixes" | `review_run`, `review_item` |
-| G13 | No untracked, not ignored file on disk, except those of the app and of the setup and check commands | `loop.leftFiles`, `git status` |
+| G12 | An own review at the pushed commit of each row, complete, with each blocker and major point confirmed or refuted, without an open question, and without "Go on without these fixes" | `review_run`, `review_item` |
+| G13 | No untracked, not ignored file that the last checks saw or that is on disk now, except those in the commit, of the app, and of the setup and check commands | `StepDetail.newFiles` of the last gate row, `loop.leftFiles`, `git status` |
+| G14 | The newest request for this part (Tell Claude, a changed decision, "Fix these too", "Fix it anyway") was not stopped or failed | `StepDetail.undone`, `task_step.state` |
 
 - **G8** keeps the grant away from "Continue on <branch>", where a push could update an open PR.
 - **G10** decides per PR row (`prRows`), from stored rows only:
@@ -74,8 +75,12 @@ Two points of the old row are out of date:
   - Submodule row: covered by the main row. The commands run in the work tree of the main repository (`checks.ts:430`), and the submodule sits inside it (`worktree.ts:776`). The app stores only the command, its exit code, and its output. So it cannot tell whether the command builds the submodule. The position in the tree is the rule.
   - Added row: never covered. Its work tree is `repos/<project>/<slug>`, beside the main one (`repos.ts:285`, `worktree.ts:721`). The dialog already says "No checks ran in this repository." for this role only (`OpenPrDialog.tsx:444`).
   - A row without a change does not count (`same`, `repos.ts:466`).
+- **G12** also holds on each open question of such a review, because its check step can turn a blocker into a question. An item that is accepted, posted, or discarded does not hold.
+- **G12** also holds on each blocker or major point that the check step could not settle: the verdict "unsure", or none. The app stores an unsure point as minor (`judge.ts` `capOf`), so the severities of the finder and of the check count too. A confirmed, refuted, or minor point does not hold here.
 - **G12** is no part of GO. Another review at the same commit gives the same result, so GO would never end. An unchanged submodule keeps its review at its head, so it holds nothing.
-- **G13** exists because the checks run in the work tree, and the push sends the commit. The commit leaves out a new file that Claude's Bash made (`implement.ts` `commitTask`).
+- **G13** exists because the checks run in the work tree, and the push sends the commit. The commit leaves out a new file that Claude's Bash made (`implement.ts` `commitTask`). A file that is gone after the checks still holds, until new checks run without it.
+- **G13 limit.** A file that `.gitignore` names never holds the PR, although the checks can use it.
+- **G14** exists because a Stop puts back the old commit with its green checks. A newer request ends the hold, and your click opens the PR. A Stop that undoes a changed decision makes it an assumption again.
 - **A base that only moved does not stop the grant.** This follows `task-builder-v2.md:319`. Conflicts then show on the PR.
 
 **Opening**
@@ -89,27 +94,43 @@ Two points of the old row are out of date:
 
 | Hold | Sentence |
 |---|---|
+| G14, stopped | You stopped a request for this part. Send it again, or open the PR. |
+| G14, failed | A request for this part did not finish. Send it again, or open the PR. |
+| G4, the opening ended between two steps | The opening stopped before the end. PR open: <repos>. Branch pushed, no PR: <repos>. Not pushed: <repos>. Open the PR to go on. |
+| G5, setup | The setup is not up to date. Click Run the checks again, or open the PR. |
+| G5, checks | The checks are not up to date with the newest commit and commands. Click Run the checks again, or open the PR. |
+| G5, own review | The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR. |
+| G5, another commit | The task folder is not at the commit of this part. Look at the change, then open the PR. |
+| G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
+| G8, no own commit | A repository of this part has no change to push. Look at the change, then open the PR. |
+| `openRows` refused without a step | The app did not open the PR. <sentence of the refusal> |
+| The check of the grant failed | The app could not check this part. Look at the change, then open the PR. |
 | G6 | Claude made a decision during the build. Look at it, then open the PR. |
 | G7 | Claude asked for a newer base. Update from the base branch, or open the PR. |
 | G10 | No checks ran in <repo>. Look at the change, then open the PR. |
 | G11 | Claude moved a plan task to your checklist. Look at it, then open the PR. |
 | G12, no review at the commit | No own review covers the newest commit. Look at the change, then open the PR. |
-| G12, incomplete or no verdict | The own review of this part is not complete. Look at the change, then open the PR. |
+| G12, incomplete | The own review of this part is not complete. Look at the change, then open the PR. |
+| G12, unsettled blocker | The own review has a possible blocker that it could not confirm. Look at it, or open the PR. |
+| G12, unsettled major point | The own review has a possible problem that it could not confirm. Look at it, or open the PR. |
+| G12, open question | The own review has an open question. Answer it, or open the PR. |
 | G12, without fixes | You went on without fixes for some review points. Look at them, then open the PR. |
 | G13, one file | The checks used a new file that is not in the commit: <file>. Look at it, then open the PR. |
 | G13, more files | The checks used new files that are not in the commit: <files>. Look at them, then open the PR. |
 | The line end repair | The app changed line endings after the checks. Look at the change, then open the PR. |
 | Stop during the opening | You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest. |
 
+Two waits have no sentence here, because the page shows another reason. A failed push or create has the error of its row. A part that waits for something else (G2) has that wait.
+
 **Transitions** (derived states; the part machine does not change)
 
 | From | Event | Guard | To | Action |
 |---|---|---|---|---|
 | off | Approval with the tick | approval accepted | armed | Store `autoOpen` |
-| armed | Any task change | G1 to G8, and G10 to G13 | text | Start the missing text runs |
-| armed | Any task change | one of G1 to G8 fails | armed | Nothing. The normal button and notice show |
-| armed | Any task change | G6, G7, or one of G10 to G13 fails | armed | Nothing. The normal button and notice show, with the sentence of the hold |
-| text | Runs done, failed, or refused | G1 to G13 | opening | `openRows` with Claude's text, else the plan text |
+| armed | Any task change | G1 to G8, and G10 to G14 | text | Start the missing text runs |
+| armed | Any task change | one of G1 to G3 fails | armed | Nothing. The page shows the work or the wait |
+| armed | Any task change | one of G4 to G8 or G10 to G14 fails | armed | Nothing. The normal button and notice show, with the sentence of the hold |
+| text | Runs done, failed, or refused | G1 to G14 | opening | `openRows` with Claude's text, else the plan text |
 | text | New commit, Stop, or reason | - | armed | Nothing is pushed |
 | opening | Version changed after the pre-flight | - | armed | Nothing is pushed; check again |
 | opening | Pre-flight refuses | - | yours | Write a failed push step with the sentence |
@@ -168,6 +189,9 @@ They run in this order, because G1 and G2 share `pr.ts`.
 - `TaskPlanDto.grant`: `on` is the first value of the tick, and `reviewers` holds the logins per repository.
 - `TaskDto.settings.autoOpen`: the grant is on.
 - `TaskPartDto.grantHold`: the ready sentences that say why the app waits for the click (section 3). Absent: show nothing.
+- `TaskPartDto.grantProblems`: the titles of the blocker and major points that the check step could not settle. With open questions too, `grantHold` names the problem, and both lists are there.
+- `TaskPartDto.grantQuestions`: the texts of the open questions of the own review. Both lists are absent for each other hold. No route answers a question of an own review. The user answers with Tell Claude, and the new commit gets a new review.
+- `TaskPrDto.noReview`: the own review of this commit failed two times, and the build went on without a complete one. It shows without the grant too.
 - `progress.waits[].auto` of `TaskDto` and `TaskRowDto`: the app still opens the PRs of this part by itself. `rowStatus` already leaves such a wait out and says "Opening the PR".
 - `DELETE /api/tasks/:id/auto-open` with the task version is "Stop opening PRs by itself".
 - A refused opening is a failed row of `TaskDto.prs` with its sentence in `error`. Its sentence has no "Needs you: ". For the line end repair and a Stop, `error` of the main row and `grantHold` hold the same sentence, so show it once.
@@ -187,12 +211,20 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | A changed submodule with green checks of the main repository: the PRs open | Treat a submodule row as not covered |
 | The line end repair makes a commit during the opening: no push in any repository, one failed push step, no second try. A click then pushes | Remove the head check after the repair |
 | A new file of Claude's Bash is not in the commit: no push, also after a restart. A click then pushes | Remove G13 |
-| The check step of the own review gave no verdict: no push and no new review | Remove the verdict check and the run status check of G12 |
+| The check step of the own review gave no verdict: no push and no new review | Remove the check of the unsettled points and the run status check of G12 |
 | "Go on without these fixes": no push | Remove the `skipFix` check of G12 |
 | A clean update from the base: no push | Remove the head check of G12 |
 | The own review of a submodule failed: Continue runs it again. A reviewed submodule gets no second one | Remove the submodule check of `reviewDue` |
 | A Stop between two pushes, also with a Continue: no push and no create more | Remove the check before each push and create |
 | A plan task on the checklist: no push | Remove G11 |
+| Change on a decision, then Stop: the decision is an assumption again, and no push. A newer request ends the hold | Remove G14, then remove the revert |
+| Tell Claude during the preparation, then Stop: no push | Remove G14 |
+| The file of Claude's Bash is gone after the checks: no push until new checks run | Read only the disk |
+| A blocker that became a question: no push, and its text shows | Remove the question check of G12 |
+| A blocker with the verdict "unsure": no push, and its title shows. Refuted, minor, and discarded points do not hold | Remove each condition of the unsettled points of G12 |
+| A Stop during the own review after the commit: the sentence names the click, and the click opens the PR | Give no sentence for G5 |
+| An app end between two pushes: the sentence names each repository | Give no sentence for G4 |
+| Two failed own reviews at one commit: Continue goes on, and the grant holds. A cancelled one does not count | Count one failure, then count cancelled ones, then never give up |
 | While the app prepares the PR, the row is no "Needs you". After a hold it is | Make `opensItself` always false, then ignore the hold |
 | A refused opening: one notice | Remove the rule for "a PR did not open" |
 

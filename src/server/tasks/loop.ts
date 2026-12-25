@@ -207,6 +207,7 @@ import {
   moveHeads,
   mustFixPoint,
   openPoints,
+  ownReviewKey,
   PAUSED,
   type PartSession,
   type PinWait,
@@ -216,6 +217,8 @@ import {
   partSession,
   partsPlan,
   repoSettings,
+  revertAsks,
+  reviewGivenUp,
   SESSION_ENDS,
   type SessionHeads,
   SPEC_CI,
@@ -345,7 +348,7 @@ const NO_TEST_FILE = "Claude added or changed no test file.";
 // spec.md section 6.25.5: the 409 of "Run setup again" on a part whose row holds a reason.
 const SETUP_WAITS = "This part waits for you. Act on the first reason first.";
 // The note of "Fix these too" with no open point.
-const NO_POINTS = "No point waits for a fix.";
+export const NO_POINTS = "No point waits for a fix.";
 // fix-setup-checks.md sections 5.2 and 5.3: the 409 texts of "Let Claude find a fix", and the notes of a repair run.
 const NO_REPAIR = "No failed setup or check of this part waits for a fix.";
 // The 409 of "Run the checks again" (resume option checks) without a reason in CHECK_STOPS.
@@ -870,7 +873,7 @@ type Ctx = {
 
 type DriverMode = "build" | "instruct" | "update";
 // ps4-plan.md section 2.5: the rows of a follow-up run, which map to the phase following.
-const FOLLOW = "(kind = 'instruct' OR (kind = 'fix' AND item IN ('points', 'pushback')))";
+export const FOLLOW = "(kind = 'instruct' OR (kind = 'fix' AND item IN ('points', 'pushback')))";
 const isFollow = (r: { kind: string; item: string | null }) =>
   r.kind === "instruct" || (r.kind === "fix" && (r.item === "points" || r.item === "pushback"));
 // fix-setup-checks.md section 6.2: a repair row is a fix row with item repair. It leaves no work of its own.
@@ -1049,7 +1052,7 @@ const Q = {
   follow: `SELECT id, kind, item FROM task_step WHERE part = $part AND state = 'waiting' AND ${FOLLOW} ORDER BY id LIMIT 1`,
   newestFollow: `SELECT id, item FROM task_step WHERE part = $part AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
   lastFollow: `SELECT id FROM task_step WHERE part = $part AND item = $item AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
-  openFollow: `SELECT 1 FROM task_step WHERE part = $part AND state IN ('waiting', 'running') AND ${FOLLOW}`,
+  openFollow: `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND state IN ('waiting', 'running') AND ${FOLLOW}`,
   // ps4-plan.md WP-7: a waiting row that never ran takes the next ID when newer rows of its part exist. The guards read rows by ID order.
   renew: `UPDATE task_step SET id = (SELECT MAX(id) + 1 FROM task_step), ord = (SELECT MAX(ord) + 1 FROM task_step WHERE task = $task),
       started_at = $now
@@ -2103,6 +2106,8 @@ export function createLoop(opts: LoopOptions) {
       changed(c.id);
       const head = (await clean(c)) ? await headOf(c.wt) : null;
       const before = new Set(await dirty(c.trees));
+      const own = appFiles(c);
+      const newFiles = before.size ? (await dirty(c.trees, true)).filter((p) => !own.has(p)) : [];
       const r = await checkStep({
         db: c.db,
         dataDir,
@@ -2127,6 +2132,7 @@ export function createLoop(opts: LoopOptions) {
           commandsHash: checksHash(c, kinds),
           made,
           madeNew,
+          newFiles,
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
       changed(c.id);
@@ -2174,10 +2180,13 @@ export function createLoop(opts: LoopOptions) {
     const after = workCommit(c.db, part);
     const runs = reviewsAfterWork(c.db, part, after);
     if (runs === null) return false;
-    if (!runs.length || runs.some((run) => mustFix(pointsOf(c, run)).length > 0)) return true;
+    if (runs.some((run) => mustFix(pointsOf(c, run)).length > 0)) return true;
+    // A repository whose review failed too often at this commit goes on without one (tasks.ts reviewGivenUp).
+    const due = (repo: number | null, head: string) => reviewGivenUp(c.db, part, ownReviewKey(c.id, part, repo, head)) === null;
+    if (!runs.length && due(null, await headOf(c.wt))) return true;
     return (await changedSubs(c)).some((s) => {
       const row = `task:${c.id}:part:${part}:review:${s.tree.row.id}:`;
-      return c.db.query(Q.subReviewed).get({ part, after, row: `${row}%`, at: `${row}${s.head}:%` }) === null;
+      return c.db.query(Q.subReviewed).get({ part, after, row: `${row}%`, at: `${row}${s.head}:%` }) === null && due(s.tree.row.id, s.head);
     });
   }
 
@@ -2834,6 +2843,8 @@ export function createLoop(opts: LoopOptions) {
         ? null
         : (c.db.query(Q.reviewAt).get({ part: c.part.id, key: `${prefix}%` }) as { id: number; run: number } | null);
       if (done) return { step: done.id, points: pointsOf(c, done.run) };
+      const given = critic ? null : reviewGivenUp(c.db, c.part.id, prefix);
+      if (given !== null) return { step: given, points: [] };
       const attempt = nextAttempt(c, "review", item);
       // pushback.md section 6.23.6 (AC-B111): the accepted push-backs of the part, so the own review does not raise them again.
       const history = critic
@@ -2934,13 +2945,20 @@ export function createLoop(opts: LoopOptions) {
         return { step: r.step, points: [] };
       }
       if (!r.ok && r.usage) block(c, usageReason(c, r.step, r.resetsAt));
-      if (!r.ok)
+      if (!r.ok) {
+        const why = oneLine(r.text ?? "The review failed.");
+        const name = `${start.project}/${start.repo}`;
+        const last = reviewGivenUp(c.db, c.part.id, prefix) !== null;
+        if (last) patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, `${name} has no complete own review.`] });
         block(c, {
           kind: "error",
           cause: "run",
           step: r.step,
-          text: `Needs you: the own review of part ${c.part.ord} failed. ${oneLine(r.text ?? "The review failed.")}`,
+          text: last
+            ? `Needs you: the own review of part ${c.part.ord} failed again at the same commit. ${why} Continue goes on without a complete own review of ${name}.`
+            : `Needs you: the own review of part ${c.part.ord} failed. ${why}`,
         });
+      }
       return { step: r.step, points: pointsOf(c, r.run) };
     }
   }
@@ -4129,7 +4147,8 @@ export function createLoop(opts: LoopOptions) {
     const r = db.query(Q.step).get({ id: row, task: id }) as { part: number; kind: StepMode; item: string };
     const attempt = (db.query(Q.attempt).get({ part: r.part, kind: r.kind, item: r.item }) as { n: number }).n;
     const next = insertStep(db, { task: id, part: r.part, kind: r.kind, item: r.item, attempt, state: "waiting" }, at);
-    const { instruct: info, findings, repair } = stepDetailOf(db, row);
+    const { instruct: info, findings, repair, asks } = stepDetailOf(db, row);
+    if (asks.length) patchStep(db, next, { asks });
     // fix-setup-checks.md section 5.3: one more run of the same click does not count against REPAIR_MAX.
     if (repair) patchStep(db, next, { repair: { from: repair.from, step: repair.step, before: repair.before, again: true } });
     if (info)
@@ -4149,6 +4168,8 @@ export function createLoop(opts: LoopOptions) {
   const lastBefore = (db: Database, part: number, row: number) =>
     (db.query("SELECT MAX(id) AS id FROM task_step WHERE part = $part AND id < $row").get({ part, row }) as { id: number | null }).id ??
     row;
+  // The newest waiting or running follow-up row of a part.
+  const openFollow = (db: Database, part: number) => (db.query(Q.openFollow).get({ part }) as { id: number | null }).id;
   const isOpen = (db: Database, row: number) => {
     const s = (db.query(Q.stepState).get({ id: row }) as { state: string } | null)?.state;
     return s === "waiting" || s === "running";
@@ -4372,7 +4393,9 @@ export function createLoop(opts: LoopOptions) {
       const d = stepDetailOf(db, f.id);
       // AC-B392: the undo removed the fixes, so no later commit may claim them.
       const k = info?.comments && !committed ? { ...info.comments, drafted: true } : info?.comments;
+      if (!committed) revertAsks(db, id, c.part.id, c.follow ?? f.id, now());
       patchStep(db, f.id, {
+        undone: !committed,
         ...(info && { instruct: { ...info, result: "stopped", committed, comments: k ?? null } }),
         notes: [...d.notes, text],
       });
@@ -5835,7 +5858,7 @@ export function createLoop(opts: LoopOptions) {
       }
       // One waiting message per part, and none beside an open follow-up: invariant 8 allows one waiting message beside the open row,
       // and a cut follow-up goes in the queue again as a new waiting row.
-      if (running && (modes.has(id) || db.query(Q.openFollow).get({ part: part.id }))) return conflict(db, id, WORKING);
+      if (running && (modes.has(id) || openFollow(db, part.id) !== null)) return conflict(db, id, WORKING);
       db.transaction(() => {
         const n = (db.query(Q.sends).get({ task: id, kind: "instruct" }) as { n: number }).n + 1;
         const r = insertStep(db, { task: id, part: part.id, kind: "instruct", item: `I${n}`, state: "waiting" }, now());
@@ -5859,6 +5882,7 @@ export function createLoop(opts: LoopOptions) {
       if (!row) return { status: 404, error: "The task has no such question." };
       const change = changeOf(row, input);
       if ("error" in change) return { status: 400, error: change.error };
+      const target = instructTarget(db, t, row.part ?? undefined);
       const refused = new Error("refused");
       // A closure sets it, so the type assertion keeps TypeScript from narrowing it to the first value.
       let sent = { status: 404, error: "Task not found." } as TaskResult;
@@ -5870,6 +5894,9 @@ export function createLoop(opts: LoopOptions) {
               ? this.instruct(db, id, { version: t.version, ...(row.part !== null && { part: row.part }), text: change.text })
               : m;
           if (sent.status !== 202) throw refused;
+          // A Stop that undoes this follow-up gives the decision its state back. A build run keeps its work at a Stop, so it has no such row.
+          const follow = "part" in target ? openFollow(db, target.part.id) : null;
+          if (follow !== null) patchStep(db, follow, { asks: [...stepDetailOf(db, follow).asks, ask] });
         })();
       } catch (e) {
         if (e !== refused) throw e;
@@ -6214,24 +6241,40 @@ export function createLoop(opts: LoopOptions) {
       const target = instructTarget(db, t, partId);
       if ("error" in target || !sessionRunning(db, partId)) return null;
       if (review.sessionGates.live) return "live";
-      return modes.has(id) || db.query(Q.openFollow).get({ part: partId }) ? null : "queued";
+      return modes.has(id) || openFollow(db, partId) !== null ? null : "queued";
     },
 
-    // spec.md section 6.38, guard G5: a guard of GO holds for the part at rest, such as a setup, a check, or an own review that is due.
-    async hasWork(db: Database, id: number, partId: number): Promise<boolean> {
+    // spec.md section 6.38, guard G5: the guard of GO that holds for the part at rest, null for none. checks also stands for each guard
+    // that no other word names: "Run the checks again" starts the work of every guard.
+    async dueWork(db: Database, id: number, partId: number): Promise<"setup" | "checks" | "review" | null> {
       const t = taskRow(db, id);
       const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
-      if (!t || !part || part.adopted) return true;
+      if (!t || !part || part.adopted) return "checks";
       const facts = await factsOf(await context(db, t, part));
-      return phaseMachine.resolveState({ value: "idle", context: facts }).can({ type: "GO" });
+      if (!phaseMachine.resolveState({ value: "idle", context: facts }).can({ type: "GO" })) return null;
+      return facts.setup ? "setup" : facts.review && !facts.checks ? "review" : "checks";
     },
 
-    // spec.md section 6.38, AC-PRG33: the untracked files on disk that no commit holds, less the files of the app and of the setup and check
-    // commands. The checks saw them, and a push does not send them.
+    // spec.md section 6.38, AC-PRG33: the new files that the last checks saw and that HEAD does not hold, also when they are gone now, and
+    // the untracked files on disk. Without the files of the app and of the setup and check commands. A push does not send them.
     async leftFiles(db: Database, id: number, partId: number): Promise<string[]> {
       const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow);
       const own = appFiles(c);
-      return (await dirty(c.trees, true)).filter((p) => !own.has(p)).sort();
+      const out = new Set((await dirty(c.trees, true)).filter((p) => !own.has(p)));
+      const gate = db.query(Q.lastGate).get({ part: partId }) as { id: number } | null;
+      const rest = new Set(gate ? stepDetailOf(db, gate.id).newFiles.filter((p) => !out.has(p)) : []);
+      // The deepest repository first, so the main repository takes the paths of no other one.
+      for (const t of [...c.trees].sort((a, b) => b.full.length - a.full.length)) {
+        const mine = [...rest].filter((p) => t.full === "" || p.startsWith(`${t.full}/`));
+        if (!t.wt || !mine.length) continue;
+        const held = new Set((await wtGit(t.wt, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])).split("\0"));
+        for (const p of mine) {
+          rest.delete(p);
+          if (!held.has(t.full ? p.slice(t.full.length + 1) : p)) out.add(p);
+        }
+      }
+      for (const p of rest) out.add(p);
+      return [...out].sort();
     },
 
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.

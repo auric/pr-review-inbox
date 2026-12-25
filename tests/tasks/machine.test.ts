@@ -317,7 +317,7 @@ const ASK_TABLE: Record<AskState, Partial<Record<(typeof ASK_EVENTS)[number], As
   open: { ANSWER: "answered" },
   assumed: { OVERRIDE: "overridden" },
   answered: {},
-  overridden: {},
+  overridden: { REVERT: "assumed" },
   withdrawn: {},
 };
 

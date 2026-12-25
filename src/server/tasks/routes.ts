@@ -211,15 +211,20 @@ export function createTaskRoutes(opts: {
     // AC-PRG31: a part at work, or with its PR, has no wait for the click.
     const holdOf = (p: TaskDto["parts"][number]) =>
       db && t.settings.autoOpen && progress?.waits.some((w) => w.part === p.id && (w.kind === "open-pr" || w.kind === "open-failed"))
-        ? grantHoldOf(db, p)?.text
+        ? grantHoldOf(db, p)
         : null;
     const parts = db
-      ? t.parts.map((p) => ({
-          ...p,
-          instructRun: working ? loop.instructRun(db, t.id, p.id) : null,
-          comments: partComments(db, p, me),
-          grantHold: holdOf(p) ?? undefined,
-        }))
+      ? t.parts.map((p) => {
+          const hold = holdOf(p);
+          return {
+            ...p,
+            instructRun: working ? loop.instructRun(db, t.id, p.id) : null,
+            comments: partComments(db, p, me),
+            grantHold: hold?.text ?? undefined,
+            grantQuestions: hold?.questions,
+            grantProblems: hold?.problems,
+          };
+        })
       : t.parts;
     return {
       ...t,

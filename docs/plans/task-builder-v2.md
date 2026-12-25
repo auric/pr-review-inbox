@@ -345,7 +345,8 @@ Context: `blocking`, `optionValid` (the option index exists in the cause or Clau
 | open | WITHDRAW | none | withdrawn | tasks or loop: the cause cleared (the PR is open again, the part restarted or dropped, the task was abandoned, a newer ask of the same step) | none |
 | assumed | OVERRIDE | optionValid | overridden | route asks | queue one instruct run with the picked option |
 | assumed | WITHDRAW | none | withdrawn | part or task abandoned | none |
-| answered, overridden, withdrawn | none | none | final | none | none |
+| overridden | REVERT | none | assumed | loop: a Stop undid the work of the change; tasks: a Stop ended its waiting message | the answer goes |
+| answered, withdrawn | none | none | final | none | none |
 
 TB-5a builds RAISE (the question rows of today), ASSUME, ANSWER (through /answers), and OVERRIDE. CONFIRM (assumed to answered, route asks) was built and removed on 2026-12-13 (section 7.3). The rows that it answered stay answered. No task or part transition changes. OVERRIDE also takes a note without another option. WITHDRAW waits for TB-6. Until then, Skip and Start again of a part delete its open loop rows. This includes its assumptions. machine.ts holds askMachine, and tests/tasks/machine.test.ts checks its table.
 

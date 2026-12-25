@@ -1308,7 +1308,7 @@ export function patchStep(db: Database, id: number, detail: Partial<StepDetailIn
 
 // The instruct, update, resolve, and tries keys that the loop wrote at the start of the step stay (spec.md section 6.18.6). A saved patch
 // stays too: it marks a reset for the Continue rule. The findings of a "Fix it anyway" row stay (pushback.md section 6.23.6). The
-// repair key of a repair row stays (fix-setup-checks.md section 6.2).
+// repair key of a repair row stays (fix-setup-checks.md section 6.2), and the changed decisions of a follow-up (spec.md AC-PRG39).
 export function endStep(db: Database, id: number, state: StepState, detail: Partial<StepDetail>, now = Date.now()) {
   const prev = stepDetailOf(db, id);
   const keep = {
@@ -1319,6 +1319,7 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
     findings: prev.findings,
     tries: prev.tries,
     repair: prev.repair,
+    asks: prev.asks,
   };
   db.query(STEP_SQL.end).run({ id, state, detail: JSON.stringify(stepDetail.parse({ ...keep, ...detail })), now });
 }
