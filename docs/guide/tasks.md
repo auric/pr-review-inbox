@@ -65,6 +65,7 @@ With "Ask before Claude reads a Jira attachment" off in Settings, Jira, every bo
 - The status and the main button come first. The button names your next step.
 - The step strip and the closed line "Task setup" are below the button.
 - "Task setup" holds the profile, the workflow, the allowed commands, "Repository settings", and your note for Claude.
+- The closed line "Folders on this computer" shows where the repositories of the task are on your disk. See [The folders of a task](#the-folders-of-a-task).
 - When Claude may run more than the allowlist, a warning shows above the status.
 - When a part is ready, "Commit" with a short hash opens the Diff tab. Hold the pointer on it to see the full hash.
 
@@ -219,6 +220,14 @@ After a step changed a path that Claude may not change, the app undoes only that
 - The Log tab lists them under "Files from Claude" with a Download link, and names the files that it did not keep.
 
 ![The Log tab with a Code run that left one file in ./out, listed under Files from Claude with its size and Download](../screenshots/task-files.webp)
+
+### The folders of a task
+
+"Folders on this computer" is below "Task setup". It has one row for each repository of each part: the name, "Can change" or "Read only", the branch, and the full path. A read-only repository is on no branch.
+
+- "Copy path" copies the path. "Open folder" opens the folder in the file manager.
+- These folders belong to the app. You can read the files there at any time. Do not commit in them while Claude works.
+- A part that did not start, or whose folder is gone, has no row. The line shows only when at least one folder exists.
 
 ### The Log tab
 

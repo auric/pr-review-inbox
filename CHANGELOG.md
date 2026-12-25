@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: the Task view shows where the repositories of the task are on your disk. "Folders on this computer" lists the branch and the path of each one, with "Copy path" and "Open folder".
 - Pull request: Approve and Needs work in the header now check for new commits first. When the pull request has commits that the page did not show, the status does not go out. A line says why, and its button sends the status.
 - Build a Jira task: the Spec tab shows the size lines, the tasks, and the steps outside Claude of a plan file as lists with check boxes. Before, the lines ran together, and a task showed a raw "[ ]". Copy and Edit still use the text of the file.
 - Settings, Repository commands and rules: an open repository has no empty gap above its first setting.

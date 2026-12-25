@@ -64,6 +64,14 @@ export const useTaskDiff = (id: number, part: number, head: string | null, enabl
       read<TaskDiffDto>(await api.api.tasks[":id"].parts[":part"].diff.$get({ param: { id: String(id), part: String(part) } })),
   });
 
+// The server opens the folder that it knows for the repository, so the page sends no path.
+export async function openTaskFolder(id: number, part: number, taskRepo: number) {
+  const res = await api.api.tasks[":id"].parts[":part"].folders[":taskRepo"].open.$post({
+    param: { id: String(id), part: String(part), taskRepo: String(taskRepo) },
+  });
+  if (!res.ok) await read(res);
+}
+
 // spec.md section 6.12, the PR text of the open-PR dialog. Reading starts no run. taskRepo: the repository of one PR row
 // (pr-texts-per-repo.md section 2.1). Absent: the main repository. head: the head of that repository.
 const prTextKey = (id: number, part: number, taskRepo: number | undefined, head: string | null) =>

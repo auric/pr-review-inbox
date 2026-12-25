@@ -6,10 +6,12 @@
 // no driver. Every fake CLI run hangs, so a driver that a 2xx starts does nothing until the Stop of its cell. The forge URL is a closed
 // local port, and Jira has no settings. No test starts the real CLI, reaches a forge, or touches the user's clone or data folder.
 import { afterEach, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
 import { createApp } from "../../src/server/app";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { storeTalk } from "../../src/server/tasks/plan-changes";
 import { repoSettings, TASK_CHANGED } from "../../src/server/tasks/tasks";
+import { openWorktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { repoAskText, type TaskBlocked, type TaskCommand } from "../../src/shared/task";
 import { cleanupAll, setup } from "./loop-fixture";
@@ -98,6 +100,9 @@ const ROUTES: Route[] = [
   { name: "jira-move", method: "POST", pattern: "jira/:key/transitions", body: { id: "1" }, versioned: false },
   { name: "pointer", method: "POST", pattern: "prs/:taskPr/pointer", body: {} },
   { name: "repo", method: "POST", pattern: "repos/:taskRepo", body: { add: false } },
+  // The seeded task has no row with ID 1 in task_repo, and no worktree. In spec_draft, plan-again writes that row first.
+  // "the folders of a part" below tests the other answers.
+  { name: "open folder", method: "POST", pattern: "parts/:part/folders/:taskRepo/open", versioned: false },
   { name: "base-check", method: "POST", pattern: "base-check", versioned: false },
   { name: "instructions", method: "POST", pattern: "instructions", body: { text: "Name the flag." } },
   { name: "update", method: "POST", pattern: "parts/:part/update", body: {} },
@@ -144,12 +149,13 @@ const READS = {
   cancel: 404,
   "plan-change undo": 200,
   "auto-open end": 200,
+  "open folder": 404,
 };
 const LIST = { "task commands": 200 };
 const FIND = { "find-commands": 202 };
 const NOT_409: Record<State, Record<string, number>> = {
   interview: { ...READS, stop: 200, base: 200 },
-  spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
+  spec_draft: { ...READS, "open folder": 409, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
   building: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
   running: { ...READS, ...FIND, stop: 200, hold: 200, instructions: 202, "ask change": 202, "plan-change undo": 409 },
@@ -200,7 +206,7 @@ const NOT_409: Record<State, Record<string, number>> = {
 type S = Awaited<ReturnType<typeof setup>>;
 type Answer = { status: number; body: TaskDto & { error?: string; task?: TaskDto } };
 
-async function grid() {
+async function grid(openFolder?: (path: string) => Promise<boolean>) {
   const s = await setup();
   // Every Claude run hangs. A setup command lets option setup pass its checks.
   s.scenario({ hang: true });
@@ -209,7 +215,7 @@ async function grid() {
   ) as unknown[];
   const venv = { id: "s", name: "venv", kind: "setup", argv: [process.execPath, "-e", "0"], timeoutSec: 60 };
   s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify([venv, ...commands]) });
-  const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
+  const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs, openFolder });
   const send = async (method: string, path: string, body?: unknown): Promise<Answer> => {
     const res = await app.request(`${ORIGIN}${path}`, {
       method,
@@ -544,5 +550,59 @@ describe("Continue of a task that stopped in ready", () => {
     s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: ids.part });
     const r = await send("POST", `/api/tasks/${s.task}/resume`, { version: s.t().version });
     expect([r.status, r.body.state]).toEqual([200, "done"]);
+  }, 120_000);
+});
+
+describe("the folders of a part (spec.md section 6.12)", () => {
+  test("the task lists the folder on disk, and Open takes IDs only: a foreign part or repository gives 404, a missing folder 409", async () => {
+    const opened: string[] = [];
+    let opens = true;
+    const { s, send } = await grid(async (path) => {
+      opened.push(path);
+      return opens;
+    });
+    const ids = seed(s, "ready");
+    const folders = async () => (await send("GET", `/api/tasks/${s.task}`)).body.parts[0]?.folders;
+    const open = (part: number, repo: number | string) =>
+      send("POST", `/api/tasks/${s.task}/parts/${part}/folders/${repo}/open`, { path: s.root });
+    expect(await folders()).toEqual([]);
+    const branch = "feature/K-1-add-the-feature";
+    const wt = await openWorktree({
+      dataDir: s.dataDir,
+      db: s.db,
+      project: "PROJ",
+      repo: "repo",
+      task: s.task,
+      ord: 1,
+      branch,
+      base: s.base,
+    });
+    const [row] = (await folders()) ?? [];
+    expect(row).toEqual({ taskRepo: expect.any(Number), project: "PROJ", repo: "repo", branch, access: "edit", path: wt.repo });
+    const main = row?.taskRepo ?? -1;
+    expect((await open(ids.part, main)).status).toBe(204);
+    expect(opened).toEqual([wt.repo]);
+
+    // The part and the repository of another task.
+    const other = s.addTask("K-2", "Other task");
+    const foreign = s.db
+      .query(`INSERT INTO task_repo (task, role, project, repo, depth, access, created_at)
+        VALUES ($t, 'added', 'PROJ', 'other', 0, 'edit', 1) RETURNING id`)
+      .get({ t: other }) as { id: number };
+    const part = s.db
+      .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+        VALUES ($t, 1, 'single', 'Other', 'feature/K-2', 'main', 'implementing', 1, 1) RETURNING id`)
+      .get({ t: other }) as { id: number };
+    expect([(await open(ids.part, foreign.id)).status, (await open(part.id, main)).status]).toEqual([404, 404]);
+    expect((await open(ids.part, "..%2F..")).status).toBe(400);
+    expect(opened).toHaveLength(1);
+
+    opens = false;
+    const failed = await open(ids.part, main);
+    expect([failed.status, failed.body.error]).toEqual([501, "No file manager opened the folder. Copy the path."]);
+    rmSync(wt.repo, { recursive: true, force: true });
+    expect(await folders()).toEqual([]);
+    expect((await open(ids.part, main)).status).toBe(409);
+    expect(opened).toHaveLength(2);
   }, 120_000);
 });

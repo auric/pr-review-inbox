@@ -53,6 +53,7 @@ import {
   useTaskAction,
   useTaskRun,
 } from "./data";
+import { Folders } from "./Folders";
 import { JiraMoveDialog } from "./JiraMoveDialog";
 import { LogTab, stepId } from "./LogTab";
 import {
@@ -1236,6 +1237,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             </div>
           </div>
         </details>
+        <Folders t={t} runner={runner} />
       </header>
 
       {subRows.length > 0 && (

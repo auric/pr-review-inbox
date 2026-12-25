@@ -8,7 +8,7 @@
 // lib PR offers "Point PROJ1/app at the merged commit". Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and
 // temp git remotes.
 import { test as base, expect, type Page } from "@playwright/test";
-import { APP_PORT, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, JIRA_URL, openApp, taskRepos } from "./control";
+import { APP_PORT, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, JIRA_URL, openApp, openFolder, taskRepos } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
@@ -162,6 +162,38 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await expect(panel.getByRole("heading", { name: `${LIB} submodule at lib` })).toBeFocused();
   await libFiles.getByText("lib.c", { exact: true }).click();
   await expect(libFiles.getByText("int lib = 2;")).toBeVisible();
+
+  // The folders on disk: a closed fold with a row per repository, and none for the submodule without access.
+  const folds = page.locator("[data-task-folders]");
+  await expect(folds.getByRole("listitem")).toHaveCount(0);
+  await folds.getByText("Folders on this computer").focus();
+  await page.keyboard.press("Enter");
+  const folders = folds.getByRole("listitem");
+  await expect(folders).toHaveCount(2);
+  await expect(folders.nth(0)).toContainText(`${MAIN}Can changeBranch ${BRANCH}`);
+  await expect(folders.nth(1)).toContainText(`${LIB}Can changeBranch ${BRANCH}`);
+  const libPath = await folders.nth(1).locator("code").last().textContent();
+  // No file manager: the reason shows at the button.
+  await folders
+    .nth(1)
+    .getByRole("button", { name: `Open folder of ${LIB}` })
+    .click();
+  await expect(folders.nth(1).getByRole("alert")).toHaveText("No file manager opened the folder. Copy the path.");
+  await expect(folders.nth(0).getByRole("alert")).toHaveCount(0);
+  await openFolder({ opens: true });
+  await folders
+    .nth(1)
+    .getByRole("button", { name: `Open folder of ${LIB}` })
+    .click();
+  await expect(folders.nth(1).getByRole("status")).toHaveText("Opened the folder.");
+  await expect(folders.nth(1).getByRole("alert")).toHaveCount(0);
+  expect(await openFolder()).toEqual([libPath, libPath]);
+  // A long path wraps in a narrow window.
+  const size = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await folds.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize(size);
+  await folds.getByText("Folders on this computer").click();
 
   // 3. AC-B38, AC-B39: one dialog with a row per repository, the submodule first. The create of lib is refused once: its row says why
   // and has its own Try again; the PR of app opens.

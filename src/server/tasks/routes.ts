@@ -68,6 +68,7 @@ import {
 } from "../../shared/dto";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { CI_PASTE_MAX, MAX_INSTRUCTION } from "../../shared/task";
+import { openFolder } from "../context/attachments";
 import { disposition, FILE_HEADERS } from "../context/routes";
 import type { Live } from "../live";
 import { log } from "../log";
@@ -76,6 +77,7 @@ import { noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
 import { decideFound, type FinderDeps, startFind } from "./find-commands";
+import { partFolders } from "./folders";
 import { lowerUnread, startable, syncParts } from "./gates";
 import { createGrant } from "./grant";
 import { outFile } from "./implement";
@@ -146,6 +148,15 @@ const taskRepoParam = validator("param", (v: Record<string, string>, c) => {
   const taskRepo = positive(v.taskRepo);
   return id && taskRepo ? { id, taskRepo } : c.json<ApiError>({ error: "Invalid task or repository ID." }, 400);
 });
+// 0: the main repository of a task without repository rows (repos.ts taskRepos).
+const folderParam = validator("param", (v: Record<string, string>, c) => {
+  const id = positive(v.id);
+  const part = positive(v.part);
+  const taskRepo = v.taskRepo === "0" ? 0 : positive(v.taskRepo);
+  return id && part && taskRepo !== null
+    ? { id, part, taskRepo }
+    : c.json<ApiError>({ error: "Invalid task, part, or repository ID." }, 400);
+});
 const taskPrParam = validator("param", (v: Record<string, string>, c) => {
   const id = positive(v.id);
   const taskPr = positive(v.taskPr);
@@ -173,12 +184,15 @@ const body = <T extends z.ZodType>(schema: T, error: string) =>
     return c.json<ApiError>({ error: refined ?? error }, 400);
   });
 
+// openFolder: the tests pass a recorder.
 export function createTaskRoutes(opts: {
   review: ReviewJobs;
   settings: Settings;
   live: Live;
   sync?: { syncNow: () => Promise<unknown>; onTaskPrs?: (fn: (prs: number[]) => Promise<void>) => void };
+  openFolder?: (path: string) => Promise<boolean>;
 }) {
+  const opener = opts.openFolder ?? openFolder;
   const { review } = opts;
   const tasks = createTaskService({ review, settings: opts.settings, live: opts.live });
   const loop = createLoop({
@@ -230,6 +244,7 @@ export function createTaskRoutes(opts: {
             grantQuestions: hold?.questions,
             grantProblems: hold?.problems,
             grantFolder: hold?.folder,
+            folders: row ? partFolders(review.dataDir, db, row, p.ord) : [],
           };
         })
       : t.parts;
@@ -774,6 +789,21 @@ export function createTaskRoutes(opts: {
           return answer(c, await tasks.repoChoice(db, id, taskRepo, c.req.valid("json")));
         },
       )
+      // The path comes from the stored rows, never from the request (BRIEF 3.6). 501: no file manager.
+      .post("/tasks/:id/parts/:part/folders/:taskRepo/open", folderParam, async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, part, taskRepo } = c.req.valid("param");
+        const t = taskRow(db, id);
+        if (!t) return c.json<ApiError>({ error: "Task not found." }, 404);
+        const p = db.query("SELECT ord FROM task_part WHERE id = $part AND task = $id").get({ part, id }) as { ord: number } | null;
+        if (!p) return c.json<ApiError>({ error: "Part not found." }, 404);
+        if (!taskRepos(db, t).some((r) => r.id === taskRepo)) return c.json<ApiError>({ error: "Repository not found." }, 404);
+        const folder = partFolders(review.dataDir, db, t, p.ord).find((f) => f.taskRepo === taskRepo);
+        if (!folder) return c.json<ApiError>({ error: "This folder is not on disk now." }, 409);
+        if (!(await opener(folder.path))) return c.json<ApiError>({ error: "No file manager opened the folder. Copy the path." }, 501);
+        return c.body(null, 204);
+      })
       // spec.md section 6.18.5: the base check before the PR dialog. It reads the remote only.
       .post("/tasks/:id/base-check", idParam, async (c) => {
         const db = openDb();

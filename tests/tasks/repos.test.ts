@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 import { openDb } from "../../src/server/storage/db";
+import { partFolders } from "../../src/server/tasks/folders";
 import { commitTask, endStep, insertStep, onlyText, treeCheck, undoTrees } from "../../src/server/tasks/implement";
 import { changedLines } from "../../src/server/tasks/loop";
 import { largeRepoProblem } from "../../src/server/tasks/plan";
@@ -460,6 +461,38 @@ async function part(s: Awaited<ReturnType<typeof setup>>) {
   const at = (p: string) => join(main.repo, ...p.split("/"));
   return { main, trees, at, tree: (p: string) => trees.find((x) => x.full === p) as RepoTree };
 }
+
+describe("the folders of a part for the Task view (spec.md section 6.12)", () => {
+  test("a row per worktree: the main repository, the submodules, and an added one; no row for an empty or a missing folder", async () => {
+    const s = await setup();
+    const tools = await bareRepo(s.root, "tools", { "tool.c": "int tool;\n" });
+    s.m.remotes.tools = tools.remote;
+    s.db
+      .query(
+        `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, proposal, created_at)
+        VALUES ($t, 'added', 'PROJ', 'tools', 0, 'edit', 'main', 'added', 1)`,
+      )
+      .run({ t: s.id });
+    const folders = (ord = 1) => partFolders(s.dataDir, s.db, s.t(), ord);
+    expect(folders()).toEqual([]);
+    const p = await part(s);
+    const branch = "feature/K-1-change-both";
+    const seen = folders().map((f) => [f.repo, f.branch, f.access, f.path]);
+    expect(seen).toHaveLength(4);
+    expect(seen[0]).toEqual(["app", branch, "edit", p.main.repo]);
+    expect(seen).toContainEqual(["lib", branch, "edit", p.at("lib")]);
+    expect(seen).toContainEqual(["tools", branch, "edit", join(p.main.dir, "repos", "PROJ", "tools")]);
+    // The nested submodule is read-only, on no branch. vendor has no access: its folder is empty, so it has no row.
+    expect(seen).toContainEqual(["deep", null, "read", p.at("lib/deep")]);
+    for (const f of folders()) expect(existsSync(f.path)).toBe(true);
+    // Another part did not start.
+    expect(folders(2)).toEqual([]);
+    rmSync(p.at("lib"), { recursive: true, force: true });
+    expect(folders().map((f) => f.repo)).toEqual(["app", "tools"]);
+    rmSync(p.main.dir, { recursive: true, force: true });
+    expect(folders()).toEqual([]);
+  });
+});
 
 describe("nested worktrees (spec.md section 6.16.5, Worktrees; section 6.16.6, Reset)", () => {
   test("lib is on the task branch, deep is detached at its pin, vendor is an empty folder, and the main status is clean", async () => {

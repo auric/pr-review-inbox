@@ -2546,7 +2546,12 @@ export type TaskPartDto = {
   grantProblems?: string[];
   // The folder of the app that holds the files of the sentence, only while grantHold names new files that are not in the commit.
   grantFolder?: string;
+  // The folders of the part that exist on disk now, the main repository first. The routes set it from tasks/folders.ts.
+  folders?: TaskFolderDto[];
 };
+
+// The worktree of one repository of a part. taskRepo: TaskRepoDto.id. branch: null for a repository on no branch, as a read-only one is.
+export type TaskFolderDto = { taskRepo: number; project: string; repo: string; branch: string | null; access: RepoAccess; path: string };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a
 // submodule that maps to no Bitbucket repository. reason: why the task cannot change it. proposal: a repository of role added that a
