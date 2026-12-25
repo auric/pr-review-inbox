@@ -5,6 +5,8 @@
 // in the browser. Hold and Continue, the usage limit with its resume, a push-back of the judging run, Start again, "Go on without these
 // fixes", Leave it, "Push to <branch>", and a queued Tell message with the live gate off.
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import {
   APP_PORT,
@@ -377,9 +379,16 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
   await expect(page.getByText(/^\S+'s own review left 1 point:$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Fix the point" })).toBeVisible();
 
-  // 2. Open the PR pushes the branch for the first time.
+  // 2. Open the PR pushes the branch for the first time. A file that no commit holds stays out of it, and the dialog says so.
+  const left = page.locator("[data-uncommitted]");
+  await expect(left).toHaveText("");
+  const { json } = await api(page, "GET", "/api/tasks/1");
+  const folder = (json as { parts: { folders: { path: string }[] }[] }).parts[0]?.folders[0]?.path as string;
+  writeFileSync(join(folder, "left.txt"), "left\n");
+  const line = /^\S+\/\S+ has changes that are not committed\. They stay out of the PR\.$/;
   await primary(page).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-uncommitted]")).toHaveText(line);
   await dialog.getByRole("button", { name: "Push and open PR" }).click();
   await expect(dialog).toBeHidden();
   await expect(status(page)).toHaveText(/^Waiting for the review of your PR\./, { timeout: 60_000 });
@@ -399,6 +408,7 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
   // 4. The commits of the send wait for "Push to <branch>". The click pushes once, from the pushed head to the new head.
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 60_000 });
   await expect(primary(page)).toHaveText(`Push to ${branch}`);
+  await expect(left).toHaveText(line);
   expect(await taskRemote()).toEqual(opened);
   await primary(page).click();
   await expect(status(page)).toHaveText(/^Waiting for the review of your PR\./, { timeout: 60_000 });

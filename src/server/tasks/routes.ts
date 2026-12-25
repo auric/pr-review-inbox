@@ -65,6 +65,7 @@ import {
   taskStartInput,
   taskTransitionInput,
   taskVersionInput,
+  type UncommittedDto,
 } from "../../shared/dto";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { CI_PASTE_MAX, MAX_INSTRUCTION } from "../../shared/task";
@@ -883,6 +884,19 @@ export function createTaskRoutes(opts: {
           return answer(c, await loop.ciFix(db, id, part, c.req.valid("json")));
         },
       )
+      // The line before a push: what stays out of it. A folder that the app cannot read gives 409, and the push says why itself.
+      .get("/tasks/:id/parts/:part/uncommitted", partParam, async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, part } = c.req.valid("param");
+        if (!db.query("SELECT 1 FROM task_part WHERE id = $part AND task = $id").get({ part, id }))
+          return c.json<ApiError>({ error: "Part not found." }, 404);
+        try {
+          return c.json<UncommittedDto>({ repos: await loop.uncommitted(db, id, part) }, 200);
+        } catch (e) {
+          return c.json<ApiError>({ error: `Cannot read the folder of this part: ${noUrl((e as Error).message)}` }, 409);
+        }
+      })
       .get("/tasks/:id/parts/:part/diff", partParam, async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);

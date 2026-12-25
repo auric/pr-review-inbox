@@ -112,6 +112,8 @@ When the branch already exists on the server, you pick one:
 - "Continue on" it (the default). The app builds on top of its commits and never overwrites them.
 - "Start a new branch" with the next free name, such as `-2`.
 
+The app checks the name in each repository that the task changes. When a branch or a branch rule of the server stops the name, the message names the repository, and you pick another branch type. The app sees branch rules only when your token can read them.
+
 ### Commands that the app runs
 
 The plan takes the setup, build, test, and lint commands from your project instructions first, else from the repository files. It knows the operating system of your machine.
@@ -351,6 +353,7 @@ When the change is ready, click "Push and open the PR…". The dialog shows the 
 - The title keeps the key, such as "ABC-12:", as fixed text. The key text follows the [PR title format](tasks-reference.md#pr-title-format) of the repository.
 - Edit the title and the description as you like.
 - "Push and open PR" works at any time and sends the text that the fields show.
+- When a repository has changes that are not committed, for example after a stopped run, a line names it. These changes stay out of the pull request. The line also shows at "Push to <branch>". Files that your setup or check commands made do not count.
 - Below your text, the app adds the plan link or the task list, and the related pull requests.
 - If Claude cannot write the text, the dialog says why.
 - The dialog keeps the text of Claude for each commit, so a second open starts no new run.
@@ -535,7 +538,7 @@ The update moves only your commits onto the new branch, also when it is behind t
 ## Close a task
 
 - "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works.
-- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
+- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. With several repositories, it also names the repositories with that work. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
 - Close deletes no branch, pull request, or worktree. Work that is not on the server stays on this computer.
 - A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.
 - A closed task shows "Reopen the task".

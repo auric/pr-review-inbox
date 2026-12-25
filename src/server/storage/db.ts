@@ -75,6 +75,7 @@ import m073_fix_input from "./migrations/073_fix_input.sql" with { type: "text" 
 import m074_fix_base from "./migrations/074_fix_base.sql" with { type: "text" };
 import m075_part_pin_wait from "./migrations/075_part_pin_wait.sql" with { type: "text" };
 import m076_run_setup from "./migrations/076_run_setup.sql" with { type: "text" };
+import m077_pointer_base from "./migrations/077_pointer_base.sql" with { type: "text" };
 
 // Index i holds the SQL that raises user_version from i to i + 1. The list order, not the file number, sets the version.
 const MIGRATIONS = [
@@ -154,6 +155,7 @@ const MIGRATIONS = [
   m074_fix_base,
   m075_part_pin_wait,
   m076_run_setup,
+  m077_pointer_base,
 ];
 
 const tables = (db: Database) =>

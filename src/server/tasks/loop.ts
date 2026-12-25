@@ -6823,6 +6823,30 @@ export function createLoop(opts: LoopOptions) {
       return [...out].sort();
     },
 
+    // The repositories with changes that a push does not send, the submodules first. The files of the app and of the setup and check
+    // commands do not count, unless something changed them after the commands (fix-setup-checks.md section 4.2, AC-PRG47). It only reads,
+    // as dueWork.
+    async uncommitted(db: Database, id: number, partId: number): Promise<string[]> {
+      const t = taskRow(db, id);
+      const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
+      if (!t || !part?.head || part.adopted) return [];
+      const c = await context(db, t, part, "build", true);
+      const own = appFiles(c);
+      const made = madeSet(db, partId, c.wt);
+      const again = new Set(await rewrittenFiles(c));
+      // git-status(1) lists a submodule with changes also in its parent.
+      const links = new Set(c.trees.map((x) => x.full));
+      const out: string[] = [];
+      for (const x of deepestFirst(editTrees(c.trees)))
+        for (const e of await status(x.wt as Worktree)) {
+          const p = x.full ? `${x.full}/${e.path}` : e.path;
+          if (links.has(p) || ((e.xy === "??" ? own : made).has(p) && !again.has(p))) continue;
+          out.push(repoLabel(x.row));
+          break;
+        }
+      return out;
+    },
+
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.
     async matchBase(db: Database, id: number, partId: number) {
       const t = taskRow(db, id);

@@ -80,6 +80,7 @@ import {
   noReviewText,
   noteEditable,
   offersPost,
+  offersPush,
   openQuestions,
   overLimit,
   parentHint,
@@ -125,7 +126,7 @@ import {
   WITHOUT_SPEC_CONFIRM,
   withoutSpecConfirm,
 } from "./model";
-import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
+import { OpenPrDialog, OpenPrsDialog, type PrRowInput, UncommittedNote } from "./OpenPrDialog";
 import { GrantFolder, GrantPoints, OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
@@ -1176,6 +1177,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             )}
           </div>
         )}
+        {part && offersPush(view) && <UncommittedNote task={t.id} part={part.id} />}
         {view.red && view.red.others.length > 0 && (
           <RedList
             rows={view.red.others}

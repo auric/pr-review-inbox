@@ -454,7 +454,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
 
       // A new commit of the main repository only. The merged PR of lib takes no push and stays merged.
       await s.commitMore({ "src/feature.ts": "export const feature = 'works well';\n" });
-      expect(close()).toContain(`The work on ${BRANCH} is not on the server.`);
+      expect(close()).toContain(`The work on ${BRANCH} in PROJ/app is not on the server.`);
       const flow = s.flow().length;
       expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
       expect(s.flow().slice(flow)).toEqual(["push:PROJ/app:ok"]);
@@ -464,7 +464,76 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       // A commit in lib after the merge is in no PR, so Close names it.
       await s.commitMore({ "lib/lib.c": "int lib = 9;\n" });
       s.db.query("UPDATE task_part SET pushed = head").run();
-      expect(close()).toContain(`The work on ${BRANCH} is not on the server.`);
+      expect(close()).toContain(`The work on ${BRANCH} in PROJ/lib is not on the server.`);
+    },
+    SLOW,
+  );
+
+  test(
+    "a pointer move of an older version kept the old base commit; migration 077 repairs its row, so Close does not name the merge commit",
+    async () => {
+      const { s, op, lib } = await merged();
+      const { base } = s.db.query("SELECT base_commit AS base FROM task_pr WHERE id = $id").get({ id: lib.id }) as { base: string };
+      expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      s.db.query("UPDATE task_pr SET base_commit = $base WHERE id = $id").run({ id: lib.id, base });
+      const close = () => closeConfirm(dto(s), { runner: "Claude", forge: "Bitbucket" })?.text;
+      const repair = () =>
+        s.db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/077_pointer_base.sql"), "utf8"));
+      expect(close()).toContain("in PROJ/lib is not on the server");
+      repair();
+      expect(close()).not.toContain("is not on the server");
+      // A commit by hand after the move is in no PR.
+      s.db.query("UPDATE task_pr SET head = $head, base_commit = $base WHERE id = $id").run({ id: lib.id, base, head: "e".repeat(40) });
+      repair();
+      expect(close()).toContain("in PROJ/lib is not on the server");
+    },
+    SLOW,
+  );
+
+  test(
+    "after the pointer moved, a pull of the submodule by hand brings only commits of its base branch, so Close and Push do not count them",
+    async () => {
+      const { s, op, lib } = await merged({ checked: true });
+      expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      const newer = await remoteCommit(s.m.lib, "main", { "new.c": "int fresh;\n" });
+      const wt = (await s.tree("lib")).wt as Worktree;
+      await git(["-C", wt.repo, "fetch", "-q", s.m.lib.remote, "main"], { env: wt.env });
+      await git(["-C", wt.repo, "reset", "-q", "--hard", "FETCH_HEAD"], { env: wt.env });
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ head: newer, state: "merged", same: true });
+      const close = () => closeConfirm(dto(s), { runner: "Claude", forge: "Bitbucket" })?.text;
+      expect(close()).toContain(`The work on ${BRANCH} in PROJ/app is not on the server.`);
+      const flow = s.flow().length;
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      expect(s.flow().slice(flow)).toEqual(["push:PROJ/app:ok"]);
+      expect(close()).not.toContain("is not on the server");
+    },
+    SLOW,
+  );
+
+  test(
+    "a commit that the user pushed by hand into the PR before its merge is in the merge; a later one is not",
+    async () => {
+      const { s } = await opened();
+      const { sync } = syncOf(s);
+      await sync.syncNow();
+      const { pushed } = rowOf(dto(s), "lib");
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      const head = rowOf(dto(s), "lib").head as string;
+      const wt = (await s.tree("lib")).wt as Worktree;
+      await git(["-C", wt.repo, "push", "-q", s.m.lib.remote, `${head}:refs/heads/${BRANCH}`], { env: wt.env });
+      await mergeLib(s);
+      await sync.syncNow();
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "merged", head, pushed, same: true });
+      s.db.query("UPDATE task_part SET pushed = head").run();
+      const close = () => closeConfirm(dto(s), { runner: "Claude", forge: "Bitbucket" })?.text;
+      expect(close()).not.toContain("is not on the server");
+      await s.commitMore({ "lib/lib.c": "int lib = 4;\n" });
+      s.db.query("UPDATE task_part SET pushed = head").run();
+      expect(close()).toContain(`The work on ${BRANCH} in PROJ/lib is not on the server.`);
     },
     SLOW,
   );
@@ -493,7 +562,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       const second = await head();
       expect(await click(first)).toMatchObject({ status: 409, leave: { head: second, count: 2 } });
       expect([await head(), s.flow().slice(flow.length)]).toEqual([second, ["commit:T1.1:ok"]]);
-      expect(close()).toContain(`The work on ${BRANCH} is not on the server.`);
+      expect(close()).toContain(`The work on ${BRANCH} in PROJ/lib and PROJ/app is not on the server.`);
 
       expect((await click(second)).status).toBe(202);
       await op.idle(s.task);

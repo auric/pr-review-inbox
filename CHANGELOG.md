@@ -8,6 +8,9 @@
 - Build a Jira task: the suggested reviewers come from your newest pull request in the repository. Before, an older pull request that the app stored later could win.
 - Build a Jira task: "Update from <base>" no longer points a repository at a commit that is only on your computer. This happened after your own commit in a submodule whose pull request merged.
 - Settings, Instructions and linked repositories: the preview reads the target commit of the newest pull request. Before, it could read the commit of an older one.
+- Build a Jira task: "Close the task" no longer warns about the merged commit of a submodule after "Point <repository> at the merged commit", also when an older version of the app moved the pointer or when you pulled the submodule yourself. When commits are not on the server, the question names the repository.
+- Build a Jira task: before "Push and open the PR" and "Push", a line names each repository with changes that are not committed. They stay out of the pull request. Files that your setup or check commands made do not count.
+- Build a Jira task: the plan form and the approval refuse a branch name that a branch rule forbids in any repository that the task changes. The message names the repository. Before, the build stopped after the approval. The app can check this only when your token can read the branch rules.
 - Build a Jira task: the Task view shows where the repositories of the task are on your disk. "Folders on this computer" lists the branch and the path of each one, with "Copy path" and "Open folder".
 - Inbox: your review status no longer decides if a pull request is in "Needs you". After Needs work, the pull request leaves "Needs you". After Approve, new commits bring it back and offer a new review. New messages and threads that wait for you count as before.
 - Pull request: when a review does not start from the brief or from "Review now", the reason stays at the button. Before, it showed for a short time only.

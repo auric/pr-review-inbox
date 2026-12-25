@@ -15,11 +15,11 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { BranchCheckDto, TaskDto } from "../../shared/dto";
-import { blockedBranch, PREFIX_MAX, type TaskSize } from "../../shared/task";
+import { PREFIX_MAX, type TaskSize } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
 import { usePrs } from "../shell/data";
 import { useBranches } from "./data";
-import { type BranchPick, branchesError, branchNote, existsIn, pickedPrefix, plannedBranch, prefixProblem } from "./model";
+import { type BranchPick, branchesError, branchNote, existsIn, nameProblem, pickedPrefix, plannedBranch, prefixProblem } from "./model";
 
 // The selected chip shows by its fill and its weight, not by color alone.
 const chip =
@@ -145,10 +145,10 @@ export function BranchSection(props: {
               ? `${lead} ${plannedBranch(check.checked, t, size)}.${found ? ` It already exists ${existsIn(found.exists)}.` : ""}`
               : ""}
           </p>
-          {current && check.data?.blockedBy && (
+          {current && check.data && nameProblem(check.data) && (
             <p role="alert" data-branch-blocked className="m-0 flex items-start gap-1.5 text-sm text-destructive">
               <CircleAlert aria-hidden className="mt-0.5 size-[15px] shrink-0" />
-              {blockedBranch(check.data.name, check.data.blockedBy, check.data.blockedRepo)}
+              {nameProblem(check.data)}
             </p>
           )}
           {current && check.error && (

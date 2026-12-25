@@ -418,6 +418,7 @@ type TaskPrRow = {
   state: TaskPrDto["state"];
   error: string | null;
   pointer_state: TaskPrDto["pointer"];
+  source_head: string | null;
 };
 const PART_PR: Record<string, TaskPrDto["state"]> = { merged: "merged", declined: "declined", abandoned: "declined" };
 
@@ -437,7 +438,9 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     const s = newest(items);
     return s?.state === "running" ? s.kind : null;
   };
-  const prs = db.query("SELECT * FROM task_pr WHERE part = $part").all({ part: part.id }) as TaskPrRow[];
+  const prs = db
+    .query("SELECT t.*, p.source_head FROM task_pr t LEFT JOIN pull_request p ON p.id = t.pr WHERE t.part = $part")
+    .all({ part: part.id }) as TaskPrRow[];
   const out: PrRow[] = [];
   for (const p of prs) {
     const r = rows.find((x) => x.id === p.task_repo);
@@ -463,7 +466,10 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       running: running([`${r.project}/${r.repo}`]),
       pointer: p.pointer_state,
       waits: null,
-      ...(p.head === p.base_commit && { same: true as const }),
+      // The source head of a merged PR is in the merge, also when the user pushed it by hand.
+      ...((p.head === p.base_commit || (p.state === "merged" && p.head !== p.pushed && p.head === p.source_head)) && {
+        same: true as const,
+      }),
       parent: r.parent,
       depth: r.depth,
       access: r.access,

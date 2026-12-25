@@ -6,7 +6,8 @@
 // no driver. Every fake CLI run hangs, so a driver that a 2xx starts does nothing until the Stop of its cell. The forge URL is a closed
 // local port, and Jira has no settings. No test starts the real CLI, reaches a forge, or touches the user's clone or data folder.
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { storeTalk } from "../../src/server/tasks/plan-changes";
@@ -582,6 +583,16 @@ describe("the folders of a part (spec.md section 6.12)", () => {
     const main = row?.taskRepo ?? -1;
     expect((await open(ids.part, main)).status).toBe(204);
     expect(opened).toEqual([wt.repo]);
+    // The line before a push. The seeded part has no commit, so nothing goes out.
+    const left = async (part: number) => {
+      const r = await send("GET", `/api/tasks/${s.task}/parts/${part}/uncommitted`);
+      return [r.status, r.body as unknown];
+    };
+    expect(await left(ids.part)).toEqual([200, { repos: [] }]);
+    writeFileSync(join(wt.repo, "left.txt"), "x\n");
+    expect(await left(ids.part)).toEqual([200, { repos: [] }]);
+    s.db.query("UPDATE task_part SET head = $head WHERE id = $id").run({ id: ids.part, head: s.base });
+    expect(await left(ids.part)).toEqual([200, { repos: ["PROJ/repo"] }]);
 
     // The part and the repository of another task.
     const other = s.addTask("K-2", "Other task");
@@ -594,6 +605,7 @@ describe("the folders of a part (spec.md section 6.12)", () => {
         VALUES ($t, 1, 'single', 'Other', 'feature/K-2', 'main', 'implementing', 1, 1) RETURNING id`)
       .get({ t: other }) as { id: number };
     expect([(await open(ids.part, foreign.id)).status, (await open(part.id, main)).status]).toEqual([404, 404]);
+    expect((await left(part.id))[0]).toBe(404);
     expect((await open(ids.part, "..%2F..")).status).toBe(400);
     expect(opened).toHaveLength(1);
 
@@ -603,6 +615,7 @@ describe("the folders of a part (spec.md section 6.12)", () => {
     rmSync(wt.repo, { recursive: true, force: true });
     expect(await folders()).toEqual([]);
     expect((await open(ids.part, main)).status).toBe(409);
+    expect((await left(ids.part))[0]).toBe(409);
     expect(opened).toHaveLength(2);
   }, 120_000);
 });

@@ -51,6 +51,7 @@ import {
   REPAIR_MAX,
   REPAIR_REASONS,
   type RepoAccess,
+  ruledBranch,
   START_MODES,
   type StartMode,
   type StepDetail,
@@ -1917,16 +1918,22 @@ export function closeConfirm(t: TaskDto, o: { runner: string; forge: string }) {
     ...rows.filter((r) => r.role !== "main" && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"),
   ].map((x) => `#${x.remotePr}`);
   const prs = [...new Set(open)];
-  // same: the head is the base commit or the merge commit, which are on the server.
+  // same: the head is the base commit, the merge commit, or in the merged PR, so it is on the server.
   const ahead = (x: Pick<TaskPrDto, "head" | "pushed" | "same">) => x.head !== null && x.head !== x.pushed && !x.same;
   const local = (done ? parts.filter(merged) : parts).filter(
     (p) => !p.adopted && p.state !== "planned" && (p.state === "implementing" || ahead(p) || rows.some((r) => r.part === p.id && ahead(r))),
   );
+  // With several repositories, the text names the ones with the commits.
+  const place = (p: TaskPartDto) => {
+    const own = rows.filter((r) => r.part === p.id);
+    const names = own.some((r) => r.role !== "main") ? own.filter(ahead).map(prName) : [];
+    return names.length ? `${p.branch} in ${listText(names)}` : p.branch;
+  };
   if (!local.length && (done || (parts.length > 0 && !live.length))) return null;
   const text = [
     "The app ends its work on this task. It deletes no branch, PR, or worktree.",
     prs.length ? `${prs.length === 1 ? "PR" : "PRs"} ${listText(prs)} ${prs.length === 1 ? "stays" : "stay"} open on ${o.forge}.` : "",
-    local.length ? `The work on ${listText(local.map((p) => p.branch))} is not on the server. It stays on this computer.` : "",
+    local.length ? `The work on ${listText(local.map(place))} is not on the server. It stays on this computer.` : "",
     done ? "" : `“Reopen the task” brings it back. ${o.runner} then starts a new session.`,
   ];
   return { title: `Close ${t.key}?`, text: text.filter(Boolean).join(" "), confirm: CLOSE.label };
@@ -2086,6 +2093,14 @@ const openLate = (late: TaskPrDto[]): Action => ({
   kind: "open-pr",
   label: late.length === 1 ? `Push and open the PR for ${listText(late.map(prName))}…` : `Push and open ${late.length} PRs…`,
 });
+
+// repos: the repositories with work that no commit holds. null: none. A push sends commits only.
+export const uncommittedText = (repos: readonly string[]) =>
+  repos.length
+    ? `${listText([...repos])} ${repos.length === 1 ? "has" : "have"} changes that are not committed. They stay out of the PR.`
+    : null;
+const PUSHES: ReadonlySet<ActionKind> = new Set(["open-pr", "push", "push-post", "push-move"]);
+export const offersPush = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a && PUSHES.has(a.kind));
 
 export { childPushes, latePrs, openGroups, pointerRow, unsorted };
 
@@ -2288,6 +2303,10 @@ export function firstPick(stored: string | undefined, prefixes: string[]): Branc
 
 export const pickedPrefix = (p: BranchPick) => p.chip ?? p.other;
 
+// Why no branch can have the planned name: a server branch or a branch rule. The plan approval refuses with the same sentence.
+export const nameProblem = (d: BranchCheckDto) =>
+  d.blockedBy ? blockedBranch(d.name, d.blockedBy, d.blockedRepo) : d.ruled ? ruledBranch(d.name, d.ruled) : null;
+
 // The branch part of the plan approval. existing goes only with a check of the picked prefix that found the name on the server.
 // checked: the prefix of that check.
 export function branchApproval(
@@ -2298,7 +2317,7 @@ export function branchApproval(
   const problem = prefixProblem(prefix);
   if (problem) return { problem };
   const d = check.checked === prefix ? check.data : undefined;
-  const blocked = d?.blockedBy ? blockedBranch(d.name, d.blockedBy, d.blockedRepo) : null;
+  const blocked = d ? nameProblem(d) : null;
   if (blocked) return { problem: blocked };
   const found = check.checked === prefix && !!check.data?.exists.length;
   return found ? { prefix, existing: p.existing } : { prefix };

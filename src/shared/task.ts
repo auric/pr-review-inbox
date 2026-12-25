@@ -425,6 +425,9 @@ export function pushNeedsYou(error: string, branch: string): boolean {
 // It names the same cause as the push error (blockedPush). repo: "PROJ/lib" for another repository than the main one, else null.
 export const blockedBranch = (name: string, by: string, repo: string | null) =>
   `${repo ?? "The server"} has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
+// A branch rule of the server that refuses the planned name. repo: "PROJ/lib", also for the main repository.
+export const ruledBranch = (name: string, repo: string, way = "Pick another branch type.") =>
+  `A branch rule in ${repo} forbids pushes to ${name}. ${way}`;
 
 // spec.md section 6.20.13: the one count base of a task with sub-tasks, for the header, the step strip, and the part labels "(k of n)".
 // build: the code parts, one PR each. done: the code parts that merged or were dropped. tracker: the sub-tasks done in the tracker that

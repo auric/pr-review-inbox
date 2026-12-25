@@ -24,8 +24,20 @@ import { pushNeedsYou } from "../../shared/task";
 import { takesPr } from "../../shared/task-status";
 import { dialogKeys } from "../fix/CloneDialog";
 import { failText } from "../shell/model";
-import { type PrOwnText, usePrText, useStartPrText, useTaskDiff } from "./data";
-import { childPushes, listText, NO_REVIEW, partRows, prName, prRowLook, prTarget, prTitle, type RowLook, rowSize } from "./model";
+import { type PrOwnText, usePrText, useStartPrText, useTaskDiff, useUncommitted } from "./data";
+import {
+  childPushes,
+  listText,
+  NO_REVIEW,
+  partRows,
+  prName,
+  prRowLook,
+  prTarget,
+  prTitle,
+  type RowLook,
+  rowSize,
+  uncommittedText,
+} from "./model";
 
 // spec.md section 6.12, the PR text: the open of the dialog starts the run once per head. Until its text comes, the fields hold the
 // template text. A field that the user changed keeps the change. text: what "Push and open" sends. undefined: the template, as for the
@@ -182,6 +194,16 @@ function PrTextFields({
   );
 }
 
+// The changes that the next push does not send, or nothing.
+export function UncommittedNote({ task, part }: { task: number; part: number }) {
+  const text = uncommittedText(useUncommitted(task, part).data?.repos ?? []);
+  return (
+    <p role="status" data-uncommitted className={cn("m-0 text-sm text-warn [overflow-wrap:anywhere]", !text && "sr-only")}>
+      {text}
+    </p>
+  );
+}
+
 // Under the sentence of a push that a new try cannot repair (shared/task.ts pushNeedsYou).
 const NEEDS_YOU = "A new try gives the same result until you fix this. Then open this dialog again.";
 
@@ -225,6 +247,7 @@ export function OpenPrDialog(props: {
             {part.lines === null ? "the line count is not known yet" : `${part.lines} changed lines`}
           </p>
           {partRows(t, part).some((r) => r.noReview) && <p className="m-0 text-ink-2">{NO_REVIEW}</p>}
+          <UncommittedNote task={t.id} part={part.id} />
           <div className="grid gap-1.5">
             <span id="pr-reviewers" className="text-ink-2">
               Reviewers
@@ -430,6 +453,7 @@ export function OpenPrsDialog(props: {
           <p id={hintId} className="m-0 text-xs text-ink-2">
             Below each description, the app adds the plan link or task list, and the links to the other PRs.
           </p>
+          {unsent && <UncommittedNote task={t.id} part={props.part.id} />}
           <ol aria-label="Pull requests" className="m-0 grid list-none gap-2 p-0">
             {rows.map((r, i) => {
               const look = looks[i] as RowLook;

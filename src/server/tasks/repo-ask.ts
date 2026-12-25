@@ -13,7 +13,7 @@ import { git } from "../review/git";
 import { within } from "../review/notes";
 import { type BranchRemote, fetchInto, gitSetup, longPath, noUrl, remoteHead } from "../review/workspace";
 import { type RepoAskContext, type RepoAskEvent, repoAskMachine } from "./machine";
-import { ruleStops } from "./preflight";
+import { ruledName } from "./preflight";
 import { canWrite, inTask, type TaskRepoRow } from "./repos";
 import { preselectBase } from "./tasks";
 import { pathBlock, remoteBranches } from "./worktree";
@@ -128,8 +128,8 @@ async function run(d: AddDeps, i: AddInput): Promise<Addition | AddRefusal> {
     return no(`${name} already has the branch ${branch}. Rename or delete it on the server, or go on without ${name}.`);
   const block = pathBlock(branch, heads.keys());
   if (block) return no(`${name} has the branch ${block}, so git cannot create ${branch}.`);
-  const ruled = await within(ruleStops(p, project, repo, branch), signal).catch(read);
-  if (typeof ruled !== "boolean") return ruled;
+  const ruled = await within(ruledName(p, project, repo, [branch]), signal).catch(read);
+  if (ruled && typeof ruled !== "string") return ruled;
   if (ruled) return no(`A branch rule in ${name} forbids pushes to ${branch}.`);
 
   // No row ID exists yet, so the ref has the step. It keeps the base commit from gc.

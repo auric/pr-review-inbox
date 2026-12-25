@@ -58,14 +58,19 @@ async function heads(dataDir: string, remote: BranchRemote, names: string[]): Pr
 const reason = (e: unknown, config: [string, string][] = []) =>
   config.reduce((s, [, v]) => (v ? s.replaceAll(v, "[redacted]") : s), noUrl((e as Error).message));
 
-// true: a branch rule stops a push of branch. A token that cannot read the rules gives false (HTTP 401 for a plain token, Gate G15). Any
-// other failed read throws.
-export async function ruleStops(p: Pick<ForgeProvider, "restrictions">, project: string, repo: string, branch: string): Promise<boolean> {
+// The first of branches whose push a branch rule stops, else null. A token that cannot read the rules gives null (HTTP 401 for a plain
+// token, Gate G15). Any other failed read throws.
+export async function ruledName(
+  p: Pick<ForgeProvider, "restrictions">,
+  project: string,
+  repo: string,
+  branches: readonly string[],
+): Promise<string | null> {
   try {
-    const rules = await p.restrictions(project, repo);
-    return rules.some((x) => BLOCKING.has(x.type) && x.matcherType === "BRANCH" && x.matcherId === `refs/heads/${branch}`);
+    const rules = (await p.restrictions(project, repo)).filter((x) => BLOCKING.has(x.type) && x.matcherType === "BRANCH");
+    return branches.find((b) => rules.some((x) => x.matcherId === `refs/heads/${b}`)) ?? null;
   } catch (e) {
-    if (e instanceof ForgeError && (e.kind === "auth" || e.kind === "forbidden")) return false;
+    if (e instanceof ForgeError && (e.kind === "auth" || e.kind === "forbidden")) return null;
     throw e;
   }
 }
@@ -119,7 +124,7 @@ export async function preflight(
     // Step 3: the branch rules, only when the token can read them.
     if (p) {
       try {
-        if (await ruleStops(p, r.project as string, r.repo as string, branch)) return blocked(ruleText(name, branch));
+        if (await ruledName(p, r.project as string, r.repo as string, [branch])) return blocked(ruleText(name, branch));
       } catch (e) {
         return blocked(`Needs you: the app cannot read the branch rules of ${name}. ${reason(e)}`);
       }

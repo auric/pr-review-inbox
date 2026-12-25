@@ -147,6 +147,7 @@ import {
   ticks,
   timedOutCommand,
   toSort,
+  uncommittedText,
   unsorted,
   verdictText,
   WITHOUT_SPEC_CONFIRM,
@@ -1439,6 +1440,21 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
     expect(branchApproval({ ...pick, chip: "task/" }, { checked: "task/", data: found })).toEqual({
       problem: "PROJ/lib has the branch task, so git cannot create task/ABC-12-trim-spaces-in-user-names. Pick another branch type.",
     });
+  });
+
+  test("a branch rule of a repository holds the approval back with its sentence", () => {
+    const pick = { chip: null, other: "task/", existing: "continue" } as const;
+    expect(branchApproval(pick, { checked: "task/", data: check({ ruled: "PROJ/lib" }) })).toEqual({
+      problem: "A branch rule in PROJ/lib forbids pushes to task/ABC-12-trim-spaces-in-user-names. Pick another branch type.",
+    });
+  });
+
+  test("the line before a push names the repositories with changes that are not committed", () => {
+    expect(uncommittedText([])).toBeNull();
+    expect(uncommittedText(["PROJ/lib"])).toBe("PROJ/lib has changes that are not committed. They stay out of the PR.");
+    expect(uncommittedText(["PROJ/lib", "PROJ/app"])).toBe(
+      "PROJ/lib and PROJ/app have changes that are not committed. They stay out of the PR.",
+    );
   });
 
   test("the found name says which repositories have it, unless only the main one does", () => {
@@ -4601,8 +4617,9 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const main = { ...merged, branch: "task/ABC-12" };
     const lib = prRow({ taskRepo: 4, repo: "lib", part: main.id, role: "submodule", state: "merged", remotePr: 7, head, pushed: old });
     const after = (state: "ready" | "done", r: TaskPrDto) => closeConfirm({ ...building({ state, parts: [main] }), prs: [r] }, o)?.text;
-    expect(after("ready", lib)).toBe(`${keeps} ${local} ${back}`);
-    expect(after("done", lib)).toBe(`${keeps} ${local}`);
+    const inLib = local.replace("ABC-12 is", "ABC-12 in PROJ/lib is");
+    expect(after("ready", lib)).toBe(`${keeps} ${inLib} ${back}`);
+    expect(after("done", lib)).toBe(`${keeps} ${inLib}`);
     // same: the head is the merge commit, which is on the server.
     expect(after("ready", { ...lib, same: true })).toBeUndefined();
   });

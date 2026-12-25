@@ -81,6 +81,7 @@ import {
   planCheckJsonSchema,
   planCheckResult,
   RUN_CANCELLED,
+  ruledBranch,
   runLimitsOf,
   SHELL_WARNING_FIRST,
   type ShellMode,
@@ -207,6 +208,7 @@ import {
   repairNeeded,
   sentProblems,
 } from "./plan-check";
+import { ruledName } from "./preflight";
 import { dropProposals, staleProposal } from "./proposals";
 import { blockedPush } from "./push";
 import { relatedWorkFile } from "./related";
@@ -1097,7 +1099,8 @@ function patch(db: Database, id: number, version: number, p: Patch, now: number)
 // The remote reads of the plan approval wait at most this long, all together.
 const APPROVE_CHECK_MS = 15_000;
 // The server branches of one repository of the branch check. repo: "PROJ/lib", null for the main repository.
-type RepoHeads = { repo: string | null; heads: readonly string[] };
+// ruled: the planned name that a branch rule of that repository forbids, with "PROJ/lib".
+type RepoHeads = { repo: string | null; heads: readonly string[]; ruled?: [name: string, repo: string] | null };
 // The first name that a branch of a repository blocks, with that branch and its repository.
 const firstBlock = (names: readonly string[], read: readonly RepoHeads[]): [name: string, by: string, repo: string | null] | null => {
   for (const r of read)
@@ -3436,11 +3439,12 @@ export function createTaskService(opts: TaskServiceOptions) {
     const limit = Bun.sleep(APPROVE_CHECK_MS).then(() => []);
     const heads = await Promise.all(
       editRows(taskRepos(db, first.t)).map(async (r): Promise<RepoHeads> => {
+        const rules = ruledOf(r, first.names);
         const read = branchesOf(r, first.names).catch((e: Error) => {
           log(`The branch check of ${r.project}/${r.repo} at the approval of task ${id} failed: ${noUrl(e.message)}`);
           return new Map<string, string>();
         });
-        return { repo: otherRepo(r), heads: await Promise.race([read.then((m) => [...m.keys()]), limit]) };
+        return { repo: otherRepo(r), heads: await Promise.race([read.then((m) => [...m.keys()]), limit]), ruled: await rules };
       }),
     );
     return approve(db, id, input, heads) as TaskResult;
@@ -3449,6 +3453,19 @@ export function createTaskService(opts: TaskServiceOptions) {
   // The server branches of one repository that names can meet, for the branch check of the plan form and of the plan approval.
   const branchesOf = async (r: TaskRepoRow, names: string | readonly string[]) =>
     remoteBranches(review.dataDir, await review.taskRemote(r.project as string, r.repo as string), names, true);
+  // The rules read has its own time limit. A read that fails or ends late refuses nothing: the pre-flight reads the rules again.
+  const ruledOf = async (r: TaskRepoRow, names: readonly string[]): Promise<[name: string, repo: string] | null> => {
+    const [project, repo] = [r.project as string, r.repo as string];
+    const read = settings
+      .provider()
+      .then((p) => p && ruledName(p, project, repo, names))
+      .catch((e: Error) => {
+        log(`Cannot read the branch rules of ${project}/${repo}: ${noUrl(e.message)}`);
+        return null;
+      });
+    const name = await Promise.race([read, Bun.sleep(APPROVE_CHECK_MS).then(() => null)]);
+    return name ? [name, `${project}/${repo}`] : null;
+  };
   const otherRepo = (r: TaskRepoRow) => (r.role === "main" ? null : `${r.project}/${r.repo}`);
 
   // The new branches of an approval, for the remote read. t: the task of that pass.
@@ -3558,6 +3575,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     if (heads === null) return { t, names };
     const taken = firstBlock(names, heads);
     if (taken) return { ...conflict(db, t, blockedBranch(...taken)), field: "branch" } as TaskResult;
+    const ruled = heads.find((h) => h.ruled)?.ruled;
+    if (ruled) return { ...conflict(db, t, ruledBranch(...ruled)), field: "branch" } as TaskResult;
     // task-commands.md R2: a picked proposal gets the first free ID cmd<n> of the task and of the defaults.
     const used = new Set([...repo.commands, ...picked.filter((c) => !c.id.startsWith(NEW_COMMAND))].map((c) => c.id));
     let n = 1;
@@ -3660,6 +3679,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     const taken = firstBlock(planned, heads);
     // The changed plan keeps the branch type of the first approval, so the way out is on the server.
     if (taken) return conflict(db, t, blockedPush(...taken));
+    const ruled = heads.find((h) => h.ruled)?.ruled;
+    if (ruled) return conflict(db, t, ruledBranch(...ruled, "Change the rule on the server, then try again."));
     try {
       db.transaction(() => {
         const at = now();
@@ -3831,7 +3852,11 @@ export function createTaskService(opts: TaskServiceOptions) {
       id: number;
     } | null;
     const rows = editRows(taskRepos(db, t));
-    const read = await Promise.all(rows.map((r) => branchesOf(r, name).catch((e: Error) => e)));
+    const [read, rules] = await Promise.all([
+      Promise.all(rows.map((r) => branchesOf(r, name).catch((e: Error) => e))),
+      Promise.all(rows.map((r) => ruledOf(r, [name]))),
+    ]);
+    const ruled = rules.find((x) => x)?.[1];
     const exists: BranchCheckDto["exists"] = [];
     const heads: RepoHeads[] = [];
     let failed: { r: TaskRepoRow; e: Error } | null = null;
@@ -3847,7 +3872,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     }
     const block = firstBlock([name], heads);
     // The answer of another repository shows also when one repository does not answer. The main row comes first.
-    if (failed && (failed.r.role === "main" || (!block && !exists.length))) {
+    if (failed && (failed.r.role === "main" || (!block && !exists.length && !ruled))) {
       const { r, e } = failed;
       if (e instanceof NoCloneLink) return { status: 409, error: e.message };
       return { status: 502, error: `Cannot read the branches of ${r.project}/${r.repo}. ${noUrl(e.message)}` };
@@ -3859,6 +3884,7 @@ export function createTaskService(opts: TaskServiceOptions) {
       nextFree: firstFree(name, new Set(heads.flatMap((h) => h.heads)), 2),
       blockedBy: block?.[1] ?? null,
       blockedRepo: block?.[2] ?? null,
+      ...(ruled && { ruled }),
     };
   }
 

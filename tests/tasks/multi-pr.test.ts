@@ -65,6 +65,36 @@ const spyGit = () => {
 // The rows of every changed repository with their reviewers.
 const allRows = (t: TaskDto) => t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] as string[] }));
 
+test(
+  "the changes that no commit holds are named per repository before the push; the files of the setup and check commands do not count",
+  async () => {
+    const s = await multiTask({ forge: true });
+    const left = () => s.loop.uncommitted(s.db, s.task, s.part().id);
+    const { repo } = await s.wt();
+    const put = (p: string, text = "x\n") => writeFileSync(join(repo, ...p.split("/")), text);
+    expect(await left()).toEqual([]);
+    // A check made a new file and changed a tracked one, in both repositories.
+    for (const p of ["app.obj", "README.md", "lib/lib.obj"]) put(p);
+    expect(await left()).toEqual(["PROJ/lib", "PROJ/app"]);
+    const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+    endStep(s.db, step, "ok", { made: ["README.md"], madeNew: ["app.obj", "lib/lib.obj"] });
+    expect(await left()).toEqual([]);
+    // A change in the submodule only does not name its parent.
+    put("lib/lib.c", "int lib = 7;\n");
+    expect(await left()).toEqual(["PROJ/lib"]);
+    put("src/new.ts");
+    expect(await left()).toEqual(["PROJ/lib", "PROJ/app"]);
+    // The push does not wait for them.
+    const { op } = opener(s);
+    const t = dto(s);
+    expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) })).status).toBe(202);
+    await op.idle(s.task);
+    expect(dto(s).prs.map((r) => r.state)).toEqual(["pr_open", "pr_open"]);
+    expect(await left()).toEqual(["PROJ/lib", "PROJ/app"]);
+  },
+  SLOW,
+);
+
 describe("Push and open the PRs of several repositories (spec.md section 6.16.8)", () => {
   test(
     "AC-B38: the submodule pushes first, then the main repository, then the submodule PR opens first; both descriptions link the other PR",
@@ -490,7 +520,7 @@ describe("a repository that changes for the first time after the main PR opened 
         { kind: "open-pr", label: "Push and open the PR for PROJ/lib…" },
         true,
       ]);
-      expect(closeConfirm(now(), OPTS)?.text).toContain(`The work on ${BRANCH} is not on the server.`);
+      expect(closeConfirm(now(), OPTS)?.text).toContain(`The work on ${BRANCH} in PROJ/lib is not on the server.`);
 
       const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
       const real = s.fake.routes[create];
@@ -529,7 +559,7 @@ describe("a repository that changes for the first time after the main PR opened 
       expect([r.status, "error" in r && r.error]).toEqual([409, "This part is not ready for its PR."]);
       expect(s.flow()).toEqual(flow);
       expect(taskView(dto(s), OPTS).primary).toBeNull();
-      expect(closeConfirm(dto(s), OPTS)?.text).toContain(`The work on ${BRANCH} is not on the server.`);
+      expect(closeConfirm(dto(s), OPTS)?.text).toContain(`The work on ${BRANCH} in PROJ/other and PROJ/app is not on the server.`);
     },
     SLOW,
   );

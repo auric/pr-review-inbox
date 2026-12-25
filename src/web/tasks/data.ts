@@ -34,6 +34,7 @@ import type {
   TaskRepoListDto,
   TaskRowDto,
   TaskTransitionsDto,
+  UncommittedDto,
 } from "../../shared/dto";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskSize } from "../../shared/task";
@@ -62,6 +63,15 @@ export const useTaskDiff = (id: number, part: number, head: string | null, enabl
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: async () =>
       read<TaskDiffDto>(await api.api.tasks[":id"].parts[":part"].diff.$get({ param: { id: String(id), part: String(part) } })),
+  });
+
+// The files change without a notice, so each mount reads them again.
+export const useUncommitted = (id: number, part: number) =>
+  useQuery({
+    queryKey: ["task", id, "uncommitted", part],
+    staleTime: 0,
+    queryFn: async () =>
+      read<UncommittedDto>(await api.api.tasks[":id"].parts[":part"].uncommitted.$get({ param: { id: String(id), part: String(part) } })),
   });
 
 // The server opens the folder that it knows for the repository, so the page sends no path.

@@ -1997,6 +1997,45 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
   );
 
   test(
+    "a branch rule that forbids the name in any repository of the task refuses the form and the approval, and a failed read of the rules does not",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const name = `task/${ISSUE_KEY}-flush-the-cache-before-the-write-lock`;
+      const form = () => h.json<BranchCheckDto & ApiError>(`/api/tasks/${t.id}/branch?prefix=task/`);
+      await second(h, t.id, "lib", "submodule");
+      await second(h, t.id, "tools", "added");
+      await second(h, t.id, "docs", "submodule", "read");
+      const rules = (repo: string, status = 200) => {
+        const values = [
+          { id: 1, type: "no-creates", matcher: { id: `refs/heads/${name}`, displayId: name, type: { id: "BRANCH", name: "Branch" } } },
+        ];
+        h.fake.routes[key("GET", `/rest/branch-permissions/latest/projects/PROJ/repos/${repo}/restrictions`)] = {
+          status,
+          body: { size: 1, limit: 100, start: 0, isLastPage: true, values },
+        };
+      };
+      rules("docs");
+      expect((await form()).body.ruled).toBeUndefined();
+      for (const repo of ["lib", "tools", "repo"]) {
+        rules(repo);
+        expect((await form()).body).toMatchObject({ name, exists: [], blockedBy: null, ruled: `PROJ/${repo}` });
+        const r = await approval(h, t, { prefix: "task/" });
+        expect([r.status, r.body.error, r.body.field]).toEqual([
+          409,
+          `A branch rule in PROJ/${repo} forbids pushes to ${name}. Pick another branch type.`,
+          "branch",
+        ]);
+        rules(repo, 500);
+      }
+      expect((await form()).body.ruled).toBeUndefined();
+      const ok = await approval(h, t, { prefix: "task/" });
+      expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  test(
     "add-repo.md WAR-0: a repository that does not answer blocks no approval and hides no answer of another one",
     async () => {
       const h = await setup();

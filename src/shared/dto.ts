@@ -2119,7 +2119,7 @@ export const branchCheckInput = z.object({ prefix: branchPrefix.optional() });
 // exists: the repositories with access edit where name exists, with the remote head. taskRepo: null for the main repository. openPr: the
 // synced open PR of the main repository from name to the base. nextFree: the first name with a suffix that no repository has.
 // blockedBy: a server branch whose path blocks name, so git cannot create it (worktree.ts pathBlock). null: none. blockedRepo:
-// "PROJ/lib" when that branch is not in the main repository, else null.
+// "PROJ/lib" when that branch is not in the main repository, else null. ruled: "PROJ/lib" when a branch rule there forbids pushes to name.
 export type BranchCheckDto = {
   name: string;
   exists: { taskRepo: number | null; project: string; repo: string; head: string }[];
@@ -2127,6 +2127,7 @@ export type BranchCheckDto = {
   nextFree: string;
   blockedBy: string | null;
   blockedRepo: string | null;
+  ruled?: string;
 };
 // PUT /api/tasks/:id/base (spec.md section 6.16.3): 200, or 202 when the plan runs again on the new base. taskRepo: the repository of
 // the pick (task_repo.id). Absent: the main repository.
@@ -2557,6 +2558,9 @@ export type TaskPartDto = {
   folders?: TaskFolderDto[];
 };
 
+// GET /api/tasks/:id/parts/:part/uncommitted: the repositories ("PROJ/lib") with changes that no commit holds. A push does not send them.
+export type UncommittedDto = { repos: string[] };
+
 // The worktree of one repository of a part. taskRepo: TaskRepoDto.id. branch: null for a repository on no branch, as a read-only one is.
 export type TaskFolderDto = { taskRepo: number; project: string; repo: string; branch: string | null; access: RepoAccess; path: string };
 
@@ -2609,7 +2613,7 @@ export type TaskPrDto = {
   pointer: "task_branch" | "merged_commit" | null;
   // The changed submodule of this row that is not on the server yet, as "PROJ/lib". The push of this row waits for it (pr.ts pushRows).
   waits: string | null;
-  // The head is the base commit, so a PR of this row has no commit.
+  // The head is the base commit or is in the merged PR, so this row has no commit for a PR.
   same?: true;
   reviewers: string[];
   build: BuildDto | null;

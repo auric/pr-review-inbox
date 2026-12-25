@@ -1725,7 +1725,7 @@ export async function commitTask(i: {
     for (const s of subs)
       if (bare.has(s.tree.row.id))
         i.db.query("DELETE FROM task_pr WHERE part = $part AND task_repo = $repo").run({ part: i.part, repo: s.tree.row.id });
-      else
+      else {
         i.db.query(TASK_PR_SQL).run({
           part: i.part,
           repo: s.tree.row.id,
@@ -1734,6 +1734,9 @@ export async function commitTask(i: {
           commit: s.base,
           head: s.commit,
         });
+        // A merged PR takes no commit more, and the base branch holds this one. So it is no work of the part.
+        if (s.onBase) i.db.query(MERGED_BASE_SQL).run({ part: i.part, repo: s.tree.row.id });
+      }
     return id;
   })();
   const commits = [...subs.map((s) => ({ repo: s.tree.row.id, commit: s.commit })), ...(moved ? [{ repo: null, commit }] : [])];
@@ -1752,6 +1755,8 @@ const TASK_PR_SQL = `INSERT INTO task_pr (part, task_repo, branch, base_branch, 
   VALUES ($part, $repo, $branch, $base, $commit, $head, 'changed')
   ON CONFLICT (part, task_repo) DO UPDATE SET head = excluded.head,
     base_commit = CASE WHEN task_pr.head = task_pr.base_commit THEN excluded.base_commit ELSE task_pr.base_commit END`;
+
+const MERGED_BASE_SQL = "UPDATE task_pr SET base_commit = head WHERE part = $part AND task_repo = $repo AND state = 'merged'";
 
 // ---------- One Claude step ----------
 
