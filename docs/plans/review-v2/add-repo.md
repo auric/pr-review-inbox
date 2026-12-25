@@ -483,3 +483,153 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 - Remove an added repository. An unchanged one still blocks the task when its write access goes.
 - Read access (Q2, Q4, Q5, Q8), submodules of an added repository (Q7), and requests of the interview (Q3).
 - "Continue on <branch>" and checks of its own for an added repository.
+
+## 12. After the main PR merged, and the rest of the wave
+
+Status: design of 2026-12-25 against 730bbb1a. It waits for the answers to section 12.10. Not built.
+
+### 12.1 What is true today (730bbb1a)
+
+| Gap | Verdict | Proof |
+|---|---|---|
+| 1. A late submodule has no button | True | `latePrs` and `takesPr` take only `role === "added"` after the merge (`task-status.ts:122`, `:126`). The guard uses the same rule (`tasks.ts:382`), so the task ends as "Done. The PR merged." Only the Close confirm names the commits. |
+| 2. The task ends while another PR is open | True | `syncParts` reads part states only (`gates.ts:103-109`), and a part follows only its main PR. This is also true for a submodule PR. |
+| 3. The base of a late repository changes | Half true | New commits on the base are no problem: "Update from <base>" includes the repository before the merge. The dead end is another base branch. After the merge, the app says "Update from it first" (`pr.ts:453-458`) and refuses the update (`tasks.ts:2044-2053`). |
+| 4. Commits of a late repository have no button | Half true | An added repository without a PR has its button since the first part of WAR-4. New commits for a PR that is already open have none (`task-status.ts:157`, `pr.ts:1146`). |
+
+**A dead end beside gap 2.** The main PR merged, the PROJ/lib PR is open, and the task is open. The PR page refuses Fix and Judge, because the PR belongs to a task (`jobs.ts:3709`, `:3763`, `fix-routes.ts:642`). The Task view takes no comments for a merged part (`task-pr.ts:360-370`). A fix of gap 2 alone makes this dead end common.
+
+**No new work starts on a merged part.** Messages, updates, and builds refuse it (`tasks.ts:2025-2053`, `loop.ts:3845`). So the commits of gaps 1 and 4 come from before the merge. The app does not see a commit that you make by hand later.
+
+### 12.2 The rule
+
+After the main PR merged, each other repository of the part goes on until its PR merges or is declined. Added repositories and submodules follow the same rule. The task ends after the last one. The merged main branch gets no push.
+
+The app does not move the pin of a submodule after the main PR merged. It says so in plain words.
+
+### 12.3 What the user sees
+
+| Situation | Sentence | Main button |
+|---|---|---|
+| Commits, no PR | "The main PR merged. PROJ/lib has commits and no PR yet." (as today, now also for a submodule) | "Push and open the PR for PROJ/lib…" |
+| PR open, commits not on the server | "The main PR merged. PROJ/lib has new commits that are not on the server yet." | "Push to <branch>" |
+| PR open, nothing to send | "The main PR merged. Waiting for the PROJ/lib PR." | "Go to PROJ/lib #8" |
+| All merged, PROJ/lib is added | "Done. All PRs merged." | "Close" |
+| All merged, PROJ/lib is a submodule | "Done. All PRs merged. The app did not move the pin of lib in PROJ/app. Move it in a new PR when PROJ/app needs this change." | "Close" |
+| The PROJ/lib PR was declined | "Done. The main PR merged. The PROJ/lib PR was declined." | "Close" |
+| Another base branch (gap 3) | "The base branch of PROJ/lib is now main. The app cannot update <branch>, because the main PR merged. Merge main in the folder of PROJ/lib, push the branch, and open its PR in Bitbucket. Then close the task." | none new |
+
+- The first two waits for a submodule add: "PROJ/app does not get this change by itself."
+- The task list says "Waiting for review" while such a PR is open.
+- Fix, Judge, and replies for the open PR move to its PR page when the main PR merged.
+
+Gap 3 needs a deleted base branch, a late change, and a main merge before the update. That is too rare for a button.
+
+### 12.4 States
+
+One pure function `otherState(row)` in `task-status.ts` gives the state from the stored `task_pr` row. `latePrs`, `partWait`, the end guard, and both push routes read it. There is no new column and no migration.
+
+States of another repository in a merged part: **none** (no commits), **late** (commits, no PR), **ahead** (PR open, commits not sent), **open**, **merged**, **declined**.
+
+| From | Event | Condition | To | Effect |
+|---|---|---|---|---|
+| late | Push and open | the pre-flight refuses | late | 409 with the reason; nothing is pushed |
+| late | Push and open | the push or the create fails | late | The row shows the error; the button stays |
+| late | Push and open | the PR opens | open | - |
+| ahead | Push to <branch> | refused or failed | ahead | The answer has the reason |
+| ahead | Push to <branch> | ok | open | Fast-forward with the stored lease |
+| ahead, open | sync: merged | - | merged | End check |
+| ahead, open | sync: declined | - | declined | End check |
+| declined | sync: open again | the task is open | ahead or open | The task waits again |
+| declined | sync: open again | the task is done | unchanged | An ordinary PR of the user |
+| none, open, merged, declined | any push click | - | unchanged | 409 |
+| any | Close, Reopen | as today | unchanged | The state comes from the row again |
+
+| Task state | Event | Condition | To |
+|---|---|---|---|
+| ready | ALL_MERGED | no open checklist row, and no repository in late, ahead, or open | done |
+| ready | ALL_MERGED | else | ready |
+| implementing | LAST_PR_OPEN | as today | ready |
+| ready | CLOSE | as today | done |
+| done | REOPEN | the user closed it | ready |
+
+**The end check runs in each sync cycle.** It sends ALL_MERGED to each ready task whose parts all merged or were dropped. The guard decides. Today the check runs only for changed parts, so an app stop after the stored merge would lose the end.
+
+### 12.5 After an app stop
+
+| The app stops | After the restart |
+|---|---|
+| before the push | Nothing changed. The button is there. |
+| after the push, before it is stored | The next click finds the commit on the server and stores the push (`beforePush`, `pr.ts:718-733`). |
+| after the push, before the PR | The state is late, and the branch is on the server. The next click opens the PR. |
+| after the PR, before it is stored | The next click finds that PR. It opens no second one. |
+| after the stored merge, before the end | The next sync cycle ends the task. |
+| while a request for a repository is open or "Add" works | The request is still open. Click "Add" again. |
+
+### 12.6 The last step of WAR-4: a run on an open PR may ask
+
+- `mayAskRepo` loses its two PR conditions (`loop.ts:1060-1061`).
+- The answer route also takes a request in state ready (`waits`, `loop.ts:6004`).
+- After Add, the message, comment, or build fix runs again. The new repository then gets the late PR button.
+- The PR merged or was declined before the answer: "Add" gives 409. "Go on without it" clears the request and starts nothing. Section 4.1 has these rows already.
+
+### 12.7 WAR-6: what is left
+
+"Each part has its own start commits" is built already (`startOf`, `implement.ts:1494-1509`). Two changes are left:
+
+- `mayAskRepo` loses `t.subtasks = 0`. A sub-task task has size small (`tasks.ts:3473`), so the size rule already fits.
+- `startPart` fetches the newest base head of each added repository. The new part starts there. Parts that run keep their start commits.
+
+A later part gets the PROJ/lib commits of an earlier part only after that PR merges. A part on top of such a part waits with the reason that exists today (`loop.ts:3582-3590`).
+
+### 12.8 Work packages
+
+| Package | Files | Size | Tier |
+|---|---|---|---|
+| WAR-7S, server | `shared/task-status.ts`; `tasks/{machine,tasks,gates,pr,task-pr}.ts`; `review/{jobs,fix-routes}.ts`; `inbox/queries.ts` | M, about 180 lines and 250 test lines | implementer |
+| WAR-7W, web and docs | `web/tasks/model.ts`, `tasks-multi-part.md`, spec.md 6.16.8 and 6.24, CHANGELOG, `smoke-task.md` part AR, screenshots | S to M | implementer |
+| WAR-4b | `loop.ts` | S, about 40 lines and 150 test lines | implementer |
+| WAR-6 | `loop.ts` | M, about 80 lines and 200 test lines | implementer-high |
+
+**WAR-7S**
+- `lateRepo` becomes `otherOpen`. `pushNow` takes a merged part, but never its main row. It skips `matchBase` and `movedFirst`, and it checks only the leases of the rows that it pushes. The early ALL_MERGED in `linkSub` goes away.
+- The Fix, Judge, and commit refusals hold only while the part takes comments (`PART_ENDED`).
+- Tests: a table test of `otherState`; `row-waits`, `machine`, and `multi-pr` with a late submodule, new commits after the merge, and a merge or a decline of the other PR. One test stores the merge, skips the listener, and runs the next cycle. One test proves that the main branch gets no push. One test starts Fix from the PR page.
+- Three tests pin the old behavior and must change: `row-waits.test.ts:479`, `multi-pr.test.ts:468`, and `multi-pr.test.ts:514`.
+- Control: put `role === "added"` back. The submodule tests must fail.
+- Risk: a push to the merged main branch. The rows of the push must exclude the main row on the server, not only in the view.
+
+**WAR-7W**
+- Tests: `tasks-model.test.ts` has each sentence of 12.3, for one part and for sub-tasks. Run `names.test.ts`.
+- Risk: the list and the Task view disagree. Both must read `partWait`.
+
+**WAR-4b**
+- Tests: `repo-ask.test.ts` asks from a message, a comment, and a build fix. It covers Add, refuse, merge, decline, Close, Reopen, and a restart.
+- Risk: a run that starts again on a merged part keeps the task busy. Check the part state before `requeue`.
+
+**WAR-6**
+- Tests: two sub-task parts change PROJ/lib, and an update of one leaves the diff of the other. A part that starts after the PROJ/lib merge holds the merged commit. A failed fetch starts nothing.
+- Risk: a wrong start commit gives a wrong diff. This is why the tier is higher.
+
+WAR-4b and WAR-6 change the same file, so they run one after the other.
+
+### 12.9 Rejected
+
+- **A follow-up part with the pin and both PRs.** State merged is final. A new part needs a plan slice, a build, checks, a review, and its own branch. Two PRs at once also pin a commit that is not merged, so a second pin move follows. This is a large package for a rare case.
+- **A pin PR without a part.** One click after the PROJ/lib merge makes a new branch with one pin commit. It is smaller (M). It is the choice if question 1 gets the answer "button".
+- **Update on a merged part.** The update always works on the main repository too.
+- **Comments in the Task view after the merge.** Runs could change the merged main repository.
+- **A checklist row for the pin.** It adds a click with nothing to choose.
+- **Only a warning at the end.** Gaps 2 and 4 would stay.
+
+### 12.10 Questions for the user
+
+1. After a late submodule PR merged, is a sentence about the pin enough, or do you want a button that opens a pin PR? Recommended: the sentence. Build the button when the case occurs twice.
+2. Does a declined PR of another repository keep the task open? Recommended: no. The Done line names it. If the PR opens again, Fix works on its PR page.
+3. After the main PR merged, where do you fix comments of the PROJ/lib PR? Recommended: on its PR page, in your clone, as for each ordinary PR. The Task view then only waits.
+
+### 12.11 Overlap and limits
+
+- Not part of this design: Close after a pointer move, the branch name check for submodules, and the pointer after an update.
+- The pointer route checks no part state (`pr.ts:939-1000`). A direct request on a merged part would push to the merged main branch. No button sends it. The pointer package should add the refusal.
+- A commit by hand after the merge stays in the folder. The app does not see it.
