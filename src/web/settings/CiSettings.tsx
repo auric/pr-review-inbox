@@ -54,8 +54,9 @@ export function CiSettings({ settings }: { settings: SettingsDto }) {
         CI server
       </h2>
       <p className="m-0 text-sm text-ink-2">
-        {baseUrl === null ? "Connect the CI server for later build log reads. No feature reads build logs yet." : "Connected."} PR Review
-        Inbox calls the CI server only with GET requests to this URL. AI runs never get this token.
+        {baseUrl === null ? "Connect the CI server so that the app can read the log of a failed build of a task." : "Connected."} PR Review
+        Inbox reads the end of a build log only after your click on “Let … find the cause”. It sends only GET requests to this URL. AI runs
+        get that log and never this token.
       </p>
       {baseUrl !== null && !tokenStored && (
         <p className="m-0 text-sm">The service restarted, and the token was in memory only. Enter the token again.</p>

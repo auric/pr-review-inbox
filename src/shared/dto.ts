@@ -2241,12 +2241,12 @@ export const taskCommentsInput = z.object({
 export type TaskCommentsInput = z.infer<typeof taskCommentsInput>;
 // POST /api/tasks/:id/parts/:part/ci (jenkins-logs.md section 5, JL-1): "Let Claude find the cause". pr: the pull_request row of an open PR
 // of the part. build: the key of the failed build, or its name when the status has no key; null when the app holds no list of the builds,
-// then the first failed one counts. log: the end of its log, as the user pasted it.
+// then the first failed one counts. log: the end of its log, as the user pasted it. Absent (JL-3): the app reads the log from the CI server.
 export const taskCiInput = z.object({
   version,
   pr: z.number().int().positive(),
   build: z.string().min(1).max(1000).nullable(),
-  log: z.string().trim().min(1).max(CI_PASTE_MAX),
+  log: z.string().trim().min(1).max(CI_PASTE_MAX).optional(),
 });
 export type TaskCiInput = z.infer<typeof taskCiInput>;
 // POST /api/tasks/:id/parts/:part/ci/fix: "Let Claude fix it" and "Fix it anyway". step: the row of the finding (PartCiDto.step).
@@ -2919,5 +2919,5 @@ export type TaskBaseDto = { taskRepo: number; branch: string; newCommits: number
 
 // 409 of a task mutation: the version is old, or the state takes no such change. task: the current task.
 // field "branch": a server branch blocks a planned branch name, so the form moves the focus to the branch type.
-// leave: the move of a pointer waits for a confirm.
-export type TaskConflict = ApiError & { task: TaskDto; field?: "branch"; leave?: PointerLeave };
+// leave: the move of a pointer waits for a confirm. paste: the app could not read the build log, so the user can paste it.
+export type TaskConflict = ApiError & { task: TaskDto; field?: "branch"; leave?: PointerLeave; paste?: true };

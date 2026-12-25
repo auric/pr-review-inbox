@@ -10,8 +10,19 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createApp } from "../../src/server/app";
 import type { ForgeProvider } from "../../src/server/bitbucket/provider";
+import { createJenkinsClient, MAX_LOG_BYTES } from "../../src/server/ci/jenkins";
 import { redact } from "../../src/server/log";
+import { startServer } from "../../src/server/main";
 import { UNTRUSTED } from "../../src/server/review/workspace";
+import {
+  CI_BAD_SERVER,
+  CI_LINK_OLD,
+  CI_LOG_EMPTY,
+  CI_LOG_GONE,
+  CI_LOG_OPEN,
+  CI_NO_LINK,
+  CI_NO_SERVER,
+} from "../../src/server/tasks/ci-log";
 import { partBudget } from "../../src/server/tasks/implement";
 import {
   CI_GREEN,
@@ -34,9 +45,10 @@ import { HELD_TELL, recoverTasks, taskDto, WORKING } from "../../src/server/task
 import type { BuildStatus } from "../../src/shared/build";
 import { type TaskDto, taskCiInput } from "../../src/shared/dto";
 import { CI_PASTE_MAX, OUTPUT_TAIL, stepDetail, type TaskBlocked } from "../../src/shared/task";
+import { type FakeJenkinsOptions, JENKINS_TOKEN, JENKINS_USER, startFakeJenkins } from "../support/fake-jenkins";
 import { type Call, cleanupAll, KEY, MAX_TURNS, NO_COVERAGE, type Setup, SLOW, setup, TEST_FILE, TICK, until, WORKS } from "./loop-fixture";
 
-for (const m of ["tasks/loop", "tasks/tasks", "tasks/implement", "tasks/routes"])
+for (const m of ["ci/jenkins", "tasks/ci-log", "tasks/loop", "tasks/tasks", "tasks/implement", "tasks/routes"])
   console.log(`ci.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -464,6 +476,236 @@ describe("the fix of a finding (jenkins-logs.md section 4)", () => {
   );
 });
 
+// A red build whose link opens the fake Jenkins. o: its answers, which a test can change. No log in ask() means: the app reads it.
+async function jenkinsTask(o: FakeJenkinsOptions = {}, task: Setup = {}, timeoutMs?: number) {
+  const h = await ciTask({ seq: { "implement:look": [OTHER] }, ...task });
+  const f = startFakeJenkins(o);
+  fakes.push(f);
+  h.s.settings.jenkins = async () => createJenkinsClient({ baseUrl: f.url, user: JENKINS_USER, token: JENKINS_TOKEN, timeoutMs });
+  const link = (n: number) => `${f.url}/job/${f.folder}/job/${f.project}/job/main/${n}/`;
+  const path = (n: number, start = 0) => `GET ${new URL(link(n)).pathname}logText/progressiveText?start=${start}`;
+  // The stored list and the answer of Bitbucket.
+  const setLink = (stored: string | null, now = stored) => {
+    h.setBuild(h.head, [{ ...APP, url: stored }]);
+    h.statuses.set(h.head, [{ ...APP, url: now }]);
+  };
+  setLink(link(1));
+  const ask = (stop?: AbortSignal) =>
+    h.s.loop.ci(h.s.db, h.s.task, h.part, { version: h.s.t().version, pr: h.pr, build: "app-build" }, stop);
+  const nothing = () => {
+    expect(rowsOf(h.s, "question")).toEqual([]);
+    expect(savedLogs(h.s)).toEqual([]);
+  };
+  return { ...h, f, link, path, setLink, ask, nothing };
+}
+const fakes: { stop: () => void }[] = [];
+afterEach(() => {
+  for (const f of fakes.splice(0)) f.stop();
+});
+const filesOf = (s: Built) =>
+  readdirSync(s.dataDir, { recursive: true, encoding: "utf8", withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) => join(f.parentPath, f.name));
+const savedLogs = (s: Built) => filesOf(s).filter((f) => /[\\/]ci[\\/]\d+\.log$/.test(f));
+
+describe("the log from the CI server (jenkins-logs.md section 5, JL-3)", () => {
+  test(
+    "AC-JL14, AC-JL16: one click reads the log of exactly that build and starts the look; the fix reads the saved log; the token is nowhere",
+    async () => {
+      const lines: string[] = [];
+      const spy = spyOn(console, "log").mockImplementation((m) => void lines.push(String(m)));
+      redact(JENKINS_TOKEN);
+      try {
+        const h = await jenkinsTask(
+          { log: `curl -u ${JENKINS_USER}:${JENKINS_TOKEN} x\n${LOG}` },
+          { seq: { "implement:look": [OTHER], "implement:ci": [{ writes: [MORE] }] } },
+        );
+        const { s } = h;
+        // A sync, an opened page, and a restart give no request: only the click does.
+        taskDto(s.db, s.t());
+        recoverTasks(s.db, Date.now(), s.dataDir);
+        expect(h.f.requests).toEqual([]);
+        expect((await h.ask()).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(h.f.requests).toEqual([h.path(1)]);
+        expect(h.dto()).toMatchObject([{ state: "other", lines: [ERROR] }]);
+        expect(lookOf(s)?.read).toBe("whole");
+        const file = callOf(s, "look").context["ci-log.md"] as string;
+        expect(file.startsWith(UNTRUSTED)).toBe(true);
+        expect(file).toContain("This is the whole log.");
+        expect(file).toContain(`    curl -u ${JENKINS_USER}:[redacted] x`);
+        expect(callOf(s, "look").stdin).not.toContain(MARK);
+        // Nothing starts by itself after the finding, and the fix sends no request.
+        expect(rowsOf(s, "instruct")).toEqual([]);
+        expect((await h.fix()).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(callOf(s, "ci").context["ci-log.md"]).toContain(`    ${MARK}`);
+        expect(detail(s, last(s, "instruct").id).instruct?.ci).toMatchObject({ source: "server", text: null });
+        expect(pushed(s)).toBe(h.head);
+        expect(h.f.requests).toEqual([h.path(1)]);
+
+        expect(JSON.stringify(s.runCalls())).not.toContain(JENKINS_TOKEN);
+        expect(JSON.stringify(s.runCalls())).not.toContain(h.f.url);
+        const all = allText(s);
+        for (const text of [JENKINS_TOKEN, MARK]) expect(all).not.toContain(text);
+        expect(filesOf(s).filter((f) => readFileSync(f).includes(JENKINS_TOKEN))).toEqual([]);
+        for (const text of [JENKINS_TOKEN, MARK, h.f.url]) expect(lines.join("\n")).not.toContain(text);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-JL15: each failed read gives its reason and asks for the paste, starts nothing, and the paste works after it",
+    async () => {
+      const o: FakeJenkinsOptions = {};
+      const lines: string[] = [];
+      const h = await jenkinsTask(o, {}, 400);
+      const { s } = h;
+      const other = startFakeJenkins();
+      fakes.push(other);
+      const spy = spyOn(console, "log").mockImplementation((m) => void lines.push(String(m)));
+      try {
+        const one = h.link(1);
+        const cases: [FakeJenkinsOptions, string | null, string | RegExp, number][] = [
+          [{ logStatus: 401 }, one, /^Jenkins rejected the login\. Enter your Jenkins user ID/, 1],
+          [{ logStatus: 403 }, one, /^Jenkins accepted the login, but user jdoe may not read the log at /, 1],
+          [{ logStatus: 404 }, one, CI_LOG_GONE, 1],
+          [{ logStatus: 503 }, one, "Jenkins failed to answer (HTTP 503).", 1],
+          [{ logRedirect: `${other.url}/job/team/job/sample-ci/job/main/1/` }, one, /^Jenkins answered with a redirect\./, 1],
+          [{ logDelayMs: 2_000 }, one, "Jenkins did not answer in time.", 1],
+          [{ running: true }, one, CI_LOG_OPEN, 1],
+          [{ log: " \n" }, one, CI_LOG_EMPTY, 1],
+          [{}, one.replace(h.f.url, other.url), /^The build URL is not on the configured CI server\./, 0],
+          [{}, one.replace("/1/", "/lastBuild/"), /^The link of this build does not end in a build number/, 0],
+          [{}, null, CI_NO_LINK, 0],
+        ];
+        for (const [answers, url, text, requests] of cases) {
+          for (const k of Object.keys(o)) delete o[k as keyof FakeJenkinsOptions];
+          Object.assign(o, answers);
+          h.setLink(url);
+          h.f.requests.length = 0;
+          const r = await h.ask();
+          expect(r).toMatchObject({ status: 409, paste: true });
+          if (typeof text === "string") expect(error(r)[1]).toBe(text);
+          else expect(error(r)[1]).toMatch(text);
+          expect([text, h.f.requests.length]).toEqual([text, requests]);
+          h.nothing();
+        }
+        expect(other.requests).toEqual([]);
+        // No CI server in Settings, and settings that do not work.
+        s.settings.jenkins = async () => null;
+        expect(await h.ask()).toMatchObject({ status: 409, error: CI_NO_SERVER, paste: true });
+        s.settings.jenkins = async () => {
+          throw Object.assign(new Error("ENOENT: C:/private/ca.pem"), { code: "ENOENT" });
+        };
+        expect(await h.ask()).toMatchObject({ status: 409, error: CI_BAD_SERVER, paste: true });
+        h.nothing();
+        // The log lines name the kind only.
+        const said = lines.join("\n");
+        expect(said).toContain("CI log read failed: auth 401.");
+        for (const text of [JENKINS_TOKEN, h.f.url, "ca.pem"]) expect(said).not.toContain(text);
+
+        await h.look();
+        expect(h.dto()).toMatchObject([{ state: "other" }]);
+        expect(lookOf(s)?.read).toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-JL14: a rebuild with a new link reads the new build; a green build, a running one, and no answer of Bitbucket read nothing",
+    async () => {
+      const h = await jenkinsTask({ log: LOG });
+      const { s } = h;
+      for (const [state, text] of [
+        ["SUCCESSFUL", CI_GREEN("app build")],
+        ["INPROGRESS", CI_RUNS("app build")],
+      ] as const) {
+        h.statuses.set(h.head, [{ ...APP, state, url: h.link(2) }]);
+        const r = await h.ask();
+        expect(error(r)).toEqual([409, text]);
+        expect(r).not.toHaveProperty("paste");
+      }
+      h.statuses.clear();
+      expect(await h.ask()).toMatchObject({ status: 409, error: CI_LINK_OLD, paste: true });
+      expect(h.f.requests).toEqual([]);
+      h.nothing();
+      h.setLink(h.link(1), h.link(2));
+      expect((await h.ask()).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(h.f.requests).toEqual([h.path(2)]);
+      expect(h.dto()).toMatchObject([{ build: { url: h.link(2) }, state: "other" }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-JL16: of a long log the app keeps the last 2 MB without the cut line, and the file says that the start is cut",
+    async () => {
+      redact(JENKINS_TOKEN);
+      // The cut falls into the token, so the first line of the answer holds its last 9 characters.
+      const end = `\n${LOG}`;
+      const log = `${"x".repeat(50)}${JENKINS_TOKEN}\n${"y".repeat(MAX_LOG_BYTES - 10 - Buffer.byteLength(end))}${end}`;
+      const h = await jenkinsTask({ log });
+      const { s } = h;
+      expect((await h.ask()).status).toBe(202);
+      await s.loop.idle(s.task);
+      const size = Buffer.byteLength(log);
+      expect(h.f.requests).toEqual([h.path(1), h.path(1, size - MAX_LOG_BYTES)]);
+      const text = readFileSync(savedLogs(s)[0] as string, "utf8");
+      expect(text.startsWith("yyy")).toBe(true);
+      expect(text).not.toContain(JENKINS_TOKEN.slice(-9));
+      expect(callOf(s, "look").context["ci-log.md"]).toContain("its start is cut. These are its last 2 MB.");
+      expect(h.dto()).toMatchObject([{ state: "other", lines: [ERROR] }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-JL17: a cancelled request ends the read, and a task that changed during the read starts nothing",
+    async () => {
+      const o: FakeJenkinsOptions = { logDelayMs: 600 };
+      const h = await jenkinsTask(o);
+      const { s } = h;
+      const app = startServer({ port: 0, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
+      fakes.push({ stop: () => void app.stop(true) });
+      const origin = `http://127.0.0.1:${app.port}`;
+      const post = (signal?: AbortSignal) =>
+        fetch(`${origin}/api/tasks/${s.task}/parts/${h.part}/ci`, {
+          ...{ method: "POST", headers: { ...HEADERS, host: `127.0.0.1:${app.port}`, origin } },
+          ...{ body: JSON.stringify({ version: s.t().version, pr: h.pr, build: "app-build" }), ...(signal && { signal }) },
+        });
+      const cancel = new AbortController();
+      const gone = post(cancel.signal).catch((e) => (e as Error).name);
+      await until(() => h.f.requests.length === 1);
+      cancel.abort();
+      expect(await gone).toBe("AbortError");
+      await Bun.sleep(1_200);
+      h.nothing();
+
+      const changed = h.ask();
+      await until(() => h.f.requests.length === 2);
+      s.db.query("UPDATE task SET version = version + 1").run();
+      const r = await changed;
+      expect(r.status).toBe(409);
+      expect(r).not.toHaveProperty("paste");
+      h.nothing();
+
+      // The route gives the flag of the paste to the page.
+      Object.assign(o, { logDelayMs: 0, logStatus: 404 });
+      const refused = await post();
+      expect([refused.status, await refused.json()]).toMatchObject([409, { error: CI_LOG_GONE, paste: true, task: { id: s.task } }]);
+    },
+    SLOW,
+  );
+});
+
 describe("the ci routes and TaskPartDto.ci (jenkins-logs.md section 5, JL-1)", () => {
   test(
     "the refusals: no PR, unpushed commits, no red build, a build that is green or runs again now, and an old finding",
@@ -596,6 +838,8 @@ describe("the ci routes and TaskPartDto.ci (jenkins-logs.md section 5, JL-1)", (
     const at = { version: 1, pr: 1, build: "app-build" };
     expect(taskCiInput.safeParse({ ...at, log: " x " }).data?.log).toBe("x");
     expect(taskCiInput.safeParse({ ...at, log: "  " }).success).toBe(false);
+    // Without a log, the app reads it.
+    expect(taskCiInput.safeParse(at).success).toBe(true);
     expect(taskCiInput.safeParse({ ...at, log: "x".repeat(CI_PASTE_MAX) }).success).toBe(true);
     expect(taskCiInput.safeParse({ ...at, log: "x".repeat(CI_PASTE_MAX + 1) }).success).toBe(false);
   });

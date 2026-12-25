@@ -361,7 +361,7 @@ Run this part after parts S, N, LS, and AR. In this part, the app pushes and cre
 
 ## RB. The cause of a failed build (Gate URB)
 
-Run this part with a task that has an open pull request in `<REPO>`, for example of part S, before you close it. The builds of `<REPO>` must post their status to Bitbucket. Break a build on purpose, for example with a wrong test that you send with "Tell Claude" and push.
+Run this part with a task that has an open pull request in `<REPO>`, for example of part S, before you close it. The builds of `<REPO>` must post their status to Bitbucket. Break a build on purpose, for example with a wrong test that you send with "Tell Claude" and push. Steps 1 to 7 need no CI server in Settings: disconnect it first. Steps 8 to 12 need your Jenkins in Settings, CI server.
 
 1. Wait for the failed build. Expect "Needs you: the PR build failed" and the name of each failed build in the status. Expect no run in the Log tab.
 2. Click "Let Claude find the cause". With several failed builds, expect a list with each name and no pick. With one failed build, expect no list.
@@ -370,6 +370,11 @@ Run this part with a task that has an open pull request in `<REPO>`, for example
 5. Click "Let Claude fix it". Expect the checks, one commit, the own review, and "Push to `<branch>`". Check Bitbucket: no new commit before you click it.
 6. When a QA build or a build machine fails for another reason, repeat steps 2 to 4 with that build. Expect "Nothing to fix here. Something else broke <name>: …" with "Go to the build", and "Fix it anyway" in More.
 7. Start a failed build again on the build server and click "Let Claude find the cause" while it runs. Expect "<name> runs again. Ask when it ends." in the dialog.
+8. Connect Jenkins in Settings, CI server, with your Jenkins user ID and an API token. Break a build again. Reload the page and wait for a sync. Expect no new run in the Log tab.
+9. Click "Let Claude find the cause". With one failed build, expect "Reading the log of <name>…" and then the look, without a paste. With several failed builds, pick one and click "Read the log". Expect lines of the log of exactly that build in the finding.
+10. Open the failed build in Jenkins and start it again. When it fails again, click "Look for the cause again" in More. Expect lines of the new build.
+11. When a build link in Bitbucket ends in `/display/redirect`, click for that build. Record whether the app reads the log or gives a reason.
+12. Revoke the API token in Jenkins and click again. Expect "Jenkins rejected the login. …" with the field "End of the build log". Paste the log, click "Send to Claude", and expect a finding. Make a new token and save it.
 
 ## Record
 

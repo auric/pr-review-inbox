@@ -368,7 +368,7 @@ The checks stay as they are. The undo touches only the problem paths. The app fi
 
 ### 2.15 Red Jenkins builds (refresh of ci-builds.md Layer C)
 
-jenkins-logs.md replaces this section. Since JL-1, Claude first finds the cause in a read-only run, and the fix waits for a click.
+jenkins-logs.md replaces this section. Since JL-1, Claude first finds the cause in a read-only run, and the fix waits for a click. Since JL-3, the app reads the log from Jenkins after the click.
 
 **Package C1, no token**
 

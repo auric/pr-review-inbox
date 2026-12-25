@@ -34,10 +34,13 @@ export type FakeJenkinsOptions = {
   // whoAmIStatus: whoAmI answers this status with no body. anonymous: whoAmI reports an anonymous user.
   whoAmIStatus?: number;
   anonymous?: boolean;
-  // logRedirect: the log route answers 302 with this Location.
+  // logRedirect: the log route answers 302 with this Location. logStatus: it answers this status with no body. logDelayMs: it waits before each answer.
   logRedirect?: string;
+  logStatus?: number;
+  logDelayMs?: number;
 };
 
+// A test can change o while the fake runs.
 export function startFakeJenkins(o: FakeJenkinsOptions = {}) {
   const folder = o.folder ?? "team";
   const project = o.project ?? "sample-ci";
@@ -66,7 +69,7 @@ export function startFakeJenkins(o: FakeJenkinsOptions = {}) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url);
       state.requests.push(`${req.method} ${url.pathname}${url.search}`);
       if (!url.pathname.startsWith(`${CTX}/`)) return reply(404);
@@ -145,6 +148,8 @@ export function startFakeJenkins(o: FakeJenkinsOptions = {}) {
       if (!job) return reply(404);
       // The log of the build from byte start. X-Text-Size is the end offset. Jenkins sends X-More-Data only while a build runs.
       if (/^\d+\/logText\/progressiveText$/.test(rest) && req.method === "GET") {
+        if (o.logDelayMs) await Bun.sleep(o.logDelayMs);
+        if (o.logStatus) return reply(o.logStatus);
         if (o.logRedirect) return reply(302, undefined, { Location: o.logRedirect });
         const bytes = new TextEncoder().encode(o.log ?? JENKINS_LOG);
         const start = o.ignoreStart ? 0 : Math.min(Number(url.searchParams.get("start")) || 0, bytes.length);

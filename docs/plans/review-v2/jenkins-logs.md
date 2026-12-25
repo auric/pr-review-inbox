@@ -1,6 +1,6 @@
 # Jenkins logs for a red build of a task PR (PS7b, new design of 2026-12-24)
 
-Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is built. The hold of the next part is removed (built on 2026-12-25). JL-1 and JL-2 are built on 2026-12-25 (section 5, "JL-1 as built" and "JL-2 as built"). JL-3 is open.
+Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is built. The hold of the next part is removed (built on 2026-12-25). JL-1 and JL-2 are built on 2026-12-25 (section 5, "JL-1 as built" and "JL-2 as built"). JL-3 is built on 2026-12-25 (section 5, "JL-3 as built"). Gate URB (smoke-task.md part RB) is open.
 
 This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan.md` sections 2.2 and 6. Migration, `ciMachine`, the `ci-mode` route, and "red-build fixes" (pushes without a click) are not in this design. They can come later.
 
@@ -135,7 +135,7 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 | **JL-P** Probe | – | – | Dropped on 2026-12-24. The links hold the build number. |
 | **JL-1** Cause first (server) | L, `implementer-high` | `loop.ts`, `implement.ts`, `plan.ts`, `machine.ts`, `tasks.ts`, `routes.ts`, `src/shared/task.ts`, `src/shared/dto.ts`, `fake-claude.ts`, tests | Built on 2026-12-25 |
 | **JL-2** Cause first (web) | M, `implementer` | `src/web/tasks/{model.ts,TaskView.tsx,CiLogDialog.tsx,LogTab.tsx,data.ts}`, tests, `task-ci.e2e.ts`, guide, screenshots, CHANGELOG | Built on 2026-12-25 |
-| **JL-3** Read from Jenkins | M, `implementer` | `loop.ts`, `routes.ts`, a small `src/server/tasks/ci-log.ts`, `CiLogDialog.tsx`, `tests/e2e/serve.ts`, docs | After JL-2. CI13 passed on 2026-12-24. |
+| **JL-3** Read from Jenkins | M, `implementer` | `loop.ts`, `routes.ts`, a small `src/server/tasks/ci-log.ts`, `CiLogDialog.tsx`, `tests/e2e/serve.ts`, docs | Built on 2026-12-25 |
 
 **JL-0**
 - Read up to 2 times the cap and keep the last 2 MB. More than that is still an error.
@@ -176,13 +176,22 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 - A red build of an open submodule PR now gives "Needs you: the PR build failed" too. So `partWait` reads the builds of the other PRs, and `tasks.ts` (`waitFacts`) sends them.
 - A finding also stays in view below another wait, such as new comments or a push. A red build without a look has no row there, because the build line names it.
 - A state that section 4 does not have: a fix that ended with no result, for example after "Leave it". The row says "Claude did not finish the fix of <name>. The cause: <why>." with "Try the fix again".
-- The texts "Reading the log of <name>…" and "Read the log" come with JL-3. Until then the dialog says "Send to Claude".
+- The texts "Reading the log of <name>…" and "Read the log" came with JL-3.
 
 **JL-3**
 - `log` becomes optional. The route reads the status list, then the log, then checks the task version again. It creates no row when a read fails, and answers 409 with the reason and `paste: true`.
 - The fix run uses the saved log of the look, so the quotes stay valid.
 - Tests with the fake Jenkins: 401, 403, 404, redirect, other origin, green meanwhile, rebuilt with a new link, no CI server. The token is in no file, row, prompt, or log line. Control: skip the second status read, and the rebuild test turns red.
 - e2e: one click from the red build to the finding, with no request to Jenkins before the click.
+
+**JL-3 as built** (spec.md section 6.28, AC-JL14 to AC-JL17)
+- The page reads the settings: with a CI server and a stored token, the dialog has no paste field at first. With one build, the click on "Let Claude find the cause" starts the read. With several builds, the user picks one and clicks "Read the log". Without a CI server, the dialog is the paste dialog of JL-2.
+- The order of the requests: the statuses of the commit and of the target branch from Bitbucket, then the log from Jenkins (one GET, or two for a log over 2 MB, 30 s for both). Then the route checks the task version again.
+- Bitbucket must answer at that click. The stored link can be the link of the build before a rebuild, so the app does not read it. The stored list still stands in for a paste.
+- A log that Jenkins still writes gives a refusal, because its cause can be missing. The user tries again later or pastes the log.
+- A log over 2 MB loses its first, cut line, because the cut can split a token that the app then does not find. `look.read` is "whole" or "tail", and context/ci-log.md says which one.
+- "Cancel" ends the request of the page. The server then ends its read and creates no row. A look that started one moment before goes on, and Stop ends it.
+- The three refusals that a paste cannot help (green, running, a changed task) have no `paste` flag, so the dialog keeps "Read the log".
 
 **JL-P** (dropped on 2026-12-24) prints whether the last link segment is a number, a Jenkins moving name, or other. It adds two facts. CI14 and CI15 are taken by other plans.
 - CI16: does the build at the link, or one of the last 20 builds of the job, name the PR commit?
@@ -210,7 +219,7 @@ The change of question 2 is built: `partGate` no longer reads a build to decide.
 - Each push goes out on a click (BRIEF 3.6). This design adds no push.
 - A run never calls Jenkins and never gets the token (BRIEF line 168).
 - A follow-up that changes no file makes no commit and runs no checks (`loop.ts:3693-3705`).
-- `settings.jenkins()` returns null without a URL or a token (`settings.ts:634`). It has no caller today.
+- `settings.jenkins()` returns null without a URL or a token (`settings.ts:634`). Its only caller for a log is `src/server/tasks/ci-log.ts`.
 
 ## 8. Not verified
 

@@ -142,12 +142,12 @@ export function createJenkinsClient(opts: JenkinsOptions) {
       return { name: typeof json.name === "string" ? json.name : opts.user };
     },
 
-    // GET <build URL>logText/progressiveText (ci-builds.md Layer C, integration-check.md CI12, not verified).
+    // GET <build URL>logText/progressiveText (ci-builds.md Layer C, integration-check.md CI12 and CI13).
     // The first GET uses start=0 and gives X-Text-Size. A log within the cap is that answer. A larger log takes a second GET with
     // start = X-Text-Size - cap. The build URL must lie below the configured base URL and end in a build number: a moving name such as
     // lastBuild can give the log of another branch with HTTP 200. The display URL <build URL>display/redirect counts as the build URL
-    // (integration-check.md CI13).
-    async readLog(buildUrl: string): Promise<BuildLog> {
+    // (integration-check.md CI13). stop: the user ended the read.
+    async readLog(buildUrl: string, stop?: AbortSignal): Promise<BuildLog> {
       let build: URL;
       try {
         build = new URL(buildUrl);
@@ -163,7 +163,8 @@ export function createJenkinsClient(opts: JenkinsOptions) {
           "The link of this build does not end in a build number, so it can open the log of another build. The app did not read it.",
         );
       const path = `${page}/logText/progressiveText`;
-      const signal = AbortSignal.timeout(timeoutMs);
+      const limit = AbortSignal.timeout(timeoutMs);
+      const signal = stop ? AbortSignal.any([limit, stop]) : limit;
       const read = async (start: number) => {
         const target = new URL(path, base.origin);
         target.searchParams.set("start", String(start));

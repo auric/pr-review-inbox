@@ -5,10 +5,11 @@
 // opens its PR, and the fake Bitbucket reports two failed builds of the pushed head. The user picks the QA build and pastes its log. The
 // look says that something else broke it, and the finding stays after a reload. "Fix it anyway" changes the code, and the push waits for
 // its click. Then one build of the new head fails, the dialog shows no list, and the look finds the cause in the PR. The fix waits for its
-// click, and so does the push. No URL outside the app. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a
-// local git remote.
+// click, and so does the push. The second test has a CI server in Settings (JL-3, AC-JL14 to AC-JL17): the click reads the log. No URL outside
+// the app. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake Jenkins, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import type { FakeBuild } from "../support/fake-bitbucket";
+import type { FakeJenkinsOptions } from "../support/fake-jenkins";
 import {
   APP_PORT,
   buildTask,
@@ -148,6 +149,18 @@ async function setBuilds(commit: string, builds: FakeBuild[]) {
   if (!res.ok) throw new Error(`control build: ${res.status}`);
 }
 
+// Changes the log answers of the fake Jenkins. leaks: the files of the data folder that hold its token. requests: since the reset.
+type Jenkins = { baseUrl: string; user: string; token: string; job: string; requests: string[]; leaks: string[] };
+async function jenkins(change: FakeJenkinsOptions = {}): Promise<Jenkins> {
+  const res = await fetch(`${FAKE_URL}/__control/jenkins`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${E2E_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  if (!res.ok) throw new Error(`control jenkins: ${res.status}`);
+  return (await res.json()) as Jenkins;
+}
+
 const status = (page: Page) => page.locator("#task-status");
 const primary = (page: Page) => page.locator("[data-primary]");
 const more = async (page: Page, item: RegExp) => {
@@ -157,8 +170,8 @@ const more = async (page: Page, item: RegExp) => {
 const causeDialog = (page: Page) => page.getByRole("dialog", { name: /^Let \S+ find the cause$/ });
 const sendLog = (page: Page) => causeDialog(page).getByRole("button", { name: /^Send to \S+$/ });
 
-test("the red builds of a task PR: pick one, see its cause first, and each fix and each push wait for a click", async ({ page }) => {
-  test.setTimeout(600_000);
+// Builds the small task and opens its PR. Gives the task branch and its pushed head.
+async function openTaskPr(page: Page): Promise<{ branch: string; pushed: string }> {
   await control("claude", CLAUDE);
   await openApp(page);
   await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
@@ -172,7 +185,6 @@ test("the red builds of a task PR: pick one, see its cause first, and each fix a
   expect((await api(page, "PUT", `/api/prs/${prA}/clone`, { path: await makeClone(1001) })).status).toBe(200);
   await page.reload();
 
-  // 1. Build the small task and open its PR.
   await buildTask(page, "PROJ1/sample-repo-2");
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
@@ -191,10 +203,17 @@ test("the red builds of a task PR: pick one, see its cause first, and each fix a
   const branch = Object.keys((await taskRemote()).heads).find((b) => b.startsWith("task/ABC-42-")) as string;
   const pushed = (await taskRemote()).heads[branch] as string;
   expect(pushed).toBeTruthy();
-
-  // 2. Two builds of the pushed head fail. The status names both.
   // A created PR of the fake reports a zero source head. With an empty thread list, the task PR reports its real heads from now on.
   await taskPrComments([]);
+  return { branch, pushed };
+}
+
+test("the red builds of a task PR: pick one, see its cause first, and each fix and each push wait for a click", async ({ page }) => {
+  test.setTimeout(600_000);
+  // 1. Build the small task and open its PR.
+  const { branch, pushed } = await openTaskPr(page);
+
+  // 2. Two builds of the pushed head fail. The status names both.
   const app = (state: string) => ({ key: "app", state, name: "app build", url: BUILD_URL });
   const qa = { key: "qa", state: "FAILED", name: "QA tests", url: QA_URL };
   await setBuilds(pushed, [app("FAILED"), qa]);
@@ -295,5 +314,86 @@ test("the red builds of a task PR: pick one, see its cause first, and each fix a
   await expect(status(page)).toHaveText(waits, { timeout: 180_000 });
   await expect(primary(page)).toHaveText(`Push to ${branch}`);
   expect((await taskRemote()).heads[branch]).toBe(second);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("with a CI server in Settings, one click reads the log of that build and starts the look; a failed read asks for the paste", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  const { pushed } = await openTaskPr(page);
+  const ci = await jenkins();
+  const saved = await api(page, "PUT", "/api/settings/jenkins", { baseUrl: ci.baseUrl, user: ci.user, token: ci.token });
+  expect(saved.status).toBe(200);
+  const build = (key: string, name: string, n: number) => ({ key, state: "FAILED", name, url: `${ci.job}${n}/` });
+  await setBuilds(pushed, [build("app", "app build", 7), build("qa", "QA tests", 12)]);
+  await control("state", {});
+  const both = "2 builds of your PR failed: app build, QA tests.";
+  await expect(status(page)).toHaveText(both, { timeout: 60_000 });
+  await page.reload();
+  await expect(status(page)).toHaveText(both);
+  // The sync and the opened page read no log. Only Save checked the login.
+  const path = new URL(ci.job).pathname;
+  const reads = async () => (await jenkins()).requests.filter((r) => r.includes("/logText/"));
+  const read = (n: number) => `GET ${path}${n}/logText/progressiveText?start=0`;
+  expect((await jenkins()).requests).toEqual(["GET /jenkins/whoAmI/api/json"]);
+
+  // 1. Several failed builds: a pick, then one click. Cancel ends the read and starts nothing.
+  await primary(page).click();
+  const dialog = causeDialog(page);
+  const readLog = dialog.getByRole("button", { name: "Read the log" });
+  await expect(readLog).toBeEnabled();
+  await expect(dialog.getByLabel("End of the build log")).toHaveCount(0);
+  await readLog.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Pick a failed build.");
+  expect(await reads()).toEqual([]);
+  await jenkins({ logDelayMs: 3000 });
+  await dialog.getByRole("radio", { name: "app build" }).check();
+  await readLog.click();
+  await expect(dialog.getByRole("status")).toHaveText("Reading the log of app build…");
+  await expect.poll(reads).toEqual([read(7)]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(primary(page)).toBeFocused();
+  await expect(status(page)).toHaveText(both);
+
+  // 2. Jenkins refuses the log. The dialog says why and takes the paste. Another pick reads again.
+  await jenkins({ logDelayMs: 0, logStatus: 403 });
+  await primary(page).click();
+  await dialog.getByRole("radio", { name: "app build" }).check();
+  await readLog.click();
+  const refusal =
+    /^Jenkins accepted the login, but user \S+ may not read the log at \S+\. Ask a Jenkins admin for Overall\/Read and Job\/Read\.$/;
+  await expect(dialog.getByRole("alert")).toHaveText(refusal);
+  await expect(dialog.getByLabel("End of the build log")).toBeFocused();
+  await dialog.getByRole("radio", { name: "QA tests" }).check();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByLabel("End of the build log")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "app build" }).check();
+  await readLog.click();
+  await dialog.getByLabel("End of the build log").fill(LOG);
+  await sendLog(page).click();
+  await expect(dialog).toBeHidden();
+  const nothing = "Nothing to fix here. Something else broke app build: The package mirror did not answer.";
+  await expect(status(page)).toHaveText(nothing, { timeout: 120_000 });
+  expect(await reads()).toEqual([read(7), read(7), read(7)]);
+
+  // 3. One build: one click to the finding. Jenkins has the log, with the token of the app in it.
+  await jenkins({ logStatus: 0, log: `password ${ci.token}\n${LOG}` });
+  await page
+    .getByRole("region", { name: "Other failed builds" })
+    .getByRole("button", { name: /find the cause/ })
+    .click();
+  await expect(status(page)).toHaveText(/^\S+ looks for the cause of the red build QA tests\.$/, { timeout: 60_000 });
+  await expect(dialog).toBeHidden();
+  await expect(status(page)).toHaveText("This PR broke QA tests: The new title has a word that the build does not know.", {
+    timeout: 120_000,
+  });
+  await expect(page.getByRole("group", { name: "Lines of the log of QA tests" })).toHaveText(TITLE);
+  const end = await jenkins();
+  expect(end.requests.slice(1)).toEqual([read(7), read(7), read(7), read(12)]);
+  expect(end.leaks).toEqual([]);
+  // Nothing starts by itself after the finding.
+  await expect(primary(page)).toHaveText(/^Let \S+ fix it$/);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });

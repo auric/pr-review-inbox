@@ -82,6 +82,7 @@ import {
   updateDetail,
 } from "../../shared/task";
 import { APP_BUILD } from "../build";
+import { MAX_LOG_BYTES } from "../ci/jenkins";
 import { foundOf } from "../context/task-file";
 import { BUILD_COLUMNS, buildOf, type RawBuild, toBuild } from "../inbox/builds";
 import type { Live } from "../live";
@@ -108,6 +109,7 @@ import { branchPrefixesOf, type Settings } from "../settings";
 import { askRow, changeOf, insertAssumed, moveAsk } from "./asks";
 import { buildShell, manifest, partRepoLines } from "./capabilities";
 import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, errorLines, excerptOf } from "./checks";
+import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { startable } from "./gates";
 import { movedReason } from "./gitstate";
@@ -744,6 +746,7 @@ export const CI_NOT_FAILED = "The build of the newest commit did not fail.";
 export const CI_NO_LIST = "Bitbucket did not answer, so the app does not know which build failed. Try again.";
 export const CI_GREEN = (name: string) => `${name} is green now. There is nothing to fix.`;
 export const CI_RUNS = (name: string) => `${name} runs again. Ask when it ends.`;
+export const CI_READ_ENDED = "You ended the read of the log.";
 const LOOK_RESTART = "The app stopped during the run.";
 export const CI_NO_FINDING = "This finding is not of the newest commit. Ask for the cause again.";
 export const CI_STOPPED = "Stopped. The app undid the work on the red build.";
@@ -771,6 +774,7 @@ export function ciLogFile(o: {
   facts?: readonly string[];
   files?: readonly string[];
   finding?: CiLook["result"];
+  read?: CiLook["read"];
 }): ContextFile {
   const build = o.build ? ` "${oneLine(o.build.name)}"` : "";
   const files = (o.files ?? []).map(oneLine);
@@ -791,13 +795,19 @@ export function ciLogFile(o: {
       ...(facts.length ? ["## Facts from the app", "", ...facts.map((x) => `- ${x}`), ""] : []),
       "## Log",
       "",
-      `This is the end of the log, at most the last ${OUTPUT_TAIL / 1024} KB. Each line has a 4-space indent.`,
+      `${LOG_PART[o.read ?? "paste"]} Each line has a 4-space indent.`,
       "",
       indentBlock(ciLogBody(o.text) || "(no log)"),
       "",
     ].join("\n"),
   };
 }
+// read of CiLook. tail: the app cut the start.
+const LOG_PART: Record<NonNullable<CiLook["read"]> | "paste", string> = {
+  paste: `This is the end of the log, at most the last ${OUTPUT_TAIL / 1024} KB.`,
+  whole: "This is the whole log. Its newest lines are at the end of this file.",
+  tail: `The log is too long, so its start is cut. These are its last ${MAX_LOG_BYTES / 1024 ** 2} MB. The newest lines are at the end of this file.`,
+};
 const CI_FILES_MAX = 200;
 const CAUSED: Record<NonNullable<CiLook["result"]>["caused"], string> = {
   change: "This PR broke the build.",
@@ -2623,7 +2633,7 @@ export function createLoop(opts: LoopOptions) {
     const base = !tree?.wt ? null : tree.row.role === "main" ? c.base : await startOf(c.db, c.part.id, c.trees, tree);
     const names = tree?.wt && base ? await wtGit(tree.wt, ["diff", "--name-only", "-z", "--ignore-submodules=none", base, "HEAD"]) : "";
     return ciLogFile({
-      ...{ build: look.build, head: look.head, facts: look.facts, finding: look.result },
+      ...{ build: look.build, head: look.head, facts: look.facts, finding: look.result, read: look.read },
       text: existsSync(path) ? readFileSync(path, "utf8") : null,
       files: names.split("\0").filter(Boolean),
     });
@@ -6286,9 +6296,10 @@ export function createLoop(opts: LoopOptions) {
       return { status: 200, task: dto(db, id) };
     },
 
-    // POST /api/tasks/:id/parts/:part/ci (jenkins-logs.md section 5, JL-1): a look at one red build with the pasted end of its log. The log
-    // goes into the ci folder of the task and into context/ci-log.md, never into SQLite or the prompt.
-    async ci(db: Database, id: number, partId: number, input: TaskCiInput): Promise<TaskResult> {
+    // POST /api/tasks/:id/parts/:part/ci (jenkins-logs.md section 5, JL-1): a look at one red build with the pasted end of its log. Without
+    // one, the app reads the log from the CI server (JL-3), and stop ends that read. The log goes into the ci folder of the task and into
+    // context/ci-log.md, never into SQLite or the prompt.
+    async ci(db: Database, id: number, partId: number, input: TaskCiInput, stop?: AbortSignal): Promise<TaskResult> {
       const t0 = load(db, id, input.version);
       if ("status" in t0) return t0;
       const at = redBuild(db, t0, partId, input.pr);
@@ -6304,6 +6315,15 @@ export function createLoop(opts: LoopOptions) {
       const list = now0 ?? at.build.builds;
       const red = stillRed(list, input.build);
       if ("error" in red) return conflict(db, id, red.error);
+      // A rebuild moves the link of the status, so the app reads only a link that Bitbucket gave at this click.
+      const got = input.log !== undefined ? null : now0 ? await readCiLog(settings, red.status.url, stop) : { error: CI_LINK_OLD };
+      if (got && "error" in got) {
+        const r = conflict(db, id, got.error);
+        return r.status === 409 ? { ...r, paste: true } : r;
+      }
+      if (got && stop?.aborted) return conflict(db, id, CI_READ_ENDED);
+      const text = got ? tailText(got.text, MAX_LOG_BYTES) : tailText(redacted(input.log ?? ""), OUTPUT_TAIL);
+      const read = got && (got.cut || text !== got.text ? "tail" : "whole");
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       const still = redBuild(db, t, partId, input.pr);
@@ -6314,11 +6334,18 @@ export function createLoop(opts: LoopOptions) {
         const r = insertStep(db, { task: id, part: partId, ...LOOK, attempt: n, state: "waiting" }, now());
         const { key, name, url } = red.status;
         patchStep(db, r, {
-          look: { pr: input.pr, head: at.build.head, build: { ...(key && { key }), name, url }, log: `${r}.log`, ...facts },
+          look: {
+            pr: input.pr,
+            head: at.build.head,
+            build: { ...(key && { key }), name, url },
+            log: `${r}.log`,
+            ...(read && { read }),
+            ...facts,
+          },
         });
         const file = ciLogPath(db, id, `${r}.log`);
         mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, tailText(redacted(input.log), OUTPUT_TAIL));
+        writeFileSync(file, text);
         bump(db, id, t.version);
         return r;
       })();
@@ -6357,7 +6384,10 @@ export function createLoop(opts: LoopOptions) {
             part: partId,
             blockedBefore: blockedOf(t),
             purpose: "ci",
-            ci: { pr: look.pr, head: look.head, build: look.build, source: "paste", text: null, look: input.step },
+            ci: {
+              ...{ pr: look.pr, head: look.head, build: look.build, text: null, look: input.step },
+              source: look.read ? "server" : "paste",
+            },
           },
         });
         setBlocked(db, { task: id, version: t.version }, null, now());

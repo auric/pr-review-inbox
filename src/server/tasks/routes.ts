@@ -294,7 +294,10 @@ export function createTaskRoutes(opts: {
         ? c.json<RunConflict>({ error: r.error, running: r.running }, 409)
         : r.task
           ? c.json<TaskConflict>(
-              { error: r.error, task: live(r.task), ...(r.field && { field: r.field }), ...(r.leave && { leave: r.leave }) },
+              {
+                ...{ error: r.error, task: live(r.task) },
+                ...{ ...(r.field && { field: r.field }), ...(r.leave && { leave: r.leave }), ...(r.paste && { paste: r.paste }) },
+              },
               409,
             )
           : c.json<ApiError>({ error: r.error }, 409);
@@ -824,7 +827,8 @@ export function createTaskRoutes(opts: {
           return answer(c, loop.comments(db, id, part, c.req.valid("json")));
         },
       )
-      // jenkins-logs.md section 5, JL-1: "Let Claude find the cause" with the pasted end of the build log, and the fix of its finding.
+      // jenkins-logs.md section 5, JL-1: "Let Claude find the cause", and the fix of its finding. Without a pasted log the app
+      // reads the log from the CI server (JL-3). An ended request ends that read.
       .post(
         "/tasks/:id/parts/:part/ci",
         partParam,
@@ -834,7 +838,7 @@ export function createTaskRoutes(opts: {
           if (!db) return c.json(unconfigured, 409);
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, await loop.ci(db, id, part, c.req.valid("json")));
+          return answer(c, await loop.ci(db, id, part, c.req.valid("json"), c.req.raw.signal));
         },
       )
       .post(

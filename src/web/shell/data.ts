@@ -33,6 +33,8 @@ export class ApiError extends Error {
     readonly field?: "branch",
     // TaskConflict leave: the commits that a confirm leaves out.
     readonly leave?: PointerLeave,
+    // TaskConflict paste: the app could not read the build log, so the user can paste it.
+    readonly paste?: true,
   ) {
     super(message);
   }
@@ -56,11 +58,11 @@ export async function read<T>(res: Res): Promise<T> {
 // The error of a failed answer. A caller that reads the body itself uses it too, so no page shows the code session_stale.
 export function refusal(status: number, text: string): ApiError {
   if (status === 403 && text === "session_stale") return new ApiError(403, "The service restarted. Reload the page.", true);
-  let body: { error?: string; field?: "branch"; leave?: PointerLeave } = {};
+  let body: { error?: string; field?: "branch"; leave?: PointerLeave; paste?: true } = {};
   try {
     body = JSON.parse(text) ?? {};
   } catch {}
-  return new ApiError(status, body.error ?? (text || `Request failed (${status}).`), false, body.field, body.leave);
+  return new ApiError(status, body.error ?? (text || `Request failed (${status}).`), false, body.field, body.leave, body.paste);
 }
 
 export type Status = { sync: SyncStatus; dashboard: CheckpointDto | null };

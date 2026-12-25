@@ -1439,7 +1439,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         <CiLogDialog
           runner={runner}
           builds={ciAsk.builds}
-          onSend={(b, log) => act.mutateAsync({ kind: "ci", part: ciAsk.part, pr: b.pr, build: b.build, log })}
+          reads={settings?.jenkins.baseUrl != null && settings.jenkins.tokenStored}
+          onSend={(b, x) => act.mutateAsync({ kind: "ci", part: ciAsk.part, pr: b.pr, build: b.build, ...x })}
           onClose={() => setCiAsk(null)}
           // A menu item is gone after the close. After Send, the opener is gone too.
           finalFocus={() =>

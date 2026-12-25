@@ -913,12 +913,14 @@ export const instructCi = z.object({
 export type InstructCi = z.infer<typeof instructCi>;
 // jenkins-logs.md section 4: a look, the read-only run that finds the cause of one red build. pr: the pull_request row. head: its pushed
 // commit. log: the file name of the log in the ci folder of the task. facts: the lines of the app for context/ci-log.md. target: the
-// builds of the target branch as one sentence. result: the finding; lines holds only lines that the log holds. error: why it failed.
+// builds of the target branch as one sentence. result: the finding; lines holds only lines that the log holds. error: why it failed. read:
+// the app read the log from the CI server, the whole log or its end; absent, the user pasted it (JL-3).
 export const ciLook = z.object({
   pr: z.number().int(),
   head: z.string(),
   build: z.object({ key: z.string().optional(), name: z.string(), url: z.string().nullable() }),
   log: z.string(),
+  read: z.enum(["whole", "tail"]).optional(),
   facts: z.array(z.string()),
   target: z.string().nullable(),
   result: z

@@ -392,8 +392,9 @@ export type TaskAction =
   | { kind: "end-grant" }
   // ps6-ps7-plan.md section 3: the threads of the Fix groups of the sorted PR comments.
   | { kind: "comments"; part: number; prs: { pr: number; threads: number[] }[] }
-  // jenkins-logs.md section 5, JL-1: the pasted end of the log of a failed build of a PR, and the fix of its finding.
-  | { kind: "ci"; part: number; pr: number; build: string | null; log: string }
+  // jenkins-logs.md section 5: the pasted end of the log of a failed build of a PR, and the fix of its finding. Without log, the app
+  // reads it from the CI server, and signal ends that read (JL-3).
+  | { kind: "ci"; part: number; pr: number; build: string | null; log?: string; signal?: AbortSignal }
   | { kind: "ci-fix"; part: number; step: number };
 
 // The title without the key prefix and the description without the app lines (spec.md section 6.12).
@@ -568,10 +569,13 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.parts[":part"].comments.$post({ param: { ...param, part: String(a.part) }, json: { version, prs: a.prs } }));
     case "ci":
       return read(
-        await tasks.parts[":part"].ci.$post({
-          param: { ...param, part: String(a.part) },
-          json: { version, pr: a.pr, build: a.build, log: a.log },
-        }),
+        await tasks.parts[":part"].ci.$post(
+          {
+            param: { ...param, part: String(a.part) },
+            json: { version, pr: a.pr, build: a.build, ...(a.log !== undefined && { log: a.log }) },
+          },
+          { ...(a.signal && { init: { signal: a.signal } }) },
+        ),
       );
     case "ci-fix":
       return read(await tasks.parts[":part"].ci.fix.$post({ param: { ...param, part: String(a.part) }, json: { version, step: a.step } }));

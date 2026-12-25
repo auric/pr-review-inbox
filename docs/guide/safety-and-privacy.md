@@ -22,7 +22,7 @@ This page describes what the app does to keep your code, tokens, and servers saf
 - Nothing goes to Bitbucket until you click. One tick at a plan approval can cover the first pull requests of a Jira task (see [Build a Jira task](#build-a-jira-task)). The app posts your accepted drafts. Claude never posts.
 - Outside Build a Jira task, the app never pushes your branches.
 - Your Bitbucket and Jira tokens go into the OS secret store. They never go into the database, logs, URLs, or prompts.
-- Your Jenkins token also goes into the OS secret store, under its own name. The app sends only GET requests to the Jenkins URL in Settings, follows no redirect, and never gives the token to Claude.
+- Your Jenkins token also goes into the OS secret store, under its own name. The app sends only GET requests to the Jenkins URL in Settings, follows no redirect, and never gives the token to Claude. It reads the end of a build log only after your click on "Let Claude find the cause" or "Read the log". Claude gets that log as a file. The app removes its own tokens from the log, but it cannot find other secrets that the build printed.
 - `REVIEW_LOOP_SECRETS=memory` keeps the tokens out of the OS secret store (see [Configuration](getting-started.md#configuration)).
 - A Jira attachment reaches Claude only when you tick it, or when the Settings switch "Include Jira attachments in pull request runs" is on. The first tick and that switch ask you to confirm your company AI policy, unless you turned that question off. A cleared box keeps a file out of runs.
 

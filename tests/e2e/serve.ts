@@ -33,6 +33,7 @@ import {
   startFakeBitbucket,
 } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
+import { type FakeJenkinsOptions, JENKINS_TOKEN, JENKINS_USER, startFakeJenkins } from "../support/fake-jenkins";
 import { JIRA_EMAIL, startFakeJira } from "../support/fake-jira";
 import { CONNECTOR_STATUS, claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../support/review-fixture";
 import * as S from "../support/scenarios";
@@ -509,6 +510,9 @@ jira.addSubtasks(
 // A Jira Cloud fake on a free port for the email login. It needs JIRA_EMAIL and E2E_JIRA_TOKEN.
 const jiraCloud = startFakeJira({ cloud: true });
 jiraCloud.token = E2E_JIRA_TOKEN;
+// A Jenkins fake on a free port. /__control/jenkins changes its log answers and lists its requests, and a reset clears both.
+const jenkinsOptions: FakeJenkinsOptions = {};
+const jenkins = startFakeJenkins(jenkinsOptions);
 const r = fake.routes;
 r[key("GET", S.DASHBOARD_PATH)] = (req) => {
   if (new URL(req.url).searchParams.get("role") === "AUTHOR") return sc.down ? DROP : ok(S.onePage(sc.author ? [D.pr] : []));
@@ -807,6 +811,7 @@ const openFolder = async (path: string) => {
 // The app. A restart keeps the data folder and the secret store, as a process restart with the OS store does.
 let secrets = createSecrets(null);
 let jiraSecrets = createSecrets(null, "jira-token");
+let jenkinsSecrets = createSecrets(null, "jenkins-token");
 // part-session.md section 2.9: the live gate of claude.ts SESSION_GATES. /__control/live-gate sets it, and a reset puts it back.
 let liveGate = true;
 // spec.md section 6.22.5: the plan check stays off, so the task tests approve the plan at once. /__control/plan-check turns it on.
@@ -815,7 +820,7 @@ let planCheck = false;
 let postSync = false;
 function boot() {
   const live = createLive();
-  const stored = createSettings({ dir: dataDir, secrets, jiraSecrets });
+  const stored = createSettings({ dir: dataDir, secrets, jiraSecrets, jenkinsSecrets });
   const settings = {
     ...stored,
     config: () => {
@@ -897,6 +902,9 @@ r[key("POST", "/__control/reset")] = async () => {
   postSync = false;
   secrets = createSecrets(null);
   jiraSecrets = createSecrets(null, "jira-token");
+  jenkinsSecrets = createSecrets(null, "jenkins-token");
+  for (const k of Object.keys(jenkinsOptions)) delete jenkinsOptions[k as keyof FakeJenkinsOptions];
+  jenkins.requests.length = 0;
   sc = { ...INITIAL };
   await resetClones();
   await headA();
@@ -949,6 +957,16 @@ r[key("POST", "/__control/build")] = async (req) => {
   if (!head) return NOT_FOUND;
   builds.set(head, b.builds);
   return ok({ head });
+};
+// The fake Jenkins: its login, a build link, its requests since the reset, and the text that the data folder holds of its token (none).
+r[key("POST", "/__control/jenkins")] = async (req) => {
+  Object.assign(jenkinsOptions, await req.json());
+  const files = readdirSync(dataDir, { recursive: true, encoding: "utf8", withFileTypes: true }).filter((f) => f.isFile());
+  return ok({
+    ...{ baseUrl: jenkins.url, user: JENKINS_USER, token: JENKINS_TOKEN, requests: jenkins.requests },
+    job: `${jenkins.url}/job/${jenkins.folder}/job/${jenkins.project}/job/main/`,
+    leaks: files.map((f) => join(f.parentPath, f.name)).filter((f) => readFileSync(f).includes(JENKINS_TOKEN)),
+  });
 };
 // Writes the synthetic transcripts: one on the source branch of PR 1004, one on main. A reset deletes them.
 r[key("POST", "/__control/sessions")] = () => {
@@ -1405,6 +1423,7 @@ async function stop() {
   fake.stop();
   jira.stop();
   jiraCloud.stop();
+  jenkins.stop();
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(claudeDir, { recursive: true, force: true });
   process.exit(0);
