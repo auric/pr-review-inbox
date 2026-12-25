@@ -1,6 +1,6 @@
 # Test pass: a cheap extra review of changed tests
 
-Status: design of 2026-12-25. WP-TP1 is built (2026-12-25) as the hidden variant `test-pass`. It is not measured. WP-TP2 is not built, and no paid run is approved.
+Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The variant is not measured, and no paid run is approved.
 
 - **What it is:** one short extra run after the normal review. It reads only the changed tests and the code that they call.
 - **What it can bring:** the pilot found 5 more of 34 known test bugs, with no wrong finding. An ordinary second review found 3 more, so the proof is thin.
@@ -147,7 +147,7 @@ Chance to pass the bug rule, by simulation (chances vary strongly per bug):
    - Reuse: the second-turn block (`jobs.ts:2055-2094`) and the removed second run of commit 1eda09c5.
    - Tests: a new `tests/review/test-pass.test.ts` with one test per row of section 4. `prompt.test.ts` proves that all default prompts keep their bytes.
    - Risk: more than 12 candidates switch the check to subagents. Record how often.
-2. **WP-TP2, `implementer`, after TP1: the eval.**
+2. **WP-TP2, `implementer`, after TP1: the eval.** Built on 2026-12-25, not measured. `verdict.ts` prints the numbers and the state of each limit of section 5 for this variant. A new test bug is one that the control misses and that no finding of the first pass raised.
    - Files: `scripts/eval/run.ts` (the variant keeps the finder replay, and the new schema runs live), `score.ts`, `verdict.ts` (`ADD_ON`, pass-2 cost).
    - Tests: `tests/eval/{ab,harness,verdict}.test.ts`. One control mutation must fail: a replay that also changes the finder prompt.
    - Risk: a wrong call number replays the wrong recording. The test pass must run after the salvage.

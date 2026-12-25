@@ -64,6 +64,7 @@ import {
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
   recheckJsonSchema,
+  testPassJsonSchema,
   verifyJsonSchema,
 } from "../../src/shared/review";
 import { eventPhase, type RunEvent } from "../../src/shared/run-log";
@@ -132,13 +133,13 @@ export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_N
   [--verifier-model sonnet] [--advisor off] [--verifier-advisor off] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--naming 1|2] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
 --jira-family turns on the profile option "Include the Jira parent and sub-tasks". --tasks-overlay seeds the task rows of eval:refetch-tasks in place of the stored rows of the local cases (Gate JC-A). It refuses --replay-find.
 --naming 1 gives the reviewer the old names, with the case ID in them. 2 is the default: neutral names. --resume and --replay-find take the naming of the stored result, and they refuse another --naming.
---advisor off runs the whole review without the advisor of the profile. --verifier-advisor off runs only the check calls and the re-check call without it, so it can replay the finder (docs/plans/review-v2/advisor.md).
+--advisor off runs the whole review without the advisor of the profile. --verifier-advisor off runs only the check calls, the re-check call, and the test pass (variant test-pass) without it, so it can replay the finder (docs/plans/review-v2/advisor.md).
 --real runs the claude CLI on PATH. --runner runs the given CLI instead and must come last. Without both, the plan prints and the exit code is 2.
 --rereview runs the re-review cases of the set: each case seeds its earlier run, then runs a re-review as the app does.
 --notes gives each local case the PR note of its source run, as the app did. Without it, each run has an empty note.
 --recheck turns on the re-check of your posted findings without an answer (docs/plans/review-v2/recheck-findings.md). --no-recheck turns it off. Without either flag, the default of the app applies: on since Gate G-RK3.
 --ordinals prints "case 1", "case 2" in place of the case IDs, and no error or coverage text of a run. The result file keeps them.
-Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls and the re-check call. It refuses a change of the finder setup and the variant twice.
+Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls, the re-check call, and the test pass (variant test-pass). It refuses a change of the finder setup and the variant twice.
 --resume continues a cut result and writes to that file. It keeps the completed and incomplete runs and runs the other case runs. It refuses a change of the run setup.
 --replies --compare <control.json> <variant.json> prints the counts and the verdict of probe G-CE-P (docs/plans/judge-comments.md), or of probe G-BR-P (docs/plans/review-v2/build-record.md) for its cases.`;
 
@@ -356,7 +357,8 @@ export function evalProfile(o: Options) {
 // The CLI calls of a result file X.json: X.calls/<case>-<repeat>-<k>.json, k from 1 in call order. The re-check call of a run is
 // X.calls/<case>-<repeat>-recheck.json: it runs before the finder, and it must not move the numbers of the finder calls.
 export const callsDir = (result: string) => result.replace(/\.json$/, ".calls");
-type Recorded = { kind: "find" | "verify" | "recheck"; outcome: RunOutcome };
+// tests: the extra run of the variant "test-pass".
+type Recorded = { kind: "find" | "verify" | "recheck" | "tests"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
 // variants "verify-first", "recheck", "recheck-plain", "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
@@ -369,6 +371,9 @@ export const VERIFY_ONLY: readonly string[] = [
   "security2-verify",
   "verify2",
 ];
+// The variants that leave the finder and salvage calls as they are. The test pass (test-pass.md) is a run of its own after them, so it is
+// no verify-only variant: verdict.ts classOf reads VERIFY_ONLY.
+const FINDER_SAFE: readonly string[] = [...VERIFY_ONLY, ...(["test-pass"] satisfies Variant[])];
 // A recorded profile with the profileInput default of each field, top level or one level down, that its app version did not have. The
 // recorded values win, so a removed field and an unknown module or variant still count as a change. A profile that does not parse stays as it is.
 export function withDefaults(p: Record<string, unknown>): Record<string, unknown> {
@@ -386,12 +391,13 @@ export function withDefaults(p: Record<string, unknown>): Record<string, unknown
 
 // The profile fields of a and b that differ and reach a finder or salvage call. catalog.ts checked(): the verify mode changes the finder
 // prompt. The verifier effort, model, and outcome, and the verify-only variants, reach only the verify call.
+// The test pass reads the main model and effort, so those still count as a change.
 export function finderChange(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
   const side = (p: Record<string, unknown>): Record<string, unknown> => ({
     ...withDefaults(p),
     revision: undefined,
     verifier: (p.verifier as { mode?: string } | undefined)?.mode,
-    variants: ((p.variants as string[] | undefined) ?? []).filter((x) => !VERIFY_ONLY.includes(x)),
+    variants: ((p.variants as string[] | undefined) ?? []).filter((x) => !FINDER_SAFE.includes(x)),
   });
   const x = side(a);
   const y = side(b);
@@ -401,7 +407,7 @@ export function finderChange(a: Record<string, unknown>, b: Record<string, unkno
 const finderVersion = (v: string) =>
   v
     .split("+")
-    .filter((x) => !VERIFY_ONLY.includes(x))
+    .filter((x) => !FINDER_SAFE.includes(x))
     .join("+");
 
 // --replay-find: why the recorded result cannot give the finder calls of this run, or null. The heads of the cases are checked per case.
@@ -424,7 +430,7 @@ export function replayRefusal(rec: EvalResult, o: Options, profile: Profile): st
   if (was !== now) return `${it}: the recording ran finder prompt version ${was}, but this run has ${now}.`;
   const changed = finderChange(rec.profile, profile);
   if (changed.length)
-    return `${it}: this run changes the finder setup of the recording: ${changed.join(", ")}. A replay can change only the verifier.`;
+    return `${it}: this run changes the finder setup of the recording: ${changed.join(", ")}. A replay can change only the verifier and the test pass.`;
   return null;
 }
 
@@ -783,17 +789,24 @@ export function caseInfo(c: EvalCase, base: string, head: string, earlier?: Earl
 
 // The variant obligations gives the verify call its own schema (review.ts verifyJsonSchema). The re-check phase of posted findings has
 // its own schema too (recheck-findings.md section 6.6). The check salvage and the second check of a failed check (jobs.ts verifyPhase)
-// have the verify schema, so a replay runs them live. Each other schema is a finder or salvage call.
+// have the verify schema, so a replay runs them live. The test pass has its own schema and runs live too. Each other schema is a finder or salvage call.
 export const callKind = (spec: object): Recorded["kind"] => {
   if (!("schema" in spec)) return "find";
   if (sameValue(spec.schema, recheckJsonSchema())) return "recheck";
+  if (sameValue(spec.schema, testPassJsonSchema())) return "tests";
   return [false, true].some((o) => sameValue(spec.schema, verifyJsonSchema(o))) ? "verify" : "find";
 };
 
 // Records each CLI call of one case run in ctx.calls. With ctx.replay, a finder or salvage call returns its recorded outcome, and
-// only a verify call and the re-check call run the CLI. A call without a recording sets missing and fails the run, so no finder runs
-// live. The re-check call has its own file name, so a recording replays with and without the re-check phase.
-function recorder(c: EvalCase, repeat: number, ctx: Context, missing: { name: string | null }) {
+// only a verify call, the re-check call, and the test pass run the CLI. A call without a recording sets missing and fails the run, so no
+// finder runs live. The test pass also fails the run when the recording has a finder or salvage call at its number: the replay did not
+// use that call, so the numbers do not fit. jobs.ts testPhase catches a throw of the test pass, so only missing fails the run. The re-check call has its own file name, so a recording replays with and without the re-check phase.
+export function recorder(
+  c: Pick<EvalCase, "id">,
+  repeat: number,
+  ctx: Pick<Context, "calls" | "replay" | "verifierAdvisor">,
+  missing: { error: string | null },
+) {
   let k = 0;
   return (r: Runner): Runner => ({
     ...r,
@@ -801,11 +814,18 @@ function recorder(c: EvalCase, repeat: number, ctx: Context, missing: { name: st
       const kind = callKind(spec);
       const name = `${c.id}-${repeat}-${kind === "recheck" ? "recheck" : ++k}.json`;
       let outcome: RunOutcome;
+      const recorded = () => {
+        const at = ctx.replay ? join(ctx.replay.dir, name) : null;
+        return at !== null && existsSync(at) ? (JSON.parse(readFileSync(at, "utf8")) as Recorded) : null;
+      };
+      if (kind === "tests" && recorded()?.kind === "find") {
+        missing.error = `The recording has a finder call ${name} that the replay did not use.`;
+        throw new Error("The recording has another finder call at the number of the test pass.");
+      }
       if (ctx.replay && kind === "find") {
-        const at = join(ctx.replay.dir, name);
-        const rec = existsSync(at) ? (JSON.parse(readFileSync(at, "utf8")) as Recorded) : null;
+        const rec = recorded();
         if (rec?.kind !== "find") {
-          missing.name = name;
+          missing.error = `The recording has no finder call ${name}.`;
           // jobs.ts logs this text to stdout. The case ID stays out, as --ordinals needs.
           throw new Error("The recording has no finder call for this run.");
         }
@@ -916,7 +936,7 @@ async function runCase(
       targetRef: `refs/heads/${targetBranch(c)}`,
       fetchConfig: [],
     };
-    const missing: { name: string | null } = { name: null };
+    const missing: { error: string | null } = { error: null };
     const stack = caseStack(c, base, names);
     const jobs = createReviewJobs({
       ...(stack && { stackReader: async () => stack }),
@@ -1013,7 +1033,7 @@ async function runCase(
         return { run: errorRun(c, repeat, `The run did not start: ${why}`), head, base, earlier };
       }
       await jobs.wait();
-      if (missing.name) return { run: errorRun(c, repeat, `The recording has no finder call ${missing.name}.`), head, base, earlier };
+      if (missing.error) return { run: errorRun(c, repeat, missing.error), head, base, earlier };
       const d = jobs.run(db, started.run.id);
       if (!d) return { run: errorRun(c, repeat, "The run row is missing."), head, base, earlier };
       const r = d.run;
@@ -1080,6 +1100,7 @@ async function runCase(
           }),
           ...(r.summary?.runs !== undefined && { runs: r.summary.runs }),
           ...(r.summary?.whatElse !== undefined && { whatElse: r.summary.whatElse }),
+          ...(r.summary?.testPass !== undefined && { testPass: r.summary.testPass }),
           ...(r.summary?.unreadFiles !== undefined && { unreadFiles: r.summary.unreadFiles }),
           ...runFacts(d.events),
           ...(rr && { resolves, answerCloses }),

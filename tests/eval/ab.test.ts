@@ -715,6 +715,11 @@ describe("eval:ab arguments", () => {
       replay: true,
       variants: ["request-scope"],
     });
+    // test-pass.md WP-TP2: the test pass runs after the finder.
+    expect(parseAb(["--candidate-replay", "--candidate-variants", "test-pass"])).toMatchObject({ replay: true, variants: ["test-pass"] });
+    expect(parseAb(["--candidate-replay", "--candidate-variants", "test-pass,spec-focus"])).toMatchObject({
+      error: expect.stringContaining("the candidate changes variants"),
+    });
     // --effort changes both sides, so the finder of the replay matches its baseline.
     expect(parseAb(["--candidate-replay", "--effort", "medium"])).toMatchObject({ replay: true });
   });

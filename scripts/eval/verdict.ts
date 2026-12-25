@@ -6,6 +6,7 @@
 // ID, no path, and no finding text.
 import { parseArgs } from "node:util";
 import { sameValue } from "../../src/server/review/catalog";
+import { fileKind } from "../../src/server/review/file-kind";
 import type { Variant } from "../../src/shared/dto";
 import { CLASSES, type Class, GOALS, type Goal, SLICES, type Slice, type State } from "../../src/shared/verdicts";
 import { advisorOf, baseRevision, onlyCases, readResult, refusal } from "./compare";
@@ -81,7 +82,7 @@ export const swapText = (swaps: readonly Swap[]) => swaps.map((w) => `${w.flag}:
 
 // measurement.md B1: the variants whose extra pass marks its items with pass 2. The removed variants "twice-small" and
 // "second-look" stay in the list, so a stored result with one of them keeps its class.
-export const ADD_ON: readonly string[] = [...(["what-else", "twice"] satisfies Variant[]), "twice-small", "second-look"];
+export const ADD_ON: readonly string[] = [...(["what-else", "twice", "test-pass"] satisfies Variant[]), "twice-small", "second-look"];
 
 // measurement.md B1: the class of an arm from its variants. show-unsure is in VERIFY_ONLY, but it only changes the display, so it rescores.
 // No variant: arms. Throws on variants of different classes.
@@ -293,10 +294,11 @@ const checkCost = (x: CaseRun) => {
   return !x.phases || check.some((p) => !p.usage) ? null : check.reduce((s, p) => s + (p.usage?.costUsd ?? 0), 0);
 };
 // The cost of the add-on find of a run (dto.ts RunSummary). A what-else turn that was not sent cost nothing, and a stored twice-small run whose
-// arm 2 did not start has no add-on. null: the run records no add-on cost, as in files made before 2026-12-01 and in "twice".
+// arm 2 did not start has no add-on. A test pass under its line limit (no found count) did not run. null: the run records no add-on cost, as in files made before 2026-12-01 and in "twice".
 const pass2Cost = (x: CaseRun) => {
   if (x.whatElse) return x.whatElse.costUsd ?? (x.whatElse.failed === "not sent" ? 0 : null);
   if (x.secondLook) return x.secondLook.costUsd ?? null;
+  if (x.testPass) return x.testPass.costUsd ?? (x.testPass.found === undefined && !x.testPass.failed ? 0 : null);
   if (x.twiceSmall && !x.twiceSmall.ran) return 0;
   return null;
 };
@@ -319,7 +321,7 @@ function geoMean(xs: { group: string; ratio: number }[], level: Level): Interval
 // addOn: pass2 and check are the means over the cases of the pass-2 find cost and of the paired check-phase delta, each over the control
 // cost of the case; null when not computable. missing: the variant runs without a pass-2 cost. whole: the whole-run ratio. estimator:
 // "whole" when runs miss a pass-2 cost and no run records one, so c is the whole-run ratio (measurement.md B1, decided 2026-12-02).
-// When some runs record it and others miss it, c is null (eval-suite-code-review-2026-12-18.md A11). Only the kept runs (keptRun) count.
+// When some runs record it and others miss it, c is null (eval-suite-code-review-2026-12-18.md A11). usd: the means over the cases in dollars. Only the kept runs (keptRun) count.
 export type Cost = {
   ratio: Interval | null;
   cases: number;
@@ -331,6 +333,7 @@ export type Cost = {
     check: number | null;
     whole: Interval | null;
     estimator: "add-on" | "whole";
+    usd?: { pass2: number | null; check: number | null; control: number | null };
   };
 };
 
@@ -361,7 +364,7 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
   };
   const pass2 = share((x) => (x.p2 === null ? null : x.p2 / x.ca));
   const check = share((x) => (x.check === null ? null : x.check / x.ca));
-  const recorded = runs.some((x) => typeof (x.whatElse ?? x.secondLook)?.costUsd === "number");
+  const recorded = runs.some((x) => typeof (x.whatElse ?? x.secondLook ?? x.testPass)?.costUsd === "number");
   const estimator = missing > 0 && !recorded ? "whole" : "add-on";
   const ratio =
     estimator === "whole"
@@ -372,7 +375,8 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
             costed.map((x) => ({ group: x.group, ratio: (x.ca + (x.p2 as number) + (x.check as number)) / x.ca })),
             level,
           );
-  return { ratio, ...out, addOn: { pass2, missing, runs: runs.length, check, whole, estimator } };
+  const usd = { pass2: share((x) => x.p2), check: share((x) => x.check), control: share((x) => x.ca) };
+  return { ratio, ...out, addOn: { pass2, missing, runs: runs.length, check, whole, estimator, usd } };
 }
 
 // j: the paired judge fp delta per run, variant - control (score.ts judgeFpDeltas). a, b: the judge fp per run of each arm. unlabeled:
@@ -391,6 +395,77 @@ function judgeFp(control: Arm, variant: Arm, level: Level): JudgeFp | null {
     a: rule.judgeFp.a,
     b: rule.judgeFp.b,
     unlabeled: rule.unlabeled,
+  };
+}
+
+// test-pass.md section 5: the limits of the first look, the stop rules of the fair test, and its limits beside the verdict. cost: a share
+// of the control cost. added: dollars per change.
+export const TEST_PASS_RULE = {
+  first: { fresh: 3, wrong: 1, added: 1.18 },
+  stop: { room: 0.8, wrong: 3, cost: 0.5 },
+  passed: { fresh: 3, groups: 3, cost: 1 / 3 },
+} as const;
+// The counts of the test pass. ran, failed: variant runs. bugs: the counted must-finds in test files. found: those that a control run
+// shows. fresh: the others that a variant run shows and that no item outside pass 2 raised; groups: their PR groups. wrong, other: the
+// shown items of pass 2 that match a trap or have the judge label fp, in test files and in other files. unlabeled: the shown items of
+// pass 2 that match nothing and have no judge label.
+export type TestPass = {
+  runs: number;
+  ran: number;
+  failed: number;
+  grounded: boolean;
+  bugs: number;
+  found: number;
+  fresh: number;
+  groups: number;
+  wrong: number;
+  other: number;
+  unlabeled: number;
+};
+// The arms after the pairing and the origin rule of estimate.
+function testPassOf(control: Arm, variant: Arm): TestPass {
+  const only = (keep: (i: EvalItem) => boolean) =>
+    tallies({ ...variant.r, runs: variant.r.runs.map((x) => ({ ...x, items: x.items.filter(keep) })) }, variant.g);
+  const tc = tallies(control.r, control.g);
+  const tv = tallies(variant.r, variant.g);
+  const outside = only((i) => i.pass !== 2);
+  const out = { bugs: 0, found: 0, fresh: 0, wrong: 0, other: 0, unlabeled: 0 };
+  const groups = new Set<string>();
+  for (const c of control.r.cases) {
+    const v = variant.r.cases.find((x) => x.id === c.id);
+    const inV = new Set((v ? mustFind(v, variant.r.volume) : []).map((b) => b.id));
+    for (const b of mustFind(c, control.r.volume)) {
+      if (!inV.has(b.id) || fileKind(b.path) !== "test") continue;
+      const key = `bug:${b.id}`;
+      out.bugs++;
+      if (tc.runs.some((x) => x.c.id === c.id && tc.hits(x).shown.has(key))) out.found++;
+      else if (
+        tv.runs.some(
+          (x, n) =>
+            x.c.id === c.id && tv.hits(x).shown.has(key) && !outside.hits(outside.runs[n] as (typeof outside.runs)[number]).raised.has(key),
+        )
+      ) {
+        out.fresh++;
+        groups.add(groupOf(c));
+      }
+    }
+  }
+  for (const [k, inTests] of [
+    ["wrong", true],
+    ["other", false],
+  ] as const)
+    for (const { t } of only((i) => i.pass === 2 && (fileKind(i.path) === "test") === inTests).runs) {
+      out[k] += (t.ground?.fp ?? 0) + (t.ground?.all.fp ?? 0);
+      out.unlabeled += t.ground?.all.unlabeled ?? 0;
+    }
+  const passes = variant.r.runs.flatMap((x) => (x.testPass ? [x.testPass] : []));
+  return {
+    runs: variant.r.runs.length,
+    ran: passes.filter((x) => x.found !== undefined || x.failed).length,
+    failed: passes.filter((x) => x.failed).length,
+    grounded: tc.grounded && tv.grounded,
+    groups: groups.size,
+    ...out,
   };
 }
 
@@ -430,6 +505,8 @@ export type Estimates = {
   mined?: Mined;
   // Both arms ran one setup (A/A), so a gain is luck.
   same?: true;
+  // The add-on class with the variant "test-pass" on the variant arm only.
+  testPass?: TestPass;
 };
 
 // The profile fields of two results that differ, as paths ("verifier.model"), without the revision and the variants. Names only: a
@@ -593,6 +670,7 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
     ...(swaps && { swaps: [...swaps] }),
     ...(mined && { mined }),
     ...(same && { same }),
+    ...(cls === "addon" && vb.includes("test-pass") && !va.includes("test-pass") && { testPass: testPassOf(fa, fb) }),
   };
 }
 
@@ -764,6 +842,52 @@ export const Z = { 0.9: 1.645, 0.95: 1.96 } as const;
 // The z sum of a one-sided 5% test at 80% power, as bug-set.md section 1 counts it.
 const POWER_Z = 2.49;
 
+// test-pass.md section 5: the counts of the test pass and each rule that they decide. A rule with a gap in its numbers is not decided.
+function testPassText(e: Estimates, t: TestPass): string[] {
+  const { first, stop, passed } = TEST_PASS_RULE;
+  const u = e.cost.addOn?.usd;
+  const added = u && u.pass2 !== null && u.check !== null && u.control ? { usd: u.pass2 + u.check, control: u.control } : null;
+  const share = added ? added.usd / added.control : 0;
+  const usd = (x: number) => `${x < 0 ? "-" : ""}$${num(Math.abs(x))}`;
+  const gaps = [
+    ...(t.grounded ? [] : ["an arm has no eval:label labels"]),
+    ...(t.unlabeled ? [`${many(t.unlabeled, "finding")} of the test pass without a judge label`] : []),
+    ...(added ? [] : ["the added cost is not computable"]),
+    ...(e.dropped ? [`${many(e.dropped, "paired case")} with a failed or usage-limit run left out`] : []),
+  ];
+  const rule = (ok: string, bad: [boolean, string][]) => {
+    const why = bad.flatMap(([on, text]) => (on ? [text] : []));
+    if (gaps.length) return `not decided: ${gaps.join("; ")}.${why.length ? ` So far: ${why.join("; ")}.` : ""}`;
+    return why.length ? `stop: ${why.join("; ")}.` : ok;
+  };
+  return [
+    `Test pass (test-pass.md section 5): it ran in ${t.ran} of ${many(t.runs, "variant run")}, and ${t.failed} failed.`,
+    `Test bugs: ${t.bugs}. The control shows ${t.found} and misses ${t.bugs - t.found}. New from the test pass: ${t.fresh} in ${many(t.groups, "PR group")}.`,
+    `Wrong findings of the test pass: ${t.wrong} in test files, ${t.other} in other files.`,
+    ...(added && u
+      ? [
+          `Added cost per change: ${usd(added.usd)} (test pass ${usd(u.pass2 ?? 0)}, check ${usd(u.check ?? 0)}), ${pct(share)} of the control (${usd(added.control)}).`,
+        ]
+      : []),
+    `First look: ${rule("go on.", [
+      [t.fresh < first.fresh, `fewer than ${first.fresh} new test bugs`],
+      [t.wrong > first.wrong, `more than ${first.wrong} wrong finding in test files`],
+      [added !== null && added.usd > first.added + EPS, `the added cost is above ${usd(first.added)} per change`],
+    ])}`,
+    `Fair test, stop rules: ${rule("none holds.", [
+      [t.found > stop.room * t.bugs + EPS, `the control shows more than ${stop.room * 100}% of the test bugs`],
+      [t.fresh === 0, "no new test bug"],
+      [t.wrong >= stop.wrong, `${stop.wrong} or more wrong findings in test files`],
+      [share > stop.cost + EPS, "the added cost is above half the control cost"],
+    ])}`,
+    `Fair test, limits beside the verdict pass: ${rule("all hold.", [
+      [t.fresh < passed.fresh, `fewer than ${passed.fresh} new test bugs`],
+      [t.groups < passed.groups, `new test bugs in fewer than ${passed.groups} PR groups`],
+      [share > passed.cost + EPS, "the added cost is above one third of the control cost"],
+    ])}`,
+  ];
+}
+
 // The verdict text. Aggregates only: no case ID, no path, and no finding text. goal: the limits line. off: the cases off the slice of
 // goal target. optional: VerdictOptions.
 export function reportText(e: Estimates, v: { state: State; why: string }, goal: Goal = "gain", off?: Estimates, optional = false): string {
@@ -842,6 +966,7 @@ export function reportText(e: Estimates, v: { state: State; why: string }, goal:
       `Information: variant runs with an item of pass 2: ${addOn.pass2.runs} of ${addOn.pass2.of}.`,
     );
   }
+  if (e.testPass) out.push(...testPassText(e, e.testPass));
   if (off) {
     const x = off.d;
     const c = off.cost.ratio;

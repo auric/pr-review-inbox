@@ -324,6 +324,7 @@ const steps = (results: string) => Object.fromEntries(Object.entries(stateOf(res
 describe("arms and classes (measurement.md B1)", () => {
   test("the class of each variant comes from code, and an arm of two classes is refused", () => {
     expect(classOf(["what-else"])).toBe("addon");
+    expect(classOf(["test-pass"])).toBe("addon");
     expect(classOf(["second-look"])).toBe("addon");
     expect(classOf(["twice-small"])).toBe("addon");
     expect(classOf(["twice"])).toBe("addon");

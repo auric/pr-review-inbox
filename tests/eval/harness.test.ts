@@ -32,21 +32,23 @@ import {
   finderChange,
   type Options,
   parseOptions,
+  recorder,
   replayRefusal,
   runFacts,
   VERIFY_ONLY,
   WARNING,
 } from "../../scripts/eval/run";
 import { type EvalResult, score } from "../../scripts/eval/score";
-import { profileChanges } from "../../scripts/eval/verdict";
+import { estimate, profileChanges, storedClass } from "../../scripts/eval/verdict";
 import { PROFILES_VERSION } from "../../src/server/config";
 import { profileRevision, promptVersion, SHIPPED_PROFILES, shippedProfileAt } from "../../src/server/review/catalog";
+import type { RunOutcome } from "../../src/server/review/claude";
 import { git } from "../../src/server/review/git";
-import { RECHECK_POSTED } from "../../src/server/review/jobs";
+import { RECHECK_POSTED, type Runner } from "../../src/server/review/jobs";
 import { createStreamParser } from "../../src/server/review/stream";
 import { movedGitlinks } from "../../src/server/review/submodules";
 import { DEFAULT_REVIEWER, DEFAULT_VERIFIER } from "../../src/shared/dto";
-import { REVIEW_PROMPT_VERSION, reviewJsonSchema, verifyJsonSchema } from "../../src/shared/review";
+import { REVIEW_PROMPT_VERSION, reviewJsonSchema, testPassJsonSchema, verifyJsonSchema } from "../../src/shared/review";
 import { CHECK_EVENT, type RunEvent } from "../../src/shared/run-log";
 import { readRecords, schemaKind } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
@@ -277,6 +279,10 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(finderChange(base, { ...p.profile, variants: ["verify-first"] })).toEqual([]);
     // tests-and-docs.md WP-TD3: request-scope changes only the verify rules.
     expect(finderChange(base, { ...p.profile, variants: ["request-scope"] })).toEqual([]);
+    // test-pass.md WP-TP2: the test pass runs after the finder. It is no verify-only variant, so its class is addon.
+    expect(finderChange(base, { ...p.profile, variants: ["test-pass"] })).toEqual([]);
+    expect(finderChange(base, { ...p.profile, variants: ["test-pass", "spec-focus"] })).toEqual(["variants"]);
+    expect(callKind({ schema: testPassJsonSchema() })).toBe("tests");
     // A replay runs each verify call live, also one with the obligations schema.
     expect(callKind({ schema: verifyJsonSchema() })).toBe("verify");
     expect(callKind({ schema: verifyJsonSchema(true) })).toBe("verify");
@@ -1283,6 +1289,178 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
     },
     SLOW,
   );
+
+  // test-pass.md WP-TP2. The case has more than 200 changed test lines. B1 is in a source file, and B2 is in a test file.
+  test(
+    "test-pass: --replay-find replays the finder, runs the test pass and the check live, and refuses or fails on a wrong recording",
+    async () => {
+      const dir = temp("test-pass");
+      const [task] = loadCases("ts-session-split", SETS.hard);
+      if (!task) throw new Error("The case ts-session-split is missing.");
+      const repo = await buildRepo(task, temp("repo"));
+      const finding = async (id: string) => {
+        const b = task.bugs.find((x) => x.id === id);
+        if (!b) throw new Error(`The bug ${id} is missing.`);
+        const text = (await repo.show(repo.head, b.path)).split("\n");
+        return {
+          path: b.path,
+          side: "new",
+          line: b.lines[0],
+          lineEnd: b.lines[1],
+          anchorText: (text[b.lines[0] - 1] ?? "").trim(),
+          severity: "major",
+          category: "logic",
+          body: `The bug ${id}.`,
+          evidence: `${b.path}:${b.lines[0]}`,
+          evidenceStatus: "code",
+          confidence: "high",
+          agent: null,
+        };
+      };
+      const run = async (name: string, findings: unknown[], args: string[]) => {
+        const scenario = join(dir, `${name}.json`);
+        writeFileSync(
+          scenario,
+          JSON.stringify({
+            record: join(dir, `${name}-calls.jsonl`),
+            auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+            fixture: claudeStream(dir, name, "claude-synthetic/review-agent-tree.jsonl", {
+              summary: "Fake review.",
+              risks: [],
+              questions: [],
+              coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+              findings,
+            }),
+            delayMs: 1,
+          }),
+        );
+        const out = join(dir, `out-${name}`);
+        const r = await bun([
+          RUN,
+          "--set",
+          "hard",
+          "--cases",
+          task.id,
+          ...args,
+          "--out",
+          out,
+          "--runner",
+          process.execPath,
+          FAKE,
+          scenario,
+        ]);
+        const file = join(out, (existsSync(out) ? readdirSync(out) : []).find((f) => f.endsWith(".json")) ?? "none");
+        const live = existsSync(join(dir, `${name}-calls.jsonl`))
+          ? readRecords<{ argv: string[] }>(join(dir, `${name}-calls.jsonl`))
+              .filter((x) => x.argv.includes("-p"))
+              .map((x) => callKind({ schema: JSON.parse(x.argv[x.argv.indexOf("--json-schema") + 1] ?? "{}") }))
+          : [];
+        return { ...r, file, live };
+      };
+      const kinds = (file: string) =>
+        [1, 2, 3].flatMap((k) => {
+          const at = join(callsDir(file), `${task.id}-1-${k}.json`);
+          return existsSync(at) ? [JSON.parse(readFileSync(at, "utf8")).kind as string] : [];
+        });
+      const rec = await run("record", [await finding("B1")], []);
+      expect(rec.stderr).toBe("");
+      expect(rec.live).toEqual(["find", "verify"]);
+      const a = readResult(rec.file);
+      expect(a.runs[0]).not.toHaveProperty("testPass");
+
+      const args = ["--replay-find", rec.file, "--variants", "test-pass"];
+      const replay = await run("replay", [await finding("B2")], args);
+      expect(replay.stderr).toBe("");
+      expect(replay.code).toBe(0);
+      expect(replay.live).toEqual(["tests", "verify"]);
+      expect(kinds(replay.file)).toEqual(["find", "tests", "verify"]);
+      const b = readResult(replay.file);
+      expect(b.runs[0]?.status).toBe("completed");
+      expect(b.runs[0]?.testPass).toEqual({ lines: 476, min: 200, found: 1, costUsd: expect.any(Number) });
+      const [b1, b2] = ["B1", "B2"].map((id) => task.bugs.find((x) => x.id === id)?.path);
+      expect(b.runs[0]?.items.map((i) => [i.path, i.pass]).sort()).toEqual(
+        [
+          [b1, 1],
+          [b2, 2],
+        ].sort(),
+      );
+      // The recorded finder cost is on both sides, so only the test pass and the check change the run cost.
+      const find = (r: EvalResult) => r.runs[0]?.phases?.find((p) => p.name === "find")?.usage?.costUsd ?? 0;
+      expect(find(b)).toBeCloseTo(find(a) + (b.runs[0]?.testPass?.costUsd ?? Number.NaN), 9);
+      const e = estimate({ r: a }, { r: b }, storedClass(a, b));
+      expect(e.cls).toBe("addon");
+      expect(e.addOn?.credited).toEqual([1]);
+      expect(e.warnings).toEqual([]);
+
+      // A recording that holds the test pass gives its finder to a replay with and without the variant.
+      const again = await run("again", [], ["--replay-find", replay.file]);
+      expect(again.live).toEqual(["verify"]);
+      expect(readResult(again.file).runs[0]?.items.map((i) => i.path)).toEqual([b1 as string]);
+
+      // The control of the plan: a replay that also changes the finder prompt is refused before any call.
+      const other = await run("other", [], ["--replay-find", rec.file, "--variants", "test-pass,spec-focus"]);
+      expect(other.code).toBe(2);
+      expect(other.stderr).toContain("the recording ran finder prompt version");
+      expect(other.live).toEqual([]);
+
+      // A recorded finder call at the number of the test pass: the replay skipped it. The run is an error run without items.
+      const at = join(callsDir(rec.file), `${task.id}-1-2.json`);
+      writeFileSync(at, JSON.stringify({ ...JSON.parse(readFileSync(at, "utf8")), kind: "find" }));
+      const moved = readResult((await run("moved", [await finding("B2")], args)).file);
+      expect(moved.runs[0]).toMatchObject({
+        status: "error",
+        error: `The recording has a finder call ${task.id}-1-2.json that the replay did not use.`,
+        items: [],
+      });
+      expect(() => estimate({ r: a }, { r: moved }, "addon")).not.toThrow();
+      expect(estimate({ r: a }, { r: moved }, "addon")).toMatchObject({ ids: [], dropped: 1, d: null });
+    },
+    SLOW * 2,
+  );
+
+  test("test-pass: the recorder replays the salvage before the test pass, and a skipped salvage sets the error of the run", async () => {
+    const [from, to] = [temp("from"), temp("to")];
+    const outcome = (text: string) => ({ text, events: [] }) as unknown as RunOutcome;
+    ["find", "find", "verify"].forEach((kind, i) => {
+      writeFileSync(join(from, `c-1-${i + 1}.json`), JSON.stringify({ kind, outcome: outcome(`recorded ${i + 1}`) }));
+    });
+    const specs = { find: { schema: reviewJsonSchema() }, tests: { schema: testPassJsonSchema() }, verify: { schema: verifyJsonSchema() } };
+    const play = async (order: (keyof typeof specs)[], replay = true) => {
+      const live: unknown[] = [];
+      const missing: { error: string | null } = { error: null };
+      const stub = {
+        run: async (spec: object) => {
+          live.push(spec);
+          return outcome("live");
+        },
+      } as unknown as Runner;
+      const ctx = { calls: to, replay: replay ? { dir: from, heads: new Map() } : null, verifierAdvisor: null };
+      const r = recorder({ id: "c" }, 1, ctx, missing)(stub);
+      const got: string[] = [];
+      for (const k of order)
+        got.push(
+          await r.run(specs[k] as unknown as Parameters<Runner["run"]>[0]).then(
+            (o) => o.text ?? "",
+            () => "thrown",
+          ),
+        );
+      return { got, live: live.length, error: missing.error };
+    };
+    expect(await play(["find", "find", "tests", "verify"])).toEqual({
+      got: ["recorded 1", "recorded 2", "live", "live"],
+      live: 2,
+      error: null,
+    });
+    expect(await play(["find", "tests"])).toEqual({
+      got: ["recorded 1", "thrown"],
+      live: 0,
+      error: "The recording has a finder call c-1-2.json that the replay did not use.",
+    });
+    // A finder call after the test pass has a moved number, so it has no recording.
+    expect((await play(["find", "find", "tests", "find"])).error).toBe("The recording has no finder call c-1-4.json.");
+    // Without a replay, no recording is read.
+    expect(await play(["find", "tests"], false)).toEqual({ got: ["live", "live"], live: 2, error: null });
+  });
 
   test(
     "a result item names the agent of its verdict in checkBy",

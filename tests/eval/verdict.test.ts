@@ -17,6 +17,7 @@ import {
   type EvalResult,
   type Grounding,
   NOISE_RULE,
+  noiseRule,
   pairedDelta,
 } from "../../scripts/eval/score";
 import {
@@ -403,6 +404,24 @@ describe("costRatio (measurement.md B1, user decision 2026-12-01)", () => {
       cases: 1,
       skipped: 0,
     });
+  });
+
+  test("add-on: the test pass cost; a pass under the line limit cost nothing, and a run without its cost gives no c", () => {
+    const a = result(two, [run(ID(1), 1, []), run(ID(2), 1, [])]);
+    const ran = run(ID(1), 1, [], {
+      usage: usage(1.6),
+      phases: phases(1.1, 0.5),
+      testPass: { lines: 300, min: 200, found: 1, costUsd: 0.1 },
+    });
+    const small = run(ID(2), 1, [], { usage: usage(1.1), phases: phases(0.6, 0.5), testPass: { lines: 9, min: 200 } });
+    const c = costRatio(a, result(two, [ran, small]), true);
+    expect(c.ratio?.value).toBeCloseTo(Math.sqrt(1.2 * 1.1), 12);
+    expect(c.addOn).toMatchObject({ missing: 0, estimator: "add-on" });
+    expect(c.addOn?.usd?.pass2).toBeCloseTo(0.05, 12);
+    expect(c.addOn?.usd?.check).toBeCloseTo(0.1, 12);
+    expect(c.addOn?.usd?.control).toBe(1);
+    const lost = run(ID(2), 1, [], { testPass: { lines: 300, min: 200, found: 0, failed: "process" } });
+    expect(costRatio(a, result(two, [ran, lost]), true)).toMatchObject({ ratio: null, addOn: { missing: 1, estimator: "add-on" } });
   });
 
   test("add-on: a check phase without usage gives no c, and no whole-run fallback", () => {
@@ -869,6 +888,112 @@ describe("eval:compare --cases-from and the base revision (measurement.md Invari
     const odd = result(two, [], { profile: { ...stored({ variants: ["what-else"] }), revision: "abcdef0123" } });
     expect(baseRevision(base, odd)).toBe("abcdef0123");
     expect(baseRevision(base, result(two, []))).toBe("0123456789");
+  });
+});
+
+// test-pass.md section 5. Each case has one bug in a source file (B1) and one in a test file (T1), in its own PR group. The control shows
+// B1 in each case and T1 in case 1.
+describe("the rules of the test pass (test-pass.md section 5)", () => {
+  const TEST = "zebra/g.test.ts";
+  const cases = [1, 2, 3, 4, 5].map((n) => kase(ID(n), { bugs: [bug("B1"), { ...bug("T1"), path: TEST }] }));
+  const g = grounding({ hit: ["bug:B1"], t1: ["bug:T1"], own: [], bad: [], open: [] }, ["bad"]);
+  const labels: Grounding = { ...g, judge: (c, i) => (i.title === "open" ? undefined : g.judge(c, i)) };
+  const at = (title: string, pass: number, o: Partial<EvalItem> = {}) => item(title, { path: TEST, pass, ...o });
+  const a = result(
+    cases,
+    cases.map((c, n) => run(c.id, 1, [item("hit", { pass: 1 }), ...(n === 0 ? [at("t1", 1)] : [])], { usage: usage(4) })),
+  );
+  // extra: the items beyond the replayed ones, by case. cost: the test pass cost of each case.
+  const variant = (extra: EvalItem[][], cost = 1, o: Partial<EvalResult> = {}) =>
+    result(
+      cases,
+      cases.map((c, n) =>
+        run(c.id, 1, [item("hit", { pass: 1 }), ...(n === 0 ? [at("t1", 1)] : []), ...(extra[n] ?? [])], {
+          usage: usage(4 + cost),
+          phases: phases(0.6 + cost, 0.4),
+          testPass: { lines: 300, min: 200, found: extra[n]?.length ?? 0, costUsd: cost },
+        }),
+      ),
+      {
+        profile: { id: "general", name: "General", revision: "0123456789", variants: ["test-pass"] },
+        promptVersion: "2.9+test-pass",
+        ...o,
+      },
+    );
+  const text = (b: EvalResult, bg: Grounding | null = labels) => {
+    const e = estimate({ r: a, g }, { r: b, g: bg ?? undefined }, "addon");
+    return { e, out: reportText(e, verdictOf(e, { final: false })) };
+  };
+  const NEW = [[], [at("t1", 2)], [at("t1", 2)], [at("t1", 2)]];
+
+  test("counts only the test bugs that the control misses and that no first-pass finding raised", () => {
+    const { e, out } = text(variant(NEW));
+    expect(e.testPass).toEqual({
+      runs: 5,
+      ran: 5,
+      failed: 0,
+      grounded: true,
+      bugs: 5,
+      found: 1,
+      fresh: 3,
+      groups: 3,
+      wrong: 0,
+      other: 0,
+      unlabeled: 0,
+    });
+    expect(out).toContain("Test bugs: 5. The control shows 1 and misses 4. New from the test pass: 3 in 3 PR groups.");
+    expect(out).toContain("Added cost per change: $1.00 (test pass $1.00, check $0.00), +25.0% of the control ($4.00).");
+    expect(out).toContain("First look: go on.");
+    expect(out).toContain("Fair test, stop rules: none holds.");
+    expect(out).toContain("Fair test, limits beside the verdict pass: all hold.");
+    for (const c of cases) expect(out).not.toContain(c.id);
+    expect(out).not.toContain(TEST);
+    // Not new: a bug that the control shows, a hidden first-pass finding of the bug, and a hidden finding of the test pass.
+    const raised = [[at("t1", 2)], [at("t1", 1, hidden), at("t1", 2)], [at("t1", 2, hidden)], [at("t1", 2)]];
+    expect(text(variant(raised)).e.testPass).toMatchObject({ fresh: 1, groups: 1 });
+  });
+
+  test("the first look stops at 2 new bugs, 2 wrong findings in tests, or more than $1.18 per change", () => {
+    expect(text(variant(NEW.slice(0, 3))).out).toContain("First look: stop: fewer than 3 new test bugs.");
+    const bad = (n: number, path = TEST) => [[...Array.from({ length: n }, () => at("bad", 2, { path }))], ...NEW.slice(1)];
+    expect(text(variant(bad(1))).out).toContain("First look: go on.");
+    expect(text(variant(bad(2))).out).toContain("First look: stop: more than 1 wrong finding in test files.");
+    // A wrong finding outside the tests, and one of the first pass, are no wrong finding of the test pass in tests.
+    expect(text(variant(bad(2, "zebra/g.ts"))).e.testPass).toMatchObject({ wrong: 0, other: 2 });
+    expect(text(variant([[at("bad", 1), at("bad", 1)], ...NEW.slice(1)])).e.testPass).toMatchObject({ wrong: 0, other: 0 });
+    expect(text(variant(NEW, 1.18)).out).toContain("First look: go on.");
+    expect(text(variant(NEW, 1.19)).out).toContain("First look: stop: the added cost is above $1.18 per change.");
+  });
+
+  test("the fair test stops with no new bug, 3 wrong findings, or more than half the cost", () => {
+    expect(text(variant([])).out).toContain("Fair test, stop rules: stop: no new test bug.");
+    const three = [[at("bad", 2), at("bad", 2), at("bad", 2)], ...NEW.slice(1)];
+    expect(text(variant(three)).out).toContain("Fair test, stop rules: stop: 3 or more wrong findings in test files.");
+    expect(text(variant(NEW, 2)).out).toContain("Fair test, stop rules: none holds.");
+    const dear = text(variant(NEW, 2.1)).out;
+    expect(dear).toContain("Fair test, stop rules: stop: the added cost is above half the control cost.");
+    expect(dear).toContain("limits beside the verdict pass: stop: the added cost is above one third of the control cost.");
+  });
+
+  test("a missing label or a dropped case decides no rule", () => {
+    const open = text(variant([[at("own", 2, { title: "open" })], ...NEW.slice(1)]), { ...labels, judge: () => undefined }).out;
+    expect(open).toContain("First look: not decided: 1 finding of the test pass without a judge label.");
+    expect(text(variant(NEW), null).out).toContain("First look: not decided: an arm has no eval:label labels.");
+    const cut = variant(NEW);
+    const limited = { ...cut, runs: cut.runs.map((x, n) => (n === 4 ? { ...x, ...LIMITED } : x)) };
+    expect(text(limited).out).toContain("not decided: 1 paired case with a failed or usage-limit run left out.");
+  });
+
+  test("a replay takes the limits of a full run, and another add-on gets no test pass lines", () => {
+    const b = variant(NEW, 1, { requested: { model: "default", effort: "medium", replayOf: "a.json" } });
+    expect(text(b).e.cls).toBe("addon");
+    expect(text(b).out).toContain(`limit +${NOISE_RULE.full.judgeFp}`);
+    expect(noiseRule(a, b, g, labels)).toMatchObject({ replay: false, testPass: true, judgeFp: { limit: NOISE_RULE.full.judgeFp } });
+    const plain = { ...b, runs: b.runs.map(({ testPass: _, ...x }) => x) };
+    expect(noiseRule(a, plain, g, labels)).toMatchObject({ replay: true, judgeFp: { limit: NOISE_RULE.replay.judgeFp } });
+    const e = estimate({ r: ADD_CONTROL, g: G }, { r: ADD_VARIANT, g: G }, "addon");
+    expect(e).not.toHaveProperty("testPass");
+    expect(reportText(e, { state: "inconclusive", why: "x" })).not.toContain("est pass");
   });
 });
 

@@ -117,7 +117,7 @@ export type EvalItem = {
   cause?: { path: string; side: Side; line: number; lineEnd: number | null; anchorText: string };
   // docs/plans/review-v2/minor-fold.md section 6.2: a polish point (variant "minor-fold"). Absent: false.
   polish?: boolean;
-  // focused-passes.md WP-L2: the finder pass, from 1: the arm of "twice", or the turn of "what-else". A stored run of the removed variant
+  // focused-passes.md WP-L2: the finder pass, from 1: the arm of "twice", the turn of "what-else", or 2 for the test pass ("test-pass"). A stored run of the removed variant
   // "twice-small" has the arms of "twice", and one of "lenses3" has passes 1 to 3. Absent: a one-pass run.
   pass?: number;
 };
@@ -176,6 +176,7 @@ export type CaseRun = {
   runs?: RunSummary["runs"];
   secondLook?: RunSummary["secondLook"];
   whatElse?: RunSummary["whatElse"];
+  testPass?: RunSummary["testPass"];
   twiceSmall?: RunSummary["twiceSmall"];
   unreadFiles?: number;
   // A case with expectMention only (cases.ts): a shown finding, a question, or an open risk names one of its texts.
@@ -1082,6 +1083,8 @@ export const NOISE_RULE = { replay: { noise: 0.08, judgeFp: 0.05 }, full: { nois
 type NoiseSide = { noise: number; judgeFp: number; unlabeled: number; judgeTp: number; dupShown: number };
 export type NoiseRule = {
   replay: boolean;
+  // The finder was replayed and the test pass (variant "test-pass") ran live. It adds findings, so the limits of a full run apply.
+  testPass?: true;
   cases: number;
   // User decision 2026-11-29: the verdict is judgeFp.pass. noise.pass keeps the old rule of 2026-11-21 as information only.
   pass: boolean;
@@ -1096,14 +1099,15 @@ export type NoiseRule = {
 // review-quality-2026.md section 2: the paired grounded noise delta and the paired judge fp delta. A pair matches by case ID. Each side
 // of a case is the mean over its kept runs (keptRun), and each delta is the mean over the matched cases of B - A. judge fp counts the
 // labelled unmatched items only; unlabeled sums the unmatched shown items without a judge label. A replay: B, the candidate, replayed
-// the finder (replayOf).
+// the finder (replayOf) and ran no test pass.
 // null: a side has no labels, or no case has runs in both results.
 export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Grounding): NoiseRule | null {
   const p = noisePairs(a, b, ga, gb);
   if (!p) return null;
   const { pa, pb, ids, of } = p;
   const mean = (f: (id: string) => number) => ids.reduce((s, id) => s + f(id), 0) / ids.length;
-  const replay = !!b.requested?.replayOf;
+  const testPass = !!b.requested?.replayOf && b.runs.some((x) => x.testPass);
+  const replay = !!b.requested?.replayOf && !testPass;
   const side = (k: "noise" | "judgeFp", limit: (meanA: number) => number) => {
     const x = mean((id) => of(pa, id, k));
     const delta = mean((id) => of(pb, id, k) - of(pa, id, k));
@@ -1115,6 +1119,7 @@ export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Gro
   const judgeFp = side("judgeFp", () => (replay ? NOISE_RULE.replay.judgeFp : NOISE_RULE.full.judgeFp));
   return {
     replay,
+    ...(testPass && { testPass }),
     cases: ids.length,
     pass: judgeFp.pass,
     noise: side("noise", (x) => (replay ? NOISE_RULE.replay.noise : NOISE_RULE.full.noiseShare * x)),

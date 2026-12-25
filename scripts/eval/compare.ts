@@ -402,7 +402,7 @@ export function noiseText(n: NoiseRule | null): string {
   if (!n) return `${title}: no numbers. It needs eval:label labels on A and B and a case with runs in both.`;
   const verdict = (x: NoiseRule["judgeFp"]) => `${signed(x.delta)}, limit ${x.limit.toFixed(4)}: ${x.pass ? "pass" : "fail"}`;
   const out = [
-    `${title}, ${n.replay ? "verify-only replay (the finder was replayed)" : "full run (the finder ran)"}, ${n.cases} matched case${n.cases === 1 ? "" : "s"}:`,
+    `${title}, ${n.replay ? "verify-only replay (the finder was replayed)" : n.testPass ? "replay with a live test pass (the finder was replayed)" : "full run (the finder ran)"}, ${n.cases} matched case${n.cases === 1 ? "" : "s"}:`,
     `- grounded noise per case (information only): A ${n.noise.a.toFixed(4)}, B ${n.noise.b.toFixed(4)}, paired delta ${signed(n.noise.delta)}, old limit ${n.noise.limit.toFixed(4)}${n.replay ? "" : " (10% of mean(A))"}: old rule ${n.noise.pass ? "pass" : "fail"}`,
     `- judge fp per case run: A ${n.judgeFp.a.toFixed(4)}, B ${n.judgeFp.b.toFixed(4)}, paired delta ${verdict(n.judgeFp)}`,
     `- verdict: ${n.pass ? "pass" : "fail"} (judge fp only, user decision 2026-11-29)`,
