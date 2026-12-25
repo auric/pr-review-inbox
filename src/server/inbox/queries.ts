@@ -41,7 +41,7 @@ const LISTED = "p.archived_at IS NULL AND (p.followed = 1 OR p.on_dashboard = 1)
 const ARCHIVED = "p.archived_at IS NOT NULL OR (p.followed = 0 AND p.on_dashboard = 0)";
 // lr: web/review/model.ts latestReview. The condition is rereviewState without the brief checks: the run ended with a result, it was
 // no Explain run, and the source head moved since.
-const hasResult = (r: string) =>
+export const hasResult = (r: string) =>
   `${r}.status <> 'running' AND ${r}.summary_json IS NOT NULL AND COALESCE(${r}.explain, ${r}.profile = 'explain') = 0`;
 const REREVIEW = `${hasResult("lr")}
       AND p.source_head IS NOT NULL AND p.source_head <> lr.source_head`;

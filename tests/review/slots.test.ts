@@ -135,7 +135,7 @@ async function setup(runLimits?: Partial<RunLimits>) {
 
 describe("several runs at once (spec.md section 6.26)", () => {
   test(
-    "AC-B188, AC-B195: three runs on three PRs run at once, each as its own process; a fourth PR gets 409 with full until one ends",
+    "AC-B188, AC-B195: three runs on three PRs run at once, each as its own process; a question on a fourth PR gets 409 with full, and its review waits until one ends",
     async () => {
       const h = await setup();
       const [a, b, c, d] = h.prs as [number, number, number, number];
@@ -156,7 +156,7 @@ describe("several runs at once (spec.md section 6.26)", () => {
       });
       expect((await h.json(`/api/runs/${ra}`)).status).toBe(200);
 
-      const full = await h.start(d);
+      const full = await h.ask(d, "Why does the lock move?");
       expect(full.status).toBe(409);
       expect(full.body).toEqual({
         error: "Claude runs 3 runs at once, your limit. Start yours when one ends.",
@@ -164,12 +164,13 @@ describe("several runs at once (spec.md section 6.26)", () => {
         full: 3,
       } as never);
       expect(h.review.busy()).toEqual(full.body as RunConflict);
+      // docs/plans/review-v2/review-queue.md: a review waits instead (tests/review/queue.test.ts).
+      expect(await h.start(d)).toEqual({ status: 202, body: { waiting: { place: 1, of: 1 } } } as never);
 
       expect((await h.json(`/api/runs/${rb}/cancel`, { method: "POST" })).status).toBe(202);
       expect(await waitFor(async () => (await h.status(rb)) === "cancelled")).toBe(true);
-      const again = await h.start(d);
-      expect(again.status).toBe(202);
-      expect((await h.slots()).running.map((r) => r.run)).toEqual([ra, rc, again.body.id]);
+      expect(await waitFor(async () => (await h.slots()).running.length === 3)).toBe(true);
+      expect((await h.slots()).running.map((r) => r.pr)).toEqual([a, c, d]);
     },
     SLOW,
   );
@@ -224,7 +225,7 @@ describe("several runs at once (spec.md section 6.26)", () => {
       const runs = await h.fill([a, b, c]);
       expect((await h.limit(2)).status).toBe(200);
       for (const r of runs) expect(await h.status(r)).toBe("running");
-      const low = await h.start(d);
+      const low = await h.ask(d, "Why does the lock move?");
       expect([low.status, low.body.full]).toEqual([409, 2]);
       expect((await h.slots()).limit).toBe(2);
       expect((await h.limit(4)).status).toBe(200);
@@ -235,12 +236,12 @@ describe("several runs at once (spec.md section 6.26)", () => {
   );
 
   test(
-    "AC-B197: with the limit 1, a start on another PR gets 409 with full 1 and the running run",
+    "AC-B197: with the limit 1, a question on another PR gets 409 with full 1 and the running run",
     async () => {
       const h = await setup({ runsAtOnce: 1 });
       const [a, b] = h.prs as [number, number];
       const [ra] = (await h.fill([a])) as [number];
-      const other = await h.start(b);
+      const other = await h.ask(b, "Why does the lock move?");
       expect(other.status).toBe(409);
       expect(other.body).toEqual({
         error: "Claude runs 1 run at once, your limit. Start yours when one ends.",

@@ -517,7 +517,7 @@ Cost: one autopilot run per burst of comments, about one reply-run cost. A guard
 | Incremental Explain ("what changed since my last look") | Later | Needs the base explain result. |
 | Risk score per PR in the inbox | Later | BRIEF backlog. |
 | "Fix all" plan handed to the user's session as design, spec, and tasks | Reject | Part 6 and "Copy for your session" cover it. |
-| Auto-review on push, pre-review queue | Reject | BRIEF: every run starts from a click; usage terms. |
+| Auto-review on push, pre-review queue | Reject | BRIEF: every run starts from a click; usage terms. The waiting list of review-queue.md (2026-12-24) is no such queue: each of its reviews comes from a click of the user. |
 | A second model as verifier by default | Reject | The verify model is a profile field. The eval can compare. |
 
 ## 9. Comparison with the colleague's app (placeholder)

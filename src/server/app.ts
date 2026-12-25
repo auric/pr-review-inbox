@@ -19,6 +19,7 @@ import { createDiffRoutes } from "./review/diff-routes";
 import { createFixRoutes } from "./review/fix-routes";
 import { createReviewJobs, type ReviewJobs } from "./review/jobs";
 import { createNotesRoutes } from "./review/notes-routes";
+import { createReviewQueue, type ReviewQueue } from "./review/queue";
 import { createReviewRoutes } from "./review/routes";
 import { discoverSkills, skillDto } from "./review/skills";
 import { discoverMcpServers, listUserTools, McpListError, readServers } from "./review/user-mcp";
@@ -39,6 +40,8 @@ export type AppOptions = GuardOptions & {
   sync?: SyncEngine;
   // Absent: jobs that run claude from PATH, with no start-up recovery. main.ts and serve.ts pass their own.
   review?: ReviewJobs;
+  // Absent: a list of waiting reviews with the default tick. Tests pass a short one.
+  queue?: ReviewQueue;
   // Absent: an outbox that resumes on the first use of the database. main.ts and serve.ts pass their own and start it.
   outbox?: Outbox;
   // The built index.html. Absent in dev, where Vite serves the page.
@@ -54,6 +57,7 @@ export function createApp(opts: AppOptions) {
   const settings = opts.settings ?? createSettings();
   const sync = opts.sync ?? createSyncEngine({ settings, live: opts.live });
   const review = opts.review ?? createReviewJobs({ settings, live: opts.live });
+  const queue = opts.queue ?? createReviewQueue({ review, settings, live: opts.live });
   const outbox = opts.outbox ?? createOutbox({ settings, live: opts.live });
 
   const headers = secureHeaders({
@@ -130,7 +134,7 @@ export function createApp(opts: AppOptions) {
       return c.json(sync.status(), 202);
     })
     .route("/api", createInboxRoutes({ settings, sync, live: opts.live }))
-    .route("/api", createReviewRoutes({ review, live: opts.live }))
+    .route("/api", createReviewRoutes({ review, queue, live: opts.live }))
     .route("/api", createNotesRoutes({ review, settings, live: opts.live }))
     .route("/api", createDiffRoutes({ review }))
     .route("/api", createConsultRoutes({ review, settings, live: opts.live }))

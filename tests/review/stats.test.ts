@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { createLive } from "../../src/server/live";
 import { triage } from "../../src/server/review/items";
 import type { ReviewJobs } from "../../src/server/review/jobs";
+import type { ReviewQueue } from "../../src/server/review/queue";
 import { createReviewRoutes } from "../../src/server/review/routes";
 import { decisionStats, postOutcome, reviewStats } from "../../src/server/review/stats";
 import { openDb } from "../../src/server/storage/db";
@@ -452,7 +453,7 @@ describe("addressed rate of posted findings (AC-R29)", () => {
 
 describe("GET /api/stats/review", () => {
   const app = (db: ReturnType<typeof setup>["db"] | null) =>
-    createReviewRoutes({ review: { open: () => db } as unknown as ReviewJobs, live: createLive() });
+    createReviewRoutes({ review: { open: () => db } as unknown as ReviewJobs, queue: {} as ReviewQueue, live: createLive() });
 
   test("returns the rows, takes days from 1 to 365, and answers [] without a database", async () => {
     const s = seeded();
@@ -553,7 +554,7 @@ describe("decisionStats", () => {
   test("GET /api/stats/decisions: 0 days is all time, a bad number gives 400, and no path or repository leaves", async () => {
     const { db } = decided();
     db.run(`UPDATE review_run SET started_at = started_at - ${NOW} + ${Date.now()}`);
-    const app = createReviewRoutes({ review: { open: () => db } as unknown as ReviewJobs, live: createLive() });
+    const app = createReviewRoutes({ review: { open: () => db } as unknown as ReviewJobs, queue: {} as ReviewQueue, live: createLive() });
     const nits = async (q: string) =>
       ((await (await app.request(`/stats/decisions${q}`)).json()) as DecisionStatsDto).severity.filter((r) => r.key === "nit").length;
     expect(await nits("?days=0")).toBe(1);

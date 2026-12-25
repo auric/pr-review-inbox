@@ -1,6 +1,6 @@
 # Review all waiting, and a hint on your own PRs (design, 2026-12-24)
 
-Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 is built with its part of the rule texts (spec.md section 6.39). RQ2 to RQ4 and the rest of RQ0 are not built. No paid run and no probe ran. Section 14 lists what is not verified.
+Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea. Both questions of section 15 follow the recommendation. Build order: RQ1 first and alone, then RQ2 with RQ3. RQ1 and RQ2 are built, and RQ0 is done (spec.md section 6.39). RQ3 and RQ4 are not built. Push RQ2 only together with RQ3. No paid run and no probe ran. Section 14 lists what is not verified.
 
 ## 1. Answer
 
@@ -22,12 +22,12 @@ Status: designed on 2026-12-24 against main 43cea93b. The user approved the idea
 - D2, memory only: the list is an array in the server process. A `queued` status needs a rebuild of `review_run`, because its CHECK allows five states (007_review.sql:23). A restart must not start runs by itself, so a stored list would only save one click. The button finds the same PRs again from the stored data.
 - D3, one tick: while something waits, the server tries the next start every 2 seconds, and at once after each click. The tick needs no hook in jobs.ts. It runs only while the list is not empty.
 - D4, one slot stays free: waiting reviews hold at most `max(1, limit - 1)` slots. With the default of 3, two reviews run and one slot stays free. A direct click can take the free slot, as today.
-- D5, task steps go first: when a task waited for a slot (`task.blocked_json` kind `slot`) and a slot frees, the list waits up to 30 seconds for that step. The step reads git before it starts (loop.ts:1683-1728), so it cannot take the slot at once. This matters only with the limit 1.
+- D5, task steps go first: when a task waited for a slot (`task.blocked_json` kind `slot`) and a slot frees, the list waits up to 30 seconds for that step. The wake clears the reason at once, so the list keeps the step ID and reads its `waiting` state. The step reads git before it starts (loop.ts:1683-1728), so it cannot take the slot at once. This matters only with the limit 1.
 - D6, order: first in, first out. The confirm starts from top to bottom: first the PRs that wait for you, then your own, each group in inbox order. No move up and no priority.
 - D7, one entry per PR: a second click on a waiting PR keeps its place and takes the new profile and choices. When a slot is free, it starts at once and leaves the list.
 - D8, the run uses the state at its start: the newest synced head, your newest note, and the profile as it is then. The run line names the commit, as today. The entry keeps the profile ID of the click, so a later pick in the brief does not change it.
 - D9, a changed situation ends the wait: the PR merged or was declined, you archived it, you approved it, or you marked it Needs work. The app says why. An own approval that the server removes after a push does not count.
-- D10, usage limit or lost login: when any run ends with `usage_limit` or `auth` after the click, every waiting review leaves the list. Nothing retries by itself (BRIEF.md:252). There is no Pause and no Resume. The button offers the same PRs again.
+- D10, usage limit or lost login: when any run ends with `usage_limit` or `auth` after the click, every waiting review leaves the list. Nothing retries by itself (BRIEF.md:252). There is no Pause and no Resume. The button offers the same PRs again. A run that failed because Claude Code is missing or too old ends the wait in the same way, or each waiting review fails in its turn.
 - D11, limits: at most 50 PRs wait. The confirm cannot tick more.
 - D12, notifications: one per PR, as today (`run_finished`, `run_failed`). Each one opens the findings of its PR. A batch notification needs a new event kind and leads nowhere. The hint and the list send none.
 - D13, Jira wait: the wait of up to 100 seconds happens inside the slot, as today (jobs.ts:1359-1382). A PR without its task text fails alone, and the next one starts. The confirm says so.
@@ -47,11 +47,16 @@ Each PR has one of three states in the list. A run that started follows the run 
 | None | Start click | 50 PRs wait, and every slot is in use | None | 409 with T12 |
 | None | Confirm click | The PR is ticked, and no review of it runs | Waiting, in list order | A tick runs at once |
 | None | Confirm click | A review of the PR runs | Left out | "Claude reviews it now" |
+| None | Confirm click | The page is old: the PR is not open, you archived it, your status covers its head, or Claude reviewed its head | Left out | The reason |
+| None | Confirm click | 50 PRs wait | Left out | T12 |
 | Waiting | Start or confirm click | A slot is free, and it was a Start | None | The run starts, and the entry goes |
 | Waiting | Start or confirm click | Else | Waiting, same place | New profile and choices |
+| Waiting | Start click | An Explain profile, or another 409 text than "busy" | Waiting, same place | The answer as today. The entry keeps its own click |
+| Waiting | Start click | The app stops | None | 409, as today |
 | Waiting | Tick | A condition of D9 holds | Left out | The reason |
 | Waiting | Tick | The profile is gone, or it is now an Explain profile | Left out | The reason |
-| Waiting | Tick | A run ended with `usage_limit` or `auth` after the click | Left out | The reason, for every entry |
+| Waiting | Tick | A run ended with `usage_limit` or `auth` after the click, or it failed and the runner check says that the CLI is unavailable | Left out | The reason, for every entry |
+| Waiting | Tick | The start throws | Left out | "The start failed. Start it again." |
 | Waiting | Tick | Another run holds the PR | Waiting, same place | The next entry gets its turn |
 | Waiting | Tick | No free slot, D4 is reached, or D5 holds | Waiting | None |
 | Waiting | Tick | Else, and the start gives 202 or 200 | None | The run works |
@@ -59,7 +64,7 @@ Each PR has one of three states in the list. A run that started follows the run 
 | Waiting | The head moves, the note changes, or the profile is edited | — | Waiting | The run reads the new state (D8) |
 | Waiting | Cancel, or Cancel all | — | None | Nothing starts |
 | Waiting | The Bitbucket URL or user changes, the app stops, or it restarts | — | None | Section 5, T10 |
-| Left out | OK, a Start on that PR, or the next confirm | — | None | The line goes |
+| Left out | OK (all lines, or the line of one PR), a Start on that PR, or the next confirm | — | None | The line goes |
 
 No run starts twice:
 
@@ -91,7 +96,7 @@ No run starts twice:
 | T15 | Hint | "Review it before your colleagues do." After a comment or a status of another person: "<runner> has not reviewed this pull request." Second line: "Profile: Review." Buttons: "Review now" and "Dismiss for this pull request" |
 | T16 | Brief, every slot in use | "<runner> runs 3 runs at once, your limit. This review waits for a free slot." Start stays on |
 
-Reasons for T3 and T13: it merged; it was declined; you archived it; you approved it; you marked it Needs work; the profile <name> no longer exists; the profile <name> is now an Explain profile; your <runner> usage limit is reached; <runner> is not signed in; <runner> reviews it now.
+Reasons for T3 and T13: it merged; it was declined; you archived it; you approved it; you marked it Needs work; the profile <name> no longer exists; the profile <name> is now an Explain profile; your <runner> usage limit is reached; <runner> is not signed in; <runner> is not available; <runner> reviews it now; <runner> already reviewed its newest commit; the 409 text of the start; T12. The server sends each reason as the end of a sentence with its period, for example "it merged.". The web writes it after "did not start: ".
 
 After a restart, an open tab shows T10 from its cached list. A closed tab loses the list without a note. T1 then counts the same PRs again. A waiting second review at the same head does not come back.
 
@@ -122,8 +127,8 @@ Keyboard and screen reader:
 - `PrRow.toReview: { kind: "review" | "rereview"; taskReviewed: boolean } | null` (src/shared/dto.ts, src/server/inbox/queries.ts). `groupOf` and this field share one helper for "your review is due". The row SQL already joins the newest review run as `lr` (queries.ts:62-63).
 - `taskReviewed`: a `task_step` of kind and item `review` whose run ended with a result and has `source_head` equal to the head of the PR. `taskReviewHeads` stores the part commit there (run-rows.ts:297). A critic run does not count.
 - `POST /api/prs/:id/review` and `/rereview`: the same request. A full pool now gives 202 with `{ waiting: { place, of } }` instead of 409.
-- `POST /api/runs/queue`, body `{ profile, prs: [{ pr, rereview }] }`, 1 to 50 different PRs, gives 202 and the queue. An Explain or unknown profile gives 400.
-- `POST /api/runs/queue/cancel`, body `{ pr }` for one, `{ left: true }` for the left-out lines, `{}` for all. Register it before `/runs/:id/cancel`, which refuses a name that is not a number.
+- `POST /api/runs/queue`, body `{ profile, prs: [{ pr, rereview }] }`, 1 to 50 different PRs, gives 202 and the body of `GET /api/runs/slots`. An Explain or unknown profile gives 400.
+- `POST /api/runs/queue/cancel`, body `{ pr }` for the wait or the left-out line of one PR, `{ left: true }` for every left-out line, `{}` for every wait. It gives 200 and the body of `GET /api/runs/slots`. Register it before `/runs/:id/cancel`, which refuses a name that is not a number.
 - `GET /api/runs/slots` gains `queue?: { waiting: { pr, rereview, profile }[]; left: { pr, why }[] }`, in start order. Absent: nothing waits and nothing was left out.
 - SSE `changed` gains `queue: true`. The web then refetches only `["runs", "slots"]`.
 - One entry holds: PR, kind, profile ID, the choices of the brief, the click time, and your status and last reviewed commit at the click.

@@ -1777,7 +1777,37 @@ export type RunConflict = ApiError & { running: { run: number; pr: number | null
 
 // GET /api/runs/slots (spec.md section 6.26): the run limit and the pool runs, oldest first. taskKey: the Jira key of a task run.
 // stops: every run of the app, in the pool and beside it. A save of a new Bitbucket URL or user stops them all (jobs.ts).
-export type RunSlotsDto = { limit: number; running: (RunConflict["running"] & { taskKey?: string })[]; stops: number };
+export type RunSlotsDto = {
+  limit: number;
+  running: (RunConflict["running"] & { taskKey?: string })[];
+  stops: number;
+  queue?: ReviewQueueDto;
+};
+
+// docs/plans/review-v2/review-queue.md: the reviews that wait for a run slot, in start order, and the reviews that did not start.
+// why: the end of a sentence with its period, for example "it merged.". Absent queue: both lists are empty.
+export type ReviewQueueDto = {
+  waiting: { pr: number; rereview: boolean; profile: ProfileId }[];
+  left: { pr: number; why: string }[];
+};
+// The 202 body of a review or re-review start that waits. place: 1 is the next one. of: the count of waiting reviews.
+export type RunWaitDto = { waiting: { place: number; of: number } };
+// POST /api/runs/queue, the click of the confirm. The order is the start order.
+export const reviewQueueInput = z.object({
+  profile: profileId,
+  prs: z
+    .array(z.object({ pr: z.number().int().positive(), rereview: z.boolean() }))
+    .min(1)
+    .max(50)
+    .refine((l) => new Set(l.map((x) => x.pr)).size === l.length),
+});
+export type ReviewQueueInput = z.infer<typeof reviewQueueInput>;
+// POST /api/runs/queue/cancel. pr: the wait or the line of one PR. left: every line. An empty object: every wait.
+export const queueCancelInput = z.union([
+  z.strictObject({ pr: z.number().int().positive() }),
+  z.strictObject({ left: z.literal(true) }),
+  z.strictObject({}),
+]);
 
 // model: the model of a run without --model, from ANTHROPIC_MODEL. null: the Claude Code default, which the app cannot see.
 // effort: the effort of a run without --effort, by model choice. Key "": no --model. The other keys: each alias and each profile model text.

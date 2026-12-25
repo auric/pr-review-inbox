@@ -553,8 +553,8 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
       const task = readFileSync(join(work, "context", "task.md"), "utf8");
       expect(task.startsWith("# UNTRUSTED DATA")).toBe(true);
       expect(task).toContain(`## Task ${ISSUE_KEY}: ${SUMMARY}`);
-      // A PR start during the task run names it.
-      const busy = await h.json<RunConflict>(`/api/prs/${h.pr}/review`, { method: "POST" });
+      // A question during the task run names it. A review waits instead (tests/review/queue.test.ts).
+      const busy = await h.json<RunConflict>(`/api/prs/${h.pr}/ask`, { body: { question: "Why does the lock move?" } });
       expect([busy.status, busy.body.running, busy.body.full]).toEqual([409, { run, pr: null, kind: "interview", task: a.body.id }, 1]);
       expect(busy.body.error).toBe(`Claude is building ${ISSUE_KEY}. Start your run when its step ends.`);
       await h.review.stop();

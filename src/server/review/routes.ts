@@ -24,8 +24,11 @@ import {
   improveInput,
   itemActionInput,
   type MovedConflict,
+  queueCancelInput,
   type RunSetup,
+  type RunSlotsDto,
   replyRunInput,
+  reviewQueueInput,
   reviewRunInput,
   reviewStatsInput,
   riskDraftInput,
@@ -38,6 +41,7 @@ import { riskDraft } from "./explain-draft";
 import { threadHistory } from "./history";
 import { triage } from "./items";
 import type { ReviewJobs } from "./jobs";
+import type { ReviewQueue } from "./queue";
 import { decisionStats, reviewStats } from "./stats";
 
 const positiveId = (what: string) =>
@@ -87,8 +91,9 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
-  const { review, live } = opts;
+export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueue; live: Live }) {
+  const { review, queue, live } = opts;
+  const slots = (): RunSlotsDto => ({ ...review.slots(review.open()), ...queue.dto() });
   return new Hono()
     .get("/prs/:id/brief", prParam, (c) => {
       const db = review.open();
@@ -125,7 +130,8 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
         if (!db) return c.json(unconfigured, 409);
         const { profile } = c.req.valid("query");
         if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.review(db, c.req.valid("param").id, profile, c.req.valid("json"));
+        const r = queue.start(db, c.req.valid("param").id, false, profile, c.req.valid("json"));
+        if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
@@ -136,7 +142,8 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       if (!db) return c.json(unconfigured, 409);
       const { profile } = c.req.valid("query");
       if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-      const r = review.rereview(db, c.req.valid("param").id, profile, c.req.valid("json"));
+      const r = queue.start(db, c.req.valid("param").id, true, profile, c.req.valid("json"));
+      if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
       if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
       if ("conflict" in r) return c.json(r.conflict, 409);
       return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
@@ -361,8 +368,33 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
     })
     .get("/runs/slots", (c) => {
       // It comes before /runs/:id, which refuses a name that is not a number.
-      return c.json(review.slots(review.open()), 200);
+      return c.json(slots(), 200);
     })
+    .post(
+      "/runs/queue",
+      // docs/plans/review-v2/review-queue.md: the click of the confirm "Review pull requests".
+      validator("json", (v, c) => {
+        const r = reviewQueueInput.safeParse(v);
+        return r.success ? r.data : c.json<ApiError>({ error: invalid(r.error, "Pick 1 to 50 different pull requests.") }, 400);
+      }),
+      (c) => {
+        const db = review.open();
+        if (!db) return c.json(unconfigured, 409);
+        return queue.startAll(db, c.req.valid("json")) ? c.json(slots(), 202) : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+      },
+    )
+    .post(
+      "/runs/queue/cancel",
+      // It comes before /runs/:id/cancel, which refuses a name that is not a number.
+      validator("json", (v, c) => {
+        const r = queueCancelInput.safeParse(v);
+        return r.success ? r.data : c.json<ApiError>({ error: "Invalid cancel of the waiting reviews." }, 400);
+      }),
+      (c) => {
+        queue.cancel(c.req.valid("json"));
+        return c.json(slots(), 200);
+      },
+    )
     .get("/runs/:id", runParam, (c) => {
       const db = review.open();
       const run = db && review.run(db, c.req.valid("param").id);

@@ -3287,7 +3287,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     return active.size >= n ? busyConflict(active.values().next().value as Job | TaskJob, n) : null;
   }
 
-  // docs/plans/review-v2/design.md B12: a task step waits for a free slot. A user start never waits: it gets 409.
+  // docs/plans/review-v2/design.md B12: a task step waits for a free slot. A user start gets 409. queue.ts keeps a refused review.
   const waiters = new Set<() => void>();
   function wake() {
     if (active.size >= limit()) return;

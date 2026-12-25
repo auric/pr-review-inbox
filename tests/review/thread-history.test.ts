@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { createLive } from "../../src/server/live";
 import { threadHistory } from "../../src/server/review/history";
 import type { ReviewJobs } from "../../src/server/review/jobs";
+import type { ReviewQueue } from "../../src/server/review/queue";
 import { createReviewRoutes } from "../../src/server/review/routes";
 import { openDb } from "../../src/server/storage/db";
 import type { ThreadHistoryDto } from "../../src/shared/dto";
@@ -274,7 +275,7 @@ describe("threadHistory thread lookup", () => {
 
   test("GET /prs/:id/threads/:thread/history gives 200, 404, and 400", async () => {
     const s = setup();
-    const app = createReviewRoutes({ review: { open: () => s.db } as unknown as ReviewJobs, live: createLive() });
+    const app = createReviewRoutes({ review: { open: () => s.db } as unknown as ReviewJobs, queue: {} as ReviewQueue, live: createLive() });
     const ok = await app.request("/prs/1/threads/100/history");
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as ThreadHistoryDto).thread).toBe(100);
