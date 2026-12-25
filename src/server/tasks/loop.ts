@@ -129,6 +129,7 @@ import {
   startStep,
   stepAfterCommit,
   stepDetailOf,
+  unrecorded,
 } from "./implement";
 import { type Answer, answerHolding, answerProblem, type QuestionRow } from "./interview";
 import { MARK, PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine, repoAskMachine } from "./machine";
@@ -293,6 +294,7 @@ import {
   freeBranch,
   headOf,
   keepHead,
+  lockedAt,
   matchEol,
   mergeBase,
   noneDirty,
@@ -301,6 +303,7 @@ import {
   partDir,
   patchFile,
   type RepoTree,
+  readMadeMark,
   readSetupMark,
   remoteBranches,
   removeWorktree,
@@ -316,6 +319,7 @@ import {
   treePatch,
   type Worktree,
   workEntries,
+  writeMadeMark,
   writeSetupMark,
   wtGit,
 } from "./worktree";
@@ -1139,15 +1143,25 @@ export async function backupPart(trees: readonly RepoTree[], task: number, ord: 
 }
 
 // ps4-plan.md section 1 item 6: Start again resets each edit repository to its start, as openRepoTrees made its worktree: the part base
-// for main, and for each other repository its commit in starts, by task_repo ID. The shared row is the fallback. runPart then writes the
-// plan commit again.
-export async function resetToStart(trees: readonly RepoTree[], base: string, starts: ReadonlyMap<number, string>) {
+// for main, and for each other repository its commit in starts, by task_repo ID. The shared row is the fallback. Then each submodule with
+// access read goes to its gitlink there, its parent first, because a run may not start at another commit. runPart then writes the plan
+// commit again.
+export async function resetToStart(trees: readonly RepoTree[], task: number, base: string, starts: ReadonlyMap<number, string>) {
   const heads = editTrees(trees).map((t) => {
     const head = t.row.role === "main" ? base : (starts.get(t.row.id) ?? (t.row.role === "added" ? t.row.base_commit : t.row.pinned));
     if (!head) throw new Error(`The repository ${t.full || "main"} has no start commit.`);
     return { taskRepo: t.row.id, head, baseCommit: null, pinned: null, baseChanged: false };
   });
   await resetToPre(trees, heads);
+  for (const t of [...trees].sort((a, b) => a.row.depth - b.row.depth)) {
+    // The reset of the parent removes the folder of a submodule that the start commit does not have.
+    if (t.row.role !== "submodule" || t.row.access !== "read" || !t.wt || !existsSync(t.wt.repo)) continue;
+    const wt = t.wt;
+    const at = await lockedAt(trees, t, base);
+    if ((await headOf(wt)) === at) continue;
+    await locked(wt.cache, () => keepHead(wt, task, at));
+    await resetWorktree(wt, at);
+  }
 }
 
 // The app could not put an update back to its preHeads. step: the update step.
@@ -2108,6 +2122,7 @@ export function createLoop(opts: LoopOptions) {
       const before = new Set(await dirty(c.trees));
       const own = appFiles(c);
       const newFiles = before.size ? (await dirty(c.trees, true)).filter((p) => !own.has(p)) : [];
+      const rewritten = await rewrittenFiles(c);
       const r = await checkStep({
         db: c.db,
         dataDir,
@@ -2135,6 +2150,7 @@ export function createLoop(opts: LoopOptions) {
           newFiles,
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
+      if (r.status === "ran") await markMade(c, rewritten);
       changed(c.id);
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
@@ -2143,6 +2159,19 @@ export function createLoop(opts: LoopOptions) {
     } finally {
       leave(aborts, c.id, ac);
     }
+  }
+
+  // spec.md AC-PRG47: the command-made files that something changed after the commands, such as a Claude run with Bash. They stay out of the
+  // commit (fix-setup-checks.md section 4.2), so the commit misses that change.
+  async function rewrittenFiles(c: Ctx): Promise<string[]> {
+    const { at, changed } = readMadeMark(c.wt);
+    return [...(await seen(c.trees))].filter(([p, v]) => changed.includes(p) || (at[p] !== undefined && at[p] !== v.h)).map(([p]) => p);
+  }
+  // The end of the commands. changed: rewrittenFiles from before them.
+  async function markMade(c: Ctx, changed: readonly string[]) {
+    const own = appFiles(c);
+    const at = new Map([...(await seen(c.trees))].flatMap(([p, v]) => (own.has(p) ? [[p, v.h] as const] : [])));
+    writeMadeMark(c.wt, { at: Object.fromEntries(at), changed: changed.filter((p) => at.has(p)) });
   }
 
   // No worktree of the part has a change but the command-made set and, as new files, the app files.
@@ -2163,6 +2192,8 @@ export function createLoop(opts: LoopOptions) {
   async function gateDone(c: Ctx) {
     // task-commands.md section 3.3: a rerun mark ("Run the checks again") runs the gate once more.
     if (c.db.query(Q.rerun).get({ part: c.part.id })) return false;
+    // AC-PRG45: a commit that no row holds, such as one by hand in a submodule, goes the way of a commit of a run.
+    if ((await unrecorded(c.db, c.part.id, c.trees)).length) return false;
     const r = c.db.query(Q.lastGate).get({ part: c.part.id }) as { id: number; state: string; detail_json: string } | null;
     if (r?.state !== "ok") return false;
     const d = stepDetail.parse(JSON.parse(r.detail_json));
@@ -2183,7 +2214,12 @@ export function createLoop(opts: LoopOptions) {
     if (runs.some((run) => mustFix(pointsOf(c, run)).length > 0)) return true;
     // A repository whose review failed too often at this commit goes on without one (tasks.ts reviewGivenUp).
     const due = (repo: number | null, head: string) => reviewGivenUp(c.db, part, ownReviewKey(c.id, part, repo, head)) === null;
-    if (!runs.length && due(null, await headOf(c.wt))) return true;
+    // A commit in an added repository moves no main head, and the review of an unchanged head writes no row.
+    const head = await headOf(c.wt);
+    const main = runs.length
+      ? null
+      : (c.db.query(Q.reviewAt).get({ part, key: `${ownReviewKey(c.id, part, null, head)}%` }) as { run: number } | null);
+    if (main ? mustFix(pointsOf(c, main.run)).length > 0 : !runs.length && due(null, head)) return true;
     return (await changedSubs(c)).some((s) => {
       const row = `task:${c.id}:part:${part}:review:${s.tree.row.id}:`;
       return c.db.query(Q.subReviewed).get({ part, after, row: `${row}%`, at: `${row}${s.head}:%` }) === null && due(s.tree.row.id, s.head);
@@ -2197,6 +2233,8 @@ export function createLoop(opts: LoopOptions) {
   const baseMatched = new Set<string>();
   async function matchBase(c: Ctx) {
     if (c.part.adopted || !c.who || stepAfterCommit(c.db, c.part.id)) return;
+    // The repair commit starts no own review, so it records no commit that the checks did not see.
+    if ((await unrecorded(c.db, c.part.id, c.trees)).length) return;
     const trees = [
       { wt: c.wt, full: "", base: c.base, head: await headOf(c.wt) },
       ...(await changedSubs(c)).map((s) => ({ wt: s.tree.wt as Worktree, full: s.tree.full, base: s.base, head: s.head })),
@@ -3451,6 +3489,8 @@ export function createLoop(opts: LoopOptions) {
       const after = await untracked();
       writeSetupMark(c.wt, { hash, files: after.filter(kept), changed: tracked, complete: fresh || after.every(kept) });
       green = true;
+      // Only the setup mark names the new files of setup.
+      await markMade(c, readMadeMark(c.wt).changed);
     } finally {
       if (!green) writeSetupMark(c.wt, { hash: "", files: await files().catch(() => [...old]) });
     }
@@ -4445,6 +4485,10 @@ export function createLoop(opts: LoopOptions) {
       );
       pre = (await headsOf(c.trees, baseOf(t, part))).map((h) => ({ ...h, partBase: own.get(h.taskRepo) }));
       patchStep(db, row, { update: updateDetail.parse({ repos: [], preHeads: pre }) });
+      // followGitlinks resets a submodule that the rows do not list as changed, so a commit that no row holds stops the update.
+      const lost = (await unrecorded(db, part.id, c.trees)).find((x) => x.row.role !== "main" && !changedIds.has(x.row.id));
+      if (lost)
+        throw new UpdateAbort(`${lost.full} has a commit that the task does not have yet. Click Continue to check it, then update again`);
       // part-session.md section 2.13: the resolve runs fork the part session only when its guard holds now. A conflict stop moves HEAD.
       let joined = review.sessionGates.resolve && (await sessionOf(c, "resolve", false)).why === null;
       // Step 2: the fetched head of each base. A PR that Bitbucket reports with conflicts takes the update too.
@@ -5317,23 +5361,35 @@ export function createLoop(opts: LoopOptions) {
           }
           const patch = await undo(c.trees, db, id, last);
           const ref = await backupPart(c.trees, id, part.ord);
-          await resetToStart(c.trees, c.base, starts);
-          return db.transaction((): string | null => {
+          // A push or a close can come before the transaction. A part that does not start again keeps its commits.
+          const heads = await headsOf(c.trees, null);
+          const back = () => resetToPre(c.trees, heads);
+          const mark = db.transaction((): string | null => {
             const cur = taskRow(db, id) as TaskRow;
             if (cur.state !== "implementing" && cur.state !== "stopped") return TASK_STATE_TEXT[cur.state];
             const unpushed = parts(db, id).find((p) => p.id === partId)?.pushed === null && !db.query(Q.pushedPr).get({ part: partId });
             const r = advancePart(db, { task: id, version: cur.version, part: partId }, { type: "RESTART" }, { unpushed }, now());
             if (r.status !== 200) return r.error;
             stopSends(db, id, partId, now());
-            const mark = insertStep(db, { task: id, part: partId, kind: "commit", item: "restart", state: "ok" }, now());
+            const step = insertStep(db, { task: id, part: partId, kind: "commit", item: "restart", state: "ok" }, now());
             const notes = [`Started again from the part base. The old head is at ${ref}.`];
             if (patch) notes.push(`The work that was not committed is in the patch ${patch}.`);
-            endStep(db, mark, "ok", { notes }, now());
+            endStep(db, step, "ok", { notes }, now());
             db.query(Q.restartPart).run({ id: partId, now: now() });
             db.query(Q.dropPrs).run({ part: partId });
             dropReasons(db, id, partId, r.version);
             return null;
-          })();
+          });
+          let refused: string | null;
+          try {
+            await resetToStart(c.trees, id, c.base, starts);
+            refused = mark();
+          } catch (e) {
+            await back();
+            throw e;
+          }
+          if (refused) await back();
+          return refused;
         });
       } catch (e) {
         return conflict(db, id, `The app could not start ${partWord(t, part)} again: ${noUrl((e as Error).message)}`);
@@ -6256,7 +6312,8 @@ export function createLoop(opts: LoopOptions) {
     },
 
     // spec.md section 6.38, AC-PRG33: the new files that the last checks saw and that HEAD does not hold, also when they are gone now, and
-    // the untracked files on disk. Without the files of the app and of the setup and check commands. A push does not send them.
+    // the untracked files on disk. Without the files of the app and of the setup and check commands, unless their content changed after the
+    // commands (AC-PRG47). A push does not send them.
     async leftFiles(db: Database, id: number, partId: number): Promise<string[]> {
       const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow);
       const own = appFiles(c);
@@ -6273,7 +6330,7 @@ export function createLoop(opts: LoopOptions) {
           if (!held.has(t.full ? p.slice(t.full.length + 1) : p)) out.add(p);
         }
       }
-      for (const p of rest) out.add(p);
+      for (const p of [...rest, ...(await rewrittenFiles(c))]) out.add(p);
       return [...out].sort();
     },
 

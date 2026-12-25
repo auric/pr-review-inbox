@@ -11,7 +11,7 @@ import { git } from "../../src/server/review/git";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
-import { createPrOpener } from "../../src/server/tasks/pr";
+import { createPrOpener, strayText } from "../../src/server/tasks/pr";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
@@ -269,6 +269,25 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect(s.flow().slice(-2)).toEqual(["push:PROJ/other:ok", "push:PROJ/app:ok"]);
       expect(rowOf(dto(s), "lib").pointer).toBe("merged_commit");
       expect(rowOf(dto(s), "other")).toMatchObject({ state: "pushed", remotePr: null });
+    },
+    SLOW,
+  );
+
+  test(
+    "the pointer move pushes nothing while the parent names a commit of another submodule that is on no server (spec.md AC-PRG46)",
+    async () => {
+      const { s, op, lib, appHead } = await merged({ other: "late" });
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      const other = rowOf(dto(s), "other");
+      // The row of that commit was lost.
+      s.db.query("UPDATE task_pr SET head = base_commit WHERE id = $id").run({ id: other.id as number });
+      expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      expect((await appRemoteHead(s)).trim()).toBe(appHead);
+      expect(rowOf(dto(s), "lib")).toMatchObject({
+        pointer: "task_branch",
+        error: strayText("PROJ/app", "PROJ/other", other.head as string),
+      });
     },
     SLOW,
   );

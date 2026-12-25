@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The PR grant (docs/plans/review-v2/pr-grant.md, spec.md section 6.38): "Open the PRs when they are ready" of the plan approval. After
-// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G13 hold. Every state follows from the
+// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G15 hold. Every state follows from the
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -31,14 +31,20 @@ const Q = {
   tried: `SELECT json_extract(detail_json, '$.notes[0]') AS note FROM task_step WHERE part = $part AND kind IN ('push', 'pr')
     ORDER BY id DESC LIMIT 1`,
   // The newest follow-up after the last "Start again". lost: a Stop undid it, or it never ended ok. A row with nothing to fix lost nothing.
+  // unchanged: it ended ok and changed no file. A fix row stores no result, so its missing commit tells.
   request: `SELECT state = 'failed' AS failed, (state IN ('cancelled', 'failed') OR json_extract(detail_json, '$.undone') = 1)
-      AND COALESCE(json_extract(detail_json, '$.notes[0]'), '') <> $none AS lost
+      AND COALESCE(json_extract(detail_json, '$.notes[0]'), '') <> $none AS lost,
+      state = 'ok' AND COALESCE(json_extract(detail_json, '$.instruct.result') = 'no_change', NOT EXISTS (SELECT 1 FROM task_step c
+        WHERE c.part = $part AND c.kind = 'commit' AND c.id > task_step.id)) AS unchanged
     FROM task_step WHERE part = $part AND ${FOLLOW} AND id > ${MARK} ORDER BY id DESC LIMIT 1`,
   assumed: "SELECT 1 FROM task_question WHERE task = $task AND part = $part AND source = 'loop' AND state = 'assumed'",
-  // TaskDto.needsBase (tasks.ts needsBaseOf) reads only the newest steps, so this query reads all of them.
-  asked: `SELECT 1 FROM task_step s WHERE s.task = $task AND json_extract(s.detail_json, '$.needsBase') IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM task_step u WHERE u.task = s.task AND u.id >= s.id AND u.kind = 'update' AND u.state = 'ok'
+  // TaskDto.needsBase (tasks.ts needsBaseOf) reads only the newest steps of the task, so this query reads all steps of the part.
+  asked: `SELECT 1 FROM task_step s WHERE s.part = $part AND json_extract(s.detail_json, '$.needsBase') IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM task_step u WHERE u.part = s.part AND u.id >= s.id AND u.kind = 'update' AND u.state = 'ok'
       AND COALESCE(json_extract(u.detail_json, '$.update.undone'), 0) = 0)`,
+  // The part below, whose branch is the target of the PR.
+  lower: `SELECT 1 FROM task_part p JOIN task_part l ON l.id = p.after_part WHERE p.id = $part AND p.base_branch = l.branch
+    AND l.state IN ('declined', 'abandoned')`,
   // The plan tasks of the part that a build run moved to the checklist (loop.ts moveOutside).
   moved: `SELECT 1 FROM task_external e JOIN task_part p ON p.task = e.task AND p.ord = e.part WHERE p.id = $part
     AND e.plan_task IS NOT NULL`,
@@ -50,7 +56,7 @@ const Q = {
   questions:
     "SELECT json_extract(payload_json, '$.text') AS text FROM review_item WHERE run = $run AND kind = 'question' AND status = 'new'",
   // The row of loop.ts Q.lastGate. ran: its commands that ran.
-  gate: `SELECT json_extract(detail_json, '$.head') AS head, (SELECT COUNT(*) FROM json_each(detail_json, '$.commands') c
+  gate: `SELECT (SELECT COUNT(*) FROM json_each(detail_json, '$.commands') c
       WHERE COALESCE(json_extract(c.value, '$.skipped'), 0) = 0) AS ran
     FROM task_step WHERE part = $part AND kind = 'check' AND item NOT IN ('setup', 'base') ORDER BY id DESC LIMIT 1`,
   lastStep: "SELECT MAX(id) AS id FROM task_step WHERE task = $task",
@@ -61,12 +67,14 @@ type Part = Parameters<typeof prRows>[2] & { ord: number; kind: PartKind; blocke
 // row that failed or a wait of another kind. questions, problems, folder: TaskPartDto.grantQuestions, grantProblems, and grantFolder.
 // failed: the opening failed at the current commit.
 type Hold = { text: string | null; questions?: string[]; problems?: string[]; folder?: string; failed?: boolean };
-// gate: the last gate row, null for none. stamp: it differs when the task moved.
-type Ready = { t: TaskRow; part: Part; rows: PrRow[]; gate: { head: string | null; ran: number } | null; stamp: string };
+// gate: the last gate row, null for none. unchanged: of Q.request. stamp: it differs when the task moved.
+type Ready = { t: TaskRow; part: Part; rows: PrRow[]; gate: { ran: number } | null; unchanged: boolean; stamp: string };
 
 const HOLD = {
   stopped: "You stopped a request for this part. Send it again, or open the PR.",
   unfinished: "A request for this part did not finish. Send it again, or open the PR.",
+  unchanged: "Claude changed no file for your last request. Look at the answer, or open the PR.",
+  lower: "The PR of the part below this one was declined. Look at that part first, or open the PR.",
   assumed: "Claude made a decision during the build. Look at it, then open the PR.",
   base: GRANT_BASE,
   moved: "Claude moved a plan task to your checklist. Look at it, then open the PR.",
@@ -78,7 +86,6 @@ const HOLD = {
   setup: "The setup is not up to date. Click Run the checks again in More, or open the PR.",
   checks: "The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR.",
   review: "The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR.",
-  head: "The task folder is not at the commit of this part. Look at the change, then open the PR.",
   pushed: "A branch of this part is on the server already. Look at the change, then open the PR.",
   same: "A repository of this part has no change to push. Look at the change, then open the PR.",
   broken: "The app could not check this part. Look at the change, then open the PR.",
@@ -130,12 +137,18 @@ export function createGrant(deps: GrantDeps) {
     // G2
     if (!rowDto(db, t, me()).progress.waits.some((w) => w.part === partId && w.kind === "open-pr")) return { text: null };
     // G14
-    const request = db.query(Q.request).get({ part: partId, none: NO_POINTS }) as { failed: number; lost: number } | null;
+    const request = db.query(Q.request).get({ part: partId, none: NO_POINTS }) as {
+      failed: number;
+      lost: number;
+      unchanged: number;
+    } | null;
     if (request?.lost) return { text: request.failed ? HOLD.unfinished : HOLD.stopped };
+    // G15
+    if (db.query(Q.lower).get({ part: partId })) return { text: HOLD.lower };
     // G6
     if (db.query(Q.assumed).get({ task: id, part: partId })) return { text: HOLD.assumed };
     // G7
-    if (db.query(Q.asked).get({ task: id })) return { text: HOLD.base };
+    if (db.query(Q.asked).get({ part: partId })) return { text: HOLD.base };
     // G11
     if (db.query(Q.moved).get({ part: partId })) return { text: HOLD.moved };
     // G8. The main row has no "same", so its base commit tells.
@@ -145,7 +158,7 @@ export function createGrant(deps: GrantDeps) {
     if (rows.some((r) => !r.head || r.same || (r.role === "main" && r.head === base))) return { text: HOLD.same };
     const { id: step } = db.query(Q.lastStep).get({ task: id }) as { id: number };
     const gate = db.query(Q.gate).get({ part: partId }) as Ready["gate"];
-    return { t, part, rows, gate, stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]) };
+    return { t, part, rows, gate, unchanged: !!request?.unchanged, stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]) };
   }
 
   // AC-PRG42: an opening that ended between two steps, such as at an app end, has no failed row. null: a failed row has its error.
@@ -166,15 +179,6 @@ export function createGrant(deps: GrantDeps) {
       ...(rest ? [`Not pushed: ${rest}.`] : []),
       "Open the PR to go on.",
     ].join(" ");
-  }
-
-  // G5: the setup, the checks, and the own review are done at the commit that the push sends. A spec part has no gate row. A part with no
-  // gate row at all has no command, which G10 tells.
-  async function undone(db: Database, g: Ready): Promise<string | null> {
-    const due = await loop.dueWork(db, g.t.id, g.part.id);
-    if (due) return HOLD[due];
-    if (g.part.kind === "spec" || !g.gate || g.gate.head === g.rows.find((r) => r.role === "main")?.head) return null;
-    return HOLD.head;
   }
 
   // G12: an own review covers the pushed commit of each row, it is complete, its check step confirmed or refuted each blocker and major
@@ -254,10 +258,13 @@ export function createGrant(deps: GrantDeps) {
       const cur = guards(db, id, partId);
       return typeof cur === "string" || !("stamp" in cur) || cur.stamp !== g.stamp;
     };
-    const due = await undone(db, g);
+    // G5: the setup, the checks, and the own review are done at HEAD of each repository, and the rows hold that HEAD.
+    const due = await loop.dueWork(db, id, partId);
     const files = due ? null : await leftOut(db, g);
     if (moved()) return "again";
-    if (due) return { text: due };
+    if (due) return { text: HOLD[due] };
+    // G14. After G5: a request whose commit failed has work left.
+    if (g.unchanged) return { text: HOLD.unchanged };
     const hold = unreviewed(db, g) ?? files;
     if (hold) return hold;
     const repos = unchecked(g);

@@ -33,7 +33,7 @@ import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } fro
 import type { Settings } from "../settings";
 import { endStep, insertStep } from "./implement";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
-import { commitGitlink, keepLeft, leaveOf, noMergeText, pointerTarget } from "./pointer";
+import { commitGitlink, keepLeft, leaveOf, noMergeText, onServer, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
 import { failedText, type PushInput, type PushResult, pushRefusal, pushTaskBranch } from "./push";
 import { fullPath, type PrRow, prRows, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
@@ -142,6 +142,7 @@ const Q = {
   pointed: "UPDATE task_pr SET pointer_state = 'merged_commit', error = NULL WHERE id = $id",
   // After the pointer move, the merge commit is the base of the submodule and its head (spec.md section 6.16.6, Changed repositories).
   moved: "UPDATE task_repo SET pinned = $commit, base_commit = $commit WHERE id = $id",
+  startCommit: "SELECT base_commit FROM task_pr WHERE part = $part AND task_repo = $repo",
   // The commits that the move left out are the choice of the user, and the backup ref keeps them. So no push and no Close waits for them.
   subHead: "UPDATE task_pr SET head = $commit, base_commit = $commit WHERE id = $id",
   partHead: "UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id",
@@ -389,6 +390,10 @@ const waitsText = (r: PrRow, rows: readonly PrRow[]) =>
     ? `${nameOf(r)} waits, because the PR of ${r.waits} is declined and its new commits are not on the server. Open that PR again, then try again.`
     : `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`;
 
+// spec.md AC-PRG46: a commit that nobody can fetch. "Run the checks again" records a commit that the rows do not hold.
+export const strayText = (parent: string, sub: string, commit: string) =>
+  `Nothing was pushed. ${parent} points at commit ${commit.slice(0, 12)} of ${sub}, which is not on the server. Click Run the checks again in More, then try again. If this comes back, push that commit to a branch of ${sub}.`;
+
 // ps6-ps7-plan.md section 1 item 7: the most time that "Push to <branch>" waits for one sync cycle.
 export const SYNC_WAIT_MS = 60_000;
 
@@ -505,13 +510,12 @@ export function createPrOpener(deps: OpenPrDeps) {
       return fail(409, writeProblem(e, "create", { project: t.project, repo: t.repo }).sentence);
     }
     // spec.md section 6.16.7: the pre-flight runs again before each push.
-    const pf = await beforePush(
-      db,
-      t,
-      part,
-      prRows(db, t, part).filter((r) => r.role === "main"),
-    );
+    const main = prRows(db, t, part).filter((r) => r.role === "main");
+    const pf = await beforePush(db, t, part, main);
     if (pf) return fail(409, pf.text);
+    const want = main.map((r) => r.taskRepo);
+    const stray = await strayPointer(db, id, part.id, want);
+    if (stray) return fail(409, stray.text);
     let r: PushResult;
     try {
       const dataDir = longPath(deps.review.dataDir);
@@ -653,11 +657,54 @@ export function createPrOpener(deps: OpenPrDeps) {
     return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
-  // AC-PRG16: the PR grant has one try per part. This failed push step of the main row uses it, and the row shows its sentence.
-  function refuse(db: Database, id: number, partId: number, text: string) {
-    const main = fresh(db, id, partId).rows.find((r) => r.role === "main") as PrRow;
-    endStep(db, insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(main) }, now()), "failed", { notes: [text] }, now());
+  // AC-PRG16: the PR grant has one try per part. This failed push step of the main row, or of row, uses it, and the row shows its sentence.
+  function refuse(db: Database, id: number, partId: number, text: string, row?: PrRow) {
+    const r = row ?? (fresh(db, id, partId).rows.find((x) => x.role === "main") as PrRow);
+    db.transaction(() => {
+      endStep(db, insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now()), "failed", { notes: [text] }, now());
+      if (r.role !== "main") db.query(Q.subFailed).run({ part: partId, repo: r.taskRepo, error: text });
+    })();
     changed(id);
+  }
+
+  // spec.md AC-PRG46: each submodule pointer that the commits of want bring is the head that goes out in the same list, a commit that the
+  // app pushed, the start or merged commit of its row, or a commit on the server of the submodule. Returns the first other pointer. It
+  // runs before the first push, so then no repository gets one. A submodule that the task does not know has no address to ask.
+  async function strayPointer(
+    db: Database,
+    id: number,
+    partId: number,
+    want: readonly number[],
+  ): Promise<{ row: PrRow; text: string } | null> {
+    const { t, part, rows } = fresh(db, id, partId);
+    const repos = taskRepos(db, t);
+    const dir = longPath(deps.review.dataDir);
+    const { env } = gitSetup(dir);
+    const start = (repo: number) => (db.query(Q.startCommit).get({ part: partId, repo }) as { base_commit: string } | null)?.base_commit;
+    for (const row of rows) {
+      const from = row.role === "main" ? (part.base_commit ?? t.base_commit) : start(row.taskRepo);
+      if (!want.includes(row.taskRepo) || !row.head || row.head === row.pushed || !from) continue;
+      try {
+        for (const { path, head } of await gitlinksOf(cachePath(dir, { project: row.project, repo: row.repo, id }), env, from, row.head)) {
+          const sub = repos.find((r) => r.role === "submodule" && r.parent === row.taskRepo && r.path === path);
+          const src = sub && sourceOf(repos, sub);
+          if (!sub || !src?.project || !src.repo) continue;
+          const kid = rows.find((r) => r.taskRepo === sub.id);
+          if (kid && (head === kid.pushed || head === start(sub.id) || (head === kid.head && want.includes(sub.id)))) continue;
+          const at = { id: sub.id, project: src.project, repo: src.repo };
+          const name = nameOf(at);
+          if (kid && head === kid.head && kid.state !== "merged") return { row, text: waitsText({ ...row, waits: name }, rows) };
+          if (!(await onServer(dir, id, at, await deps.review.taskRemote(at.project, at.repo), head)))
+            return { row, text: strayText(nameOf(row), name, head) };
+        }
+      } catch (e) {
+        return {
+          row,
+          text: `Nothing was pushed. The app could not check the submodules of ${nameOf(row)}. ${noUrl((e as Error).message)}`,
+        };
+      }
+    }
+    return null;
   }
 
   function storePush(db: Database, r: PrRow) {
@@ -742,15 +789,19 @@ export function createPrOpener(deps: OpenPrDeps) {
     // The repair can commit in the main repository, whose merged PR takes no commit.
     if (fresh(db, id, partId).part.state !== "merged") await matchBase(db, id, partId);
     // A row with its PR cannot be in the list, but its new commits must not stop the push of its parent.
+    const all = fresh(db, id, partId).rows;
+    const listed = all.filter((r) => want.includes(r.taskRepo));
+    const kids = childPushes(all, listed).filter((r) => r.remotePr !== null);
+    const list = [...want, ...kids.map((r) => r.taskRepo)];
+    const stray = await strayPointer(db, id, partId, list);
+    if (stray) return !grant || grant.holds() ? refuse(db, id, partId, stray.text, stray.row) : undefined;
     const { rows } = fresh(db, id, partId);
     // AC-PRG32: no push of a commit that the checks and the own review did not see. No await may come between here and the first push.
     if (grant && rows.some((r) => r.head !== grant.heads.get(r.taskRepo))) return refuse(db, id, partId, EOL_AFTER_CHECKS);
     if (grant && !grant.holds()) return;
-    const listed = rows.filter((r) => want.includes(r.taskRepo));
-    const kids = childPushes(rows, listed).filter((r) => r.remotePr !== null);
     // AC-PRG36: under the grant, no push and no create follows a Stop, and none sends another commit than the checked one.
     const halted = () => !!grant && (grant.stopped() || fresh(db, id, partId).rows.some((r) => r.head !== grant.heads.get(r.taskRepo)));
-    await pushRows(db, id, partId, [...want, ...kids.map((r) => r.taskRepo)], halted);
+    await pushRows(db, id, partId, list, halted);
     const provider = await deps.settings.provider().catch(() => null);
     const urls = new Map<number, string>();
     let opened = 0;
@@ -1016,13 +1067,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     // The push of the parent with its lease. Its commit can also move the pin of another submodule, which goes first.
     const f = fresh(db, id, partId);
     const main = f.rows.find((r) => r.role === "main") as PrRow;
-    const kids = childPushes(f.rows, [main]);
-    const kidFailed = await pushRows(
-      db,
-      id,
-      partId,
-      kids.map((r) => r.taskRepo),
-    );
+    const kids = childPushes(f.rows, [main]).map((r) => r.taskRepo);
+    const stray = await strayPointer(db, id, partId, [...kids, main.taskRepo]);
+    const kidFailed = stray ? { error: stray.text } : await pushRows(db, id, partId, kids);
     if (kidFailed) {
       db.query(Q.pointerError).run({ id: taskPr, error: kidFailed.error });
       return;
@@ -1069,6 +1116,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (!want.length) return null;
     const pf = await beforePush(db, t, part, rows);
     if (pf) return conflict(db, t.id, pf.text);
+    const stray = await strayPointer(db, t.id, part.id, want);
+    if (stray) return conflict(db, t.id, stray.text);
     const failed = await pushRows(db, t.id, part.id, want);
     return failed ? (failed.git ? { status: 502, error: failed.error } : conflict(db, t.id, failed.error)) : null;
   }
@@ -1306,18 +1355,17 @@ export async function partDiff(
 
 type SubChange = { row: TaskRepoRow; full: string; project: string; repo: string; cache: string; base: string; head: string };
 
-// The gitlinks that base..head moves in cache. git-diff(1) --raw: mode 160000 on both sides is a gitlink. A new or removed submodule
-// has no old or new commit, so it stays out.
-async function gitlinkMoves(cache: string, env: Record<string, string>, base: string, head: string) {
+// The gitlinks at head that base..head moves or adds in cache. git-diff(1) --raw: mode 160000 is a gitlink. base null: no gitlink before.
+async function gitlinksOf(cache: string, env: Record<string, string>, base: string, head: string) {
   const out = await git([`--git-dir=${cache}`, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head], {
     env,
     timeoutMs: DIFF_MS,
   });
   const f = out.split("\0");
-  const moves: { path: string; base: string; head: string }[] = [];
+  const moves: { path: string; base: string | null; head: string }[] = [];
   for (let i = 0; i + 1 < f.length; i += 2) {
-    const m = /^:160000 160000 ([0-9a-f]+) ([0-9a-f]+) M$/.exec(f[i] as string);
-    if (m) moves.push({ path: f[i + 1] as string, base: m[1] as string, head: m[2] as string });
+    const m = /^:(\d{6}) 160000 ([0-9a-f]+) ([0-9a-f]+) [AMT]$/.exec(f[i] as string);
+    if (m) moves.push({ path: f[i + 1] as string, base: m[1] === "160000" ? (m[2] as string) : null, head: m[3] as string });
   }
   return moves;
 }
@@ -1335,10 +1383,11 @@ export async function movedSubs(
   const main = rows.find((r) => r.role === "main");
   const out: SubChange[] = [];
   const walk = async (parent: TaskRepoRow, at: string, from: string, to: string) => {
-    for (const l of await gitlinkMoves(at, env, from, to)) {
+    for (const l of await gitlinksOf(at, env, from, to)) {
       const row = rows.find((r) => r.role === "submodule" && r.parent === parent.id && r.path === l.path && r.access === "edit");
       const src = row && sourceOf(rows, row);
-      if (!row || !src?.project || !src.repo) continue;
+      // A new submodule has no old commit to compare with.
+      if (!row || !l.base || !src?.project || !src.repo) continue;
       const c = cachePath(dir, { project: src.project, repo: src.repo, id: task });
       out.push({ row, full: fullPath(rows, row), project: src.project, repo: src.repo, cache: c, base: l.base, head: l.head });
       await walk(row, c, l.base, l.head).catch(() => undefined);

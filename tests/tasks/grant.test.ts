@@ -153,6 +153,9 @@ describe("the PR grant (spec.md section 6.38)", () => {
         state: "running" | "ok" | "failed" | "cancelled",
         detail: Parameters<typeof patchStep>[2] = {},
       ) => patchStep(s.db, insertStep(s.db, { task: s.task, part, kind, item: "x", state }), detail);
+      // The part of the detail that the guard reads.
+      const ended = (result: "no_change" | "done") =>
+        ({ instruct: { text: "Why?", part, blockedBefore: null, result } }) as unknown as Parameters<typeof patchStep>[2];
       const last = (s.db.query("SELECT MAX(id) AS id FROM task_step").get() as { id: number }).id;
       // The row of asks.ts assume.
       const assume = (source: "loop" | "interview", p: number | null) =>
@@ -237,12 +240,36 @@ describe("the PR grant (spec.md section 6.38)", () => {
           () => run("UPDATE repo_task_settings SET commands_json = $c", { c: commands }),
           "The setup is not up to date. Click Run the checks again in More, or open the PR.",
         ],
-        // The last checks saw another commit than the one that the push would send.
+        // AC-PRG45: HEAD is a commit that the row does not hold.
         [
           "G5 part head",
           () => run("UPDATE task_part SET head = $h", { h: "1".repeat(40) }),
           () => run("UPDATE task_part SET head = $h", { h: head }),
-          "The task folder is not at the commit of this part. Look at the change, then open the PR.",
+          checksDue,
+        ],
+        [
+          "G14 request without a change",
+          () => step("instruct", "ok", ended("no_change")),
+          dropSteps,
+          "Claude changed no file for your last request. Look at the answer, or open the PR.",
+        ],
+        [
+          "G15 lower PR declined",
+          () => {
+            run(
+              `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+              VALUES ($t, 2, 'single', 'Low', 'feature/low', 'main', 'declined', 1, 1)`,
+              { t: s.task },
+            );
+            run("UPDATE task_part SET base_branch = 'feature/low', after_part = (SELECT id FROM task_part WHERE ord = 2) WHERE id = $p", {
+              p: part,
+            });
+          },
+          () => {
+            run("UPDATE task_part SET base_branch = 'main', after_part = NULL");
+            run("DELETE FROM task_part WHERE ord = 2");
+          },
+          "The PR of the part below this one was declined. Look at that part first, or open the PR.",
         ],
         [
           "G6 assumed",
@@ -254,6 +281,25 @@ describe("the PR grant (spec.md section 6.38)", () => {
           "G7 newer base",
           () => step("implement", "ok", { needsBase: { reason: "It needs the new API." } }),
           dropSteps,
+          "Claude asked for a newer base. Update from the base branch, or open the PR.",
+        ],
+        // AC-PRG48: the update of another part brings no base to this one.
+        [
+          "G7 update of another part",
+          () => {
+            step("implement", "ok", { needsBase: { reason: "It needs the new API." } });
+            run(
+              `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+              VALUES ($t, 2, 'single', 'Two', 'feature/two', 'main', 'pr_open', 1, 1)`,
+              { t: s.task },
+            );
+            const two = (s.db.query("SELECT id FROM task_part WHERE ord = 2").get() as { id: number }).id;
+            insertStep(s.db, { task: s.task, part: two, kind: "update", item: "U1", state: "ok" });
+          },
+          () => {
+            dropSteps();
+            run("DELETE FROM task_part WHERE ord = 2");
+          },
           "Claude asked for a newer base. Update from the base branch, or open the PR.",
         ],
         [
@@ -366,6 +412,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
       ask("discarded");
       ask("accepted");
       step("instruct", "cancelled");
+      step("instruct", "ok", ended("no_change"));
+      step("instruct", "ok", ended("done"));
       step("instruct", "cancelled", { notes: [NO_POINTS] });
       write();
       setGate(JSON.stringify({ ...JSON.parse(gate.d), madeNew: ["src/gen.ts"] }));
@@ -1117,6 +1165,309 @@ describe("the PR grant (spec.md section 6.38)", () => {
         await w.rest(() => held(s) !== undefined);
         expect([opening(s), held(s)]).toEqual([[], "No own review covers the newest commit. Look at the change, then open the PR."]);
       }
+    },
+    SLOW,
+  );
+
+  test(
+    "a failed own review that never reached Claude is no failure that lets Continue go on without a review (AC-PRG43)",
+    async () => {
+      const bad = { exitCode: 3, stderr: "boom" };
+      const s = await multiTask({ forge: true, seq: { review: [bad, bad] } });
+      s.db.query("UPDATE task_part SET state = 'implementing'").run();
+      s.loop.build(s.db, s.task);
+      await s.loop.idle(s.task);
+      // The kind of a run whose folder the app could not prepare (jobs.ts).
+      s.db.query("UPDATE review_run SET error_kind = 'workspace' WHERE kind = 'review'").run();
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(s.blocked()?.text).toStartWith("Needs you: the own review of part 1 failed. ");
+    },
+    SLOW,
+  );
+
+  const tell = async (s: S, text = "Do it.") => {
+    expect(s.loop.instruct(s.db, s.task, { ...version(s), text } as Parameters<typeof s.loop.instruct>[2]).status).toBe(202);
+    await s.loop.idle(s.task);
+  };
+  const checksAgain = async (s: S) => {
+    expect(s.loop.resume(s.db, s.task, { ...version(s), option: "checks", part: s.part().id }).status).toBe(202);
+    await s.loop.idle(s.task);
+  };
+  type M = Awaited<ReturnType<typeof multiTask>>;
+  const subRow = (s: S, repo: string) =>
+    s.db
+      .query(
+        "SELECT p.id, p.head, p.pushed, p.error FROM task_pr p JOIN task_repo r ON r.id = p.task_repo WHERE COALESCE(r.repo, r.path) = $repo",
+      )
+      .get({ repo }) as { id: number; head: string; pushed: string | null; error: string | null } | null;
+  // The commit of a submodule that the branch of the main repository on the server points at.
+  const pointer = async (s: M, path: string) =>
+    (await git(["--git-dir", s.m.app.remote, "ls-tree", `refs/heads/${BRANCH}`, path], { env: s.m.app.env })).trim().split(/\s/)[2];
+  const inTree = (w: { repo: string; env: Record<string, string> }, ...args: string[]) =>
+    git(["-C", w.repo, "-c", "user.name=Ada Example", "-c", "user.email=ada@example.invalid", ...args], { env: w.env }).then((x) =>
+      x.trim(),
+    );
+
+  for (const path of ["lib", "other"] as const)
+    test(
+      `a lock stops the main commit after the commit of the submodule ${path}: the commit gets its row, its review, and its push (AC-PRG45)`,
+      async () => {
+        const s = await reviewed(await multiTask({ forge: true, other: "late" }));
+        const lock = join((await s.wt()).admin, "index.lock");
+        const flag = join(s.root, "lock-now");
+        writeFileSync(
+          join(s.root, "check.ts"),
+          `import { existsSync, rmSync, writeFileSync } from "node:fs";
+          if (existsSync(${JSON.stringify(flag)})) { rmSync(${JSON.stringify(flag)}); writeFileSync(${JSON.stringify(lock)}, ""); }
+          console.log("1 pass");`,
+        );
+        writeFileSync(flag, "");
+        s.scenario({ "implement:instruct": [{ writes: [{ path: `repo/${path}/${path}.c`, text: "int changed = 3;\n" }] }] });
+        await tell(s);
+        expect(s.blocked()).not.toBeNull();
+        rmSync(lock);
+        s.loop.resume(s.db, s.task, version(s));
+        await s.loop.idle(s.task);
+        expect(await s.loop.dueWork(s.db, s.task, s.part().id)).toBe("checks");
+        await checksAgain(s);
+        const head = await inTree((await s.tree(path)).wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>, "rev-parse", "HEAD");
+        expect([subRow(s, path)?.head, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([head, null]);
+        expect(s.db.query("SELECT 1 FROM review_run WHERE kind = 'review' AND idem_key LIKE $k").get({ k: `%${head}%` })).not.toBeNull();
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => s.part().state === "pr_open" || held(s) !== undefined);
+        expect([held(s), await pointer(s, path)]).toEqual([undefined, head]);
+        expect(await remoteHead(path === "lib" ? s.m.lib : (s.other as NonNullable<M["other"]>))).toBe(head);
+      },
+      SLOW,
+    );
+
+  test(
+    "a hand commit in a submodule goes through Run the checks again and gets its row, its review, and its pointer (AC-PRG45)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const lib = (await s.tree("lib")).wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>;
+      writeFileSync(join(lib.repo, "lib.c"), "int lib = 77;\n");
+      await inTree(lib, "commit", "-q", "-am", "by hand");
+      const head = await inTree(lib, "rev-parse", "HEAD");
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect([opening(s), held(s)]).toEqual([
+        [],
+        "The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR.",
+      ]);
+      await checksAgain(s);
+      await w.rest(() => s.part().state === "pr_open");
+      expect([subRow(s, "lib")?.head, await pointer(s, "lib"), await remoteHead(s.m.lib)]).toEqual([head, head, head]);
+      expect(s.db.query("SELECT 1 FROM review_run WHERE kind = 'review' AND idem_key LIKE $k").get({ k: `%${head}%` })).not.toBeNull();
+    },
+    SLOW,
+  );
+
+  test(
+    "a hand commit in an added repository gets its row and one own review, and the reviewed main repository gets no second one (AC-PRG45)",
+    async () => {
+      const s = await reviewed(await addedTask({ built: true }));
+      const lib = (await s.trees()).find((x) => x.row.id === s.libRow)?.wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>;
+      writeFileSync(join(lib.repo, "lib.c"), "int lib = 77;\n");
+      await inTree(lib, "commit", "-q", "-am", "by hand");
+      const reviews = () => s.flow().filter((f) => f === "review:review:ok").length;
+      const before = reviews();
+      const old = subRow(s, "lib") as { id: number; head: string };
+      const done = [await inTree(lib, "rev-parse", "HEAD"), before + 1, null];
+      const now = async () => [subRow(s, "lib")?.head, reviews(), await s.loop.dueWork(s.db, s.task, s.part().id)];
+      await checksAgain(s);
+      expect(await now()).toEqual(done);
+      // The row is lost after the reviews of both heads. No review is left to start, so GO ends.
+      s.db.query("UPDATE task_pr SET head = $head WHERE id = $id").run({ head: old.head, id: old.id });
+      await checksAgain(s);
+      expect(await now()).toEqual(done);
+    },
+    SLOW,
+  );
+
+  // The row of the submodule as it was before its commit: the write of the row was lost.
+  const lostRow = async (s: M, text: string) => {
+    const old = subRow(s, "lib") as { id: number; head: string };
+    await s.commitMore({ "lib/lib.c": text });
+    const { head } = subRow(s, "lib") as { head: string };
+    s.db.query("UPDATE task_pr SET head = $head WHERE id = $id").run(old && { head: old.head, id: old.id });
+    return { old: old.head, head };
+  };
+  const NOWHERE = (head: string) =>
+    `Nothing was pushed. PROJ/app points at commit ${head.slice(0, 12)} of PROJ/lib, which is not on the server. Click Run the checks again in More, then try again. If this comes back, push that commit to a branch of PROJ/lib.`;
+
+  test(
+    "the user's click and a later push send nothing while a submodule pointer names a commit that is on no server (AC-PRG46)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = wire(s);
+      const first = await lostRow(s, "int lib = 3;\n");
+      const go = async () => {
+        const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+        await w.prs.idle(s.task);
+        return r.status;
+      };
+      const spy = spyPush();
+      expect(await go()).toBe(202);
+      spy.restore();
+      expect([spy.calls, creates(s), await remoteHead(s.m.app), await remoteHead(s.m.lib)]).toEqual([[], [], null, null]);
+      expect(s.steps().at(-1)).toMatchObject({ kind: "push", state: "failed", item: "PROJ/app", detail: { notes: [NOWHERE(first.head)] } });
+      // The advice of the sentence repairs it.
+      await checksAgain(s);
+      expect(subRow(s, "lib")?.head).toBe(first.head);
+      await click(s, w);
+      expect([await pointer(s, "lib"), await remoteHead(s.m.lib)]).toEqual([first.head, first.head]);
+
+      const { head: app } = s.part();
+      const next = await lostRow(s, "int lib = 4;\n");
+      const late = await w.prs.pushNow(s.db, s.task, s.part().id, version(s));
+      expect([late.status, (late as { error?: string }).error]).toEqual([409, NOWHERE(next.head)]);
+      expect([await remoteHead(s.m.app), await remoteHead(s.m.lib)]).toEqual([app, next.old]);
+      // The commit on a branch of the server is the other way out.
+      const lib = (await s.tree("lib")).wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>;
+      await git([`--git-dir=${lib.cache}`, "push", "-q", s.m.lib.remote, `${next.head}:refs/heads/by-hand`], { env: lib.env });
+      expect((await w.prs.pushNow(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      expect(await pointer(s, "lib")).toBe(next.head);
+    },
+    SLOW,
+  );
+
+  test(
+    "the route of one PR does not push the main repository before its changed submodule (AC-PRG46)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const r = await wire(s).prs.open(s.db, s.task, s.part().id, { ...version(s), reviewers: [] });
+      expect([r.status, (r as { error?: string }).error]).toEqual([409, "PROJ/app waits, because PROJ/lib is not on the server yet."]);
+      expect(await remoteHead(s.m.app)).toBeNull();
+    },
+    SLOW,
+  );
+
+  test(
+    "an update of the base that brings a new pointer does not stop the click (AC-PRG46)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true, other: "late" }));
+      const next = await remoteCommit(s.other as NonNullable<M["other"]>, "main", { "other.c": "int other = 2;\n" });
+      await remoteCommit(s.m.app, "main", { other: { gitlink: next } });
+      expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      await s.loop.idle(s.task);
+      await click(s, wire(s));
+      expect(await pointer(s, "other")).toBe(next);
+    },
+    SLOW,
+  );
+
+  for (const known of [true, false])
+    test(
+      `a pointer of a read-only nested submodule ${known ? "to a commit on its server opens" : "to a commit on no server stops the click"} (AC-PRG46)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        const deep = (await s.tree("lib/deep")).wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>;
+        const lib = (await s.tree("lib")).wt as typeof deep;
+        const at = known ? await remoteCommit({ remote: s.m.deep.remote, env: s.m.app.env }, "main", { "deep.txt": "deep 2\n" }) : "";
+        if (known) await git([`--git-dir=${deep.cache}`, "fetch", "-q", s.m.deep.remote, at], { env: deep.env });
+        else {
+          writeFileSync(join(deep.repo, "deep.txt"), "deep by hand\n");
+          await inTree(deep, "commit", "-q", "-am", "by hand");
+        }
+        if (known) await inTree(deep, "checkout", "-q", "--detach", at);
+        const head = await inTree(deep, "rev-parse", "HEAD");
+        // The user moves only the pointer, in both parents.
+        await inTree(lib, "update-index", "--cacheinfo", `160000,${head},deep`);
+        await inTree(lib, "commit", "-q", "-m", "by hand");
+        await reviewed(s);
+        const w = wire(s);
+        if (known) return click(s, w);
+        await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+        await w.prs.idle(s.task);
+        expect([await remoteHead(s.m.app), await remoteHead(s.m.lib), creates(s)]).toEqual([null, null, []]);
+        expect(s.steps().at(-1)?.detail.notes?.[0]).toStartWith(
+          `Nothing was pushed. PROJ/lib points at commit ${head.slice(0, 12)} of PROJ/deep,`,
+        );
+      },
+      SLOW,
+    );
+
+  test(
+    "Run the checks again repairs a lost row of the main repository (AC-PRG45)",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const old = s.part().head;
+      await s.commitMore({ "src/feature.ts": "export const feature = 'works better';\n" });
+      const { head } = s.part();
+      await reviewed(s);
+      s.db.query("UPDATE task_part SET head = $old").run({ old });
+      expect(await s.loop.dueWork(s.db, s.task, s.part().id)).toBe("checks");
+      await checksAgain(s);
+      expect([s.part().head, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([head, null]);
+    },
+    SLOW,
+  );
+
+  for (const by of ["setup", "check"] as const)
+    test(
+      `a file that a ${by} command made and Claude changed is not in the commit, so it stops the opening (AC-PRG47)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        const file = by === "setup" ? "conf.json" : "src/gen.ts";
+        if (by === "check") await s.commitMore({ [file]: "export const v = 1;\n" });
+        const flag = join(s.root, "once");
+        writeFileSync(flag, "");
+        const make = `import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+          if (existsSync(${JSON.stringify(flag)})) { rmSync(${JSON.stringify(flag)}); writeFileSync(${JSON.stringify(file)}, "one\\n"); }`;
+        const need = `const ok = !readFileSync("src/feature.ts", "utf8").includes("two") || readFileSync(${JSON.stringify(file)}, "utf8").includes("two");
+          console.log(ok ? "1 pass" : "FAIL no two"); process.exit(ok ? 0 : 1);`;
+        writeFileSync(join(s.root, "make.ts"), make);
+        writeFileSync(join(s.root, "check.ts"), by === "check" ? `${make}\n${need}` : `import { readFileSync } from "node:fs";\n${need}`);
+        if (by === "setup") {
+          const { c } = s.db.query("SELECT commands_json AS c FROM repo_task_settings").get() as { c: string };
+          const setup = { id: "s", name: "install", kind: "setup", argv: [process.execPath, join(s.root, "make.ts")], timeoutSec: 60 };
+          s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify([setup, ...JSON.parse(c)]) });
+        }
+        await reviewed(s);
+        s.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
+        const files = [{ path: `repo/${file}`, text: "two\n" }];
+        const feature = { path: "repo/src/feature.ts", text: "export const feature = 'works two';\n" };
+        const run = by === "setup" ? { writes: [...files, feature] } : { bash: [{ command: "bun gen.ts", files }], writes: [feature] };
+        s.scenario({ "implement:instruct": [run] });
+        await tell(s);
+        expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined);
+        const hold = `The checks used a new file that is not in the commit: ${file}. Look at it, then open the PR.`;
+        expect([opening(s), held(s)]).toEqual([[], hold]);
+        // A new run of the checks does not forget it.
+        await checksAgain(s);
+        await w.rest();
+        expect([opening(s), held(s)]).toEqual([[], hold]);
+      },
+      SLOW,
+    );
+
+  test(
+    "a request that changes no file holds the opening until a newer one does (AC-PRG48)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = wire(s);
+      s.scenario({ "implement:instruct": [{}] });
+      const input = { ...version(s), text: "Use blue." } as Parameters<typeof s.loop.instruct>[2];
+      expect(s.loop.instruct(s.db, s.task, input).status).toBe(202);
+      setGrant(s, true);
+      await s.loop.idle(s.task);
+      await w.rest(() => held(s) !== undefined);
+      expect([opening(s), held(s)]).toEqual([[], "Claude changed no file for your last request. Look at the answer, or open the PR."]);
+      const writes = [{ path: "repo/src/feature.ts", text: "export const feature = 'works in blue';\n" }];
+      s.scenario({ "implement:instruct": [{ writes }], review: [{ review: review([]) }] });
+      await tell(s, "Use blue now.");
+      await w.rest(() => s.part().state === "pr_open");
+      expect(creates(s)).toHaveLength(2);
     },
     SLOW,
   );

@@ -1453,6 +1453,25 @@ export async function startOf(db: Database, part: number, trees: readonly RepoTr
   return (at && (await gitlinkAt(up.wt, at, row.path))) || shared;
 }
 
+// spec.md section 6.38, AC-PRG45: the commit of a repository that the rows of this part hold, or its start commit without a row. A lock
+// that stops a commit step, or a commit by hand, leaves HEAD at another commit. null: the main repository has no base commit yet.
+async function recordedHead(db: Database, part: number, trees: readonly RepoTree[], t: RepoTree): Promise<string | null> {
+  if (t.row.role === "main") return (db.query(START.main).get({ part }) as { head: string | null } | null)?.head ?? null;
+  const pr = db.query(START.pr).get({ part, repo: t.row.id }) as { base_commit: string; head: string | null } | null;
+  return pr?.head && pr.head !== pr.base_commit ? pr.head : startOf(db, part, trees, t);
+}
+
+// The repositories of the part that the task changes and whose HEAD the rows do not hold. The next commitTask records them.
+export async function unrecorded(db: Database, part: number, trees: readonly RepoTree[]): Promise<RepoTree[]> {
+  const out: RepoTree[] = [];
+  for (const t of trees) {
+    if (!t.wt || (t.row.role !== "main" && t.row.access !== "edit")) continue;
+    const at = await recordedHead(db, part, trees, t);
+    if (at && at !== (await headOf(t.wt))) out.push(t);
+  }
+  return out;
+}
+
 // The new files of a shell step that StepDetail.bashFiles holds, and that context/failure.md of the next step lists.
 export const BASH_FILES_MAX = 20;
 export const bashLine = (p: string) => `Write ${p} with the Write tool, so it is committed.`;
@@ -1461,7 +1480,8 @@ const bashNote = (files: readonly string[]) =>
 
 // spec.md section 6.7, Commit: the path check first (without the folder outside repo/), because a check command can leave a link or a
 // denied file. It checks the tracked changes and the new files that the commit takes. Then commitStep with the user's name and email.
-// The step row holds the diff stat, the commit, and the new files that stay out. task_part.head moves to the commit.
+// The step row holds the diff stat, the commit, and the new files that stay out. task_part.head moves to the commit. A HEAD that the rows
+// do not hold is recorded too, also when there is nothing to commit (AC-PRG45).
 export async function commitTask(i: {
   db: Database;
   task: number;
@@ -1536,27 +1556,29 @@ export async function commitTask(i: {
   const subs: { tree: RepoTree; base: string; commit: string }[] = [];
   for (const t of trees ? deepestFirst(trees) : []) {
     if (t.row.role === "main" || !t.wt || t.row.access !== "edit") continue;
-    const from = await headOf(t.wt);
-    const base = (await startOf(i.db, i.part, trees ?? [], t)) ?? from;
-    const commit = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full));
-    if (!commit) continue;
+    const head = await headOf(t.wt);
+    const base = (await startOf(i.db, i.part, trees ?? [], t)) ?? head;
+    const from = (await recordedHead(i.db, i.part, trees ?? [], t)) ?? head;
+    const commit = (await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full))) ?? head;
+    if (commit === from) continue;
     await count(t.wt, from, commit);
     subs.push({ tree: t, base, commit });
   }
   const last = await headOf(i.wt);
-  const made = await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""));
-  if (!made && !subs.length) return { status: "empty" };
+  const from = (i.db.query(START.main).get({ part: i.part }) as { head: string | null }).head ?? last;
+  const commit = (await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""))) ?? last;
+  const moved = commit !== from;
+  if (!moved && !subs.length) return { status: "empty" };
   kept.push(...setupOut);
   kept.sort();
   const keptNote = kept.length
     ? `Not committed: ${kept.length} ${kept.length === 1 ? "file" : "files"} that your setup or check commands changed (${kept.slice(0, 3).join(", ")}${kept.length > 3 ? ` and ${kept.length - 3} more` : ""}).`
     : null;
-  const commit = made ?? last;
-  if (made) await count(i.wt, last, made);
+  if (moved) await count(i.wt, from, commit);
   const step = i.db.transaction(() => {
     const id = insertStep(i.db, { task: i.task, part: i.part, kind: "commit", item: i.item, state: "ok" }, now());
     const notes = [
-      ...(made ? [`Commit ${made}`] : []),
+      ...(moved ? [`Commit ${commit}`] : []),
       ...subs.map((s) => `Commit ${s.commit} in ${s.tree.full}`),
       ...(leftNote ? [leftNote] : []),
       ...(keptNote ? [keptNote] : []),
@@ -1574,7 +1596,7 @@ export async function commitTask(i: {
       });
     return id;
   })();
-  const commits = [...subs.map((s) => ({ repo: s.tree.row.id, commit: s.commit })), ...(made ? [{ repo: null, commit: made }] : [])];
+  const commits = [...subs.map((s) => ({ repo: s.tree.row.id, commit: s.commit })), ...(moved ? [{ repo: null, commit }] : [])];
   return { status: "committed", commit, step, commits };
 }
 

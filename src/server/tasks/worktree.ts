@@ -623,6 +623,21 @@ export function dropSetupMark(wt: Worktree) {
   else rmSync(setupMark(wt), { force: true });
 }
 
+// spec.md AC-PRG47: the command-made files at the end of the last setup or check commands, from the main repository root. at: a hash of
+// each content. changed: the files whose content changed between two runs of the commands, while git still lists them as changed. It lies
+// beside the setup mark, so a new worktree has none.
+const madeMark = (wt: Worktree) => join(wt.admin, "rl-made");
+const madeMarkJson = z.object({ at: z.record(z.string(), z.string()), changed: z.array(z.string()) });
+export type MadeMark = z.infer<typeof madeMarkJson>;
+export function readMadeMark(wt: Worktree): MadeMark {
+  try {
+    return madeMarkJson.parse(JSON.parse(readFileSync(madeMark(wt), "utf8")));
+  } catch {
+    return { at: {}, changed: [] };
+  }
+}
+export const writeMadeMark = (wt: Worktree, mark: MadeMark) => writeFileSync(madeMark(wt), JSON.stringify(mark));
+
 // sha256 of the setup commands in run order, argv and timeout of each (spec.md section 6.7). A changed list runs setup again.
 export const setupHash = (list: readonly Pick<TaskCommand, "argv" | "timeoutSec">[]) =>
   createHash("sha256")

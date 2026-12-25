@@ -371,13 +371,15 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click the button, or click Change.
 - Claude asked for a newer base branch, and you did not update yet. When the base has no new commits, look at the change and open the pull request.
 - You stopped the last request for the part, or it failed. Send it again, or open the pull request.
+- Claude changed no file for your last request, for example because it was a question. Look at the answer, then open the pull request.
+- The pull request of the part below was declined.
 - Claude moved a planned step to your checklist.
 - The app's own review did not finish.
 - The own review has an open question, or a possible blocker or major problem that it could not confirm. The Task view lists these problems and questions under the reason. "Show the points of the own review" goes to the full points. Answer a question in "Tell Claude".
 - The setup, the checks, or the own review are not up to date. Click "Run the checks again" in More.
 - You clicked "Go on without these fixes".
 - No own review covers the last commit, for example after an update from the base branch.
-- The checks used a new file that is not in the commit. The pull request will not have it. The Task view names the file and shows its folder with a copy button. If the file belongs to the change, tell Claude to add it.
+- The checks used a new file that is not in the commit. The pull request will not have it. The Task view names the file and shows its folder with a copy button. If the file belongs to the change, tell Claude to add it. The same holds for a file that your setup or check commands made and that Claude changed after them.
 - No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
 - The app corrected line endings after the checks.
 - You stopped or changed the task while the app opened its pull requests.

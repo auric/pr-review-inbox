@@ -300,10 +300,10 @@ const SQL = {
   openSends: `SELECT id, part FROM task_step WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct'
     AND state IN ('waiting', 'running')`,
   asksFrom: `SELECT a.value AS ask FROM task_step s, json_each(s.detail_json, '$.asks') a WHERE s.part = $part AND s.id >= $from`,
-  // The own reviews of one repository at one commit that failed for a reason of the review itself.
+  // The own reviews of one repository at one commit that failed for a reason of the review itself. workspace: the run did not reach Claude.
   reviewFails: `SELECT MAX(s.id) AS id, COUNT(*) AS n FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part
     AND s.kind = 'review' AND s.item = 'review' AND s.state = 'failed' AND r.idem_key LIKE $key
-    AND COALESCE(r.error_kind, '') NOT IN ('usage_limit', 'auth', 'restart')`,
+    AND COALESCE(r.error_kind, '') NOT IN ('usage_limit', 'auth', 'restart', 'workspace')`,
   reviewOk: `SELECT 1 FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.kind = 'review' AND s.item = 'review'
     AND s.state = 'ok' AND r.idem_key LIKE $key`,
   cancelSends: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)

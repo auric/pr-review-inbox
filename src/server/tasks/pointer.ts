@@ -45,6 +45,23 @@ export async function pointerTarget(
   return holds ? { commit } : { error: `The merge commit ${commit.slice(0, 12)} is not on ${sub.base} of ${name}.` };
 }
 
+// true: a branch or a tag on the server of the submodule holds the commit. The fetch prunes, so a deleted branch does not count.
+export async function onServer(
+  dataDir: string,
+  task: number,
+  sub: { id: number; project: string; repo: string },
+  remote: BranchRemote,
+  commit: string,
+): Promise<boolean> {
+  const ns = `refs/rl/task/${task}/server/${sub.id}`;
+  const specs = ["heads", "tags"].map((x) => `+refs/${x}/*:${ns}/${x}/*`);
+  const cache = await fetchInto(dataDir, sub.project, sub.repo, remote, specs, {}, true);
+  const { env } = gitSetup(longPath(dataDir));
+  // A commit that the cache does not have fails here, and the fetch would have brought it.
+  const refs = await git([`--git-dir=${cache}`, "for-each-ref", "--count=1", `--contains=${commit}`, ns], { env }).catch(() => "");
+  return refs.trim() !== "";
+}
+
 export const POINTER_LEAVE_SHOWN = 20;
 
 // The commits that a move of the submodule branch would drop, after pointerTarget fetched the base: they are not on the base branch and not

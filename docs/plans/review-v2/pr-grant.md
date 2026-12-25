@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. The criteria are AC-PRG1 to AC-PRG38 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. The criteria are AC-PRG1 to AC-PRG49 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -57,16 +57,17 @@ Two points of the old row are out of date:
 | G2 | The part wait is `open-pr`: no running step, no hold, no merged lower part, no failed row, no changed base pick | `src/shared/task-status.ts:138-148` |
 | G3 | No driver works and no PR opens now | `routes.ts:187`, `pr.ts:397` |
 | G4 | The part has no `push` or `pr` step yet: one automatic try per part | `task_step` |
-| G5 | GO has no work left: setup current, checks green at this head, own review clean, and one own review for each changed submodule and added repository | `loop.ts:3490-3521` |
+| G5 | GO has no work left: the rows hold HEAD of each editable repository, setup current, checks green at this head, own review clean, and one own review for each changed submodule and added repository | `loop.ts:3490-3521` |
 | G6 | No decision that Claude made during the build of this part is still `assumed` (choice 2) | `loop.ts:1994` |
-| G7 | Claude did not ask for a newer base | `tasks.ts:2149` |
+| G7 | No step of this part asks for a newer base after the last update of this part | `task_step` |
 | G8 | Every branch is new on the server (`pushed` is null), and every row has its own commits | `repos.ts:466` |
 | G9 | No PR text run is still running | `pr-text.ts:155` |
 | G10 | A check ran for each changed repository that the push covers. A spec part passes | The last gate row and the PR rows, see below |
 | G11 | No build run moved a plan task of this part to the user's checklist | `task_external.plan_task` |
 | G12 | An own review at the pushed commit of each row, complete, with each blocker and major point confirmed or refuted, without an open question, and without "Go on without these fixes" | `review_run`, `review_item` |
-| G13 | No untracked, not ignored file that the last checks saw or that is on disk now, except those in the commit, of the app, and of the setup and check commands | `StepDetail.newFiles` of the last gate row, `loop.leftFiles`, `git status` |
-| G14 | The newest request for this part (Tell Claude, a changed decision, "Fix these too", "Fix it anyway") was not stopped or failed | `StepDetail.undone`, `task_step.state` |
+| G13 | No untracked, not ignored file that the last checks saw or that is on disk now, except those in the commit, of the app, and of the setup and check commands. No file of these commands that changed after them | `StepDetail.newFiles` of the last gate row, `loop.leftFiles`, `git status`, the file `rl-made` in the git folder of the worktree |
+| G14 | The newest request for this part (Tell Claude, a changed decision, "Fix these too", "Fix it anyway") was not stopped or failed, and it changed a file | `StepDetail.undone`, `task_step.state`, `StepDetail.instruct.result` |
+| G15 | The PR of the part below is not declined, while its branch is the target of this part | `task_part.state` |
 
 - **G8** keeps the grant away from "Continue on <branch>", where a push could update an open PR.
 - **G10** decides per PR row (`prRows`), from stored rows only:
@@ -80,6 +81,8 @@ Two points of the old row are out of date:
 - **G12** is no part of GO. Another review at the same commit gives the same result, so GO would never end. An unchanged submodule keeps its review at its head, so it holds nothing.
 - **G13** exists because the checks run in the work tree, and the push sends the commit. The commit leaves out a new file that Claude's Bash made (`implement.ts` `commitTask`). A file that is gone after the checks still holds, until new checks run without it.
 - **G13 limit.** A file that `.gitignore` names never holds the PR, although the checks can use it.
+- **G13** also covers a file that a setup or check command made and that Claude changed after it. The commit leaves such a file out (fix-setup-checks.md section 4.2), so the app stores the content hash after the commands and compares it before the next ones.
+- **G14** also holds after a pure question. The app cannot tell a question from a request that Claude did not do, because both end with "no change". Your click opens the PR.
 - **G14** exists because a Stop puts back the old commit with its green checks. A newer request ends the hold, and your click opens the PR. A Stop that undoes a changed decision makes it an assumption again.
 - **A base that only moved does not stop the grant.** This follows `task-builder-v2.md:319`. Conflicts then show on the PR.
 
@@ -90,17 +93,23 @@ Two points of the old row are out of date:
 
 - Before each push and each create, look again for a Stop and for a head that is not the checked one. On either, send nothing more and write a failed push step with the reason. A revoke lets the opening finish.
 
+**Pointers.** Two rules keep each submodule pointer on the server. Both also hold for your own click.
+- The rows follow git. A commit in an editable repository can exist without its row: a lock stopped the main commit, or you committed by hand. GO then has work. The next checks record that commit, and the own review reads it, like a commit of a run.
+- Before the first push of a list, the app reads each submodule pointer that the commits bring (`pr.ts` `strayPointer`). The pointer must be the head that goes out in the same list, a commit that the app pushed, the start or merged commit of the row, or a commit on a branch or tag of that server. If not, no repository gets a push. The check runs in `openRows`, the one-PR route, "Push to <branch>" with "Push and post", the move of the PR target, and the pointer move after a merge.
+- A submodule that the task does not know, or one of another server, is not checked. The app has no address to ask.
+
 **Sentences of `TaskPartDto.grantHold`.** Every hold leaves the user's own click as it is.
 
 | Hold | Sentence |
 |---|---|
 | G14, stopped | You stopped a request for this part. Send it again, or open the PR. |
 | G14, failed | A request for this part did not finish. Send it again, or open the PR. |
+| G14, no change | Claude changed no file for your last request. Look at the answer, or open the PR. |
+| G15 | The PR of the part below this one was declined. Look at that part first, or open the PR. |
 | G4, the opening ended between two steps | The opening stopped before the end. PR open: <repos>. Branch pushed, no PR: <repos>. Not pushed: <repos>. Open the PR to go on. |
 | G5, setup | The setup is not up to date. Click Run the checks again in More, or open the PR. |
-| G5, checks | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
+| G5, checks, or a commit that the rows do not hold | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
 | G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. |
-| G5, another commit | The task folder is not at the commit of this part. Look at the change, then open the PR. |
 | G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
 | G8, no own commit | A repository of this part has no change to push. Look at the change, then open the PR. |
 | `openRows` refused without a step | The app did not open the PR. <sentence of the refusal> |
@@ -227,6 +236,14 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | Two failed own reviews at one commit: Continue goes on, and the grant holds. A cancelled one does not count | Count one failure, then count cancelled ones, then never give up |
 | While the app prepares the PR, the row is no "Needs you". After a hold it is | Make `opensItself` always false, then ignore the hold |
 | A refused opening: one notice | Remove the rule for "a PR did not open" |
+| A lock after the commit of a submodule, or a hand commit there: the row, the own review, and the push follow HEAD | Remove the check of the rows in `gateDone`, then in `commitTask` |
+| A lost row: your click and a later push send nothing in any repository. "Run the checks again" repairs it | Remove the call of `strayPointer` in `runRows`, then in `pushChanged` |
+| A pointer to a commit on the server of a read-only submodule opens the PRs | Let `onServer` always answer no |
+| A command-made file that Claude changed: no push, also after new checks | Remove `rewrittenFiles` from `leftFiles` |
+| A request without a change, and a declined lower PR: no push | Remove that guard |
+| A newer base for one part, then the update of another part: no push | Match the task again |
+| Start again with a moved read-only submodule: it is at its locked commit | Remove its reset |
+| A push that comes during Start again: each repository keeps its commits | Remove the way back |
 
 **Other risks**
 - If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).
@@ -296,6 +313,8 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
 - The app corrected line endings after the checks.
 - You stopped or changed the task while the app opened its pull requests.
+- Claude changed no file for your last request.
+- The pull request of the part below was declined.
 - The part goes on with a branch that was already on the server.
 
 To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.

@@ -42,6 +42,7 @@
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.
 - Build a Jira task: "Fix all" now takes only the review points of the part that you look at. Before, a point of another part could go into the wrong branch.
+- Build a Jira task: a pull request no longer points at a submodule commit that is not on the server. Before, this could happen after a stopped commit, or after a commit that you made by hand in the submodule. Such a commit now gets its checks, its review, and its push.
 - Build a Jira task: with several repositories, the review points of every repository now show, each with its folder. Before, some points stayed hidden.
 - Build a Jira task: "Update from main" of one part no longer changes the submodules of another part. Before, the next message to the other part could stop with "which the task cannot change", or get a review of files that did not change.
 - Build a Jira task: after a merge conflict that Claude resolved, Claude's own review now also runs when the first checks were red. It starts when the checks are green.

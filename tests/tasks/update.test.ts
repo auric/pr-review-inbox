@@ -445,6 +445,60 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
   );
 
   test(
+    "Start again takes a read-only nested submodule back to its locked commit, its parent first, and keeps its commit (AC-PRG49)",
+    async () => {
+      const s = await multiTask({});
+      s.scenario({ review: [{ review: CLEAN }], "implement:build": [{ hang: true }] });
+      const env = s.m.app.env;
+      const deep2 = await remoteCommit({ remote: s.m.deep.remote, env }, "main", { "deep.txt": "deep 2\n" });
+      await remoteCommit({ remote: s.m.lib.remote, env }, "main", { deep: { gitlink: deep2 } });
+      expect((await update(s)).status).toBe(202);
+      const deep = async () => (await s.tree("lib/deep")).wt as Worktree;
+      expect(await headOf(await deep())).toBe(deep2);
+      expect((await s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      const lib = (await s.tree("lib")).wt as Worktree;
+      expect([await headOf(await deep()), await status(lib)]).toEqual([(await gitlinkAt(lib, "HEAD", "deep")) as string, []]);
+      const w = await deep();
+      const kept = await git([`--git-dir=${w.cache}`, "for-each-ref", `--contains=${deep2}`, "refs/rl/task"], { env: w.env });
+      expect(kept).toContain("/backup/");
+      expect(s.loop.stop(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+    },
+    SLOW,
+  );
+
+  test(
+    "a push that comes during Start again refuses it, and each repository keeps its commits (AC-PRG49)",
+    async () => {
+      const s = await multiTask({});
+      const heads = async () => Promise.all((await s.trees()).flatMap((t) => (t.wt ? [headOf(t.wt)] : [])));
+      const before = await heads();
+      const r = s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version });
+      s.db.run("UPDATE task_part SET pushed = head");
+      expect((await r).status).toBe(409);
+      expect(await heads()).toEqual(before);
+    },
+    SLOW,
+  );
+
+  test(
+    "an update leaves a submodule commit that no row holds, and says so (AC-PRG45)",
+    async () => {
+      const s = await multiTask({ other: "late" });
+      const other = (await s.tree("other")).wt as Worktree;
+      await write(other, { "other.c": "int other = 9;\n" });
+      const head = (await commitStep(other, "by hand", WHO, ["other.c"])) as string;
+      await remoteCommit(s.m.app, "main", { "README.md": "new readme\n" });
+      expect((await update(s)).status).toBe(202);
+      expect(s.blocked()?.text).toContain(
+        "other has a commit that the task does not have yet. Click Continue to check it, then update again",
+      );
+      expect(await headOf(other)).toBe(head);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-B64: a restart during an update aborts the merge and resets each repository to its preHead",
     async () => {
       const s = await builtTask();
