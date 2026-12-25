@@ -7,8 +7,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskDto, TaskPartDto, TaskPrDto, TaskQuestionDto, TaskStepDto } from "../../src/shared/dto";
-import { stepDetail } from "../../src/shared/task";
-import { grantLine as lineOf, rowStatus, shownView, subtaskRows } from "../../src/web/tasks/model";
+import { GRANT_BASE, stepDetail } from "../../src/shared/task";
+import { grantLine as lineOf, NO_REVIEW, noReviewText, rowStatus, shownView, subtaskRows } from "../../src/web/tasks/model";
+import { GrantPoints } from "../../src/web/tasks/OwnPoints";
 import { dropPlanForm, keepPlanForm, loadPlanForm } from "../../src/web/tasks/plan-form";
 import { NOW, PLAN, part, prRow, step, task } from "../support/task-samples";
 
@@ -101,6 +102,39 @@ describe("the Task view with the PR grant", () => {
     expect(lineOf(t, t.parts[0] ?? null)).toBe("");
   });
 
+  test("Claude asked for a newer base: the update only while the base has new commits, and one sentence about it", () => {
+    const at = (newCommits: number) => {
+      const bases = [{ taskRepo: 1, branch: "main", newCommits, conflicted: false, changed: false }];
+      return show(ready({ ...YOURS, bases, needsBase: { reason: "It needs the new API." } }, { bases, grantHold: GRANT_BASE }));
+    };
+    expect([at(2).detail, at(2).primary?.label, at(2).more[0]?.label]).toEqual([
+      GRANT_BASE,
+      "Update from main",
+      "Push and open the PR as is…",
+    ]);
+    const here = "Claude asked for a newer base, but the base has no new commits. Look at the change, then open the PR.";
+    expect([at(0).detail, at(0).primary?.label]).toEqual([here, "Push and open the PR…"]);
+    // Another reason keeps the note about the base.
+    const other = ready({ ...YOURS, needsBase: { reason: "" } }, { grantHold: "Claude made a decision." });
+    expect(show(other).detail).toBe("Claude asked for the newest main. The branch already has it. Claude made a decision.");
+  });
+
+  test("the points and the questions of the own review show under the sentence, problems first", () => {
+    const html = (p: Partial<TaskPartDto>) => renderToStaticMarkup(<GrantPoints part={part(p)} onPoints={() => {}} />);
+    const point = { id: 1, severity: "minor" as const, path: "src/a.ts", line: 3, text: "The body of the point." };
+    const link = "Show the points of the own review";
+    const both = html({ grantQuestions: ["Which limit?"], grantProblems: ["The lock can stay."], points: [point] });
+    const order = ["Problem", "The lock can stay.", "Question", "Which limit?", link].map((x) => both.indexOf(x));
+    expect(order.every((x, i) => x > (order[i - 1] ?? 0))).toBe(true);
+    // The text of a listed point does not show two times.
+    const same = html({ grantProblems: [point.text], points: [point] });
+    expect([same.includes("The point at src/a.ts:3."), same.includes(point.text)]).toEqual([true, false]);
+    // The list of the points holds no questions, and without points there is no list.
+    expect(html({ grantQuestions: ["Which limit?"], points: [point] })).not.toContain(link);
+    expect(html({ grantProblems: ["The lock can stay."] })).not.toContain(link);
+    expect(html({ points: [point] })).toBe("");
+  });
+
   test("the note of a stopped opening is in the hold and in the error of the main row, and it shows once", () => {
     const text = "You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest.";
     const main = prRow({ taskRepo: 1, repo: "repo", state: "failed", error: text });
@@ -165,10 +199,43 @@ describe("the Task view with the PR grant", () => {
       parts: [part({ state: "self_reviewed", grantHold: "Claude asked for a newer base." }), part({ id: 9, ord: 2 })],
     });
     expect(row(held)).toEqual(["Ready. Claude asked for a newer base.", "You", "open-pr"]);
+    // The server refuses the push and the checks while the loop works.
+    const late = "Ready. Claude asked for a newer base. You can do this when the work on the other parts ends.";
+    expect(row({ ...held, working: true })?.[0]).toBe(late);
     const spec = ready({ size: "medium", settings: { autoOpen: true, planReview: "spec-pr" }, steps: [] }, { kind: "spec", ord: 0 });
     const v = show(spec);
     expect([v.status, v.primary]).toEqual(["The plan is ready for colleagues. The app opens the spec PR by itself.", null]);
     expect(v.more.map((a) => a.label)).toContain("Open the spec PR…");
+  });
+
+  test("with several parts, the line names no part that waits for the click as one that the app opens", () => {
+    const parts = [1, 2, 3].map((ord) => part({ id: 6 + ord, ord, state: ord === 3 ? "planned" : "self_reviewed" }));
+    const at = (...held: number[]) =>
+      ready({
+        size: "large",
+        settings: { autoOpen: true, planReview: "self" },
+        parts,
+        prs: [],
+        ...waits(...held.map((x) => ({ ...WAIT, part: x }))),
+      });
+    const line = (t: TaskDto, i = 0) => lineOf(t, t.parts[i] ?? null);
+    const rest = "The app opens the first PR of each other part by itself when the part is ready.";
+    expect(line(at())).toBe("The app opens the first PR of each part by itself when the part is ready.");
+    expect(line(at(7))).toBe(rest);
+    expect(line(at(7), 2)).toBe(`ABC-12 (1 of 3) waits for your click. ${rest}`);
+    expect(line(at(7, 8), 2)).toBe(`ABC-12 (1 of 3) and ABC-12 (2 of 3) wait for your click. ${rest}`);
+    // Every part that is left waits.
+    expect(line(at(7, 8, 9))).toBe("");
+  });
+
+  test("a second failed own review: the whole reason and Continue", () => {
+    const text =
+      "Needs you: the own review of part 1 failed again at the same commit. The review failed. Continue goes on without a complete own review of PROJ/repo.";
+    const blocked = { kind: "error" as const, cause: "run" as const, step: 8, part: 7, text };
+    for (const o of [{}, { size: "large" as const, settings: { autoOpen: true, planReview: "self" as const } }]) {
+      const v = show(ready({ blocked, ...waits(), ...o }, { state: "implementing" }));
+      expect([v.status, v.primary?.label]).toEqual([text, "Continue"]);
+    }
   });
 
   test("the line with the stop shows while a part is left that the app can open", () => {
@@ -185,6 +252,46 @@ describe("the Task view with the PR grant", () => {
   });
 });
 
+const page = (t: TaskDto, screen: "plan" | "pr" = "plan") =>
+  renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <Content
+        t={t}
+        runner={R}
+        screen={screen}
+        running={false}
+        busy={false}
+        limitOpen={false}
+        limit=""
+        onLimit={() => {}}
+        onSend={() => {}}
+        onBase={async () => {}}
+        onRun={() => {}}
+        onPr={() => {}}
+        part={screen === "pr" ? (t.parts[0] ?? null) : null}
+        tracker="Tracker"
+        onMove={() => {}}
+        onHold={() => {}}
+        problem={null}
+        onProblem={() => {}}
+        onRunLog={() => {}}
+      />
+    </QueryClientProvider>,
+  ).replaceAll("<!-- -->", "");
+
+// The PR dialogs show the same sentence (tests/e2e/task-grant.e2e.ts).
+describe("no complete own review", () => {
+  test("the PR of the repository says it, also without the grant", () => {
+    const main = prRow({ taskRepo: 1, repo: "repo", state: "pr_open", remotePr: 5, noReview: true });
+    const lib = prRow({ taskRepo: 2, repo: "lib", state: "pr_open", remotePr: 4 });
+    const p = { state: "pr_open" as const, remotePr: 5 };
+    const count = (prs: TaskPrDto[]) => page(ready({ state: "ready", settings: {} }, p, prs), "pr").split(NO_REVIEW).length - 1;
+    expect([count([main]), count([{ ...main, noReview: undefined }]), count([lib, main])]).toEqual([1, 0, 1]);
+    expect(noReviewText([lib, main])).toBe(" No complete own review of PROJ/repo ran at this commit.");
+    expect(noReviewText([lib])).toBe("");
+  });
+});
+
 describe("the tick of the plan page", () => {
   const draft = (on: boolean, o: { id?: number; run?: number; reviewers?: NonNullable<TaskDto["plan"]>["grant"]["reviewers"] } = {}) =>
     task({
@@ -194,33 +301,6 @@ describe("the tick of the plan page", () => {
       plan: { ...PLAN, grant: { on, reviewers: o.reviewers ?? [] } },
     });
   afterEach(() => dropPlanForm(901));
-  const page = (t: TaskDto) =>
-    renderToStaticMarkup(
-      <QueryClientProvider client={new QueryClient()}>
-        <Content
-          t={t}
-          runner={R}
-          screen="plan"
-          running={false}
-          busy={false}
-          limitOpen={false}
-          limit=""
-          onLimit={() => {}}
-          onSend={() => {}}
-          onBase={async () => {}}
-          onRun={() => {}}
-          onPr={() => {}}
-          part={null}
-          tracker="Tracker"
-          onMove={() => {}}
-          onHold={() => {}}
-          problem={null}
-          onProblem={() => {}}
-          onRunLog={() => {}}
-        />
-      </QueryClientProvider>,
-    ).replaceAll("<!-- -->", "");
-
   test("it is off the first time, starts with the last choice, and names the risk and the reviewers", () => {
     const box = (h: string) => /<input id="plan-grant"[^>]*>/.exec(h)?.[0] ?? "none";
     const reviewers = [

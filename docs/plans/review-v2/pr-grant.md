@@ -97,23 +97,23 @@ Two points of the old row are out of date:
 | G14, stopped | You stopped a request for this part. Send it again, or open the PR. |
 | G14, failed | A request for this part did not finish. Send it again, or open the PR. |
 | G4, the opening ended between two steps | The opening stopped before the end. PR open: <repos>. Branch pushed, no PR: <repos>. Not pushed: <repos>. Open the PR to go on. |
-| G5, setup | The setup is not up to date. Click Run the checks again, or open the PR. |
-| G5, checks | The checks are not up to date with the newest commit and commands. Click Run the checks again, or open the PR. |
-| G5, own review | The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR. |
+| G5, setup | The setup is not up to date. Click Run the checks again in More, or open the PR. |
+| G5, checks | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
+| G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. |
 | G5, another commit | The task folder is not at the commit of this part. Look at the change, then open the PR. |
 | G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
 | G8, no own commit | A repository of this part has no change to push. Look at the change, then open the PR. |
 | `openRows` refused without a step | The app did not open the PR. <sentence of the refusal> |
 | The check of the grant failed | The app could not check this part. Look at the change, then open the PR. |
 | G6 | Claude made a decision during the build. Look at it, then open the PR. |
-| G7 | Claude asked for a newer base. Update from the base branch, or open the PR. |
+| G7 | Claude asked for a newer base. Update from the base branch, or open the PR. The page shows another text when the base has no new commits: Claude asked for a newer base, but the base has no new commits. Look at the change, then open the PR. |
 | G10 | No checks ran in <repo>. Look at the change, then open the PR. |
 | G11 | Claude moved a plan task to your checklist. Look at it, then open the PR. |
 | G12, no review at the commit | No own review covers the newest commit. Look at the change, then open the PR. |
 | G12, incomplete | The own review of this part is not complete. Look at the change, then open the PR. |
 | G12, unsettled blocker | The own review has a possible blocker that it could not confirm. Look at it, or open the PR. |
 | G12, unsettled major point | The own review has a possible problem that it could not confirm. Look at it, or open the PR. |
-| G12, open question | The own review has an open question. Answer it, or open the PR. |
+| G12, open question | The own review has an open question. Answer it in Tell Claude, or open the PR. |
 | G12, without fixes | You went on without fixes for some review points. Look at them, then open the PR. |
 | G13, one file | The checks used a new file that is not in the commit: <file>. Look at it, then open the PR. |
 | G13, more files | The checks used new files that are not in the commit: <files>. Look at them, then open the PR. |
@@ -191,7 +191,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 - `TaskPartDto.grantHold`: the ready sentences that say why the app waits for the click (section 3). Absent: show nothing.
 - `TaskPartDto.grantProblems`: the titles of the blocker and major points that the check step could not settle. With open questions too, `grantHold` names the problem, and both lists are there.
 - `TaskPartDto.grantQuestions`: the texts of the open questions of the own review. Both lists are absent for each other hold. No route answers a question of an own review. The user answers with Tell Claude, and the new commit gets a new review.
-- `TaskPrDto.noReview`: the own review of this commit failed two times, and the build went on without a complete one. It shows without the grant too.
+- `TaskPrDto.noReview`: the own review of this commit failed two times, and the build went on without a complete one. It shows without the grant too: in the row or box of the PR, and in each confirm that pushes.
 - `progress.waits[].auto` of `TaskDto` and `TaskRowDto`: the app still opens the PRs of this part by itself. `rowStatus` already leaves such a wait out and says "Opening the PR".
 - `DELETE /api/tasks/:id/auto-open` with the task version is "Stop opening PRs by itself".
 - A refused opening is a failed row of `TaskDto.prs` with its sentence in `error`. Its sentence has no "Needs you: ". For the line end repair and a Stop, `error` of the main row and `grantHold` hold the same sentence, so show it once.

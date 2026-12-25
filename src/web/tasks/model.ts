@@ -39,6 +39,8 @@ import {
   CHECK_STOPS,
   type CiCause,
   type FoundItem,
+  GRANT_BASE,
+  GRANT_BASE_HERE,
   PART_STATE_TEXT,
   PATCH_LOST,
   type PlanProblem,
@@ -1552,7 +1554,7 @@ export function taskView(
   const label = (list: TaskDto["bases"]) => (list.length ? baseLabel(list.map((x) => x.branch)) : t.targetBranch);
   const note =
     sendNote(t, part?.id ?? null, R) ??
-    (asked && !moved ? `${R} asked for the newest ${label(t.bases)}. The branch already has it.` : null);
+    (asked && !moved && part?.grantHold !== GRANT_BASE ? `${R} asked for the newest ${label(t.bases)}. The branch already has it.` : null);
   const detail = [note, auto && !auto.opens && auto.text].filter(Boolean).join(" ") || null;
   const why = asked?.reason.trim().replace(/[^.?!]$/, "$&.");
   const askedStatus = asked && `${R} says the branch needs the newest ${label(bases)}${why ? `: ${why}` : "."}`;
@@ -1925,6 +1927,14 @@ export const findingToast = (box: TellBox, runner: string) => ({
 
 // ---------- Several repositories (spec.md sections 6.16.5 and 6.16.8) ----------
 
+// TaskPrDto.noReview, at the PR of the repository and in its confirm.
+export const NO_REVIEW = "No complete own review ran at this commit.";
+// The same for the confirm of a push, with a space before it. Empty: each repository has its review.
+export const noReviewText = (rows: readonly TaskPrDto[]) => {
+  const list = rows.filter((r) => r.noReview).map(prName);
+  return list.length ? ` No complete own review of ${listText(list)} ran at this commit.` : "";
+};
+
 export const prName = (r: Pick<TaskPrDto, "project" | "repo">) => `${r.project}/${r.repo}`;
 
 // "A", "A and B", "A, B, and C".
@@ -1999,24 +2009,37 @@ export function grantOf(t: TaskDto, p: TaskPartDto, others = false): { opens: bo
       opens: true,
       text: `The app opens its ${rows.length > 1 ? "PRs" : "PR"} by itself${others ? " when the work on the other parts ends" : ""}.`,
     };
-  if (p.grantHold) return { opens: false, text: p.grantHold };
+  if (p.grantHold) {
+    // Without new commits on the base, the page has no update button.
+    const text = p.grantHold === GRANT_BASE && !movedBases(p).length ? GRANT_BASE_HERE : p.grantHold;
+    // The server refuses the push, the checks, and a message while the loop works (pr.ts BUSY, loop.ts WORKING).
+    return { opens: false, text: others ? `${text} You can do this when the work on the other parts ends.` : text };
+  }
   const error = rows.find((r) => r.state === "failed")?.error;
   return error ? { opens: false, text: `The app could not open this PR: ${error}` } : null;
 }
 
 // The line beside "Stop opening PRs by itself". null: no grant, or no part is left that the app can open by itself. Empty: the view of the
-// shown part already says that the app opens its PR, or why the only part waits, so only the button shows.
+// shown part already says that the app opens its PR, or only parts are left that wait for the click, so only the button shows.
 export function grantLine(t: TaskDto, part: TaskPartDto | null): string | null {
   if (t.settings.autoOpen !== true || (t.state !== "implementing" && t.state !== "ready" && t.state !== "stopped")) return null;
-  const left = t.parts.some(
+  const left = t.parts.filter(
     (p) => !p.adopted && (p.state === "planned" || p.state === "implementing" || p.state === "self_reviewed") && !noTry(t, p),
   );
-  if (!left && !t.plan?.adding) return null;
-  const auto = part && !t.working ? grantOf(t, part) : null;
-  if (auto && (auto.opens || t.parts.length === 1)) return "";
-  return t.parts.length > 1
-    ? "The app opens the first PR of each part by itself when the part is ready."
-    : "The app opens the PR by itself when your change is ready.";
+  if (!left.length && !t.plan?.adding) return null;
+  if (part && !t.working && grantOf(t, part)?.opens) return "";
+  const held = t.parts.filter((p) =>
+    t.progress.waits.some((w) => w.part === p.id && !w.auto && (w.kind === "open-pr" || w.kind === "open-failed")),
+  );
+  if (left.every((p) => held.includes(p)) && !t.plan?.adding) return "";
+  if (!held.length)
+    return t.parts.length > 1
+      ? "The app opens the first PR of each part by itself when the part is ready."
+      : "The app opens the PR by itself when your change is ready.";
+  // The status already says that the shown part waits.
+  const named = held.filter((p) => p.id !== part?.id).map((p) => partRef(t, p));
+  const wait = named.length ? `${upper(listText(named))} ${named.length === 1 ? "waits" : "wait"} for your click. ` : "";
+  return `${wait}The app opens the first PR of each other part by itself when the part is ready.`;
 }
 
 // The state of one row in "Push and open PRs". sentAt: the newest step ID when the user sent this row in the open dialog, else null. A

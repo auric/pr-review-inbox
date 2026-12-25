@@ -189,7 +189,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const dropItems = () => run("DELETE FROM review_item");
       const lost = join((await s.wt()).repo, "src/gen.ts");
       const write = () => writeFileSync(lost, "export {};\n");
-      const checksDue = "The checks are not up to date with the newest commit and commands. Click Run the checks again, or open the PR.";
+      const checksDue =
+        "The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR.";
       const cut = "The opening stopped before the end. Not pushed: PROJ/lib and PROJ/app. Open the PR to go on.";
       const onServer = "A branch of this part is on the server already. Look at the change, then open the PR.";
       const stopped = "You stopped a request for this part. Send it again, or open the PR.";
@@ -228,13 +229,13 @@ describe("the PR grant (spec.md section 6.38)", () => {
           "G5 own review",
           () => run("UPDATE task_step SET state = 'cancelled' WHERE kind = 'review'"),
           () => run("UPDATE task_step SET state = 'ok' WHERE kind = 'review'"),
-          "The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR.",
+          "The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR.",
         ],
         [
           "G5 setup",
           () => run("UPDATE repo_task_settings SET commands_json = $c", { c: JSON.stringify([...JSON.parse(commands), setup]) }),
           () => run("UPDATE repo_task_settings SET commands_json = $c", { c: commands }),
-          "The setup is not up to date. Click Run the checks again, or open the PR.",
+          "The setup is not up to date. Click Run the checks again in More, or open the PR.",
         ],
         // The last checks saw another commit than the one that the push would send.
         [
@@ -300,7 +301,12 @@ describe("the PR grant (spec.md section 6.38)", () => {
           dropItems,
           "You went on without fixes for some review points. Look at them, then open the PR.",
         ],
-        ["G12 open question", () => ask("new"), dropItems, "The own review has an open question. Answer it, or open the PR."],
+        [
+          "G12 open question",
+          () => ask("new"),
+          dropItems,
+          "The own review has an open question. Answer it in Tell Claude, or open the PR.",
+        ],
         // The checks saw the file, and it is gone now.
         [
           "G13 file that is gone",
@@ -997,7 +1003,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await w.rest(() => held(s) !== undefined);
       expect([opening(s), held(s)]).toEqual([
         [],
-        "The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR.",
+        "The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR.",
       ]);
       s.scenario({ review: [{ review: review([]) }] });
       expect(s.loop.resume(s.db, s.task, { ...version(s), option: "checks", part: s.part().id }).status).toBe(202);
@@ -1012,7 +1018,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
     [
       "question",
       "Must old clients keep working?",
-      "The own review has an open question. Answer it, or open the PR.",
+      "The own review has an open question. Answer it in Tell Claude, or open the PR.",
       { questions: ["Must old clients keep working?"] },
     ],
     [

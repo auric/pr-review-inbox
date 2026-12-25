@@ -262,7 +262,7 @@ The task stops and says why when it needs you:
 - The tests stay red after 3 fixes.
 - A failing check also failed before the task.
 - A fix step changed no file.
-- Its own review fails. After a second failure at the same commit, Continue goes on without a complete own review of that repository.
+- Its own review fails. After a second failure at the same commit, Continue goes on without a complete own review of that repository. The confirm of the pull request and the pull request in the Task view then say "No complete own review ran at this commit."
 - Its own review still finds a point after 2 fixes. "Go on without these fixes" lists the points under [Points of the own review](#points-of-the-own-review).
 - The change is over your line limit: "Keep one PR" or "Change the limit".
 - Claude asks a question.
@@ -369,9 +369,12 @@ Tick "Open the PRs when they are ready" when you approve the plan. The app then 
 While the app works on the pull request, the Tasks list says "Opening the PR", and you do nothing. Sometimes the app leaves the pull request to you. The list then says "Needs you: push and open the PR", and the Task view shows the reason and the normal button "Push and open the PR…". The app waits for your click in these cases:
 
 - Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click the button, or click Change.
-- Claude asked for a newer base branch, and you did not update yet.
+- Claude asked for a newer base branch, and you did not update yet. When the base has no new commits, look at the change and open the pull request.
+- You stopped the last request for the part, or it failed. Send it again, or open the pull request.
 - Claude moved a planned step to your checklist.
-- The app's own review did not finish, or did not check a blocker or major point.
+- The app's own review did not finish.
+- The own review has an open question, or a possible blocker or major problem that it could not confirm. The Task view lists these problems and questions under the reason. "Show the points of the own review" goes to the full points. Answer a question in "Tell Claude".
+- The setup, the checks, or the own review are not up to date. Click "Run the checks again" in More.
 - You clicked "Go on without these fixes".
 - No own review covers the last commit, for example after an update from the base branch.
 - The checks used a new file that is not in the commit.
@@ -379,6 +382,8 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - The app corrected line endings after the checks.
 - You stopped or changed the task while the app opened its pull requests.
 - The part goes on with a branch that was already on the server.
+
+In a task with several parts, the other parts still open by themselves. The line beside "Stop opening PRs by itself" names a part that waits for your click. While the app works on another part, your click must wait for the end of that work.
 
 To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.
 

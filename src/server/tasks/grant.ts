@@ -6,7 +6,7 @@
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
 import type { FindingPayload } from "../../shared/review";
-import type { PartKind } from "../../shared/task";
+import { GRANT_BASE, type PartKind } from "../../shared/task";
 import type { Live } from "../live";
 import { log } from "../log";
 import type { ReviewJobs } from "../review/jobs";
@@ -65,16 +65,16 @@ const HOLD = {
   stopped: "You stopped a request for this part. Send it again, or open the PR.",
   unfinished: "A request for this part did not finish. Send it again, or open the PR.",
   assumed: "Claude made a decision during the build. Look at it, then open the PR.",
-  base: "Claude asked for a newer base. Update from the base branch, or open the PR.",
+  base: GRANT_BASE,
   moved: "Claude moved a plan task to your checklist. Look at it, then open the PR.",
   unreviewed: "No own review covers the newest commit. Look at the change, then open the PR.",
   incomplete: "The own review of this part is not complete. Look at the change, then open the PR.",
-  question: "The own review has an open question. Answer it, or open the PR.",
+  question: "The own review has an open question. Answer it in Tell Claude, or open the PR.",
   blocker: "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.",
   problem: "The own review has a possible problem that it could not confirm. Look at it, or open the PR.",
-  setup: "The setup is not up to date. Click Run the checks again, or open the PR.",
-  checks: "The checks are not up to date with the newest commit and commands. Click Run the checks again, or open the PR.",
-  review: "The own review of the newest commit did not end. Click Run the checks again to start it, or open the PR.",
+  setup: "The setup is not up to date. Click Run the checks again in More, or open the PR.",
+  checks: "The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR.",
+  review: "The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR.",
   head: "The task folder is not at the commit of this part. Look at the change, then open the PR.",
   pushed: "A branch of this part is on the server already. Look at the change, then open the PR.",
   same: "A repository of this part has no change to push. Look at the change, then open the PR.",

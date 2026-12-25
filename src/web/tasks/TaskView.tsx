@@ -76,6 +76,8 @@ import {
   latePrs,
   leaveConfirm,
   NO_MERGE,
+  NO_REVIEW,
+  noReviewText,
   noteEditable,
   offersPost,
   openQuestions,
@@ -122,7 +124,7 @@ import {
   withoutSpecConfirm,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
-import { OwnPoints } from "./OwnPoints";
+import { GrantPoints, OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
@@ -456,7 +458,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "push-move":
         return setConfirm({
           title: `Push ${p.branch} and move its PR from ${p.baseBranch} to ${base}?`,
-          text: "The push adds the new commits on top. The app never overwrites commits on the server.",
+          text: `The push adds the new commits on top. The app never overwrites commits on the server.${noReviewText(partRows(t, p))}`,
           confirm: "Push and move",
           run: () => {
             setErrorText(null);
@@ -570,7 +572,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     setConfirm({
       title: push ? `Push to ${p.branch} and post ${n}?` : `Post ${n}?`,
       text: push
-        ? `The app pushes the new commits to ${p.branch} first. When the push fails, no reply posts.${planPush(p.comments ?? [])}`
+        ? `The app pushes the new commits to ${p.branch} first. When the push fails, no reply posts.${planPush(p.comments ?? [])}${noReviewText(partRows(t, p))}`
         : "Each reply posts in its thread.",
       confirm: push ? "Push and post" : "Post",
       list: list.map((r) => ({
@@ -979,12 +981,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               tabIndex={-1}
               aria-live="polite"
               aria-describedby={waiting ? "task-comments-line" : undefined}
-              className="m-0 text-[15px] font-medium outline-none"
+              className="m-0 min-w-0 text-[15px] font-medium outline-none [overflow-wrap:anywhere]"
             >
               <LimitText text={view.status} onOpen={onSection} />
             </p>
           </div>
           {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
+          {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
           {waiting && (
             <p id="task-comments-line" className="m-0 text-sm text-ink-2">
               {waiting}
@@ -1799,6 +1802,7 @@ export function Content(props: {
               <span translate="no" className="font-mono text-xs text-ink-2 [overflow-wrap:anywhere]">
                 {r.branch} → {r.baseBranch}
               </span>
+              {r.noReview && <span className="text-xs text-ink-2">{NO_REVIEW}</span>}
             </li>
           );
         })}
@@ -1824,6 +1828,7 @@ export function Content(props: {
             .
           </p>
         )}
+        {p && partRows(t, p).some((r) => r.noReview) && <p className="m-0 text-sm text-ink-2">{NO_REVIEW}</p>}
         {notes.slice(1).map((n) => (
           <p key={n} className="m-0 text-sm text-ink-2">
             {n}

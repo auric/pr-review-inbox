@@ -409,6 +409,10 @@ export const behindText = (branch: string) => `${branch} on the server has commi
 // repo: "PROJ/lib" for another repository than the main one, else null.
 export const blockedPush = (branch: string, taken: string, repo: string | null = null) =>
   `${repo ?? "The server"} has the branch ${taken}, so git cannot create ${branch}. Rename or delete ${taken} on the server, then try again.`;
+// The sentence of TaskPartDto.grantHold for guard G7. The page shows the second one when the base has no new commits (model.ts grantOf).
+export const GRANT_BASE = "Claude asked for a newer base. Update from the base branch, or open the PR.";
+export const GRANT_BASE_HERE = "Claude asked for a newer base, but the base has no new commits. Look at the change, then open the PR.";
+
 export function pushNeedsYou(error: string, branch: string): boolean {
   if (error === staleText(branch) || error === behindText(branch)) return true;
   const taken = / has the branch (\S+), so git cannot create /.exec(error);

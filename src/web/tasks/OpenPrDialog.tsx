@@ -25,7 +25,7 @@ import { takesPr } from "../../shared/task-status";
 import { dialogKeys } from "../fix/CloneDialog";
 import { failText } from "../shell/model";
 import { type PrOwnText, usePrText, useStartPrText, useTaskDiff } from "./data";
-import { childPushes, listText, prName, prRowLook, prTarget, prTitle, type RowLook, rowSize } from "./model";
+import { childPushes, listText, NO_REVIEW, partRows, prName, prRowLook, prTarget, prTitle, type RowLook, rowSize } from "./model";
 
 // spec.md section 6.12, the PR text: the open of the dialog starts the run once per head. Until its text comes, the fields hold the
 // template text. A field that the user changed keeps the change. text: what "Push and open" sends. undefined: the template, as for the
@@ -224,6 +224,7 @@ export function OpenPrDialog(props: {
             {files === undefined ? "" : `${files} ${files === 1 ? "file" : "files"}, `}
             {part.lines === null ? "the line count is not known yet" : `${part.lines} changed lines`}
           </p>
+          {partRows(t, part).some((r) => r.noReview) && <p className="m-0 text-ink-2">{NO_REVIEW}</p>}
           <div className="grid gap-1.5">
             <span id="pr-reviewers" className="text-ink-2">
               Reviewers
@@ -452,6 +453,7 @@ export function OpenPrsDialog(props: {
                       </span>
                       {/* add-repo.md section 5.4: the commands of the task run in the main repository only. */}
                       {r.role === "added" && <span className="text-xs text-ink-2">No checks ran in this repository.</span>}
+                      {r.noReview && <span className="text-xs text-ink-2">{NO_REVIEW}</span>}
                     </div>
                     {look.state !== "failed" && <RowState look={look} />}
                   </div>

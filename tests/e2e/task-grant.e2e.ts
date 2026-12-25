@@ -188,4 +188,30 @@ test("the stop works while the app writes the PR text, and the button comes back
   // AC-UX10: the focus moves to the new primary button.
   await expect(primary(page)).toBeFocused();
   expect((await taskRemote()).creates).toEqual([]);
+
+  // What the page shows for a part that the own review holds (AC-PRG41, AC-PRG43, and AC-PRG44). grant.test.ts covers the server.
+  const text = "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.";
+  await page.route(/\/api\/tasks\/\d+(\/[a-z-]+)?$/, async (route) => {
+    const res = await route.fetch();
+    const t = await res.json().catch(() => null);
+    if (!t?.parts?.[0]) return route.fulfill({ response: res });
+    Object.assign(t.settings, { autoOpen: true });
+    Object.assign(t.parts[0], {
+      grantHold: text,
+      grantProblems: ["The lock can stay after an error."],
+      grantQuestions: ["Which limit is right?"],
+      points: [{ id: 1, severity: "minor", path: "README.md", line: 1, text: "An error between the two calls keeps the lock." }],
+    });
+    for (const r of t.prs) r.noReview = true;
+    await route.fulfill({ response: res, json: t });
+  });
+  await page.reload();
+  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  const open = page.getByRole("list", { name: "What the own review left open" });
+  await expect(open.getByRole("listitem")).toHaveText([/^Problem.*The lock can stay/, /^Question.*Which limit/]);
+  await page.getByRole("button", { name: "Show the points of the own review" }).click();
+  await expect(page.locator("#own-points")).toBeFocused();
+  await primary(page).click();
+  await expect(page.getByRole("dialog")).toContainText("No complete own review ran at this commit.");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });

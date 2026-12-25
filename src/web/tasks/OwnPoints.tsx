@@ -3,8 +3,40 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { TaskPointDto } from "../../shared/dto";
+import type { TaskPartDto, TaskPointDto } from "../../shared/dto";
+import { ClampText } from "../components/ClampText";
 import { fixPointsLabel } from "./model";
+
+const placeOf = (p: TaskPointDto) => `${p.path}${p.line === null ? "" : `:${p.line}`}`;
+
+// What the own review leaves open, under the sentence of grantHold (spec.md AC-PRG41 and AC-PRG44). onPoints: go to the list of OwnPoints.
+export function GrantPoints({ part, onPoints }: { part: TaskPartDto; onPoints: () => void }) {
+  // A point without a title has its body here, which OwnPoints shows too. Its place then points at it.
+  const problems = (part.grantProblems ?? []).map((text) => {
+    const same = part.points.find((p) => p.text === text);
+    return { kind: "Problem", text: same ? `The point at ${placeOf(same)}.` : text };
+  });
+  const list = [...problems, ...(part.grantQuestions ?? []).map((text) => ({ kind: "Question", text }))];
+  if (!list.length) return null;
+  return (
+    <div data-grant-points className="mt-1 grid justify-items-start gap-1.5">
+      <ul aria-label="What the own review left open" className="m-0 grid list-none gap-1.5 p-0 text-sm">
+        {list.map((x, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two points can have the same text
+          <li key={i} className="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
+            <span className="text-xs font-medium text-ink-2">{x.kind}</span>
+            <ClampText text={x.text} name={`${x.kind.toLowerCase()} ${i + 1}`} />
+          </li>
+        ))}
+      </ul>
+      {problems.length > 0 && part.points.length > 0 && (
+        <Button variant="link" size="xs" className="h-auto min-h-6 px-0" onClick={onPoints}>
+          Show the points of the own review
+        </Button>
+      )}
+    </div>
+  );
+}
 
 // The points of the own review that the loop does not fix. One click fixes all ticked points in one run. points: absent when all
 // points are ticked, so the run also takes the points of the same review that the list does not show yet.
@@ -33,7 +65,7 @@ export function OwnPoints(props: {
       return next;
     });
   return (
-    <div className="grid gap-2">
+    <div id="own-points" tabIndex={-1} className="grid gap-2 outline-offset-2">
       <p className="m-0 text-sm">
         {runner}'s own review left {many ? `${points.length} points` : "1 point"}:
       </p>
@@ -55,7 +87,7 @@ export function OwnPoints(props: {
       </div>
       <ul aria-label="Points of the own review" className="m-0 grid list-none gap-1.5 p-0 text-sm">
         {points.map((p) => {
-          const place = `${p.path}${p.line === null ? "" : `:${p.line}`}`;
+          const place = placeOf(p);
           const body = (
             <span className="grid min-w-0 gap-0.5">
               <span className="text-xs text-ink-2">
