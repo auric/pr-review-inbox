@@ -291,6 +291,7 @@ import {
   conflictsFile,
   continueUpdate,
   fetchBase,
+  fetchSub,
   followGitlinks,
   headsOf,
   holds,
@@ -300,6 +301,7 @@ import {
   markerLeft,
   mergeInto,
   pointerFor,
+  pointerText,
   resetToPre,
   resolveProblems,
   resolveSnapshot,
@@ -990,8 +992,14 @@ const Q = {
     ORDER BY id`,
   prHeads: "SELECT id, project, repo, pr_id, my_role, source_head FROM pull_request WHERE id = $id",
   partPr: "SELECT pr FROM task_part WHERE id = $id",
-  // The merged submodules whose parent still points at the task branch commit.
-  mergedPins: "SELECT task_repo FROM task_pr WHERE part = $part AND state = 'merged' AND head IS NOT base_commit",
+  // The merged submodules. pin: the parent still points at the task branch commit.
+  mergedSubs: "SELECT task_repo, head IS NOT base_commit AS pin FROM task_pr WHERE part = $part AND state = 'merged'",
+  // The update took the pointer of the base (tasks/pr.ts moved, subHead, and pointed). onBase: the base branch on the server holds it.
+  pinMoved: `UPDATE task_pr SET head = $commit, base_commit = $commit, error = NULL, pointer_state = iif($onBase, 'merged_commit', pointer_state)
+    WHERE part = $part AND task_repo = $repo`,
+  // Before the write of head and base: an undo of that move gives the button back.
+  pinBack: `UPDATE task_pr SET pointer_state = 'task_branch'
+    WHERE part = $part AND task_repo = $repo AND state = 'merged' AND head IS base_commit AND $head IS NOT $base`,
   // build-record.md section 15.4: the PR of a changed repository of a part. The main repository has its PR in task_part.pr.
   repoPr: "SELECT pr FROM task_pr WHERE part = $part AND task_repo = $repo",
   stepPart: "SELECT part FROM task_step WHERE id = $id",
@@ -2455,12 +2463,15 @@ export function createLoop(opts: LoopOptions) {
   const blockBack = (c: Ctx, e: PointerBack) =>
     block(c, { kind: "error", cause: "app", step: null, part: c.part.id, text: `Needs you: ${e.message}` });
   // spec.md AC-PRG55: the fetched base branch of the submodule holds the commit. An unknown answer keeps the row, so its PR still opens.
-  async function headOnBase(id: number, tree: RepoTree, commit: string): Promise<boolean> {
+  // first: the commit is one that the base branch itself had, and not a commit that a merge brought in.
+  async function headOnBase(id: number, tree: RepoTree, commit: string, first = false): Promise<boolean> {
     const { row } = tree;
     if (!row.project || !row.repo || !row.base_branch) return false;
     const at = { row, project: row.project, repo: row.repo, base: row.base_branch, baseCommit: commit, head: commit, published: false };
     try {
       const base = await fetchBase(dataDir, id, at, await review.taskRemote(row.project, row.repo));
+      if (first && !(await wtGit(tree.wt as Worktree, ["rev-list", "--first-parent", base, "--not", `${commit}^@`])).includes(commit))
+        return false;
       return await baseIn(dataDir, { ...at, head: base }, commit);
     } catch (e) {
       log(`Task ${id}: could not read the base branch of ${row.project}/${row.repo}: ${noUrl((e as Error).message)}`);
@@ -4782,7 +4793,10 @@ export function createLoop(opts: LoopOptions) {
       const lower = lowerOf(db, t, part);
       const repos = updateRepos(db, t, updateBase(db, t, part));
       // A merged submodule takes no update, but it keeps its commit and its pointer until the pointer move.
-      const pins = db.query(Q.mergedPins).all({ part: part.id }) as { task_repo: number }[];
+      const merged = db.query(Q.mergedSubs).all({ part: part.id }) as { task_repo: number; pin: number }[];
+      const pins = merged.filter((x) => x.pin);
+      const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
+      const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
       label = baseLabel(repos.map((r) => r.base));
       // Step 1: the heads of every repository before any git command that changes one.
@@ -4861,6 +4875,13 @@ export function createLoop(opts: LoopOptions) {
           const old = await gitlinkAt(wt, at, kid.row.path as string);
           return !old || old === head || (await headOnBase(id, kid, head)) ? head : old;
         };
+        const mergedKids = ctx.trees.filter((x) => x.row.parent === tree.row.id && x.wt && merged.some((m) => m.task_repo === x.row.id));
+        const theirsOf = (kid: RepoTree) => gitlinkAt(wt, p?.newBaseHead ?? r.baseCommit, kid.row.path as string);
+        // git compares two pointers only when the submodule has both commits.
+        for (const kid of mergedKids) {
+          const theirs = p && (await theirsOf(kid));
+          if (theirs) await fetchSub(dataDir, id, ctx.trees, kid, theirs, remoteOf);
+        }
         if (p) {
           const o = { ...p, baseCommit: r.baseCommit, key: ctx.label, base: r.base, full: tree.full };
           let n = 0;
@@ -4878,10 +4899,14 @@ export function createLoop(opts: LoopOptions) {
                 if (!kid?.wt)
                   throw new UpdateAbort(`The update changes ${tree.full ? `${tree.full}/${g}` : g}, which the task cannot edit`);
                 const parent = { wt, name: repoName(r), base: r.base, newBaseHead: at.newBaseHead };
-                links.set(
-                  g,
-                  await pointerFor(dataDir, parent, { path: g, name: repoName(kid.row), cache: kid.wt.cache, head: await target(kid) }),
-                );
+                const sub = {
+                  path: g,
+                  name: repoName(kid.row),
+                  cache: kid.wt.cache,
+                  head: await target(kid),
+                  merged: mergedKids.includes(kid),
+                };
+                links.set(g, await pointerFor(dataDir, parent, sub));
               }
               if (stop.files.length) {
                 send(ctx, { type: "CONFLICT" });
@@ -4896,8 +4921,32 @@ export function createLoop(opts: LoopOptions) {
           stops += n;
           patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), stops, resolved } });
         }
+        // The parent never goes back behind the pointer of its base. A merged submodule then follows the pointer, as after the click.
+        for (const kid of mergedKids) {
+          const kwt = kid.wt as Worktree;
+          const path = kid.row.path as string;
+          const now = await gitlinkAt(wt, "HEAD", path);
+          if (!now || !pins.some((x) => x.task_repo === kid.row.id)) continue;
+          const [old, theirs, mine, head] = [await gitlinkAt(wt, at, path), await theirsOf(kid), await target(kid), await headOf(kwt)];
+          const to = (await holds(kwt, mine, now)) ? now : mine;
+          const apart = () => new UpdateAbort(pointerText(repoName(r), r.base, path, repoName(kid.row)));
+          // git took the pointer of the base, and the submodule holds another line of commits.
+          if (to !== now && now !== old && !(await holds(kwt, now, to))) throw apart();
+          await commitPointer(wt, path, to, `${ctx.label}: point ${path} at the merged commit`, who);
+          // The base points at the task commit itself: only a fast-forward merge of the PR makes that the merged commit.
+          if (to === old && to !== theirs) continue;
+          const onBase = await headOnBase(id, kid, to, to === old);
+          if (to === old && !onBase) continue;
+          if (await holds(kwt, head, to)) {
+            await byHand(kid, head);
+            changedIds.delete(kid.row.id);
+            pinMoves.push({ repo: kid.row.id, commit: to, onBase });
+          } else if (!(await holds(kwt, to))) throw apart();
+        }
         // spec.md section 6.18.3, Pointer: the gitlink of each changed submodule moves to its updated head.
-        for (const kid of ctx.trees.filter((x) => x.row.parent === tree.row.id && changedIds.has(x.row.id) && x.wt && x.row.path))
+        for (const kid of ctx.trees.filter(
+          (x) => x.row.parent === tree.row.id && changedIds.has(x.row.id) && !mergedKids.includes(x) && x.wt && x.row.path,
+        ))
           await commitPointer(
             wt,
             kid.row.path as string,
@@ -4907,17 +4956,10 @@ export function createLoop(opts: LoopOptions) {
           );
         seen.set(r.row.id, await headOf(wt));
       }
-      const followed = await followGitlinks(
-        dataDir,
-        id,
-        ctx.trees,
-        changedIds,
-        (project, repo) => review.taskRemote(project, repo),
-        async (tree, commit) => {
-          const notes = await keepSub(tree, commit);
-          if (notes.length) patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, ...notes] });
-        },
-      );
+      const followed = await followGitlinks(dataDir, id, ctx.trees, changedIds, remoteOf, async (tree, commit) => {
+        const notes = await keepSub(tree, commit);
+        if (notes.length) patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, ...notes] });
+      });
       const post = (await headsOf(ctx.trees, null)).map(({ taskRepo, head }) => ({ taskRepo, head }));
       for (const tree of ctx.trees) {
         const head = post.find((h) => h.taskRepo === tree.row.id)?.head;
@@ -4942,6 +4984,10 @@ export function createLoop(opts: LoopOptions) {
           }
         }
         for (const f of followed) db.query(Q.repoPin).run({ id: f.row.id, pinned: f.commit, base: f.commit });
+        for (const m of pinMoves) {
+          db.query(Q.repoPin).run({ id: m.repo, pinned: m.commit, base: m.commit });
+          db.query(Q.pinMoved).run({ part: part.id, repo: m.repo, commit: m.commit, onBase: m.onBase ? 1 : 0 });
+        }
         patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), postHeads: post, stops, resolved } });
         // part-session.md section 2.13: the transcript of a session resolve knows the new heads. A clean update moves no session head.
         if (resolved && joined) moveHeads(db, part.id, post, now());
@@ -5098,8 +5144,9 @@ export function createLoop(opts: LoopOptions) {
           db.query(Q.partHead).run({ id: c.part.id, head: h.head, now: now() });
         } else {
           db.query(Q.repoPin).run({ id: h.taskRepo, pinned: h.pinned, base: h.baseCommit });
-          db.query(Q.prHead).run({ part: c.part.id, repo: h.taskRepo, head: h.head });
           const base = h.partBase ?? h.baseCommit;
+          db.query(Q.pinBack).run({ part: c.part.id, repo: h.taskRepo, head: h.head, base });
+          db.query(Q.prHead).run({ part: c.part.id, repo: h.taskRepo, head: h.head });
           if (base) db.query(Q.prBase).run({ part: c.part.id, repo: h.taskRepo, base, head: h.head });
         }
       }

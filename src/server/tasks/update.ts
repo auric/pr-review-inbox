@@ -172,9 +172,9 @@ export async function mergeInto(
   return run(wt, "merge", o.full, args, who);
 }
 
-// true: the worktree branch holds the commit (`git merge-base --is-ancestor`).
-export const holds = (wt: Worktree, commit: string) =>
-  wtGit(wt, ["merge-base", "--is-ancestor", commit, "HEAD"]).then(
+// true: head, by default the worktree branch, holds the commit (`git merge-base --is-ancestor`).
+export const holds = (wt: Worktree, commit: string, head = "HEAD") =>
+  wtGit(wt, ["merge-base", "--is-ancestor", commit, head]).then(
     () => true,
     () => false,
   );
@@ -247,18 +247,21 @@ export async function setGitlink(wt: Worktree, path: string, commit: string) {
   await wtGit(wt, ["update-index", "--cacheinfo", `160000,${commit},${path}`]);
 }
 
+export const pointerText = (parent: string, base: string, path: string, sub: string) =>
+  `The new ${base} of ${parent} points ${path} at a commit that the ${sub} task branch does not contain.`;
+
 // spec.md section 6.18.3, Pointer: a gitlink conflict resolves to the new submodule head when the gitlink of the parent's new base head
-// is an ancestor of it (`git merge-base --is-ancestor` in the submodule cache). Else the update aborts with the pointer sentence.
+// is an ancestor of it (`git merge-base --is-ancestor` in the submodule cache). merged: the submodule PR merged, so the gitlink of the base
+// wins when it holds the submodule head. Else the update aborts with the pointer sentence.
 export async function pointerFor(
   dataDir: string,
   parent: { wt: Worktree; name: string; base: string; newBaseHead: string },
-  sub: { path: string; name: string; cache: string; head: string },
+  sub: { path: string; name: string; cache: string; head: string; merged: boolean },
 ): Promise<string> {
   const at = await gitlinkAt(parent.wt, parent.newBaseHead, sub.path);
   if (at && (await isAncestor(dataDir, sub.cache, at, sub.head))) return sub.head;
-  throw new UpdateAbort(
-    `The new ${parent.base} of ${parent.name} points ${sub.path} at a commit that the ${sub.name} task branch does not contain.`,
-  );
+  if (at && sub.merged && (await isAncestor(dataDir, sub.cache, sub.head, at))) return at;
+  throw new UpdateAbort(pointerText(parent.name, parent.base, sub.path, sub.name));
 }
 
 // Commits the gitlink of path at commit in the parent worktree, unless it is already there (spec.md section 6.18.3, Pointer). Both
@@ -428,8 +431,36 @@ export async function headsOf(trees: readonly RepoTree[], mainBase: string | nul
   return out;
 }
 
-// A submodule without commits of the task follows the gitlink of its parent after the update (its parent first). A missing commit is
-// fetched from the base branch, then from every branch (spec.md section 6.16.5, Fetch). keep saves a commit by hand before the reset
+// Fetches a missing commit of a submodule from its base branch, then from every branch (spec.md section 6.16.5, Fetch). false: the server
+// has no branch with it.
+export async function fetchSub(
+  dataDir: string,
+  task: number,
+  trees: readonly RepoTree[],
+  t: RepoTree,
+  want: string,
+  remote: (project: string, repo: string) => Promise<BranchRemote>,
+): Promise<boolean> {
+  const has = async () =>
+    (
+      await git([`--git-dir=${t.wt?.cache}`, "rev-parse", "--verify", "--quiet", `${want}^{commit}`], { env: t.wt?.env ?? {} }).catch(
+        () => "",
+      )
+    ).trim() === want;
+  const src = sourceOf(
+    trees.map((x) => x.row),
+    t.row,
+  );
+  if (!(await has()) && src.project && src.repo && src.base_branch) {
+    const r = await remote(src.project, src.repo);
+    const ns = `refs/rl/task/${task}/sub`;
+    await fetchInto(dataDir, src.project, src.repo, r, [`+refs/heads/${src.base_branch}:${ns}/base`]);
+    if (!(await has())) await fetchInto(dataDir, src.project, src.repo, r, [`+refs/heads/*:${ns}/heads/*`]);
+  }
+  return has();
+}
+
+// A submodule without commits of the task follows the gitlink of its parent after the update (its parent first). keep saves a commit by hand before the reset
 // (AC-PRG60). Returns the moved rows with their new commit.
 export async function followGitlinks(
   dataDir: string,
@@ -446,23 +477,7 @@ export async function followGitlinks(
     if (!parent?.wt) continue;
     const want = await gitlinkAt(parent.wt, "HEAD", t.row.path);
     if (!want || want === (await headOf(t.wt))) continue;
-    const has = async () =>
-      (
-        await git([`--git-dir=${t.wt?.cache}`, "rev-parse", "--verify", "--quiet", `${want}^{commit}`], { env: t.wt?.env ?? {} }).catch(
-          () => "",
-        )
-      ).trim() === want;
-    const src = sourceOf(
-      trees.map((x) => x.row),
-      t.row,
-    );
-    if (!(await has()) && src.project && src.repo && src.base_branch) {
-      const r = await remote(src.project, src.repo);
-      const ns = `refs/rl/task/${task}/sub`;
-      await fetchInto(dataDir, src.project, src.repo, r, [`+refs/heads/${src.base_branch}:${ns}/base`]);
-      if (!(await has())) await fetchInto(dataDir, src.project, src.repo, r, [`+refs/heads/*:${ns}/heads/*`]);
-    }
-    if (!(await has()))
+    if (!(await fetchSub(dataDir, task, trees, t, want, remote)))
       throw new UpdateAbort(`The new base of the repository points ${t.full} at a commit that is on no branch of its server.`);
     await keep(t, want);
     await resetWorktree(t.wt, want);

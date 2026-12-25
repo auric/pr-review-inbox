@@ -752,26 +752,228 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
         lib.head,
         lib.head,
       ]);
-
-      // The base of the parent points at the merge commit already, so the update stops and resets every repository.
-      const pre = s.part().head;
-      await remoteCommit(s.m.app, "develop", { lib: { gitlink: merge } });
-      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
-      await s.loop.idle(s.task);
-      expect(s.blocked()?.text).toBe(
-        "The update from develop stopped: The new develop of PROJ/app points lib at a commit that the PROJ/lib task branch does not contain. The branch is as it was.",
-      );
-      expect([s.part().head, await headOf(await s.wt())]).toEqual([pre, pre]);
-      expect([rowOf(dto(s), "lib").head, await libHead(), await gitlinkAt(await s.wt(), "HEAD", "lib")]).toEqual([
-        lib.head,
-        lib.head,
-        lib.head,
-      ]);
-      s.db.query("UPDATE task SET blocked_json = NULL WHERE id = $id").run({ id: s.task });
       expect(primaryOf(s)).toBe(POINT);
       expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
       await op.idle(s.task);
       expect(await gitlinkAt(await s.wt(), "HEAD", "lib")).toBe(merge);
+    },
+    SLOW,
+  );
+});
+
+const STOP = "points lib at a commit that the PROJ/lib task branch does not contain. The branch is as it was.";
+
+describe("Update from the base after the submodule PR merged (spec.md section 6.18.3)", () => {
+  // The lib PR merged, and develop of app points at a commit of lib main. later: a commit after the merge commit. mode rebase: app was
+  // never pushed. clicked: "Point PROJ/app at the merged commit" ran first. fetched: the app copy of lib has the commit already.
+  async function moved(o: { mode: "merge" | "rebase"; squash?: true; later?: boolean; clicked?: true; fetched?: true }) {
+    const { s, op } = await opened({ appBase: "develop" });
+    const { sync } = syncOf(s);
+    const own = rowOf(dto(s), "lib").head as string;
+    const merge = await mergeLib(s, { squash: o.squash });
+    await sync.syncNow();
+    const row = rowOf(dto(s), "lib");
+    if (o.clicked) {
+      expect((await op.pointer(s.db, s.task, row.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "merged_commit", head: merge, error: null });
+    }
+    const to = o.later ? await remoteCommit(s.m.lib, "main", { "later.c": "int later;\n" }) : merge;
+    if (o.fetched) {
+      const at = { id: row.taskRepo, project: "PROJ", repo: "lib", base: "main" };
+      expect(await pointerTarget(s.dataDir, s.task, at, await s.m.remote("PROJ", "lib"), null)).toEqual({ commit: to });
+    }
+    await remoteCommit(s.m.app, "develop", { "base.txt": "base\n", lib: { gitlink: to } });
+    if (o.mode === "rebase") s.db.query("UPDATE task_part SET pushed = NULL").run();
+    // The check also writes the lib commit of its files.
+    const check = join(s.root, "check.ts");
+    const seen = join(s.root, "lib-head.txt");
+    writeFileSync(
+      check,
+      readFileSync(check, "utf8").replace(
+        "process.exit(ok",
+        () =>
+          `require("node:fs").writeFileSync(${JSON.stringify(seen)}, require("node:child_process").execFileSync("git", ["-C", "lib", "rev-parse", "HEAD"]));\nprocess.exit(ok`,
+      ),
+    );
+    const lib = (await s.tree("lib")).wt as Worktree;
+    const update = async () => {
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      return s.steps().findLast((x) => x.kind === "update")?.detail.update;
+    };
+    const heads = async () => [await gitlinkAt(await s.wt(), "HEAD", "lib"), await headOf(lib)];
+    return { s, op, own, merge, to, lib, update, heads, checked: () => readFileSync(seen, "utf8").trim() };
+  }
+
+  for (const o of [
+    { mode: "merge" },
+    { mode: "merge", fetched: true },
+    { mode: "merge", later: true },
+    { mode: "merge", later: true, fetched: true },
+    { mode: "rebase" },
+    { mode: "rebase", later: true, fetched: true },
+    { mode: "merge", later: true, clicked: true },
+    { mode: "merge", later: true, clicked: true, squash: true },
+    { mode: "rebase", later: true, clicked: true },
+    { mode: "rebase", later: true, clicked: true, squash: true },
+  ] as const)
+    test(
+      `the parent takes the newer pointer of its base, and the submodule follows before the checks: ${JSON.stringify(o)}`,
+      async () => {
+        const { s, to, update, heads, checked } = await moved(o);
+        const u = await update();
+        expect(s.blocked()).toBeNull();
+        expect([u?.result, u?.repos.map((r) => r.mode)]).toEqual(["green", [o.mode]]);
+        expect([...(await heads()), checked()]).toEqual([to, to, to]);
+        const wt = await s.wt();
+        expect(await git([`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "status", "--porcelain"], { env: wt.env })).toBe("");
+        expect(rowOf(dto(s), "lib")).toMatchObject({ state: "merged", pointer: "merged_commit", error: null });
+        expect(primaryOf(s)).not.toBe(POINT);
+      },
+      SLOW,
+    );
+
+  for (const mode of ["merge", "rebase"] as const)
+    test(
+      `after a squash merge without the pointer move, the update stops, and the click works: ${mode}`,
+      async () => {
+        const { s, op, own, to, update, heads } = await moved({ mode, squash: true, fetched: true });
+        const pre = s.part().head;
+        expect((await update())?.result).toBe("aborted");
+        expect(s.blocked()?.text).toEndWith(STOP);
+        expect([s.part().head, ...(await heads())]).toEqual([pre, own, own]);
+        s.db.query("UPDATE task SET blocked_json = NULL").run();
+        expect(primaryOf(s)).toBe(POINT);
+        const row = rowOf(dto(s), "lib");
+        expect((await op.pointer(s.db, s.task, row.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+        expect((await update())?.result).toBe("green");
+        expect(await heads()).toEqual([to, to]);
+      },
+      SLOW,
+    );
+
+  test(
+    "Undo the update gives the pointer, the submodule, and the button back",
+    async () => {
+      const { s, own, update, heads } = await moved({ mode: "merge", later: true });
+      // The update counts the lines, which the fixture did not.
+      const rowNow = () => ({ ...rowOf(dto(s), "lib"), lines: null, files: null });
+      const [part, row, repo] = [s.part().head, rowNow(), s.db.query("SELECT * FROM task_repo ORDER BY id").all()];
+      expect((await update())?.result).toBe("green");
+      expect((await s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      expect([s.part().head, ...(await heads())]).toEqual([part, own, own]);
+      expect([rowNow(), s.db.query("SELECT * FROM task_repo ORDER BY id").all()]).toEqual([row, repo]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a commit by hand in the submodule stops the update; a merge by hand of the base commit stays, and the parent takes the base commit",
+    async () => {
+      const { s, own, to, lib, update, heads } = await moved({ mode: "merge", fetched: true });
+      writeFileSync(join(lib.repo, "lib.c"), "int lib = 9;\n");
+      const mine = (await commitStep(lib, "by hand", WHO, ["lib.c"])) as string;
+      expect((await update())?.result).toBe("aborted");
+      expect(s.blocked()?.text).toEndWith(STOP);
+      expect(await heads()).toEqual([own, mine]);
+      s.db.query("UPDATE task SET blocked_json = NULL").run();
+      await git(["-C", lib.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "merge", "-q", "-m", "by hand", to], {
+        env: lib.env,
+      });
+      const both = await headOf(lib);
+      expect((await update())?.result).toBe("green");
+      expect(await heads()).toEqual([to, both]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the submodule went by hand to the merge commit, and the base points at another line of commits: the update stops",
+    async () => {
+      const { s, own, merge, lib, update, heads } = await moved({ mode: "merge", fetched: true });
+      await git(["-C", lib.repo, "merge", "-q", "--ff-only", merge], { env: lib.env });
+      await git(["--git-dir", s.m.lib.remote, "update-ref", "refs/heads/release", own], { env: s.m.lib.env });
+      const side = await remoteCommit(s.m.lib, "release", { "side.c": "int side;\n" });
+      await remoteCommit(s.m.app, "develop", { lib: { gitlink: side } });
+      expect((await update())?.result).toBe("aborted");
+      expect(s.blocked()?.text).toEndWith(STOP);
+      expect(await heads()).toEqual([own, merge]);
+    },
+    SLOW,
+  );
+
+  test(
+    "after a fast-forward merge of the submodule PR, a base that points at it leaves no button",
+    async () => {
+      const { s } = await opened({ appBase: "develop" });
+      const { sync } = syncOf(s);
+      const own = rowOf(dto(s), "lib").head as string;
+      await git(["--git-dir", s.m.lib.remote, "update-ref", "refs/heads/main", own], { env: s.m.lib.env });
+      const pr = s.m.forges.lib?.prs.get(101);
+      if (pr) pr.fromRef.latestCommit = own;
+      s.m.forges.lib?.merge(101, { activity: own });
+      await sync.syncNow();
+      expect(primaryOf(s)).toBe(POINT);
+      await remoteCommit(s.m.app, "develop", { lib: { gitlink: own } });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      expect(await gitlinkAt(await s.wt(), "HEAD", "lib")).toBe(own);
+      expect(rowOf(dto(s), "lib").pointer).toBe("merged_commit");
+      expect(primaryOf(s)).not.toBe(POINT);
+    },
+    SLOW,
+  );
+});
+
+describe("the pointer move after the main PR ended", () => {
+  const ends = async (state: string) => {
+    const m = await merged();
+    const app = rowOf(dto(m.s), "app");
+    const end = () => {
+      const pr = m.s.m.forges.app?.prs.get(app.remotePr as number);
+      if (!pr) throw new Error("no main PR");
+      pr.state = state;
+    };
+    const click = () => m.op.pointer(m.s.db, m.s.task, m.lib.id as number, { version: m.s.t().version });
+    const heads = async () => [m.s.part().head, await headOf(await m.s.wt()), await headOf((await m.s.tree("lib")).wt as Worktree)];
+    return { ...m, end, click, heads };
+  };
+  const text = (state: string) => `The PR of PROJ/app is ${state}, so its branch takes no new commit.`;
+
+  for (const state of ["MERGED", "DECLINED"])
+    test(
+      `409 before any git change, from the server or from the row: ${state}`,
+      async () => {
+        const { s, end, click, heads } = await ends(state);
+        const [before, remote] = [await heads(), await appRemoteHead(s)];
+        s.db.query("UPDATE task_part SET state = $state").run({ state: state.toLowerCase() });
+        expect(await click()).toMatchObject({ status: 409, error: text(state.toLowerCase()) });
+        s.db.query("UPDATE task_part SET state = 'pr_open'").run();
+        end();
+        expect(await click()).toMatchObject({ status: 409, error: text(state.toLowerCase()) });
+        expect([await heads(), await appRemoteHead(s)]).toEqual([before, remote]);
+      },
+      SLOW,
+    );
+
+  test(
+    "the main PR merges after the click and the commit: no push, and the row says why",
+    async () => {
+      const { s, op, end, click } = await ends("MERGED");
+      const remote = await appRemoteHead(s);
+      const broadcast = s.live.broadcast.bind(s.live);
+      s.live.broadcast = (...a: Parameters<typeof broadcast>) => {
+        if (s.steps().some((x) => x.kind === "commit" && x.item === "pointer" && x.state === "ok")) end();
+        return broadcast(...a);
+      };
+      expect((await click()).status).toBe(202);
+      await op.idle(s.task);
+      expect(await appRemoteHead(s)).toBe(remote);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "task_branch", error: text("merged") });
+      expect(s.steps().some((x) => x.kind === "commit" && x.item === "pointer" && x.state === "ok")).toBe(true);
     },
     SLOW,
   );

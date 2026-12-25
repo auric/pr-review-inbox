@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- After the pull request of a submodule merged, "Update from" takes the newer submodule commit of the base branch. Before, the update stopped or could move the submodule back to the commit of the task.
+- "Point <repo> at the merged commit" pushes nothing when the pull request of that repository merged or was declined in the meantime.
 - Build a Jira task: the suggested reviewers come from your newest pull request in the repository. Before, an older pull request that the app stored later could win.
 - Build a Jira task: "Update from <base>" no longer points a repository at a commit that is only on your computer. This happened after your own commit in a submodule whose pull request merged.
 - Settings, Instructions and linked repositories: the preview reads the target commit of the newest pull request. Before, it could read the commit of an older one.

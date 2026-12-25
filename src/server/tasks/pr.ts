@@ -933,6 +933,19 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
   }
 
+  // Why the branch of the main PR takes no pointer commit: its PR ended, in the row or on the server. A failed read throws.
+  async function mainEnded(db: Database, id: number, partId: number): Promise<string | null> {
+    const t = taskRow(db, id) as TaskRow;
+    const part = db.query(Q.part).get({ part: partId, task: id }) as PartRow;
+    const row = part.state === "merged" || part.state === "declined" || part.state === "abandoned" ? part.state : null;
+    if (part.remote_pr === null && !row) return null;
+    const provider = row ? null : await deps.settings.provider();
+    if (!row && !provider) throw new Error("Configure the Bitbucket URL and token first.");
+    const ref = { project: t.project, repo: t.repo, id: part.remote_pr as number };
+    const state = row ?? (await provider?.getPullRequest(ref))?.state.toLowerCase();
+    return state === "open" ? null : `The PR of ${t.project}/${t.repo} is ${state}, so its branch takes no new commit.`;
+  }
+
   // POST /api/tasks/:id/prs/:taskPr/pointer (spec.md section 6.16.8, Pointer after a submodule merge). The merge commit comes from the
   // MERGED activity, else from properties.mergeCommit (Gate G17). Without one, 409 asks for the newest base commit (newest). Commits of the
   // submodule branch that are in no merged PR give 409 with their list. leave: the head of that list, which the user confirmed.
@@ -961,6 +974,12 @@ export function createPrOpener(deps: OpenPrDeps) {
     const sname = `${sub.project}/${sub.repo}`;
     if (row.pointer_state === "merged_commit") return { status: 200, task: taskDto(db, t) };
     if (row.state !== "merged") return conflict(db, id, `The ${sname} PR is not merged yet.`);
+    try {
+      const ended = await mainEnded(db, id, part.id);
+      if (ended) return conflict(db, id, ended);
+    } catch (e) {
+      return { status: 502, error: `Cannot read the PR of ${t.project}/${t.repo}. ${noUrl((e as Error).message)}` };
+    }
     // The push of the parent would point at commits of a declined PR that nobody can fetch.
     const rows = prRows(db, t, part);
     const main = rows.find((r) => r.role === "main") as PrRow;
@@ -1042,6 +1061,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     if ("error" in to) return fail(step, to.error);
     const kept: string[] = [];
     try {
+      const ended = await mainEnded(db, id, partId);
+      if (ended) return fail(step, ended);
       const clone = db.query(Q.clone).get({ project: t.project, repo: t.repo }) as { path: string } | null;
       const who = await identity(clone?.path ?? null);
       if (!who) return fail(step, "Set user.name and user.email in your git config.");
@@ -1069,7 +1090,11 @@ export function createPrOpener(deps: OpenPrDeps) {
     const main = f.rows.find((r) => r.role === "main") as PrRow;
     const kids = childPushes(f.rows, [main]).map((r) => r.taskRepo);
     const stray = await strayPointer(db, id, partId, [...kids, main.taskRepo]);
-    const kidFailed = stray ? { error: stray.text } : await pushRows(db, id, partId, kids);
+    // The main PR can end while the app commits or pushes.
+    const ended = () =>
+      mainEnded(db, id, partId).catch((e) => `The app could not read the PR of ${nameOf(main)}: ${noUrl((e as Error).message)}`);
+    const stop = stray?.text ?? (await ended());
+    const kidFailed = stop ? { error: stop } : await pushRows(db, id, partId, kids);
     if (kidFailed) {
       db.query(Q.pointerError).run({ id: taskPr, error: kidFailed.error });
       return;
@@ -1079,8 +1104,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     let error: string | null;
     let notes: string[] | undefined;
     try {
-      const out = main.pushed === main.head ? null : await pushOne(db, f.t, f.part, main);
-      error = out?.error ?? null;
+      const late = await ended();
+      const out = late || main.pushed === main.head ? null : await pushOne(db, f.t, f.part, main);
+      error = late ?? out?.error ?? null;
       notes = out?.notes;
     } catch (e) {
       ({ error, notes } = thrown(main.branch, e));
