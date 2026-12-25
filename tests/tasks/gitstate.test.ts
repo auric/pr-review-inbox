@@ -118,6 +118,47 @@ describe("fix F: who changed a ref during the step", () => {
 
 // fix-setup-checks.md sections 3.2 and 3.3: the repo/.git link is git state, and the hooks folder of each part goes back after a step
 // with no item.
+describe("AC-PRG56: a commit that the restore takes away", () => {
+  test(
+    "a commit on the branch, on a detached HEAD, and on a new branch gets a backup ref of the task; a commit that a ref still holds gets none",
+    async () => {
+      const s = await setup();
+      const own = (args: string[]) => {
+        const p = Bun.spawnSync(["git", "-C", s.a.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...args], {
+          env: s.a.env,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+        return p.stdout.toString().trim();
+      };
+      const by = (how: string) => {
+        if (how === "detached") own(["checkout", "-q", "--detach"]);
+        if (how === "new branch") own(["checkout", "-q", "-b", "mine"]);
+        own(["commit", "-q", "--allow-empty", "-m", `by hand: ${how}`]);
+        return own(["rev-parse", "HEAD"]);
+      };
+      for (const how of ["branch", "detached", "new branch"]) {
+        const snap = await snapGit([s.a]);
+        const mine = by(how);
+        const refs: string[] = [];
+        expect(await checkGit(snap, { task: 7, refs })).not.toEqual([]);
+        const ref = `refs/rl/task/7/backup/head-${mine.slice(0, 12)}`;
+        expect([how, refs, s.at(ref), own(["rev-parse", "HEAD"])]).toEqual([how, [ref], mine, s.base]);
+        expect(own(["symbolic-ref", "HEAD"])).toBe("refs/heads/feature/K-1-part-1");
+      }
+      // Another ref holds the commit after the restore.
+      s.claude(["update-ref", "refs/heads/keeper", s.planted]);
+      const snap = await snapGit([s.a]);
+      s.claude(["update-ref", "refs/heads/feature/K-1-part-2", s.planted]);
+      const refs: string[] = [];
+      expect(await checkGit(snap, { task: 7, refs })).toEqual(["refs/heads/feature/K-1-part-2"]);
+      expect(refs).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
 describe("the git link and the hooks folder of a part", () => {
   test(
     "a link elsewhere is an item and the link comes back; restoreHooks removes a new hook, restores a changed or deleted one with its mode, and keeps an unchanged one",

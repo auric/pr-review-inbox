@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. The criteria are AC-PRG1 to AC-PRG49 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. The criteria are AC-PRG1 to AC-PRG58 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -68,6 +68,7 @@ Two points of the old row are out of date:
 | G13 | No untracked, not ignored file that the last checks saw or that is on disk now, except those in the commit, of the app, and of the setup and check commands. No file of these commands that changed after them | `StepDetail.newFiles` of the last gate row, `loop.leftFiles`, `git status`, the file `rl-made` in the git folder of the worktree |
 | G14 | The newest request for this part (Tell Claude, a changed decision, "Fix these too", "Fix it anyway") was not stopped or failed, and it changed a file | `StepDetail.undone`, `task_step.state`, `StepDetail.instruct.result` |
 | G15 | The PR of the part below is not declined, while its branch is the target of this part | `task_part.state` |
+| G16 | Only the app changed the commits of each editable repository of the part since its start or the last "Start again" | `StepDetail.foreign` of the commit and update rows |
 
 - **G8** keeps the grant away from "Continue on <branch>", where a push could update an open PR.
 - **G10** decides per PR row (`prRows`), from stored rows only:
@@ -84,6 +85,10 @@ Two points of the old row are out of date:
 - **G13** also covers a file that a setup or check command made and that Claude changed after it. The commit leaves such a file out (fix-setup-checks.md section 4.2), so the app stores the content hash after the commands and compares it before the next ones.
 - **G14** also holds after a pure question. The app cannot tell a question from a request that Claude did not do, because both end with "no change". Your click opens the PR.
 - **G14** exists because a Stop puts back the old commit with its green checks. A newer request ends the hold, and your click opens the PR. A Stop that undoes a changed decision makes it an assumption again.
+- **G16** closes a class: a hand commit, merge, amend, reset, or rebase, and a commit of a check command. The app learns of it in one place, `commitTask` (implement.ts). Before each commit row, it compares the tip of each editable repository with the commit that the rows hold. `StepDetail.foreign` of that row names each repository with another tip, so the hold survives a restart. An update writes the rows itself, so its row stores the same list before its git work.
+- **G16, own commits.** The app stores each commit that it made in `StepDetail.ownCommits` of the newest ended row until a commit row holds it. So a lock or an app end between the commit and its row gives no hold.
+- **G16 limits.** The app does not see a commit in a read-only submodule (the pointer check covers it), a commit of the user in the moment of an update between its check and its git work, or a hand commit that somebody took back before the next checks. A row that was lost without an own-commit note counts as a foreign commit. A commit in a Claude run never gets here: the check after the run takes it back (AC-PRG56).
+- **The checks of the grant only read** (AC-PRG54). `dueWork` and `leftFiles` open the worktrees with `look`. A folder that is gone or not on its branch holds the part.
 - **A base that only moved does not stop the grant.** This follows `task-builder-v2.md:319`. Conflicts then show on the PR.
 
 **Opening**
@@ -109,6 +114,8 @@ Two points of the old row are out of date:
 | G4, the opening ended between two steps | The opening stopped before the end. PR open: <repos>. Branch pushed, no PR: <repos>. Not pushed: <repos>. Open the PR to go on. |
 | G5, setup | The setup is not up to date. Click Run the checks again in More, or open the PR. |
 | G5, checks, or a commit that the rows do not hold | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
+| G5, a folder that is not on its branch | The folder of <repo> is not on the branch <branch>. End your work there, then click Run the checks again in More, or open the PR. |
+| G16 | Something other than the app changed the commits of <repo>. Look at them, then open the PR. |
 | G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. |
 | G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
 | G8, no own commit | A repository of this part has no change to push. Look at the change, then open the PR. |
@@ -136,10 +143,10 @@ Two waits have no sentence here, because the page shows another reason. A failed
 | From | Event | Guard | To | Action |
 |---|---|---|---|---|
 | off | Approval with the tick | approval accepted | armed | Store `autoOpen` |
-| armed | Any task change | G1 to G8, and G10 to G14 | text | Start the missing text runs |
+| armed | Any task change | G1 to G8, and G10 to G16 | text | Start the missing text runs |
 | armed | Any task change | one of G1 to G3 fails | armed | Nothing. The page shows the work or the wait |
-| armed | Any task change | one of G4 to G8 or G10 to G14 fails | armed | Nothing. The normal button and notice show, with the sentence of the hold |
-| text | Runs done, failed, or refused | G1 to G14 | opening | `openRows` with Claude's text, else the plan text |
+| armed | Any task change | one of G4 to G8 or G10 to G16 fails | armed | Nothing. The normal button and notice show, with the sentence of the hold |
+| text | Runs done, failed, or refused | G1 to G16 | opening | `openRows` with Claude's text, else the plan text |
 | text | New commit, Stop, or reason | - | armed | Nothing is pushed |
 | opening | Version changed after the pre-flight | - | armed | Nothing is pushed; check again |
 | opening | Pre-flight refuses | - | yours | Write a failed push step with the sentence |
@@ -244,6 +251,15 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | A newer base for one part, then the update of another part: no push | Match the task again |
 | Start again with a moved read-only submodule: it is at its locked commit | Remove its reset |
 | A push that comes during Start again: each repository keeps its commits | Remove the way back |
+| A hand commit, amend, reset, merge, and rebase: no push, also after a restart. The click opens the PRs | Remove G16 |
+| A hand commit during the checks: a second run judges it | Write the new head into the gate row |
+| A hand merge moves a submodule pointer: the part waits, and the pointer stays | Remove `pointerBack` |
+| A hand commit, then "Point … at the merged commit": nothing moves | Remove the check of `unrecorded` in `commitGitlink` |
+| An app end at each step of Start again: the commits come back | Write no guard row |
+| A paused rebase and a detached checkout: the grant check changes nothing | Open the worktrees without `look` |
+| A submodule at a commit of its base branch: no push and no PR for it, and the main PR opens | Keep its row |
+| A hand commit during a Claude run: a backup ref keeps it | Write no backup ref |
+| A refused Start again names the patch | Leave the patch out |
 
 **Other risks**
 - If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).

@@ -403,7 +403,15 @@ export type WorktreeInput = {
   detach?: boolean;
   // The ended step whose notes name a copy that the open saves (section 6.8, Copy).
   step?: number;
+  // spec.md AC-PRG54: the call changes nothing. A folder that is gone or not on its branch throws OffBranch.
+  look?: boolean;
 };
+
+export class OffBranch extends WorkspaceError {
+  constructor(readonly input: Pick<WorktreeInput, "project" | "repo" | "branch" | "detach">) {
+    super(`The folder of ${input.project}/${input.repo} is not ${input.detach ? "as the app left it" : `on the branch ${input.branch}`}.`);
+  }
+}
 
 // The worktree of a part: the existing one, or a new one from the branch in the cache (spec.md section 6.14: "The worktree folder is
 // gone: Resume makes it again from the branch"). One call per cache runs at a time, because sparse-checkout writes the cache config.
@@ -421,7 +429,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     await git(["check-ref-format", "--branch", branch], { env: plain }).catch(() => {
       throw new WorkspaceError(`${branch} is not a valid branch name.`);
     });
-  retireNoHooks(gitDir);
+  if (!i.look) retireNoHooks(gitDir);
   // gitEnv sets its own core.hooksPath, so commits and checkouts of the app run no hook (spec.md section 6.7).
   const env = gitEnv(empty);
   const dir = partDir(dataDir, i.db, i.task, i.ord);
@@ -429,6 +437,13 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
   if (!inside(join(dir, "repo"), repo) && !(repo !== join(dir, ADDED_ROOT) && inside(join(dir, ADDED_ROOT), repo)))
     throw new WorkspaceError(`A submodule path is outside the worktree: ${repo}`);
   const context = join(dir, "context");
+  if (i.look) {
+    const admin = existsSync(repo) ? adminOf(cache, repo) : null;
+    const wt = admin && { dir, repo, context, admin, cache, branch, env };
+    const head = wt ? (await wtGit(wt, ["symbolic-ref", "-q", "HEAD"]).catch(() => "")).trim() : "";
+    if (!wt || head !== (i.detach ? "" : `refs/heads/${branch}`)) throw new OffBranch(i);
+    return wt;
+  }
   mkdirSync(context, { recursive: true });
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
   const patch = join(taskDir(dataDir, i.db, i.task), "patches", `part-${i.ord}.patch`);
@@ -956,6 +971,7 @@ export async function openRepoTrees(i: {
   branch: string;
   main: Worktree;
   rows: readonly TaskRepoRow[];
+  look?: boolean;
 }): Promise<RepoTree[]> {
   const out: RepoTree[] = [];
   for (const row of i.rows) {
@@ -980,6 +996,7 @@ export async function openRepoTrees(i: {
         branch: i.branch,
         base: row.base_commit,
         at,
+        look: i.look,
       });
       out.push({ row, full, wt });
       continue;
@@ -1009,6 +1026,7 @@ export async function openRepoTrees(i: {
       base,
       at,
       detach: row.access !== "edit",
+      look: i.look,
     });
     out.push({ row, full, wt });
   }

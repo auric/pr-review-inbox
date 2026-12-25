@@ -72,13 +72,26 @@ import {
   noUrl,
   TASK_ATTACHMENT_NAME,
   UNTRUSTED,
+  WorkspaceError,
 } from "../review/workspace";
 import { leadLines, pinOf, runAgents } from "./agents";
 import { type Capabilities, capabilityLines, manifest } from "./capabilities";
-import { checkGit, diskDiff, diskSnap, diskSnapOf, type GitSnap, hooksNote, movedText, restoreHooks, snapGit, stopGit } from "./gitstate";
+import {
+  checkGit,
+  diskDiff,
+  diskSnap,
+  diskSnapOf,
+  type GitSnap,
+  hooksNote,
+  keptLine,
+  movedText,
+  restoreHooks,
+  snapGit,
+  stopGit,
+} from "./gitstate";
 import { MARK } from "./machine";
 import { RECORD_FILE } from "./record";
-import { fullPath, reposFile, taskRepos } from "./repos";
+import { fullPath, reposFile, type TaskRepoRow, taskRepos } from "./repos";
 import type { StepShell } from "./shell";
 import { dropSessions, holdBlocked, type SessionHeads, saveSession, stopForRun, taskRow } from "./tasks";
 import {
@@ -1340,7 +1353,7 @@ export function patchStep(db: Database, id: number, detail: Partial<StepDetailIn
 // The instruct, update, resolve, and tries keys that the loop wrote at the start of the step stay (spec.md section 6.18.6). A saved patch
 // stays too: it marks a reset for the Continue rule. The findings of a "Fix it anyway" row stay (pushback.md section 6.23.6). The
 // repair key of a repair row stays (fix-setup-checks.md section 6.2), and the changed decisions of a follow-up (spec.md AC-PRG39). The
-// look key stays too (jenkins-logs.md section 4).
+// look key stays too (jenkins-logs.md section 4), and the marks of AC-PRG50.
 export function endStep(db: Database, id: number, state: StepState, detail: Partial<StepDetail>, now = Date.now()) {
   const prev = stepDetailOf(db, id);
   const keep = {
@@ -1353,6 +1366,8 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
     repair: prev.repair,
     asks: prev.asks,
     look: prev.look,
+    foreign: prev.foreign,
+    ownCommits: prev.ownCommits,
   };
   db.query(STEP_SQL.end).run({ id, state, detail: JSON.stringify(stepDetail.parse({ ...keep, ...detail })), now });
 }
@@ -1362,8 +1377,9 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
 export type CommitResult =
   // commit: the head of the main repository. commits: the new commit of each changed repository by task_repo.id, deepest first; null is
   // the main repository, which stands last.
-  | { status: "committed"; commit: string; step: number; commits: { repo: number | null; commit: string }[] }
-  | { status: "empty" }
+  // tips: the HEAD that the commit step found in each edit repository, by task_repo.id. Only the app's own commit stands on it.
+  | { status: "committed"; commit: string; step: number; commits: { repo: number | null; commit: string }[]; tips: Map<number, string> }
+  | { status: "empty"; tips: Map<number, string> }
   | { status: "refused"; problems: PathProblem[] };
 
 // The Claude steps of a part after its last commit row.
@@ -1505,6 +1521,54 @@ export async function unrecorded(db: Database, part: number, trees: readonly Rep
   return out;
 }
 
+// spec.md AC-PRG50: the commits of the app that wait for their row (StepDetail.ownCommits). The newest ended row of the part keeps them,
+// not a commit row, because a commit row drops the claim of the new files (WRITTEN_SQL).
+const OWN_COMMIT = {
+  add: `UPDATE task_step SET detail_json = json_set(detail_json, '$.ownCommits', json(COALESCE(json_extract(detail_json, '$.ownCommits'), '[]')),
+    '$.ownCommits[#]', $commit)
+    WHERE id = (SELECT MAX(id) FROM task_step WHERE part = $part AND state NOT IN ('waiting', 'running'))`,
+  has: `SELECT 1 FROM task_step s, json_each(s.detail_json, '$.ownCommits') c WHERE s.part = $part AND c.value = $commit
+    AND s.id >= COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit'), 0)`,
+};
+export const ownCommit = (db: Database, part: number, commit: string) => db.query(OWN_COMMIT.has).get({ part, commit }) !== null;
+export const repoLabel = (row: Pick<TaskRepoRow, "project" | "repo" | "path">) =>
+  row.project && row.repo ? `${row.project}/${row.repo}` : (row.path ?? "");
+
+// spec.md AC-PRG50: the repositories whose HEAD neither the rows nor the app put there: a commit, a merge, an amend, a reset, or a rebase
+// by hand, or of a check command.
+export async function foreignRepos(db: Database, part: number, trees: readonly RepoTree[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const t of await unrecorded(db, part, trees)) if (!ownCommit(db, part, await headOf(t.wt as Worktree))) out.push(repoLabel(t.row));
+  return out;
+}
+
+// The head of the main repository as the rows of the part hold it.
+export const partHeadOf = (db: Database, part: number) =>
+  (db.query(START.main).get({ part }) as { head: string | null } | null)?.head ?? null;
+
+// spec.md AC-PRG52: a commit by hand in a parent moved a submodule pointer, and the worktree of the submodule does not hold the new commit.
+// `git add -u` in the parent would then commit the old pointer again.
+export class PointerBack extends WorkspaceError {}
+export async function pointerBack(db: Database, part: number, trees: readonly RepoTree[]): Promise<PointerBack | null> {
+  for (const t of trees) {
+    const up = trees.find((x) => x.row.id === t.row.parent);
+    if (t.row.role !== "submodule" || !t.wt || !t.row.path || !up?.wt || (up.row.role !== "main" && up.row.access !== "edit")) continue;
+    const want = await gitlinkAt(up.wt, "HEAD", t.row.path);
+    if (!want || want === (await headOf(t.wt))) continue;
+    const known = await recordedHead(db, part, trees, up);
+    if (!known || (await gitlinkAt(up.wt, known, t.row.path)) === want) continue;
+    const holds = await wtGit(t.wt, ["merge-base", "--is-ancestor", want, "HEAD"]).then(
+      () => true,
+      () => false,
+    );
+    if (holds) continue;
+    return new PointerBack(
+      `${repoLabel(up.row)} points at commit ${want.slice(0, 12)} of ${t.full}, but the folder ${t.full} does not hold that commit. The app did not take the pointer back. ${t.row.access === "edit" ? "Merge" : "Check out"} that commit in the folder ${t.full}, or commit the pointer that you want in ${repoLabel(up.row)}. Then click Continue.`,
+    );
+  }
+  return null;
+}
+
 // The new files of a shell step that StepDetail.bashFiles holds, and that context/failure.md of the next step lists.
 export const BASH_FILES_MAX = 20;
 export const bashLine = (p: string) => `Write ${p} with the Write tool, so it is committed.`;
@@ -1514,7 +1578,8 @@ const bashNote = (files: readonly string[]) =>
 // spec.md section 6.7, Commit: the path check first (without the folder outside repo/), because a check command can leave a link or a
 // denied file. It checks the tracked changes and the new files that the commit takes. Then commitStep with the user's name and email.
 // The step row holds the diff stat, the commit, and the new files that stay out. task_part.head moves to the commit. A HEAD that the rows
-// do not hold is recorded too, also when there is nothing to commit (AC-PRG45).
+// do not hold is recorded too, also when there is nothing to commit (AC-PRG45). This is the place where the app learns of a commit that it
+// did not make, and the row names that repository (AC-PRG50). It throws PointerBack before any commit (AC-PRG52).
 export async function commitTask(i: {
   db: Database;
   task: number;
@@ -1534,10 +1599,14 @@ export async function commitTask(i: {
   // fix-setup-checks.md section 4.2: the changed tracked paths, from the main repository root, that only the setup or check commands
   // changed. They stay on disk and out of the commits.
   keepOut?: readonly string[];
+  // spec.md AC-PRG55: true when the base branch of the submodule on its server holds the commit. It runs only for a foreign commit.
+  onBase?: (t: RepoTree, commit: string) => Promise<boolean>;
   now?: () => number;
 }): Promise<CommitResult> {
   const now = i.now ?? Date.now;
   const trees = i.trees && i.trees.length > 1 ? i.trees : null;
+  const back = trees && (await pointerBack(i.db, i.part, trees));
+  if (back) throw back;
   const found = i.asIs
     ? new Map<string, Awaited<ReturnType<typeof newFiles>>>()
     : await claimedFiles(i.db, i.part, i.wt.dir, trees ? deepestFirst(trees).flatMap((t) => (t.wt ? [t.wt] : [])) : [i.wt], i.own ?? []);
@@ -1586,22 +1655,47 @@ export async function commitTask(i: {
   };
   // spec.md section 6.16.6, Commit step: deepest repository first, one message. The parent's `git add -u` then takes the new gitlink. An
   // added repository is no child of the main repository, so a step can change it alone: the main head then stays.
-  const subs: { tree: RepoTree; base: string; commit: string }[] = [];
+  const subs: { tree: RepoTree; base: string; commit: string; onBase: boolean }[] = [];
+  const tips = new Map<number, string>();
+  const foreign: string[] = [];
+  // from: the commit that the rows hold. tip: the parent of the commit that the app made now, else HEAD. Returns true for a tip that
+  // neither the rows nor the app know.
+  const learn = async (wt: Worktree, row: RepoId, from: string, made: string | null) => {
+    const tip = made ? (await wtGit(wt, ["rev-parse", "--verify", `${made}^`])).trim() : await headOf(wt);
+    tips.set(row.id, tip);
+    const known = tip === from || ownCommit(i.db, i.part, tip);
+    if (!known) foreign.push(repoLabel(row));
+    else if (made) i.db.query(OWN_COMMIT.add).run({ part: i.part, commit: made });
+    return !known;
+  };
   for (const t of trees ? deepestFirst(trees) : []) {
     if (t.row.role === "main" || !t.wt || t.row.access !== "edit") continue;
     const head = await headOf(t.wt);
     const base = (await startOf(i.db, i.part, trees ?? [], t)) ?? head;
     const from = (await recordedHead(i.db, i.part, trees ?? [], t)) ?? head;
-    const commit = (await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full))) ?? head;
+    const made = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full));
+    const other = await learn(t.wt, t.row, from, made);
+    const commit = made ?? (tips.get(t.row.id) as string);
     if (commit === from) continue;
     await count(t.wt, from, commit);
-    subs.push({ tree: t, base, commit });
+    const onBase = other && !made && t.row.role === "submodule" && (commit === base || ((await i.onBase?.(t, commit)) ?? false));
+    subs.push({ tree: t, base, commit, onBase });
   }
-  const last = await headOf(i.wt);
-  const from = (i.db.query(START.main).get({ part: i.part }) as { head: string | null }).head ?? last;
-  const commit = (await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""))) ?? last;
+  const main = i.trees?.find((t) => t.row.role === "main")?.row ?? (i.db.query(MAIN_REPO).get({ id: i.task }) as RepoId);
+  const from = partHeadOf(i.db, i.part) ?? (await headOf(i.wt));
+  const made = await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""));
+  await learn(i.wt, main, from, made);
+  const commit = made ?? (tips.get(main.id) as string);
   const moved = commit !== from;
-  if (!moved && !subs.length) return { status: "empty" };
+  if (!moved && !subs.length) return { status: "empty", tips };
+  // AC-PRG55: a submodule at a commit of its base branch has nothing for a PR. Its row goes, when the parent points at that commit, so the
+  // rows still hold it (recordedHead). A row that the server knows stays.
+  const bare = new Set<number>();
+  for (const s of subs) {
+    const up = trees?.find((x) => x.row.id === s.tree.row.parent);
+    if (!s.onBase || !up?.wt || i.db.query(SENT_PR).get({ part: i.part, repo: s.tree.row.id })) continue;
+    if ((await gitlinkAt(up.wt, "HEAD", s.tree.row.path as string)) === s.commit) bare.add(s.tree.row.id);
+  }
   kept.push(...setupOut);
   kept.sort();
   const keptNote = kept.length
@@ -1612,26 +1706,37 @@ export async function commitTask(i: {
     const id = insertStep(i.db, { task: i.task, part: i.part, kind: "commit", item: i.item, state: "ok" }, now());
     const notes = [
       ...(moved ? [`Commit ${commit}`] : []),
-      ...subs.map((s) => `Commit ${s.commit} in ${s.tree.full}`),
+      ...subs.map(
+        (s) => `Commit ${s.commit} in ${s.tree.full}${bare.has(s.tree.row.id) ? ". Its base branch holds it, so it gets no PR." : ""}`,
+      ),
       ...(leftNote ? [leftNote] : []),
       ...(keptNote ? [keptNote] : []),
     ];
-    endStep(i.db, id, "ok", { diffStat: { files, added, removed, lines: added + removed }, notes }, now());
+    endStep(i.db, id, "ok", { diffStat: { files, added, removed, lines: added + removed }, notes, foreign }, now());
     i.db.query("UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id").run({ id: i.part, head: commit, now: now() });
     for (const s of subs)
-      i.db.query(TASK_PR_SQL).run({
-        part: i.part,
-        repo: s.tree.row.id,
-        branch: s.tree.wt?.branch ?? "",
-        base: s.tree.row.base_branch ?? "",
-        commit: s.base,
-        head: s.commit,
-      });
+      if (bare.has(s.tree.row.id))
+        i.db.query("DELETE FROM task_pr WHERE part = $part AND task_repo = $repo").run({ part: i.part, repo: s.tree.row.id });
+      else
+        i.db.query(TASK_PR_SQL).run({
+          part: i.part,
+          repo: s.tree.row.id,
+          branch: s.tree.wt?.branch ?? "",
+          base: s.tree.row.base_branch ?? "",
+          commit: s.base,
+          head: s.commit,
+        });
     return id;
   })();
   const commits = [...subs.map((s) => ({ repo: s.tree.row.id, commit: s.commit })), ...(moved ? [{ repo: null, commit }] : [])];
-  return { status: "committed", commit, step, commits };
+  return { status: "committed", commit, step, commits, tips };
 }
+
+type RepoId = Pick<TaskRepoRow, "id" | "project" | "repo" | "path">;
+const MAIN_REPO = "SELECT 0 AS id, project, repo, NULL AS path FROM task WHERE id = $id";
+// A row that the server knows: a push or a PR.
+const SENT_PR = `SELECT 1 FROM task_pr WHERE part = $part AND task_repo = $repo
+  AND (pushed IS NOT NULL OR pr IS NOT NULL OR remote_pr IS NOT NULL)`;
 
 // spec.md section 6.16.9: task_pr holds a changed repository other than the main one. The head moves with each commit. A row without
 // commits of the part takes the new start commit: an update moved the submodule with its parent.
@@ -1729,6 +1834,7 @@ export type StepOutcome = {
   changed: string[];
   problems: PathProblem[];
   moved: string[];
+  backups: string[];
   patch: string | null;
   text: string | null;
   refused: Refusal[];
@@ -1785,7 +1891,7 @@ const keptText = (p: PathProblem[]) =>
   `Needs you: Claude changed ${namesOf(p)}, which a task may not change. The app undid ${p.length === 1 ? "that file" : "those files"} and kept the other work.`;
 export const planText = (p: PathProblem[], dir: string, full: boolean) =>
   `Needs you: Claude changed ${namesOf(p)}. ${onlyText(dir)} The app undid ${full ? "the run" : p.length === 1 ? "that file" : "those files"} and saved a patch.`;
-export const GIT_KEPT_TEXT = "Needs you: Claude changed git state during the run. The app restored it.";
+export const GIT_KEPT_TEXT = "Needs you: the git state changed during the run, by Claude or by you. The app restored it.";
 // plan: a plan edit of the spec part, which goes back as a whole (undoTrees).
 const undoNotes = (u: Undo, problems: readonly PathProblem[], plan: boolean) => [
   u.full
@@ -2046,6 +2152,8 @@ export async function startStep(i: StepInput): Promise<StepStart> {
   // git-deny.md fix F: the git state before the step, and what the step changed in it.
   let snap: GitSnap | null = null;
   let moved: string[] = [];
+  // The backup refs of the commits that checkGit took away.
+  const backups: string[] = [];
   // fix-setup-checks.md section 3.3: the hook paths that the step changed. The app puts them back with no stop.
   let hooked: string[] = [];
   // fix-setup-checks.md section 5.2: the note of the files that the app put back after a repair run.
@@ -2151,7 +2259,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       runOut = o;
       // The git state goes back before any other git call of the app reads the cache.
       try {
-        if (snap) moved = await checkGit(snap);
+        if (snap) moved = await checkGit(snap, { task: i.task, refs: backups });
       } catch (err) {
         broken = `The app could not restore the git state after the step: ${noUrl((err as Error).message)}`;
       }
@@ -2243,7 +2351,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             ...(team?.notes ?? []),
             ...runNotes,
             ...(broken ? [broken] : []),
-            ...(moved.length ? [movedText(moved)] : []),
+            ...(moved.length ? [movedText(moved) + keptLine(backups)] : []),
             ...(hooked.length ? [hooksNote(hooked)] : []),
             ...(putNote ? [putNote] : []),
             ...problems.map((p) => `${p.path}: ${p.reason}`),
@@ -2298,8 +2406,8 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       if (cur && undone && !broken && !i.resolveCheck && !look) {
         const text = moved.length
           ? full
-            ? movedText(moved)
-            : GIT_KEPT_TEXT
+            ? movedText(moved) + keptLine(backups)
+            : GIT_KEPT_TEXT + keptLine(backups)
           : locked
             ? lockedText(locked)
             : i.only !== undefined
@@ -2318,6 +2426,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         changed: undone || broken ? [] : (check?.changed ?? []),
         problems,
         moved,
+        backups,
         patch: undo ? (full ? undo.reset : undo.saved) : null,
         text: broken ?? (ran ? null : (e.text ?? (e.status === "cancelled" ? RUN_CANCELLED : "The run failed."))),
         refused,

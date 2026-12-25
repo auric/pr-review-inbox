@@ -424,5 +424,8 @@ export function machineMermaid(machine: AnyStateMachine): string {
   return lines.join("\n");
 }
 
+// spec.md AC-PRG53: the item of the update row that guards the reset of "Start this part again".
+export const RESTART_ITEM = "restart";
+
 // ps4-plan.md section 1 item 5: the restart mark of a part. The guards of GO read only the rows after it. The baseline is exempt.
 export const MARK = "COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)";

@@ -1124,6 +1124,12 @@ export const stepDetail = z.object({
   // spec.md AC-PRG39: a follow-up. asks: the decisions (task_question IDs) that its text changes. undone: a Stop undid its work.
   asks: z.array(z.number().int()).default([]),
   undone: z.boolean().default(false),
+  // spec.md AC-PRG50: a commit or update row. The repositories ("<project>/<repo>") whose commits something other than the app changed
+  // before the row recorded them.
+  foreign: z.array(z.string()).default([]),
+  // spec.md AC-PRG50: the commits that the app made after this row and that no commit row holds yet. A lock or an app end can stop the app
+  // between such a commit and its row.
+  ownCommits: z.array(z.string()).default([]),
   // task-builder-v2.md section 7.6: the files that the run left in ./out and the app kept. null: none, or a row from before.
   out: outDetail.nullable().default(null),
   // spec.md section 6.18.6.

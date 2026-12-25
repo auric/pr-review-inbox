@@ -162,7 +162,16 @@ import {
   type QuestionRow,
   recommendedAnswer,
 } from "./interview";
-import { type CommandFindState, MARK, type PartEvent, type PlanCheckEvent, partMachine, type TaskEvent, taskMachine } from "./machine";
+import {
+  type CommandFindState,
+  MARK,
+  type PartEvent,
+  type PlanCheckEvent,
+  partMachine,
+  RESTART_ITEM,
+  type TaskEvent,
+  taskMachine,
+} from "./machine";
 import {
   atLeast,
   checkLines,
@@ -288,7 +297,7 @@ const SQL = {
   // spec.md section 6.18.4, Restart: an update that ran at the last stop. The loop aborts its rebase or merge and resets every repository
   // to the heads before it (loop.ts recoverUpdates).
   // part-session.md section 9.5: the open step rows of the parts, oldest first, before failSteps ends them.
-  open: `SELECT s.id, s.task, s.part, s.kind, s.state, s.run, p.ord, t.state AS task_state, p.state AS part_state,
+  open: `SELECT s.id, s.task, s.part, s.kind, s.item, s.state, s.run, p.ord, t.state AS task_state, p.state AS part_state,
       CASE p.kind WHEN 'spec' THEN t.key || ' (plan)' END AS spec
     FROM task_step s JOIN task t ON t.id = s.task LEFT JOIN task_part p ON p.id = s.part
     WHERE s.state IN ('waiting', 'running') ORDER BY s.id`,
@@ -296,7 +305,7 @@ const SQL = {
     WHERE p.task = $task AND p.state = 'implementing'
     AND json_extract(p.blocked_json, '$.kind') IS NOT 'held' ORDER BY p.ord`,
   restartUpdates: `UPDATE task_step SET detail_json = json_insert(json_set(detail_json, '$.update.result', 'restart'), '$.notes[#]',
-      'The app stopped during the update.')
+      iif(item = '${RESTART_ITEM}', 'The app stopped during Start this part again. The part keeps its commits.', 'The app stopped during the update.'))
     WHERE kind = 'update' AND state IN ('waiting', 'running') AND json_type(detail_json, '$.update') = 'object'`,
   noteRestart: "INSERT INTO task_event (task, kind, ref, created_at) VALUES ($task, 'needs_you', $ref, $now) ON CONFLICT DO NOTHING",
   // ps4-plan.md WP-7: the result "stopped" gives the text back to the box (spec.md section 6.18.1). A running row ends by its run.
@@ -487,6 +496,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
       task: number;
       part: number | null;
       kind: string;
+      item: string | null;
       state: string;
       run: number | null;
       ord: number | null;
@@ -527,7 +537,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
       const cutParts = new Set(mine.map((o) => o.part));
       for (const part of cutParts) {
         const rows = mine.filter((o) => o.part === part);
-        const update = rows.find((o) => o.kind === "update");
+        const update = rows.find((o) => o.kind === "update" && o.item !== RESTART_ITEM);
         const last = rows.at(-1) as (typeof rows)[number];
         const b: TaskBlocked = update
           ? { kind: "update", step: update.id, text: UPDATE_RESTART }
@@ -2044,7 +2054,10 @@ export function undoTarget(
   const part = currentPart(db, t, partId);
   if (!part) return none;
   const u = db
-    .query("SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'update' ORDER BY id DESC LIMIT 1")
+    .query(
+      `SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'update' AND item IS NOT '${RESTART_ITEM}'
+      ORDER BY id DESC LIMIT 1`,
+    )
     .get({ part: part.id }) as { id: number; state: string; detail_json: string } | null;
   const d = u ? stepDetail.parse(JSON.parse(u.detail_json)).update : null;
   if (u?.state !== "ok" || !d || d.undone || (d.result !== "green" && d.result !== "red")) return none;

@@ -374,6 +374,8 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - Claude changed no file for your last request, for example because it was a question. Look at the answer, then open the pull request.
 - The pull request of the part below was declined.
 - Claude moved a planned step to your checklist.
+- You changed the commits in the folder of the part, for example with a commit, a merge, or a rebase by hand. A check command that commits counts too. Look at these commits, then open the pull request.
+- The folder of the part is not on its branch, for example during a rebase by hand. End that work first.
 - The app's own review did not finish.
 - The own review has an open question, or a possible blocker or major problem that it could not confirm. The Task view lists these problems and questions under the reason. "Show the points of the own review" goes to the full points. Answer a question in "Tell Claude".
 - The setup, the checks, or the own review are not up to date. Click "Run the checks again" in More.

@@ -8,7 +8,7 @@ import type { Database } from "bun:sqlite";
 import type { PointerLeave } from "../../shared/dto";
 import { git } from "../review/git";
 import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
-import { madeSet } from "./implement";
+import { madeSet, repoLabel, unrecorded } from "./implement";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer } from "./update";
 import { headOf, openRepoTrees, openWorktree, resetWorktree, status } from "./worktree";
@@ -131,6 +131,13 @@ export async function commitGitlink(i: {
   const path = fullPath(rows, i.sub);
   if (!tree?.wt || i.sub.parent !== rows.find((r) => r.role === "main")?.id)
     return { error: `${path} is not an editable submodule of ${t.project}/${t.repo}.` };
+  // spec.md AC-PRG57: the push of the parent would send a commit that no check saw. A commit in this submodule is not sent: the click showed
+  // the commits that the move leaves out.
+  const other = (await unrecorded(i.db, part.id, trees)).filter((x) => x.row.id !== i.sub.id);
+  if (other.length)
+    return {
+      error: `${other.map((x) => repoLabel(x.row)).join(" and ")} has a commit that the app did not check. Click Run the checks again in More, then try again.`,
+    };
   // fix-setup-checks.md section 4.2: the command-made set with the new files of the checks stays out of commits, so it does not count as
   // a change. The pointer commit takes only the gitlink of the index. The submodule reset below removes them in the submodule.
   const made = madeSet(i.db, part.id, main, { untracked: true });

@@ -56,7 +56,7 @@ import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { pinWorkflow, presetAgents, type WorkflowPin } from "../../src/server/tasks/agents";
 import { manifest, UNRESTRICTED_LINE } from "../../src/server/tasks/capabilities";
-import { diskDiff, movedText, snapGit, stopGit } from "../../src/server/tasks/gitstate";
+import { diskDiff, keptLine, movedText, snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import {
   appFileSet,
   ciPath,
@@ -1040,7 +1040,7 @@ describe("implement run", () => {
       expect((await git([`--git-dir=${s.wt.admin}`, "show", "-s", "--format=%an <%ae>|%s", "HEAD"], { env: s.wt.env })).trim()).toBe(
         "Ada Example <ada@example.invalid>|K-1 T1.1: Change the app",
       );
-      expect(await commit()).toEqual({ status: "empty" });
+      expect(await commit()).toMatchObject({ status: "empty" });
     },
     SLOW,
   );
@@ -1082,7 +1082,7 @@ describe("implement run", () => {
         "Not committed: 4 new files that Claude did not write (.venv/, build/, src/gen.ts).",
       ]);
       // The Write list counts only the steps after the last commit.
-      expect(await commit()).toEqual({ status: "empty" });
+      expect(await commit()).toMatchObject({ status: "empty" });
       // A new file that holds rules for Claude Code stays on disk for the next step, so it still fails the commit.
       put("docs/AGENTS.md");
       expect(await commit()).toEqual({
@@ -1852,7 +1852,13 @@ describe("fix F: the git state around a step", () => {
       );
       // The state is back: refs, config bytes, and HEAD. part-session.md section 3 item 3: the file that passes the path check stays, so
       // the change of the planted commit is an uncommitted edit now.
-      expect(await cg(["for-each-ref", "--format=%(objectname) %(refname)"])).toBe(refs);
+      // AC-PRG56: the commit that the restore took away stays at a backup ref, because it can be of the user.
+      const kept = outcome?.backups[0] as string;
+      const planted = (await cg(["rev-parse", kept])).trim();
+      expect([outcome?.backups, kept]).toEqual([[kept], `refs/rl/task/1/backup/head-${planted.slice(0, 12)}`]);
+      expect((await cg(["show", "-s", "--format=%s", planted])).trim()).toBe("planted");
+      const all = await cg(["for-each-ref", "--format=%(objectname) %(refname)"]);
+      expect(all.replace(`${planted} ${kept}\n`, "")).toBe(refs);
       expect(readFileSync(join(cache, "config")).equals(config)).toBe(true);
       expect(readFileSync(join(s.wt.admin, "config.worktree")).equals(wtConfig)).toBe(true);
       expect(await headOf(s.wt)).toBe(s.base);
@@ -1861,11 +1867,14 @@ describe("fix F: the git state around a step", () => {
       expect(outcome?.changed).toEqual([]);
       expect(outcome?.result).toBeNull();
       const b = s.blockedOf();
-      expect(b).toMatchObject({ kind: "denied_path", step: outcome?.step, text: GIT_KEPT_TEXT });
+      expect(b).toMatchObject({ kind: "denied_path", step: outcome?.step, text: GIT_KEPT_TEXT + keptLine([kept]) });
+      expect(b?.text).toBe(
+        `Needs you: the git state changed during the run, by Claude or by you. The app restored it. The app keeps the commit that it took away at ${kept} in its copy of the repository.`,
+      );
       const row = s.stepRow(outcome?.step as number);
       expect(row.state).toBe("failed");
       const detail = JSON.parse(row.detail_json) as { notes: string[]; patch: string | null; checked: boolean };
-      expect(detail.notes).toContain(movedText(outcome?.moved ?? []));
+      expect(detail.notes).toContain(movedText(outcome?.moved ?? []) + keptLine([kept]));
       expect(movedText(outcome?.moved ?? [])).toEndWith(" and 2 more. The app restored it.");
       expect([detail.patch, detail.checked]).toEqual([null, true]);
       expect(taskRow(s.db, s.task)?.state).toBe("implementing");

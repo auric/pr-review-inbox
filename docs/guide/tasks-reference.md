@@ -232,7 +232,8 @@ The app guards the git state:
 1. Before each step, it saves HEAD, every branch and ref of its copy of the repository, and its git config files.
 2. After the step, it compares them before any other git command runs.
 3. When a step changed one of them, the app restores it and keeps the files that pass the path check.
-4. The task waits with "Needs you: Claude changed git state during the run. The app restored it." The Log tab lists what changed. Continue goes on with the kept files.
+4. The task waits with "Needs you: the git state changed during the run, by Claude or by you. The app restored it." The Log tab lists what changed. Continue goes on with the kept files.
+5. When the change was a commit, the app keeps it in its copy of the repository. The text names the ref. So a commit that you made by hand during a run is not lost.
 
 A commit that Claude made never reaches a push. Git in a step reads no system git config. It reads an empty file of the app in place of your global git config. So your stored git login does not apply by mistake.
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The PR grant (docs/plans/review-v2/pr-grant.md, spec.md section 6.38): "Open the PRs when they are ready" of the plan approval. After
-// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G15 hold. Every state follows from the
+// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G16 hold. Every state follows from the
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
 import { defaultReviewers, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
-import { partDir } from "./worktree";
+import { OffBranch, partDir } from "./worktree";
 
 const Q = {
   granted: "SELECT id FROM task WHERE state = 'implementing' AND json_extract(settings_json, '$.autoOpen') = 1 ORDER BY id",
@@ -59,6 +59,9 @@ const Q = {
   gate: `SELECT (SELECT COUNT(*) FROM json_each(detail_json, '$.commands') c
       WHERE COALESCE(json_extract(c.value, '$.skipped'), 0) = 0) AS ran
     FROM task_step WHERE part = $part AND kind = 'check' AND item NOT IN ('setup', 'base') ORDER BY id DESC LIMIT 1`,
+  // spec.md AC-PRG50: the repositories whose commits something other than the app changed, after the last "Start again".
+  foreign: `SELECT DISTINCT f.value AS repo FROM task_step s, json_each(s.detail_json, '$.foreign') f WHERE s.part = $part AND s.id > ${MARK}
+    ORDER BY f.value`,
   lastStep: "SELECT MAX(id) AS id FROM task_step WHERE task = $task",
 };
 
@@ -151,6 +154,12 @@ export function createGrant(deps: GrantDeps) {
     if (db.query(Q.asked).get({ part: partId })) return { text: HOLD.base };
     // G11
     if (db.query(Q.moved).get({ part: partId })) return { text: HOLD.moved };
+    // G16
+    const foreign = (db.query(Q.foreign).all({ part: partId }) as { repo: string }[]).map((r) => r.repo);
+    if (foreign.length)
+      return {
+        text: `Something other than the app changed the commits of ${names(foreign, "repositories")}. Look at them, then open the PR.`,
+      };
     // G8. The main row has no "same", so its base commit tells.
     const rows = prRows(db, t, part);
     const base = part.base_commit ?? t.base_commit;
@@ -259,8 +268,16 @@ export function createGrant(deps: GrantDeps) {
       return typeof cur === "string" || !("stamp" in cur) || cur.stamp !== g.stamp;
     };
     // G5: the setup, the checks, and the own review are done at HEAD of each repository, and the rows hold that HEAD.
-    const due = await loop.dueWork(db, id, partId);
-    const files = due ? null : await leftOut(db, g);
+    let due: Awaited<ReturnType<typeof loop.dueWork>>;
+    let files: Hold | null;
+    try {
+      due = await loop.dueWork(db, id, partId);
+      files = due ? null : await leftOut(db, g);
+    } catch (e) {
+      if (e instanceof OffBranch)
+        return { text: `${e.message} End your work there, then click Run the checks again in More, or open the PR.` };
+      throw e;
+    }
     if (moved()) return "again";
     if (due) return { text: HOLD[due] };
     // G14. After G5: a request whose commit failed has work left.

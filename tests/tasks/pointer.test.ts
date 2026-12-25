@@ -29,9 +29,15 @@ type S = Awaited<ReturnType<typeof multiTask>>;
 const dto = (s: S): TaskDto => taskDto(s.db, s.t());
 const rowOf = (t: TaskDto, repo: string) => t.prs.find((r) => r.repo === repo) as TaskDto["prs"][number];
 
-// Both PRs open.
-async function opened(o: { other?: "late"; appBase?: string } = {}) {
+// Both PRs open. checked: the loop ran the checks of the part before that.
+async function opened({ checked, ...o }: { other?: "late"; appBase?: string; checked?: boolean } = {}) {
   const s = await multiTask({ forge: true, ...o });
+  if (checked) {
+    s.db.query("UPDATE task_part SET state = 'implementing'").run();
+    s.loop.build(s.db, s.task);
+    await s.loop.idle(s.task);
+    expect(s.part().state).toBe("self_reviewed");
+  }
   const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
   const t = dto(s);
   const rows = t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] }));
@@ -59,8 +65,8 @@ async function mergeLib(s: S, o: { activity?: "merge" | null; property?: "merge"
 }
 
 // Both PRs open, then Bitbucket merges the lib PR, and the row is merged as after the next sync cycle.
-async function merged({ other, ...o }: Parameters<typeof mergeLib>[1] & { other?: "late" } = {}) {
-  const { s, op } = await opened(other && { other });
+async function merged({ other, checked, ...o }: Parameters<typeof mergeLib>[1] & { other?: "late"; checked?: boolean } = {}) {
+  const { s, op } = await opened({ other, checked });
   const open = dto(s);
   const lib = rowOf(open, "lib");
   const merge = await mergeLib(s, o);
@@ -288,6 +294,35 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
         pointer: "task_branch",
         error: strayText("PROJ/app", "PROJ/other", other.head as string),
       });
+    },
+    SLOW,
+  );
+
+  test(
+    "the pointer move sends no commit of the main repository that no check saw; after Run the checks again it works (spec.md AC-PRG57)",
+    async () => {
+      const { s, op, lib, merge, appHead } = await merged({ checked: true });
+      const wt = await s.wt();
+      writeFileSync(join(wt.repo, "src", "app.ts"), "export const app = 77;\n");
+      const g = (...a: string[]) =>
+        git(["-C", wt.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...a], { env: wt.env });
+      await g("commit", "-q", "-am", "by hand");
+      const mine = await headOf(wt);
+      const click = async () => {
+        expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      await click();
+      expect(rowOf(dto(s), "lib")).toMatchObject({
+        pointer: "task_branch",
+        error: "PROJ/app has a commit that the app did not check. Click Run the checks again in More, then try again.",
+      });
+      expect([await headOf(wt), (await appRemoteHead(s)).trim()]).toEqual([mine, appHead]);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      await click();
+      expect([rowOf(dto(s), "lib").pointer, await gitlinkAt(wt, "HEAD", "lib")]).toEqual(["merged_commit", merge]);
+      expect((await appRemoteHead(s)).trim()).toBe(await headOf(wt));
     },
     SLOW,
   );

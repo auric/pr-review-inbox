@@ -112,7 +112,7 @@ import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, error
 import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { startable } from "./gates";
-import { movedReason } from "./gitstate";
+import { keptLine, movedReason } from "./gitstate";
 import {
   appFileSet,
   bashLine,
@@ -120,16 +120,22 @@ import {
   commitTask,
   endStep,
   fixAnyway,
+  foreignRepos,
   inDir,
   insertStep,
   madeSet,
   mainPath,
   ORDER_KEPT,
+  ownCommit,
   PATCH_LOST,
   type PathProblem,
+  PointerBack,
   partBudget,
+  partHeadOf,
   patchStep,
   planChanged,
+  pointerBack,
+  repoLabel,
   runningStep,
   type StepInput,
   type StepOutcome,
@@ -140,7 +146,17 @@ import {
   unrecorded,
 } from "./implement";
 import { type Answer, answerHolding, answerProblem, type QuestionRow } from "./interview";
-import { MARK, PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine, repoAskMachine } from "./machine";
+import {
+  MARK,
+  PHASE_GUARDS,
+  type Phase,
+  type PhaseContext,
+  type PhaseEvent,
+  partMachine,
+  phaseMachine,
+  RESTART_ITEM,
+  repoAskMachine,
+} from "./machine";
 import { noteTaskWaits } from "./notify";
 import {
   closedTask,
@@ -990,7 +1006,7 @@ const Q = {
   stepState: "SELECT state FROM task_step WHERE id = $id",
   // spec.md section 6.18.2: "I<n>" names the rows of the n-th Tell Claude send; "U<n>" the rows of the n-th update.
   sends: "SELECT COUNT(*) AS n FROM task_step WHERE task = $task AND kind = $kind",
-  restarts: `SELECT id, part, detail_json FROM task_step WHERE task = $task AND kind = 'update'
+  restarts: `SELECT id, part, item, detail_json FROM task_step WHERE task = $task AND kind = 'update'
     AND json_extract(detail_json, '$.update.result') = 'restart' AND COALESCE(json_extract(detail_json, '$.update.recovered'), 0) = 0`,
   restartTasks: `SELECT DISTINCT task FROM task_step WHERE kind = 'update' AND json_extract(detail_json, '$.update.result') = 'restart'
     AND COALESCE(json_extract(detail_json, '$.update.recovered'), 0) = 0`,
@@ -1111,7 +1127,8 @@ const Q = {
     ORDER BY id DESC LIMIT 1`,
   // spec.md section 6.18.2: the newest send or update of a task. ps4-plan.md section 2.2, guard follow: the oldest waiting follow-up row
   // of a part, the newest follow-up row of a part, and the newest follow-up row of one item.
-  lastBuilt: "SELECT id, kind FROM task_step WHERE task = $task AND kind IN ('instruct', 'update') ORDER BY id DESC LIMIT 1",
+  lastBuilt: `SELECT id, kind FROM task_step WHERE task = $task AND kind IN ('instruct', 'update') AND item IS NOT '${RESTART_ITEM}'
+    ORDER BY id DESC LIMIT 1`,
   follow: `SELECT id, kind, item FROM task_step WHERE part = $part AND state = 'waiting' AND ${FOLLOW} ORDER BY id LIMIT 1`,
   newestFollow: `SELECT id, item FROM task_step WHERE part = $part AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
   lastFollow: `SELECT id FROM task_step WHERE part = $part AND item = $item AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
@@ -1135,6 +1152,7 @@ const Q = {
   dropAsks: `DELETE FROM task_question WHERE task = $task AND source = 'loop' AND answer_json IS NULL
     AND step IN (SELECT id FROM task_step WHERE part = $part)`,
   restartPart: "UPDATE task_part SET head = NULL, lines = NULL, files = NULL, updated_at = $now WHERE id = $id",
+  dropStep: "DELETE FROM task_step WHERE id = $id",
   dropPrs: "DELETE FROM task_pr WHERE part = $part AND pushed IS NULL AND pr IS NULL AND remote_pr IS NULL",
   // ps4-plan.md section 1 item 8: the previous Claude run of a part, for the arm of a new usage reason.
   prevRun: `SELECT r.error_kind FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.id < $step
@@ -1236,8 +1254,9 @@ class UpdateStuck extends UpdateAbort {
   constructor(
     readonly step: number,
     why: string,
+    readonly restart = false,
   ) {
-    super(`The app could not put back the update that stopped. ${why}`);
+    super(`The app could not put back ${restart ? "the part whose new start" : "the update that"} stopped. ${why}`);
   }
 }
 const STUCK_GO = "Continue tries again.";
@@ -2193,6 +2212,9 @@ export function createLoop(opts: LoopOptions) {
     enter(aborts, c.id, ac);
     try {
       changed(c.id);
+      // spec.md AC-PRG51: the commits that the commands see.
+      const heads = new Map<number, string>();
+      for (const t of editTrees(c.trees)) heads.set(t.row.id, await headOf(t.wt));
       const head = (await clean(c)) ? await headOf(c.wt) : null;
       const before = new Set(await dirty(c.trees));
       const own = appFiles(c);
@@ -2230,7 +2252,7 @@ export function createLoop(opts: LoopOptions) {
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
       if (r.green || !heldByOther(c)) guard(c);
-      return { ...r, made };
+      return { ...r, made, heads };
     } finally {
       leave(aborts, c.id, ac);
     }
@@ -2385,8 +2407,8 @@ export function createLoop(opts: LoopOptions) {
 
   // spec.md section 6.7, Commit, and part-session.md section 2.6 item 5: one commit per green gate with the user's name and email. The
   // body names the tasks that the commit ticks. Then the size note, and the session heads move (section 2.2). own: the files that the
-  // app wrote for this commit, by absolute path. Returns the commit row, or null when nothing was to commit.
-  async function commit(c: Ctx, item: string, message: string, allow: string[], own: string[] = []): Promise<number | null> {
+  // app wrote for this commit, by absolute path. Returns the commit row, or null when nothing was to commit, and the tips of commitTask.
+  async function commit(c: Ctx, item: string, message: string, allow: string[], own: string[] = []) {
     guard(c);
     if (!c.who) block(c, { kind: "error", cause: "app", step: null, text: "Needs you: set user.name and user.email in your git config." });
     // fix-setup-checks.md section 4.2: the paths that only the setup or check commands changed stay on disk and out of the commit.
@@ -2410,7 +2432,11 @@ export function createLoop(opts: LoopOptions) {
       own,
       trees: c.trees,
       keepOut,
+      onBase: (tree, x) => headOnBase(c.id, tree, x),
       now,
+    }).catch((e) => {
+      if (e instanceof PointerBack) blockBack(c, e);
+      throw e;
     });
     if (r.status === "refused") block(c, { kind: "denied_path", cause: "commit", step: null, text: deniedText(r.problems) });
     if (r.status === "committed") draftFixes(c, r.commits);
@@ -2420,7 +2446,22 @@ export function createLoop(opts: LoopOptions) {
     if (step !== null && ticks?.length) patchStep(c.db, step, { ticked: ticks });
     await sizeNote(c, step);
     if (step !== null) moveHeads(c.db, c.part.id, await headsNow(c), now());
-    return step;
+    return { step, tips: r.tips };
+  }
+  const blockBack = (c: Ctx, e: PointerBack) =>
+    block(c, { kind: "error", cause: "app", step: null, part: c.part.id, text: `Needs you: ${e.message}` });
+  // spec.md AC-PRG55: the fetched base branch of the submodule holds the commit. An unknown answer keeps the row, so its PR still opens.
+  async function headOnBase(id: number, tree: RepoTree, commit: string): Promise<boolean> {
+    const { row } = tree;
+    if (!row.project || !row.repo || !row.base_branch) return false;
+    const at = { row, project: row.project, repo: row.repo, base: row.base_branch, baseCommit: commit, head: commit, published: false };
+    try {
+      const base = await fetchBase(dataDir, id, at, await review.taskRemote(row.project, row.repo));
+      return await baseIn(dataDir, { ...at, head: base }, commit);
+    } catch (e) {
+      log(`Task ${id}: could not read the base branch of ${row.project}/${row.repo}: ${noUrl((e as Error).message)}`);
+      return false;
+    }
   }
 
   // ---------- PR comments of a task part (docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-B) ----------
@@ -2934,7 +2975,7 @@ export function createLoop(opts: LoopOptions) {
       send(c, { type: "RUN_DONE" });
       k = await checks(c, item);
     }
-    return k;
+    return { ...k, rerun: marks.length > 0 };
   }
 
   const roundGate = (c: Ctx, round: Round): Gate => ({
@@ -2951,16 +2992,33 @@ export function createLoop(opts: LoopOptions) {
 
   // part-session.md section 2.6 items 5 and 6: the gate, then one commit. The gate stays green at the new HEAD, so GO goes on to the
   // review. ps4-plan.md section 1 gap 16 (AC-B347): a green gate at an unchanged HEAD runs no command. The phase is checking at the start
-  // and idle at the end. Returns the commit row, or null when nothing committed.
+  // and idle at the end. Returns the commit row, or null when nothing committed. spec.md AC-PRG51: when a commit of someone else came after
+  // the start of the checks, the gate row holds no head and the checks run again, once. A second such commit waits for the user, because a
+  // check command that commits would never end.
   async function checkGate(c: Ctx, g: Gate): Promise<number | null> {
     if (await gateDone(c)) {
       send(c, { type: "CHECKS_GREEN" });
       return null;
     }
     const allow = allFiles(c);
-    const k = await greenOrFix(c, g.check, allow, g.step);
-    const step = await commit(c, g.commit, g.subject, allow);
-    patchStep(c.db, k.step, { head: await headOf(c.wt) });
+    let step: number | null = null;
+    for (let again = false; ; again = true) {
+      const back = await pointerBack(c.db, c.part.id, c.trees);
+      if (back) blockBack(c, back);
+      const k = await greenOrFix(c, g.check, allow, g.step);
+      const r = await commit(c, g.commit, g.subject, allow);
+      step ??= r.step;
+      const late = editTrees(c.trees).filter((t) => r.tips.get(t.row.id) !== k.heads.get(t.row.id));
+      patchStep(c.db, k.step, late.length ? { head: null, rerun: k.rerun } : { head: partHeadOf(c.db, c.part.id) ?? (await headOf(c.wt)) });
+      if (!late.length) break;
+      if (again)
+        block(c, {
+          kind: "error",
+          cause: "app",
+          step: k.step,
+          text: `Needs you: the commits of ${late.map((t) => repoLabel(t.row)).join(" and ")} changed during the checks, two times. The checks did not see the newest commit. Make sure that no check command commits, then click Continue.`,
+        });
+    }
     send(c, { type: "CHECKS_GREEN" });
     return step;
   }
@@ -2989,7 +3047,7 @@ export function createLoop(opts: LoopOptions) {
       await undo(c.trees, c.db, c.id, row);
       block(c, { kind: "denied_path", cause: "commit", step: row, text: problem });
     }
-    const step = await commit(c, item, subject, allFiles(c));
+    const { step } = await commit(c, item, subject, allFiles(c));
     await syncPlan(c);
     send(c, { type: "CHECKS_GREEN" });
     return step;
@@ -3594,13 +3652,14 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // The worktrees of every repository of a part (spec.md section 6.16.5). One repository: the main worktree only.
-  async function trees(db: Database, t: TaskRow, part: PartRow, wt: Worktree): Promise<RepoTree[]> {
+  async function trees(db: Database, t: TaskRow, part: PartRow, wt: Worktree, look = false): Promise<RepoTree[]> {
     const rows = taskRepos(db, t);
     if (rows.length === 1) return [{ row: rows[0] as TaskRepoRow, full: "", wt }];
-    return openRepoTrees({ dataDir, db, task: t.id, ord: part.ord, branch: part.branch, main: wt, rows });
+    return openRepoTrees({ dataDir, db, task: t.id, ord: part.ord, branch: part.branch, main: wt, rows, look });
   }
 
-  async function context(db: Database, t: TaskRow, part: PartRow, mode: DriverMode = "build"): Promise<Ctx> {
+  // look: spec.md AC-PRG54, the worktrees stay as they are (WorktreeInput.look).
+  async function context(db: Database, t: TaskRow, part: PartRow, mode: DriverMode = "build", look = false): Promise<Ctx> {
     // spec.md section 6.20.6: a part of a parts plan has its own plan, base commit, and plan folder.
     const docs = partDocsOf(db, t, part);
     const base = baseOf(t, part);
@@ -3615,6 +3674,7 @@ export function createLoop(opts: LoopOptions) {
       ord: part.ord,
       branch: part.branch,
       base,
+      look,
     });
     const clone = db.query(Q.clone).get({ project: t.project, repo: t.repo }) as { path: string } | null;
     const p = taskProfile(settings.profiles(), t);
@@ -3626,7 +3686,7 @@ export function createLoop(opts: LoopOptions) {
       t,
       part,
       wt,
-      trees: await trees(db, t, part, wt),
+      trees: await trees(db, t, part, wt, look),
       base,
       key: name?.key ?? t.key,
       label: name?.commit ?? t.key,
@@ -3880,6 +3940,7 @@ export function createLoop(opts: LoopOptions) {
         const done = await commitTask({
           ...{ db: c.db, task: c.id, part: c.part.id, wt: c.wt, item: "spec", message: `${c.label}: Change the plan`, who: c.who },
           ...{ allow: allFiles(c), trees: c.trees, keepOut: paths.filter((f) => made.has(f)), now },
+          onBase: (tree, x) => headOnBase(c.id, tree, x),
         });
         if (done.status !== "committed") throw new Error(done.status === "refused" ? deniedText(done.problems) : "Git made no commit.");
         setPlanFile(c.db, x.id, { path, why: null, lease });
@@ -3908,7 +3969,9 @@ export function createLoop(opts: LoopOptions) {
       const before = last && (await blob(`${last}^`, doc));
       const r = before ? replacePlan([{ doc, text: before }], x.old, x.now, c.docs.parsed.parts) : null;
       if (!r || "why" in r || r.text !== (await blob(last, doc))) continue;
-      c.db.query(Q.partHead).run({ id: c.part.id, head: await headOf(c.wt), now: now() });
+      // AC-PRG50: with another commit on top, the next commitTask records HEAD and names the repository.
+      if ((await headOf(c.wt)) === last && ownCommit(c.db, c.part.id, last))
+        c.db.query(Q.partHead).run({ id: c.part.id, head: last, now: now() });
       return path;
     }
     return null;
@@ -4539,7 +4602,12 @@ export function createLoop(opts: LoopOptions) {
   // UpdateStuck. The row stays open, so the next driver of the task tries again.
   async function recoverUpdates(db: Database, id: number) {
     const t = taskRow(db, id);
-    for (const s of db.query(Q.restarts).all({ task: id }) as { id: number; part: number | null; detail_json: string }[]) {
+    for (const s of db.query(Q.restarts).all({ task: id }) as {
+      id: number;
+      part: number | null;
+      item: string | null;
+      detail_json: string;
+    }[]) {
       const d = stepDetail.parse(JSON.parse(s.detail_json)).update;
       const part = parts(db, id).find((p) => p.id === s.part);
       const base = t && part ? baseOf(t, part) : null;
@@ -4561,10 +4629,14 @@ export function createLoop(opts: LoopOptions) {
           // The rows moved to the new base only when the update reached its checks.
           if (d.postHeads.length) await restoreUpdate(db, { id, part, trees: all }, d.preHeads);
           else await resetToPre(all, d.preHeads);
+          // The reset of "Start again" can remove the folder of a submodule that the start commit does not have.
+          if (s.item === RESTART_ITEM) await resetToPre(await trees(db, t, part, wt), d.preHeads);
         } catch (e) {
-          throw new UpdateStuck(s.id, noUrl((e as Error).message));
+          throw new UpdateStuck(s.id, noUrl((e as Error).message), s.item === RESTART_ITEM);
         }
-        log(`Task ${id}: the update of step ${s.id} stopped at a restart. The repositories are back at their heads before it.`);
+        log(
+          `Task ${id}: ${s.item === RESTART_ITEM ? "Start again" : "the update"} of step ${s.id} stopped at a restart. The repositories are back at their heads before it.`,
+        );
       }
       if (d) patchStep(db, s.id, { update: { ...d, recovered: true } });
     }
@@ -4706,7 +4778,8 @@ export function createLoop(opts: LoopOptions) {
         ]),
       );
       pre = (await headsOf(c.trees, baseOf(t, part))).map((h) => ({ ...h, partBase: own.get(h.taskRepo) }));
-      patchStep(db, row, { update: updateDetail.parse({ repos: [], preHeads: pre }) });
+      // AC-PRG50: the update writes the heads to the rows, so its row names the commits that the app did not make.
+      patchStep(db, row, { update: updateDetail.parse({ repos: [], preHeads: pre }), foreign: await foreignRepos(db, part.id, c.trees) });
       // followGitlinks resets a submodule that the rows do not list as changed, so a commit that no row holds stops the update.
       const lost = (await unrecorded(db, part.id, c.trees)).find((x) => x.row.role !== "main" && !changedIds.has(x.row.id));
       if (lost)
@@ -4913,7 +4986,7 @@ export function createLoop(opts: LoopOptions) {
     if (!out) throw new Halt();
     if (!out.result) {
       // git-deny.md fix F: the app restored the git state. The abort resets every repository.
-      if (out.moved.length) throw new UpdateAbort(movedReason(out.moved));
+      if (out.moved.length) throw new UpdateAbort(`${movedReason(out.moved)}.${keptLine(out.backups)}`);
       const bad = out.problems[0];
       if (bad) throw new UpdateAbort(`Claude changed ${bad.path}, which has no conflict`);
       throw new StepFailed(out.text ?? "The resolve step failed.");
@@ -5572,6 +5645,7 @@ export function createLoop(opts: LoopOptions) {
       let error: string | null;
       try {
         error = await partWork(id, partId, async () => {
+          await recoverUpdates(db, id);
           const c = await context(db, t, part);
           const last = (db.query(Q.lastStep).get({ part: partId }) as { id: number | null }).id ?? 0;
           // The gitlinks of the part base, and the start commit of each added repository. A failed fetch changes nothing.
@@ -5585,7 +5659,23 @@ export function createLoop(opts: LoopOptions) {
           const ref = await backupPart(c.trees, id, part.ord);
           // A push or a close can come before the transaction. A part that does not start again keeps its commits.
           const heads = await headsOf(c.trees, null);
-          const back = () => resetToPre(c.trees, heads);
+          // spec.md AC-PRG53: an app end between the reset and the rows. The row goes with the new rows, or after the way back. A row that
+          // stays makes the next app start put the heads back, as for an update.
+          const guardRow = insertStep(db, { task: id, part: partId, kind: "update", item: RESTART_ITEM }, now());
+          patchStep(db, guardRow, { update: updateDetail.parse({ repos: [], preHeads: heads }) });
+          const drop = () => db.query(Q.dropStep).run({ id: guardRow });
+          const back = async () => {
+            try {
+              await resetToPre(c.trees, heads);
+              drop();
+            } catch (e) {
+              // As in endUpdate: the next driver of the task tries again.
+              const d = stepDetailOf(db, guardRow).update as UpdateDetail;
+              endStep(db, guardRow, "failed", { notes: [noUrl((e as Error).message)], update: { ...d, result: "restart" } }, now());
+              throw e;
+            }
+          };
+          const saved = patch ? ` The work that was not committed is in the patch ${patch}.` : "";
           const mark = db.transaction((): string | null => {
             const cur = taskRow(db, id) as TaskRow;
             if (cur.state !== "implementing" && cur.state !== "stopped") return TASK_STATE_TEXT[cur.state];
@@ -5593,6 +5683,7 @@ export function createLoop(opts: LoopOptions) {
             const r = advancePart(db, { task: id, version: cur.version, part: partId }, { type: "RESTART" }, { unpushed }, now());
             if (r.status !== 200) return r.error;
             stopSends(db, id, partId, now());
+            drop();
             const step = insertStep(db, { task: id, part: partId, kind: "commit", item: "restart", state: "ok" }, now());
             const notes = [`Started again from the part base. The old head is at ${ref}.`];
             if (patch) notes.push(`The work that was not committed is in the patch ${patch}.`);
@@ -5608,10 +5699,11 @@ export function createLoop(opts: LoopOptions) {
             refused = mark();
           } catch (e) {
             await back();
-            throw e;
+            throw new Error(`${noUrl((e as Error).message).replace(/\.$/, "")}.${saved}`);
           }
-          if (refused) await back();
-          return refused;
+          if (refused === null) return null;
+          await back();
+          return refused + saved;
         });
       } catch (e) {
         return conflict(db, id, `The app could not start ${partWord(t, part)} again: ${noUrl((e as Error).message)}`);
@@ -6098,6 +6190,7 @@ export function createLoop(opts: LoopOptions) {
           allow: [],
           own: proposal.flatMap((x) => (x.text === null ? [] : [x.f])),
           trees: c.trees,
+          onBase: (tree, x) => headOnBase(id, tree, x),
           now,
         });
         if (r.status === "refused") return conflict(db, id, deniedText(r.problems));
@@ -6550,7 +6643,13 @@ export function createLoop(opts: LoopOptions) {
           } catch (e) {
             const why = noUrl((e as Error).message);
             log(`Task ${task}: could not reset the update that a restart stopped: ${why}`);
-            if (e instanceof UpdateStuck) setReason(db, task, { kind: "update", step: e.step, text: `${why} ${STUCK_GO}` });
+            // Continue on the reason update starts an update, so a new start of a part gets another reason.
+            if (e instanceof UpdateStuck)
+              setReason(db, task, {
+                ...(e.restart ? { kind: "error", cause: "restart" } : { kind: "update" }),
+                step: e.step,
+                text: `${why} ${STUCK_GO}`,
+              });
           }
         });
       for (const { id } of db.query(Q.armed).all() as { id: number }[]) rearm(db, id);
@@ -6577,12 +6676,13 @@ export function createLoop(opts: LoopOptions) {
     },
 
     // spec.md section 6.38, guard G5: the guard of GO that holds for the part at rest, null for none. checks also stands for each guard
-    // that no other word names: "Run the checks again" starts the work of every guard.
+    // that no other word names: "Run the checks again" starts the work of every guard. It only reads: it throws OffBranch for a worktree
+    // that is not on its branch (AC-PRG54). leftFiles and matchBase do the same.
     async dueWork(db: Database, id: number, partId: number): Promise<"setup" | "checks" | "review" | null> {
       const t = taskRow(db, id);
       const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
       if (!t || !part || part.adopted) return "checks";
-      const facts = await factsOf(await context(db, t, part));
+      const facts = await factsOf(await context(db, t, part, "build", true));
       if (!phaseMachine.resolveState({ value: "idle", context: facts }).can({ type: "GO" })) return null;
       return facts.setup ? "setup" : facts.review && !facts.checks ? "review" : "checks";
     },
@@ -6591,7 +6691,7 @@ export function createLoop(opts: LoopOptions) {
     // the untracked files on disk. Without the files of the app and of the setup and check commands, unless their content changed after the
     // commands (AC-PRG47). A push does not send them.
     async leftFiles(db: Database, id: number, partId: number): Promise<string[]> {
-      const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow);
+      const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow, "build", true);
       const own = appFiles(c);
       const out = new Set((await dirty(c.trees, true)).filter((p) => !own.has(p)));
       const gate = db.query(Q.lastGate).get({ part: partId }) as { id: number } | null;
@@ -6614,7 +6714,7 @@ export function createLoop(opts: LoopOptions) {
     async matchBase(db: Database, id: number, partId: number) {
       const t = taskRow(db, id);
       const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
-      if (t && part && !part.adopted) await matchBase(await context(db, t, part));
+      if (t && part && !part.adopted) await matchBase(await context(db, t, part, "build", true));
     },
     // The user action routes call it first. The waiting state shows before the driver ends its base check, so the route waits for that
     // check. A driver that still runs a step is not awaited, and the route refuses as before.

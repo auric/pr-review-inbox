@@ -159,14 +159,21 @@ export async function snapGit(wts: readonly Worktree[]): Promise<GitSnap> {
 
 // Puts the state of snap back and returns what the step changed, as short labels: file paths, and refs with "(new)" or "(deleted)". The
 // expected value of a key is the last one that an app git call gave it during the step, else the one of the snapshot. Throws when the
-// state does not come back, for example when the step deleted an object that a ref needs.
-export async function checkGit(s: GitSnap): Promise<string[]> {
+// state does not come back, for example when the step deleted an object that a ref needs. keep: a commit that the restore takes away gets
+// a backup ref of the task first, and refs gets its name (spec.md AC-PRG56). The commit can be of the user. Without its backup ref, the
+// ref stays as it is, and the check throws.
+export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[] }): Promise<string[]> {
   const moved: string[] = [];
+  // The commits of a HEAD that named no branch, by cache.
+  const loose = new Map<string, string[]>();
   const wants = new Map<string, Map<string, string>>();
   try {
     for (const f of s.files) {
       if (same(readOf(f), f.bytes)) continue;
       if (!f.quiet) moved.push(f.label);
+      const at = s.heads.find((h) => join(h.wt.admin, "HEAD") === f.path);
+      const hash = at && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.exec(read(f.path)?.toString().trim() ?? "")?.[0];
+      if (at && hash) loose.set(at.wt.cache, [...(loose.get(at.wt.cache) ?? []), hash]);
       putOf(f)(f.path, f.bytes);
     }
     for (const c of s.caches)
@@ -201,12 +208,30 @@ export async function checkGit(s: GitSnap): Promise<string[]> {
         const refs = await cacheState(c.cache, c.env, false);
         for (const [k, v] of refs) before.set(k, v);
         const lines: string[] = [];
+        const raw = (args: string[], stdin = "") => gitRaw([`--git-dir=${c.cache}`, ...args], { env: c.env, stdin });
+        const held = [...want].flatMap(([k, v]) => (k.startsWith("ref ") ? [`^${v}`] : []));
+        // false: the backup failed.
+        const backup = async (hash: string) => {
+          if (!keep || (await raw(["cat-file", "-t", hash]).catch(() => "")).trim() !== "commit") return true;
+          const ref = `refs/rl/task/${keep.task}/backup/head-${hash.slice(0, 12)}`;
+          try {
+            if (!(await raw(["rev-list", "-1", "--ignore-missing", "--stdin"], `${[hash, ...held].join("\n")}\n`)).trim()) return true;
+            await raw(["update-ref", ref, hash]);
+            if (!keep.refs.includes(ref)) keep.refs.push(ref);
+            return true;
+          } catch (e) {
+            failed.push((e as Error).message);
+            return false;
+          }
+        };
+        for (const hash of loose.get(c.cache) ?? []) await backup(hash);
         for (const k of new Set([...refs.keys(), ...want.keys()])) {
           const now = refs.get(k);
           const was = want.get(k);
           if (!k.startsWith("ref ") || now === was) continue;
           const ref = k.slice("ref ".length);
           moved.push(was === undefined ? `${ref} (new)` : now === undefined ? `${ref} (deleted)` : ref);
+          if (now !== undefined && !(await backup(now))) continue;
           lines.push(
             was === undefined ? `delete ${ref} ${now}` : now === undefined ? `create ${ref} ${was}` : `update ${ref} ${was} ${now}`,
           );
@@ -295,8 +320,11 @@ export function hooksNote(paths: readonly string[]) {
 // into its own sentence.
 export function movedReason(moved: readonly string[]) {
   const more = moved.length > 3 ? ` and ${moved.length - 3} more` : "";
-  return `Claude changed git state during the step: ${moved.slice(0, 3).join(", ")}${more}. The app restored it`;
+  return `the git state changed during the step, by Claude or by you: ${moved.slice(0, 3).join(", ")}${more}. The app restored it`;
 }
+// refs: from checkGit.
+export const keptLine = (refs: readonly string[]) =>
+  refs.length ? ` The app keeps the commit that it took away at ${refs.join(", ")} in its copy of the repository.` : "";
 
 // spec.md section 6.8: the reason of a task whose step changed the git state.
 export const movedText = (moved: readonly string[]) => `Needs you: ${movedReason(moved)}.`;
