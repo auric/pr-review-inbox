@@ -14,18 +14,40 @@ import { endStep, insertStep, patchStep } from "../../src/server/tasks/implement
 import { NO_POINTS } from "../../src/server/tasks/loop";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { createPrOpener, EOL_AFTER_CHECKS, STOPPED_OPENING } from "../../src/server/tasks/pr";
-import { createTaskService, grantHoldOf, recoverTasks, rowDto, setGrantHold, taskDto } from "../../src/server/tasks/tasks";
+import {
+  createTaskService,
+  grantHoldOf,
+  PR_GRANT,
+  recoverTasks,
+  rowDto,
+  setGrantHold,
+  setPrGrant,
+  taskDto,
+} from "../../src/server/tasks/tasks";
 import { taskDir } from "../../src/server/tasks/worktree";
 import { rowStatus } from "../../src/shared/task-status";
 import { key } from "../support/fake-bitbucket";
 import { point, review } from "./loop-fixture";
-import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until } from "./update-fixture";
+import * as fixture from "./update-fixture";
+import { BRANCH, cleanup, KEY, remoteCommit, SLOW, until } from "./update-fixture";
 
 for (const m of ["tasks/grant", "tasks/pr", "tasks/notify", "tasks/loop", "live"])
   console.log(`grant.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
 afterEach(cleanup);
+
+// The tests of this file run with the grant on, whatever PR_GRANT is.
+async function multiTask(o?: Parameters<typeof fixture.multiTask>[0]) {
+  const s = await fixture.multiTask(o);
+  setPrGrant(s.db, true);
+  return s;
+}
+async function addedTask(o?: Parameters<typeof fixture.addedTask>[0]) {
+  const s = await fixture.addedTask(o);
+  setPrGrant(s.db, true);
+  return s;
+}
 
 type S = Awaited<ReturnType<typeof multiTask>> | Awaited<ReturnType<typeof addedTask>>;
 type Opener = ReturnType<typeof createPrOpener>;
@@ -528,6 +550,31 @@ describe("the PR grant (spec.md section 6.38)", () => {
       poke(s);
       await w.rest();
       expect([await remoteHead(s.m.app), creates(s).length]).toEqual([head, 2]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG66: while the switch is off, a stored grant opens nothing, also after a restart, and the part waits for the click",
+    async () => {
+      expect(PR_GRANT).toBe(false);
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = wire(s);
+      setPrGrant(s.db, false);
+      setGrant(s, true);
+      poke(s);
+      await w.rest();
+      const again = w.make();
+      again.recover(s.db);
+      await w.rest(undefined, again);
+      expect([opening(s), creates(s), await remoteHead(s.m.app), held(s), words(s)]).toEqual([[], [], null, undefined, NEEDS]);
+      expect(taskDto(s.db, s.t()).settings.autoOpen).toBeUndefined();
+      expect(events(s.db).map((e) => e.kind)).toEqual(["part_ready"]);
+      // The control: the same task with the switch on.
+      setPrGrant(s.db, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open");
+      expect(creates(s)).toHaveLength(2);
     },
     SLOW,
   );

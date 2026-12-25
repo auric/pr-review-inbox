@@ -912,8 +912,8 @@ describe("answers (spec.md sections 6.2 and 6.11, AC-B2 and AC-B3)", () => {
         check: null,
         allow: [],
         shellWarning: true,
-        // spec.md section 6.38: the grant is off when no other task of the repository chose, and the defaults hold no reviewer.
-        grant: { on: false, reviewers: [{ project: "PROJ", repo: "repo", logins: [] }] },
+        // spec.md AC-PRG65: PR_GRANT is off, so the page shows no tick.
+        grant: null,
       });
       expect(t.strip.current).toBe(1);
       // The base commit stays in the cache for later reads.

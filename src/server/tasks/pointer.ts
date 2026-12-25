@@ -5,13 +5,15 @@
 // the fetched base branch of the submodule holds the merge commit, and the gitlink commit in the parent worktree. pr.ts reads the merge
 // commit before and pushes the parent after. All of it runs only on the user's click.
 import type { Database } from "bun:sqlite";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import type { PointerLeave } from "../../shared/dto";
 import { git } from "../review/git";
 import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
-import { madeSet, repoLabel, unrecorded } from "./implement";
+import { listOf, madeSet, repoLabel, unrecorded } from "./implement";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer } from "./update";
-import { headOf, openRepoTrees, openWorktree, resetWorktree, status } from "./worktree";
+import { headOf, openRepoTrees, openWorktree, refusePaused, resetWorktree, status, trackedStatus, type Worktree, wtGit } from "./worktree";
 
 const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
@@ -99,6 +101,26 @@ export async function keepLeft(dataDir: string, task: number, sub: { project: st
   return ref;
 }
 
+// The untracked paths on disk that a move of the files of wt from one commit to another would replace. `git reset --hard` replaces them
+// without a word, also the files that git ignores. A path that differs only in case from a path that goes away can be the same file.
+async function inTheWay(wt: Worktree, from: string, to: string): Promise<string[]> {
+  const out = (await wtGit(wt, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to])).split("\0");
+  const paths = (kind: string) => out.flatMap((p, k) => (k % 2 && out[k - 1] === kind ? [p] : []));
+  const gone = paths("D").map((p) => p.toLowerCase());
+  const found = new Set<string>();
+  for (const p of paths("A"))
+    for (let end = p.indexOf("/"); ; end = p.indexOf("/", end + 1)) {
+      const at = end < 0 ? p : p.slice(0, end);
+      const st = lstatSync(join(wt.repo, ...at.split("/")), { throwIfNoEntry: false });
+      if (!st) break;
+      if (end >= 0 && st.isDirectory()) continue;
+      const low = at.toLowerCase();
+      if (!gone.some((g) => g === low || g.startsWith(`${low}/`))) found.add(at);
+      break;
+    }
+  return [...found];
+}
+
 type TaskRef = Parameters<typeof taskRepos>[1] & { key: string; base_commit: string | null };
 
 // Commits the gitlink of the submodule at commit in the parent worktree with "<KEY>: point <path> at the merged commit", unless the
@@ -138,18 +160,31 @@ export async function commitGitlink(i: {
     return {
       error: `${other.map((x) => repoLabel(x.row)).join(" and ")} has a commit that the app did not check. Click Run the checks again in More, then try again.`,
     };
-  // fix-setup-checks.md section 4.2: the command-made set with the new files of the checks stays out of commits, so it does not count as
-  // a change. The pointer commit takes only the gitlink of the index. The submodule reset below removes them in the submodule.
+  // spec.md AC-PRG67: the pointer commit takes the index of the parent, so only a staged change is in its way. git-status(1): the first
+  // letter is the state of the index.
+  refusePaused(main);
+  const staged = (await trackedStatus(main)).filter((e) => e.xy[0] !== " " && e.path !== path).map((e) => e.path);
+  if (staged.length)
+    return {
+      error: `${t.project}/${t.repo} has staged changes, and the pointer commit would take them: ${listOf(staged)}. Unstage them with git restore --staged in the folder ${main.repo}, then try again.`,
+    };
+  // fix-setup-checks.md section 4.2: the command-made set with the new files of the checks does not count as a change. The reset below
+  // removes it in the submodule. Each other untracked file stays there.
   const made = madeSet(i.db, part.id, main, { untracked: true });
-  for (const w of [main, tree.wt])
-    if (
-      (await status(w)).some(
-        (e) => (w !== main || e.path.replace(/\/+$/, "") !== path) && !made.has(w === main ? e.path : `${tree.full}/${e.path}`),
-      )
-    )
-      return { error: `${w === main ? `${t.project}/${t.repo}` : path} has changes that are not committed.` };
+  const notMade = (p: string) => !made.has(`${tree.full}/${p}`);
+  const lost = (await trackedStatus(tree.wt)).map((e) => e.path).filter(notMade);
+  if (lost.length)
+    return {
+      error: `${path} has changes that are not committed, and the move would lose them: ${listOf(lost)}. Commit or undo them in the folder ${tree.wt.repo}, then try again.`,
+    };
   if (i.from !== i.commit) {
     const { cache, env } = tree.wt;
+    const keep = new Set((await status(tree.wt)).filter((e) => e.xy === "??" && notMade(e.path)).map((e) => e.path));
+    const way = (await inTheWay(tree.wt, i.from, i.commit)).filter(notMade);
+    if (way.length)
+      return {
+        error: `${path} has files that no commit holds, and the merged commit would replace them: ${listOf(way)}. Move them out of the folder ${tree.wt.repo}, then try again.`,
+      };
     // A driver can commit after the check of the click. git-update-ref(1): the old value makes the move fail then.
     const moved = await locked(cache, () =>
       git([`--git-dir=${cache}`, "update-ref", `refs/heads/${part.branch}`, i.commit, i.from], { env }).then(
@@ -159,7 +194,7 @@ export async function commitGitlink(i: {
     );
     if (!moved) return { error: `${part.branch} of ${path} changed after the check. Try again.` };
     // Only the files follow. The branch stays at its head, so the reset drops no commit.
-    await resetWorktree(tree.wt, await headOf(tree.wt));
+    await resetWorktree(tree.wt, await headOf(tree.wt), [], keep);
   }
   await commitPointer(main, path, i.commit, `${t.key}: point ${path} at the merged commit`, i.who);
   return { head: await headOf(main) };

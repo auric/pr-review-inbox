@@ -857,6 +857,8 @@ function boot() {
     sessionGates: { ...SESSION_GATES, live: liveGate },
     // docs/plans/review-v2/recheck-findings.md section 12 Q4: the re-check of posted findings ships on. The e2e runs it as shipped.
     recheck: true,
+    // spec.md AC-PRG65: only here and in the unit tests, so task-grant.e2e.ts keeps testing the grant that the app ships switched off.
+    prGrant: true,
   });
   const outbox = createOutbox({
     settings,

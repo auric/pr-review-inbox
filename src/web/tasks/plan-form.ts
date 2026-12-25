@@ -39,7 +39,7 @@ function firstForm(t: TaskDto): PlanForm {
     allowDrafts: plan?.allow.map(toAllowDraft) ?? [],
     // spec-pr-path.md section 2: the stored pick, else the self review.
     review: t.settings.planReview ?? "self",
-    autoOpen: plan?.grant.on ?? false,
+    autoOpen: plan?.grant?.on ?? false,
   };
 }
 

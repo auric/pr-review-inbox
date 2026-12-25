@@ -28,7 +28,7 @@ A medium or large plan shows "Plan review" under its size, with two choices.
 "Colleagues review the plan first, in a spec PR." first commits the plan files on the branch `<prefix><KEY>-spec`.
 
 1. The Task view lists it as "ABC-10 (plan)" above the code parts.
-2. "Open the spec PR…" pushes it and opens its pull request into the target branch. With "Open the PRs when they are ready", the app does this by itself.
+2. "Open the spec PR…" pushes it and opens its pull request into the target branch.
 3. Colleagues comment on the plan there. "Tell Claude" or the PR comments change only the plan files.
 4. The approvals that the repository needs start code part 1 on the spec branch. Its pull request targets that branch.
 
@@ -81,7 +81,7 @@ Limits on the plan screen:
 
 "Ask Claude again" beside "Approve the plan" writes the plan again with your text. The approval itself pushes nothing.
 
-![The plan screen of a task with sub-tasks: the tick Open the PRs when they are ready, a done sub-task, and the next sub-tasks with their start, the reason of Claude, and the branch](../screenshots/task-subtasks-plan.webp)
+![The plan screen of a task with sub-tasks: a done sub-task, and the next sub-tasks with their start, the reason of Claude, and the branch](../screenshots/task-subtasks-plan.webp)
 
 ### The build
 
@@ -172,7 +172,7 @@ Claude can find during the build that the change also needs another repository. 
 2. Click "Add the repository". The app copies it and creates the task branch in its own copy. The first copy can take some minutes, and "Stop" stops it. Then Claude goes on and can change both repositories.
 3. Or click "Go on without it". Claude then finishes the change without that repository.
 
-- Nothing goes to the server until you push, also with "Open the PRs when they are ready": no checks run in an added repository. The pull request dialog then has a row for each changed repository.
+- Nothing goes to the server until you push. The pull request dialog then has a row for each changed repository.
 - No checks run in the added repository. The commands of the task run only in the main repository. The row of the added repository in the pull request dialog says "No checks ran in this repository."
 - Claude follows the instructions and skills of the added repository, so add only a repository that you trust.
 - The Log tab keeps the request, the reason, and your answer.
@@ -208,5 +208,6 @@ The view says that the main repository still points at the task branch commit. I
 - The click commits the new pointer and pushes the main branch with a lease.
 - When Bitbucket does not name the merge commit, the view asks to point at the newest commit of the submodule base instead.
 - When the submodule has commits that are not in its merged pull request, the click moves nothing. A dialog lists these commits. "Point at the merged commit and leave these commits out" takes them out of the task branch. The app keeps them in its copy of the repository. The step in the Log tab names the old commit and its ref.
-- When the submodule has changes that are not committed, the click moves nothing and says so.
+- New files, and changes in the main repository that are not committed, do not stop the click. They stay on disk and out of the commit.
+- The click moves nothing in three cases: you staged changes in the main repository, a tracked file of the submodule has a change that is not committed, or the merged commit would replace a new file of the submodule. The text names the files and the folder.
 - When the main repository has a commit that you made by hand and that the checks did not see, the click moves nothing. Click "Run the checks again" in More first.

@@ -179,8 +179,9 @@ const until = async (f: () => Promise<boolean>, ms = 120_000) => {
 };
 
 // A medium task whose one part is built and self-reviewed. describe: the fields of the describe runs, in order. autoOpen: the tick "Open
-// the PRs when they are ready" of the approval (spec.md section 6.38), so the app can open the PR before this resolves.
-async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean) {
+// the PRs when they are ready" of the approval (spec.md section 6.38), so the app can open the PR before this resolves. prGrant: false is
+// the app as it ships (tasks.ts PR_GRANT).
+async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean, prGrant = true) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-prtext-")));
   dirs.push(root);
   const r = await taskRemote(root);
@@ -208,6 +209,7 @@ async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean) {
     runnerCommand: runner.command,
     repoRemote: async () => ({ url: r.remote, config: [] }),
     listTools: stubListTools,
+    ...(prGrant && { prGrant }),
   });
   const db = review.open() as Database;
   const sync = createSyncEngine({ settings, live });
@@ -462,6 +464,44 @@ describe("the PR grant of the approval (spec.md section 6.38)", () => {
       expect(notices()).toEqual(["part_ready"]);
       expect(s.writes.writes).toHaveLength(0);
       expect((await s.get()).parts[0]?.state).toBe("self_reviewed");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG65, AC-PRG66: without the switch, the page gets no tick, the approval refuses it, and a stored grant opens nothing",
+    async () => {
+      const s = await built([], undefined, false);
+      expect(grantOf(s)).toBeNull();
+      const draft = s.db
+        .query(
+          `INSERT INTO task (project, repo, key, title, state, size, size_by, target_branch, base_commit, spec_dir, docs_json, estimate_json,
+            created_at, updated_at) SELECT project, repo, 'ABC-2', title, 'spec_draft', size, size_by, target_branch, base_commit, spec_dir,
+            docs_json, estimate_json, 1, 1 FROM task WHERE id = $id RETURNING id, version`,
+        )
+        .get({ id: s.task }) as { id: number; version: number };
+      expect((await s.json<TaskDto>(`/api/tasks/${draft.id}`)).body.plan?.grant).toBeNull();
+      const input = { version: draft.version, size: "medium", commands: ["t"], autoOpen: true };
+      expect(await s.json(`/api/tasks/${draft.id}/plan`, input)).toEqual({
+        status: 400,
+        body: { error: "This version of the app does not open PRs by itself. Reload the page, then approve the plan again." },
+      });
+      expect(s.db.query("SELECT state, settings_json AS s FROM task WHERE id = $id").get({ id: draft.id })).toEqual({
+        state: "spec_draft",
+        s: "{}",
+      });
+
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      const t = await s.json<TaskDto>(`/api/tasks/${s.task}/note`, { version: (await s.get()).version, note: "Go on." }, "PUT");
+      expect([t.status, "autoOpen" in t.body.settings]).toEqual([200, false]);
+      await Bun.sleep(1000);
+      const now = await s.get();
+      expect([now.parts[0]?.state, now.parts[0]?.grantHold, now.progress.waits.map((w) => [w.kind, w.auto])]).toEqual([
+        "self_reviewed",
+        undefined,
+        [["open-pr", undefined]],
+      ]);
+      expect([s.writes.writes.length, s.runs().length]).toEqual([0, 0]);
     },
     SLOW,
   );

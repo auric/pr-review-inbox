@@ -22,7 +22,7 @@ import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { specParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
-import { advancePart, rowDto, SPEC_CI, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, rowDto, SPEC_CI, setPrGrant, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import { branchName } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -248,6 +248,7 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
     "AC-PRG13, AC-PRG19: the grant opens the spec PR with its plan text, and each PR of the stack once",
     async () => {
       const s = await planned({ size: "large" });
+      setPrGrant(s.db, true);
       expect((await s.approve({ size: "large", review: "spec-pr", autoOpen: true })).status).toBe(200);
       await until(async () => partOf(await s.get(), 0).state === "pr_open");
       const opened = await s.settle();

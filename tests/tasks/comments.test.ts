@@ -1299,6 +1299,30 @@ describe("the plan file of a changed plan (verdict-talk.md VT5)", () => {
     SLOW * 2,
   );
 
+  // spec.md AC-PRG63: the next commit step then records the commit and names the repository.
+  test(
+    "a commit by hand with the text of the change does not count as a commit of the app",
+    async () => {
+      for (const [subject, more] of [
+        ["The plan by hand", false],
+        [SUBJECT, true],
+      ] as const) {
+        const h = await planTask([FAILED]);
+        take(h, { quote: OLD, now: NEW });
+        const w = await h.s.wt();
+        const before = h.s.part().head;
+        writeFileSync(await disk(h), (await show(h)).replace(OLD, NEW));
+        if (more) writeFileSync(join(w.repo, "src", "feature.ts"), "export const feature = 'works';\n// by hand\n");
+        expect(await commitStep(w, subject, WHO, [])).toBeString();
+        await go(h, [102]);
+        expect(fileOf(h)).toMatchObject({ path: PLAN });
+        expect((await subjects(h)).at(-1)).toBe(subject);
+        expect(h.s.part().head).toBe(before);
+      }
+    },
+    SLOW * 2,
+  );
+
   test(
     "a newer change of the same text replaces the text that the older change wrote",
     async () => {

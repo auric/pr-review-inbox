@@ -16,7 +16,7 @@ import { createLive } from "../../src/server/live";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import { createTaskService } from "../../src/server/tasks/tasks";
+import { createTaskService, setPrGrant } from "../../src/server/tasks/tasks";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { JIRA_STATUS_AGE_MS, REPO_REASON } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -310,6 +310,7 @@ test(
     );
     h.others.delete("tools");
     // spec.md section 6.38: autoOpen false in Add to plan ends the PR grant.
+    setPrGrant(h.db, true);
     h.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: h.id });
     const added = await approve();
     expect([added.status, added.body.settings.autoOpen]).toEqual([200, false]);
@@ -355,6 +356,7 @@ test(
     ]);
     // The approved plan keeps its contracts and risks until the approval.
     expect([t.plan?.contracts, t.plan?.risks]).toEqual([[], []]);
+    setPrGrant(h.db, true);
     h.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: h.id });
     const ok = await h.json<TaskDto>(`/api/tasks/${h.id}/plan`, {
       body: { version: t.version, size: "small", commands: [], subtasks: { parts: [], track: [], maxOpen: 3 } },

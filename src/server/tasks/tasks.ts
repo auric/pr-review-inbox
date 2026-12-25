@@ -1473,6 +1473,16 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
   });
 }
 
+// spec.md AC-PRG65: the switch of the PR grant. False: each attack test of the grant found a way past its guards. The app then opens no PR
+// without a click, and a stored grant does nothing.
+export const PR_GRANT = false;
+const NO_GRANT = "This version of the app does not open PRs by itself. Reload the page, then approve the plan again.";
+const grantSwitch = new WeakMap<Database, boolean>();
+// ReviewJobsOptions.prGrant. Only the tests set it.
+export const setPrGrant = (db: Database, on: boolean) => void grantSwitch.set(db, on);
+export const grantOn = (db: Database): boolean => grantSwitch.get(db) ?? PR_GRANT;
+export const hasGrant = (db: Database, t: TaskRow) => grantOn(db) && settingsOf(t).autoOpen === true;
+
 // spec.md section 6.38: the parts that the PR grant leaves to the user's click, per database, at the head that it checked. text: the
 // sentence of TaskPartDto.grantHold, null for a wait that needs none. The grant finds them again after a restart. Returns true for a change.
 // questions, problems, folder: TaskPartDto.grantQuestions, grantProblems, and grantFolder.
@@ -1492,7 +1502,7 @@ export function grantHoldOf(db: Database, p: { id: number; head: string | null; 
 }
 // The one rule for the Tasks row, the counter, the notices, and the Task view: the app still opens the PRs of this part by itself.
 export const opensItself = (db: Database, t: TaskRow, p: Parameters<typeof grantHoldOf>[1]) =>
-  t.state === "implementing" && settingsOf(t).autoOpen === true && p.state === "self_reviewed" && grantHoldOf(db, p) === null;
+  t.state === "implementing" && hasGrant(db, t) && p.state === "self_reviewed" && grantHoldOf(db, p) === null;
 
 // The rows of the Tasks view. One query reads the parts of every task. on: the loop works on a task now.
 export function rowDtos(
@@ -1675,13 +1685,15 @@ function planDto(db: Database, t: TaskRow, docs: Docs): TaskPlanDto {
     check: docs.check ? (({ version: _, ...c }) => c)(docs.check) : null,
     allow: allowOf(docs.parsed, repo.allow),
     shellWarning: repo.shellWarnedAt === null,
-    grant: {
-      on: (db.query(Q.lastGrant).get({ id: t.id, project: t.project, repo: t.repo }) as { on: number } | null)?.on === 1,
-      reviewers: editRows(taskRepos(db, t)).map((r) => {
-        const { project, repo } = r as { project: string; repo: string };
-        return { project, repo, logins: defaultReviewers(db, t, project, repo) };
-      }),
-    },
+    grant: grantOn(db)
+      ? {
+          on: (db.query(Q.lastGrant).get({ id: t.id, project: t.project, repo: t.repo }) as { on: number } | null)?.on === 1,
+          reviewers: editRows(taskRepos(db, t)).map((r) => {
+            const { project, repo } = r as { project: string; repo: string };
+            return { project, repo, logins: defaultReviewers(db, t, project, repo) };
+          }),
+        }
+      : null,
   };
 }
 
@@ -2294,7 +2306,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     specDir: t.spec_dir,
     specBranch: t.spec_branch,
     estimate: t.estimate_json === null ? null : (JSON.parse(t.estimate_json) as TaskDto["estimate"]),
-    settings: settingsOf(t),
+    settings: grantOn(db) ? settingsOf(t) : { ...settingsOf(t), autoOpen: undefined },
     docs: docs
       ? { ...Object.fromEntries(TASK_DOCS.flatMap((d) => (docs[d] === undefined ? [] : [[d, docs[d]]]))), version: docs.version }
       : null,
@@ -3445,6 +3457,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   // The size and the picked commands of the plan approval. The first plan of a repository needs the warning. heads: the server branches
   // of the branch check per repository. null: write nothing and return the names to check.
   function approve(db: Database, id: number, input: TaskPlanInput, heads: RepoHeads[] | null): TaskResult | Planned {
+    if (input.autoOpen && !grantOn(db)) return { status: 400, error: NO_GRANT };
     const t0 = taskRow(db, id);
     // spec-pr-path.md section 2: only a medium or large plan of a task without sub-tasks takes a plan review choice.
     if (input.review && t0?.subtasks === 1)
@@ -3582,12 +3595,12 @@ export function createTaskService(opts: TaskServiceOptions) {
         // spec.md section 6.16: the branch prefix and the existing-branch pick go with the approval. Section 6.20.8: maxOpen and
         // buildsAtOnce too.
         const builds = input.subtasks?.buildsAtOnce;
-        const { planReview: _, ...kept } = settingsOf(t);
+        const { planReview: _, autoOpen: __, ...kept } = settingsOf(t);
         const s: TaskSettings = {
           ...kept,
           branchPrefix: prefix,
           existing: input.existing ?? "continue",
-          autoOpen: input.autoOpen === true,
+          ...(grantOn(db) && { autoOpen: input.autoOpen === true }),
           ...(review && { planReview: review }),
           ...(sub && { maxOpen: sub.maxOpen }),
           ...(sub && builds !== undefined && { buildsAtOnce: builds }),

@@ -24,7 +24,7 @@ The name says what the app does: one inbox for the pull requests that you review
 - **Explain this PR.** A walkthrough page gives what to read first, diagrams, and the risks on their code. Its links open the diff. You can also talk with Claude about each finding. See [Reviews](docs/guide/reviews.md#explain-this-pr).
 - **Fix it.** On your own pull request, Claude proposes fixes that you review before they touch your clone. You can also ask questions about the change or consult your own Claude Code session. See [Fix, Ask, and consult](docs/guide/fix-and-consult.md).
 - **Write description, Approve, Needs work.** Claude writes the title and the description of your own pull request. They go to Bitbucket only when you click. As a reviewer, you approve or mark "Needs work" from the header. See [Posting and replies](docs/guide/posting-and-replies.md#write-the-description-of-your-pull-request).
-- **Build a Jira task.** Claude asks a few questions and writes a short plan. Then it builds the code with tests in a copy that the app owns. It handles sub-tasks, submodules, and stacked part pull requests. The pull request opens when you click, or by itself when you ticked that at the plan approval. See [Build a Jira task](docs/guide/tasks.md).
+- **Build a Jira task.** Claude asks a few questions and writes a short plan. Then it builds the code with tests in a copy that the app owns. It handles sub-tasks, submodules, and stacked part pull requests. The pull request opens only when you click. See [Build a Jira task](docs/guide/tasks.md).
 
 ![A review with its summary and the open line How this review ran: the Not checked list, the refuted points, and the risk list](docs/screenshots/review.webp)
 
@@ -37,7 +37,7 @@ The review brief holds the task, your note, the checks, and the volume. The volu
 - The app listens on 127.0.0.1 only. It checks the Host and Origin of each request, and each change needs a session token.
 - Runs use your own Claude Code CLI with your claude.ai login. The app removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from the child process.
 - Nothing goes to Bitbucket until you click. The app posts your accepted drafts. Claude never posts.
-- Claude never runs in your clone. Reviews run on a sanitized snapshot with read-only tools. Only Build a Jira task changes code or pushes. It pushes only the task branch, on your click or for the first pull requests that you allowed at the plan approval.
+- Claude never runs in your clone. Reviews run on a sanitized snapshot with read-only tools. Only Build a Jira task changes code or pushes, and only the task branch, on your click.
 - Your Bitbucket, Jira, and Jenkins tokens go into the OS secret store. They never go into the database, logs, URLs, or prompts. The app sends only GET requests to Jenkins and never gives a token to Claude.
 - In a Jira task, Claude edits files only in a worktree of the app. It runs only the commands that you allowed. The app pushes only the task branch, never the target branch.
 

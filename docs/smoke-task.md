@@ -345,7 +345,7 @@ Run this part after part S. `<LIB>` is another personal test repository that you
 
 ## PG. The app opens the finished PRs by one tick (Gate UPG)
 
-Run this part after parts S, N, LS, and AR. In this part, the app pushes and creates pull requests without a click, so use only the personal test repositories. `<KEY26>` to `<KEY29>` are small Jira tasks for `<REPO>`. `<KEY30>` is a task for `<MAIN>` and `<SUB>`, as in part N. `<KEY31>` is a task that gives at least two parts, as in part LS. `<KEY32>` is a task for `<REPO>` that also needs `<LIB>`, as in part AR. Tick at least one test command in every task of this part, also for `<MAIN>`.
+**Waits for the switch.** The PR grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts), so the plan screen has no tick. Run this part only when a later release turns the switch on. Run it after parts S, N, LS, and AR. In this part, the app pushes and creates pull requests without a click, so use only the personal test repositories. `<KEY26>` to `<KEY29>` are small Jira tasks for `<REPO>`. `<KEY30>` is a task for `<MAIN>` and `<SUB>`, as in part N. `<KEY31>` is a task that gives at least two parts, as in part LS. `<KEY32>` is a task for `<REPO>` that also needs `<LIB>`, as in part AR. Tick at least one test command in every task of this part, also for `<MAIN>`.
 
 1. Build `<KEY26>` up to the plan as in S1 to S3. Expect "Open the PRs when they are ready" clear on the plan screen, with the names of the reviewers and "Sometimes a PR still waits for your click. The task then says why." beside it. Compare them with your newest pull request in `<REPO>`.
 2. Tick it and approve the plan. Check Bitbucket: no task branch exists. Wait for the end of the build and do not click anything.

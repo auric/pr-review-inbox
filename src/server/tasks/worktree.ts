@@ -551,6 +551,9 @@ export type StatusEntry = { xy: string; path: string };
 const STATUS = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"];
 
 export const status = async (wt: Worktree) => statusOf(await wtGit(wt, STATUS));
+// The changes of tracked paths. A submodule that has only untracked files is no change.
+export const trackedStatus = async (wt: Worktree) =>
+  statusOf(await wtGit(wt, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=untracked"]));
 export const statusSync = (wt: Worktree) => statusOf(wtGitSync(wt, STATUS));
 
 function statusOf(text: string): StatusEntry[] {
@@ -841,11 +844,13 @@ export async function saveWork(
 const at = (t: RepoTree, p: string) => (t.full ? `${t.full}/${p}` : p);
 
 // Keeps HEAD under an own ref when target does not hold it, for a reset to target. The name has the hash, so a second try writes the same
-// ref. The fetched base heads of an update are no work, so they get no ref. The caller holds the lock of the cache. Returns the refs.
-export async function keepHead(wt: Worktree, task: number, target: string): Promise<string[]> {
+// ref. The fetched base heads of an update are no work, so they get no ref. server: a commit that any fetched ref holds gets none either.
+// Every ref under refs/rl/ apart from the backups holds a head that the app fetched. The caller holds the lock of the cache. Returns the
+// refs.
+export async function keepHead(wt: Worktree, task: number, target: string, server = false): Promise<string[]> {
   const head = await headOf(wt);
-  const bases = `--glob=refs/rl/task/${task}/update/*`;
-  if (!(await wtGit(wt, ["rev-list", "-1", head, `^${target}`, "--not", bases])).trim()) return [];
+  const known = server ? ["--exclude=refs/rl/task/*/backup/*", "--glob=refs/rl/*"] : [`--glob=refs/rl/task/${task}/update/*`];
+  if (!(await wtGit(wt, ["rev-list", "-1", head, `^${target}`, "--not", ...known])).trim()) return [];
   const ref = `refs/rl/task/${task}/backup/head-${head.slice(0, 12)}`;
   await wtGit(wt, ["update-ref", ref, head]);
   return [ref];
@@ -884,8 +889,8 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
 // a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone, or when setup changed a tracked path,
 // because the reset restores it. A mark without files, and an empty list that is not complete, go when the clean removed any path.
 // git status clears the skip-worktree bit of a hidden file that is present (git 2.37, sparse.expectFilesOutsideOfPatterns), so
-// `sparse-checkout reapply` hides those paths again.
-export async function resetWorktree(wt: Worktree, last: string, links: string[] = []) {
+// `sparse-checkout reapply` hides those paths again. keep: these untracked paths stay, and the caller checks that last has none of them.
+export async function resetWorktree(wt: Worktree, last: string, links: string[] = [], keep?: ReadonlySet<string>) {
   if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
   for (const l of links) {
     const p = join(wt.repo, l);
@@ -895,7 +900,14 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
   await wtGit(wt, ["reset", "-q", "--hard", last]);
   // The card can hold ticks after last. The loop writes it again from the commits of the part.
   if (wt.repo === join(wt.dir, "repo")) await rm(cardPath(wt), { force: true });
-  const removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
+  let removed = false;
+  if (keep)
+    for (const e of await status(wt)) {
+      if (e.xy !== "??" || keep.has(e.path)) continue;
+      await removeUnder(wt.repo, e.path);
+      removed = true;
+    }
+  else removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
   const mark = readSetupMark(wt);
   const named = mark && (mark.files?.length || mark.complete) ? (mark.files ?? []) : null;
   const lost = !!mark?.changed?.length || (named ? named.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed);
@@ -958,6 +970,9 @@ export async function lockedAt(trees: readonly RepoTree[], t: RepoTree, mainLast
   return (up?.wt && last && (await gitlinkAt(up.wt, last, t.row.path as string))) || (t.row.pinned as string);
 }
 
+const PART_ROW = `SELECT 1 FROM task_pr r JOIN task_part p ON p.id = r.part
+  WHERE p.task = $task AND p.ord = $ord AND r.task_repo = $repo`;
+
 // The worktrees of the submodules inside the main worktree, parents first: `git worktree add` from the cache of each repository at its
 // gitlink in the HEAD of the parent, on the task branch for access edit, detached for access read. The gitlink folder that the parent
 // checkout made takes the worktree. An added repository gets its worktree at repos/<project>/<slug> of the part folder, on the task branch
@@ -986,6 +1001,8 @@ export async function openRepoTrees(i: {
         continue;
       }
       const at = join(i.main.dir, ADDED_ROOT, row.project, row.repo);
+      // The task got the repository after this part started, and the part has nothing there.
+      if (i.look && !existsSync(at) && !i.db.query(PART_ROW).get({ task: i.task, ord: i.ord, repo: row.id })) continue;
       const wt = await openWorktree({
         dataDir: i.dataDir,
         db: i.db,
@@ -1068,9 +1085,25 @@ export async function clearNone(trees: readonly RepoTree[], t: RepoTree) {
   mkdirSync(p, { recursive: true });
 }
 
+// spec.md AC-PRG61: a reset of a submodule to target drops a commit by hand, so the commit gets a ref first. Returns the notes that name it.
+export async function keepSub(t: RepoTree, target: string): Promise<string[]> {
+  const wt = t.wt;
+  if (!wt) return [];
+  const refs = await locked(wt.cache, () => keepHead(wt, t.row.task, target, true));
+  return refs.map((r) => `The app took a commit away in ${t.full}. It keeps the commit at ${r} in its copy of the repository.`);
+}
+
+// keepSub for each submodule that resetTrees returns to its gitlink. The caller writes the notes before the reset.
+export async function keepLocked(trees: readonly RepoTree[], mainLast: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const t of trees)
+    if (t.wt && t.row.role !== "main" && t.row.access !== "edit") out.push(...(await keepSub(t, await lockedAt(trees, t, mainLast))));
+  return out;
+}
+
 // spec.md section 6.16.6, Reset: each repository returns to its last commit, deepest first. A submodule with access read returns to its
-// gitlink in this part. The main worktree goes last. links: the links of each worktree, as in resetWorktree. `git clean -ffd` in a parent
-// keeps the gitlink folders, because they are tracked entries.
+// gitlink in this part, and the caller calls keepLocked first. The main worktree goes last. links: the links of each worktree, as in
+// resetWorktree. `git clean -ffd` in a parent keeps the gitlink folders, because they are tracked entries.
 export async function resetTrees(trees: readonly RepoTree[], mainLast: string, links: ReadonlyMap<RepoTree, string[]> = new Map()) {
   for (const t of deepestFirst(trees)) {
     if (t.row.role === "main") continue;

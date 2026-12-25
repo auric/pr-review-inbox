@@ -115,6 +115,8 @@ import {
   ignoredSnapshot,
   ignoredSnapshotSync,
   inside,
+  keepLocked,
+  keepSub,
   linksOn,
   lockedAt,
   newFiles,
@@ -531,6 +533,7 @@ async function resetAll(trees: readonly RepoTree[], tc: TreeCheck, last: string,
   }
   const main = trees.find((x) => x.row.role === "main")?.wt as Worktree;
   for (const p of tc.check.outside) await rm(join(main.dir, p), { force: true });
+  out.moved.push(...(await keepLocked(trees, last)));
   if (tc.check.ignored.length) {
     await removeWorktree(main);
     return out;
@@ -570,7 +573,10 @@ export async function undoTrees(
       if (!t.wt) {
         if (p.none.length) await clearNone(trees, t);
       } else if (lockedTree(t)) {
-        if (p.check?.changed.length || p.own.length) await resetWorktree(t.wt, await lockedAt(trees, t, last), p.check?.links);
+        if (!p.check?.changed.length && !p.own.length) continue;
+        const at = await lockedAt(trees, t, last);
+        moved.push(...(await keepSub(t, at)));
+        await resetWorktree(t.wt, at, p.check?.links);
       } else await undoPaths(t.wt, p.own, t.row.role === "main" ? (p.check?.ignored ?? []) : []);
     }
     const main = tc.parts.find((p) => p.tree.row.role === "main")?.check;
@@ -1549,10 +1555,12 @@ export const partHeadOf = (db: Database, part: number) =>
 // spec.md AC-PRG52: a commit by hand in a parent moved a submodule pointer, and the worktree of the submodule does not hold the new commit.
 // `git add -u` in the parent would then commit the old pointer again.
 export class PointerBack extends WorkspaceError {}
-export async function pointerBack(db: Database, part: number, trees: readonly RepoTree[]): Promise<PointerBack | null> {
+// parent: only the pointers of this repository. Absent: of every repository of the part.
+export async function pointerBack(db: Database, part: number, trees: readonly RepoTree[], parent?: RepoTree): Promise<PointerBack | null> {
   for (const t of trees) {
     const up = trees.find((x) => x.row.id === t.row.parent);
     if (t.row.role !== "submodule" || !t.wt || !t.row.path || !up?.wt || (up.row.role !== "main" && up.row.access !== "edit")) continue;
+    if (parent && up !== parent) continue;
     const want = await gitlinkAt(up.wt, "HEAD", t.row.path);
     if (!want || want === (await headOf(t.wt))) continue;
     const known = await recordedHead(db, part, trees, up);
@@ -1882,7 +1890,8 @@ export type StepStart =
   | { status: 409; blocked: TaskBlocked }
   | { status: 409; stopped: true };
 
-const listOf = (names: readonly string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+export const listOf = (names: readonly string[]) =>
+  `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 const namesOf = (p: readonly PathProblem[]) => listOf(p.map((x) => x.path));
 const deniedText = (p: PathProblem[]) =>
   `Needs you: the step changed ${namesOf(p)}, which Claude may not change. The app undid the step and saved a patch.`;

@@ -45,16 +45,16 @@
 - Inbox: a task that you resolve no longer makes the comment of the other person unread.
 - Inbox: "Mark unread" no longer picks your own message when your Bitbucket user name differs from your profile name.
 - Build a Jira task: a failed or running build of a part no longer holds the next part. The next part starts after the approvals, and a "Needs work" still holds it. You still get "Needs you: the PR build failed", and the row of an approved part names a failed or running build.
-- Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. Sometimes a pull request still waits for your click. The task then says why, and it lists the open questions and the possible severe problems of the own review. "Stop opening PRs by itself" ends it.
 - Build a Jira task: when the own review fails two times at the same commit, Continue now goes on without it. The confirm of the pull request and the pull request in the Task view then say "No complete own review ran at this commit."
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.
 - Build a Jira task: "Fix all" now takes only the review points of the part that you look at. Before, a point of another part could go into the wrong branch.
 - Build a Jira task: a pull request no longer points at a submodule commit that is not on the server. Before, this could happen after a stopped commit, or after a commit that you made by hand in the submodule. Such a commit now gets its checks, its review, and its push.
-- Build a Jira task: when you change the commits of a part by hand, "Open the PRs when they are ready" now waits for your click and names the repository. It also leaves your paused rebase alone.
+- Build a Jira task: an update from the base branch or "Tell Claude" no longer loses a commit that you made by hand in a submodule. The app keeps the commit, and the Log tab names where.
 - Build a Jira task: a commit that you make by hand while the checks run now gets its own run of the checks. A commit that you make while Claude works is no longer lost: the app keeps it and names where.
-- Build a Jira task: after a merge by hand that moves a submodule, the app no longer takes the old submodule commit back. A submodule at a commit of its base branch no longer asks for an empty pull request.
+- Build a Jira task: after a merge by hand that moves a submodule, the app no longer takes the old submodule commit back, also in "Update from main". A submodule at a commit of its base branch no longer asks for an empty pull request.
+- Build a Jira task: "Point <repository> at the merged commit" no longer stops because of files that are not in a commit. New files stay on disk. It still stops when the move would replace or lose your work, and it now names the files and the folder.
 - Build a Jira task: with several repositories, the review points of every repository now show, each with its folder. Before, some points stayed hidden.
 - Build a Jira task: "Update from main" of one part no longer changes the submodules of another part. Before, the next message to the other part could stop with "which the task cannot change", or get a review of files that did not change.
 - Build a Jira task: after a merge conflict that Claude resolved, Claude's own review now also runs when the first checks were red. It starts when the checks are green.

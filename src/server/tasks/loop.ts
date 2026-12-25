@@ -318,6 +318,8 @@ import {
   freeBranch,
   headOf,
   keepHead,
+  keepLocked,
+  keepSub,
   lockedAt,
   matchEol,
   mergeBase,
@@ -474,6 +476,7 @@ export async function changedLines(wt: Worktree, base: string, head: string, exc
 const specPath = (specDir: string, name: string) => `${specDir.replace(/\/+$/, "")}/${name}.md`;
 // spec.md section 6.20.8: task_part.base_commit is the branch point of a part. NULL takes task.base_commit.
 const baseOf = (t: { base_commit: string | null }, p: { base_commit: string | null }) => p.base_commit ?? t.base_commit;
+const PLAN_CHANGE = (label: string) => `${label}: Change the plan`;
 const PLAN_LATER = (why: string) => `The app did not change the plan file: ${why} It tries again at the next run on the comments.`;
 const onDisk = (wt: Worktree, path: string) => join(wt.repo, ...path.split("/"));
 // spec-pr-path.md section 4.5 (Q5): the part numbers and titles and the Outside Claude list of a parsed plan file. An error never equals
@@ -3131,6 +3134,7 @@ export function createLoop(opts: LoopOptions) {
     const made = part === null ? new Set<string>() : appFileSet(db, part, main);
     const { patch: saved, moved, work } = await saveWork(trees, patchFile(dataDir, db, id, step), made);
     if (work && !saved) log(`Task ${id}: the reset of step ${step} saved no patch.`);
+    moved.push(...(await keepLocked(trees, await headOf(main))));
     if (moved.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...moved] });
     if (trees.length === 1) await resetWorktree(main, await headOf(main));
     else await resetTrees(trees, await headOf(main));
@@ -3938,7 +3942,7 @@ export function createLoop(opts: LoopOptions) {
         };
         writeFileSync(p, r.text);
         const done = await commitTask({
-          ...{ db: c.db, task: c.id, part: c.part.id, wt: c.wt, item: "spec", message: `${c.label}: Change the plan`, who: c.who },
+          ...{ db: c.db, task: c.id, part: c.part.id, wt: c.wt, item: "spec", message: PLAN_CHANGE(c.label), who: c.who },
           ...{ allow: allFiles(c), trees: c.trees, keepOut: paths.filter((f) => made.has(f)), now },
           onBase: (tree, x) => headOnBase(c.id, tree, x),
         });
@@ -3957,6 +3961,8 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // An app stop between the commit and its rows: the last commit of a plan file is exactly the change x. Returns the path of the file.
+  // AC-PRG63: a stop before the mark leaves no ownCommit. The commit is the app's when it is the first one after the recorded head, has the
+  // exact message, and changes that file only.
   async function committedChange(
     c: Ctx,
     names: readonly TaskDoc[],
@@ -3970,7 +3976,12 @@ export function createLoop(opts: LoopOptions) {
       const r = before ? replacePlan([{ doc, text: before }], x.old, x.now, c.docs.parsed.parts) : null;
       if (!r || "why" in r || r.text !== (await blob(last, doc))) continue;
       // AC-PRG50: with another commit on top, the next commitTask records HEAD and names the repository.
-      if ((await headOf(c.wt)) === last && ownCommit(c.db, c.part.id, last))
+      const made = async () => {
+        const [up, ...text] = (await wtGit(c.wt, ["log", "-1", "--format=%P%n%B", last])).trimEnd().split("\n");
+        const paths = await wtGit(c.wt, ["diff-tree", "-r", "--no-commit-id", "--name-only", "-z", last]);
+        return up === partHeadOf(c.db, c.part.id) && text.join("\n") === PLAN_CHANGE(c.label) && paths === `${path}\0`;
+      };
+      if ((await headOf(c.wt)) === last && (ownCommit(c.db, c.part.id, last) || (await made())))
         c.db.query(Q.partHead).run({ id: c.part.id, head: last, now: now() });
       return path;
     }
@@ -4759,6 +4770,9 @@ export function createLoop(opts: LoopOptions) {
       c.phase = "idle";
       send(c, { type: "UPDATE" });
       const ctx = c;
+      // AC-PRG62: the pointer commit of the update would take a pointer by hand back.
+      const behind = await pointerBack(db, part.id, c.trees);
+      if (behind) throw new UpdateAbort(behind.message);
       await undo(c.trees, db, id, lastBefore(db, part.id, row));
       refreshPlan(c);
       if (!c.who) throw new UpdateAbort("set user.name and user.email in your git config");
@@ -4812,15 +4826,34 @@ export function createLoop(opts: LoopOptions) {
       });
       let stops = 0;
       let resolved = false;
+      // AC-PRG59: a commit by hand can come after the heads above, while the app reads the servers or a resolve step runs. The row names its
+      // repository, so nothing takes it for a commit of the app. seen: the head that the app knows of each repository.
+      const heads = pre;
+      const seen = new Map(heads.map((h) => [h.taskRepo, h.head]));
+      const byHand = async (tree: RepoTree, head: string) => {
+        if (seen.get(tree.row.id) === head) return;
+        const { foreign } = stepDetailOf(db, row);
+        patchStep(db, row, { foreign: [...new Set([...foreign, repoLabel(tree.row)])] });
+        const back = await pointerBack(db, partId, ctx.trees, tree);
+        if (back) throw new UpdateAbort(back.message);
+      };
       for (const r of repos) {
         const tree = ctx.trees.find((x) => x.row.id === r.row.id);
         if (!tree?.wt) throw new UpdateAbort(`${repoName(r)} has no worktree`);
         const wt = tree.wt;
         const p = plan.get(r.row.id);
+        if (p) guard(ctx);
+        const merges = p?.mode === "merge" && lower && r.row.role === "main" ? await lowerMerges(ctx, r, lower, p.newBaseHead, row) : null;
+        // An abort goes back to the commit by hand. A paused rebase leaves HEAD off the branch, so keepWork would not see that commit.
+        const at = await headOf(wt);
+        const own = heads.find((h) => h.taskRepo === r.row.id);
+        if (own && own.head !== at) {
+          own.head = at;
+          patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), preHeads: heads } });
+        }
+        await byHand(tree, at);
         if (p) {
-          guard(ctx);
           const o = { ...p, baseCommit: r.baseCommit, key: ctx.label, base: r.base, full: tree.full };
-          const merges = lower && r.row.role === "main" && p.mode === "merge" ? await lowerMerges(ctx, r, lower, p.newBaseHead, row) : null;
           let n = 0;
           for (const m of merges ?? [null]) {
             // A merge whose commit the branch holds is skipped (spec.md section 6.20.10 step 3c).
@@ -4863,9 +4896,24 @@ export function createLoop(opts: LoopOptions) {
             `${ctx.label}: point ${kid.row.path} at the updated task branch`,
             who,
           );
+        seen.set(r.row.id, await headOf(wt));
       }
-      const followed = await followGitlinks(dataDir, id, ctx.trees, changedIds, (project, repo) => review.taskRemote(project, repo));
+      const followed = await followGitlinks(
+        dataDir,
+        id,
+        ctx.trees,
+        changedIds,
+        (project, repo) => review.taskRemote(project, repo),
+        async (tree, commit) => {
+          const notes = await keepSub(tree, commit);
+          if (notes.length) patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, ...notes] });
+        },
+      );
       const post = (await headsOf(ctx.trees, null)).map(({ taskRepo, head }) => ({ taskRepo, head }));
+      for (const tree of ctx.trees) {
+        const head = post.find((h) => h.taskRepo === tree.row.id)?.head;
+        if (head && (tree.row.role === "main" || changedIds.has(tree.row.id))) await byHand(tree, head);
+      }
       // Step 5: base_commit moves to the new base head, and the heads move to the new commits.
       db.transaction(() => {
         for (const r of repos) {
@@ -6178,14 +6226,13 @@ export function createLoop(opts: LoopOptions) {
             writeFileSync(f, text);
           }
         }
-        const message = `${c.label}: Change the plan`;
         const r = await commitTask({
           db,
           task: id,
           part: part.id,
           wt: c.wt,
           item: "spec",
-          message,
+          message: PLAN_CHANGE(c.label),
           who: c.who,
           allow: [],
           own: proposal.flatMap((x) => (x.text === null ? [] : [x.f])),

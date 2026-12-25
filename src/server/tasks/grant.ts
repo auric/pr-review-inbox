@@ -19,7 +19,7 @@ import { noteOpened, noteTaskWaits, noteUnopened, openingFailed } from "./notify
 import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "./pr";
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
-import { defaultReviewers, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
+import { defaultReviewers, hasGrant, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow } from "./tasks";
 import { OffBranch, partDir } from "./worktree";
 
 const Q = {
@@ -128,7 +128,7 @@ export function createGrant(deps: GrantDeps) {
   // The guards that the rows answer. "wait": the part has no wait for its PR now, or work runs whose end sends a change notice.
   function guards(db: Database, id: number, partId: number): Ready | "wait" | Hold {
     const t = taskRow(db, id);
-    if (!t || taskSettingsOf(t).autoOpen !== true) return "wait";
+    if (!t || !hasGrant(db, t)) return "wait";
     const part = db.query(Q.part).get({ part: partId, task: id }) as Part;
     // G1
     if (t.state !== "implementing" || t.blocked_json !== null || part.blocked_json !== null) return "wait";

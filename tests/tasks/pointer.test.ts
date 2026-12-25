@@ -5,7 +5,7 @@
 // merged. The merge commit comes from the MERGED activity (Gate G17), else from properties.mergeCommit, else the user confirms the newest
 // base commit. Temp bare remotes and the fake Bitbucket. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { createSyncEngine } from "../../src/server/sync/engine";
@@ -185,12 +185,6 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
         expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
         await op.idle(s.task);
       };
-      // A change that no check made still refuses the pointer.
-      writeFileSync(join(wt.repo, "src", "app.ts"), "export const app = 2;\n");
-      await click();
-      expect(s.flow().slice(-1)).toEqual(["commit:pointer:failed"]);
-      expect(rowOf(dto(s), "lib").error).toBe("PROJ/app has changes that are not committed.");
-      writeFileSync(join(wt.repo, "src", "app.ts"), "export const app = 1;\n");
       // A check rewrote README.md, so it is in the command-made set of the part.
       writeFileSync(join(wt.repo, "README.md"), "built 1\n");
       const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
@@ -206,7 +200,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
   );
 
   test(
-    "fix-setup-checks.md section 4.2: the new untracked files of a check do not refuse the pointer; a new file that Claude wrote still does",
+    "fix-setup-checks.md section 4.2: the new untracked files of a check and of Claude do not refuse the pointer, and only those of the check go in the submodule",
     async () => {
       const { s, op, lib, merge } = await merged();
       const wt = await s.wt();
@@ -218,23 +212,139 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
         mkdirSync(dirname(join(wt.repo, p)), { recursive: true });
         writeFileSync(join(wt.repo, p), "obj\n");
       };
-      for (const p of ["out/app.obj", "lib/out/lib.obj", "src/claude.ts"]) put(p);
+      for (const p of ["out/app.obj", "lib/out/lib.obj", "src/claude.ts", "lib/claude.c"]) put(p);
       const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
-      endStep(s.db, check, "ok", { madeNew: ["out/app.obj", "lib/out/lib.obj", "src/claude.ts"] });
+      endStep(s.db, check, "ok", { madeNew: ["out/app.obj", "lib/out/lib.obj", "src/claude.ts", "lib/claude.c"] });
       const run = insertStep(s.db, { task: s.task, part: s.part().id, kind: "fix", item: "checks", state: "running" });
-      endStep(s.db, run, "ok", { written: ["repo/src/claude.ts"] });
-      await click();
-      expect(s.flow().slice(-1)).toEqual(["commit:pointer:failed"]);
-      expect(rowOf(dto(s), "lib").error).toBe("PROJ/app has changes that are not committed.");
-      rmSync(join(wt.repo, "src", "claude.ts"));
+      endStep(s.db, run, "ok", { written: ["repo/src/claude.ts", "repo/lib/claude.c"] });
       await click();
       expect(s.flow().slice(-2)).toEqual(["commit:pointer:ok", "push:PROJ/app:ok"]);
       expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(merge);
       const shown = await git([`--git-dir=${wt.admin}`, "show", "--name-status", "--format=", "HEAD"], { env: wt.env });
       expect(shown.trim()).toBe("M\tlib");
-      expect(existsSync(join(wt.repo, "out", "app.obj"))).toBe(true);
-      // The submodule worktree moves to the merge commit with `git clean -ffd`, as it resets the tracked command-made paths there.
-      expect(existsSync(join(wt.repo, "lib", "out", "lib.obj"))).toBe(false);
+      const left = ["out/app.obj", "src/claude.ts", "lib/claude.c", "lib/out/lib.obj"];
+      expect(left.map((p) => existsSync(join(wt.repo, p)))).toEqual([true, true, true, false]);
+    },
+    SLOW,
+  );
+
+  // spec.md AC-PRG67. The merge brings also a new file of a colleague into lib.
+  async function clicked(o: { fresh?: string } = {}) {
+    const { s, op } = await opened();
+    if (o.fresh) await remoteCommit(s.m.lib, "main", { [o.fresh]: "int colleague;\n" });
+    const lib = rowOf(dto(s), "lib");
+    const g = (args: string[]) => git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env }).then((x) => x.trim());
+    const base = await g(["rev-parse", "refs/heads/main"]);
+    const tree = (await g(["merge-tree", "--write-tree", base, lib.head as string])).split("\n")[0] as string;
+    const merge = await g(["commit-tree", tree, "-p", base, "-p", lib.head as string, "-m", "Merge pull request #101"]);
+    await g(["update-ref", "refs/heads/main", merge]);
+    const pr = s.m.forges.lib?.prs.get(101);
+    if (pr) pr.fromRef.latestCommit = lib.head as string;
+    s.m.forges.lib?.merge(101, { activity: merge });
+    s.db.query("UPDATE task_pr SET state = 'merged' WHERE id = $id").run({ id: lib.id });
+    const wt = await s.wt();
+    const inRepo = (...a: string[]) => git(["-C", wt.repo, ...a], { env: wt.env });
+    const click = async () => {
+      expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      return rowOf(dto(s), "lib");
+    };
+    const put = (p: string, text: string) => writeFileSync(join(wt.repo, ...p.split("/")), text);
+    const text = (p: string) => readFileSync(join(wt.repo, ...p.split("/")), "utf8");
+    const heads = async () => [await headOf(wt), (await inRepo("-C", "lib", "rev-parse", "HEAD")).trim(), (await appRemoteHead(s)).trim()];
+    // The pointer commit holds the gitlink only, and it is on the server.
+    const done = async () => {
+      expect(s.flow().slice(-2)).toEqual(["commit:pointer:ok", "push:PROJ/app:ok"]);
+      expect((await inRepo("show", "--name-status", "--format=", "HEAD")).trim()).toBe("M\tlib");
+      const at = await headOf(wt);
+      expect(await heads()).toEqual([at, merge, at]);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "merged_commit", error: null });
+    };
+    return { s, wt, merge, inRepo, click, put, text, heads, done };
+  }
+
+  test(
+    "AC-PRG67: an untracked file and an unstaged change in the main repository stay as they are, then the update goes on",
+    async () => {
+      const { s, inRepo, click, put, text, done } = await clicked({ fresh: "colleague.c" });
+      put("notes.txt", "mine\n");
+      put("src/app.ts", "export const app = 2;\n");
+      await click();
+      await done();
+      expect([text("notes.txt"), text("src/app.ts"), text("lib/colleague.c")]).toEqual([
+        "mine\n",
+        "export const app = 2;\n",
+        "int colleague;\n",
+      ]);
+      expect((await inRepo("status", "--porcelain")).trimEnd().split("\n")).toEqual([" M src/app.ts", "?? notes.txt"]);
+      // The end of the flow: "Update from main" in the same folder. It keeps the work in a patch, as each reset of a part.
+      await remoteCommit(s.m.app, "main", { "docs/other.md": "other\n" });
+      const u = await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version });
+      expect("error" in u ? u.error : u.status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.steps().findLast((x) => x.kind === "update")?.state).toBe("ok");
+      const patches = join(dirname((await s.wt()).dir), "patches");
+      const kept = existsSync(patches) ? readdirSync(patches).map((f) => readFileSync(join(patches, f), "utf8")) : [];
+      expect(kept.some((x) => x.includes("+++ b/notes.txt") && x.includes("+export const app = 2;"))).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG67: a staged file of the main repository stops the move before it starts; after the unstage, the same button works",
+    async () => {
+      const { wt, inRepo, click, put, heads, done } = await clicked();
+      for (const n of [1, 2, 3, 4]) put(`s${n}.txt`, "mine\n");
+      await inRepo("add", "s1.txt", "s2.txt", "s3.txt", "s4.txt");
+      const before = await heads();
+      expect((await click()).error).toBe(
+        `PROJ/app has staged changes, and the pointer commit would take them: s1.txt, s2.txt, s3.txt and 1 more. Unstage them with git restore --staged in the folder ${wt.repo}, then try again.`,
+      );
+      expect(await heads()).toEqual(before);
+      await inRepo("restore", "--staged", ".");
+      await click();
+      await done();
+      expect([1, 2, 3, 4].map((n) => existsSync(join(wt.repo, `s${n}.txt`)))).toEqual([true, true, true, true]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG67: an untracked file in the submodule stays; one at a path of the merged commit stops the move, also when git ignores it",
+    async () => {
+      const { wt, click, put, text, heads, done } = await clicked({ fresh: "colleague.c" });
+      put("lib/mine.c", "int mine;\n");
+      put("lib/colleague.c", "int my_draft;\n");
+      const before = await heads();
+      const sentence = `lib has files that no commit holds, and the merged commit would replace them: colleague.c. Move them out of the folder ${join(wt.repo, "lib")}, then try again.`;
+      expect((await click()).error).toBe(sentence);
+      put("lib/.gitignore", "colleague.c\n");
+      expect((await click()).error).toBe(sentence);
+      expect(await heads()).toEqual(before);
+      expect(text("lib/colleague.c")).toBe("int my_draft;\n");
+      for (const f of ["colleague.c", ".gitignore"]) rmSync(join(wt.repo, "lib", f));
+      await click();
+      await done();
+      expect([text("lib/mine.c"), text("lib/colleague.c")]).toEqual(["int mine;\n", "int colleague;\n"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG67: a changed tracked file in the submodule stops the move, and the sentence names it",
+    async () => {
+      const { wt, click, put, text, heads, done } = await clicked();
+      const file = "lib.c";
+      const old = text(`lib/${file}`);
+      put(`lib/${file}`, "int mine;\n");
+      const before = await heads();
+      expect((await click()).error).toBe(
+        `lib has changes that are not committed, and the move would lose them: ${file}. Commit or undo them in the folder ${join(wt.repo, "lib")}, then try again.`,
+      );
+      expect([await heads(), text(`lib/${file}`)]).toEqual([before, "int mine;\n"]);
+      put(`lib/${file}`, old);
+      await click();
+      await done();
     },
     SLOW,
   );
@@ -466,7 +576,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       writeFileSync(file, "int lib = 77;\n");
       expect((await t.op.pointer(t.s.db, t.s.task, t.lib.id as number, { version: t.s.t().version })).status).toBe(202);
       await t.op.idle(t.s.task);
-      expect(rowOf(dto(t.s), "lib").error).toBe("lib has changes that are not committed.");
+      expect(rowOf(dto(t.s), "lib").error).toStartWith("lib has changes that are not committed, and the move would lose them: lib.c. ");
       expect(readFileSync(file, "utf8")).toBe("int lib = 77;\n");
     },
     SLOW,

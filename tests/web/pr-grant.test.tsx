@@ -311,7 +311,7 @@ describe("no complete own review", () => {
 });
 
 describe("the tick of the plan page", () => {
-  const draft = (on: boolean, o: { id?: number; run?: number; reviewers?: NonNullable<TaskDto["plan"]>["grant"]["reviewers"] } = {}) =>
+  const draft = (on: boolean, o: { id?: number; run?: number; reviewers?: { project: string; repo: string; logins: string[] }[] } = {}) =>
     task({
       id: o.id ?? 901,
       state: "spec_draft",
@@ -335,6 +335,17 @@ describe("the tick of the plan page", () => {
       "Sometimes a PR still waits for your click. The task then says why.",
     ])
       expect(h).toContain(text);
+  });
+
+  test("AC-PRG65: without a grant from the server, the page has no tick and sends none", () => {
+    const off = { ...draft(true), plan: PLAN };
+    expect(PLAN.grant).toBeNull();
+    expect(page(off)).toContain('aria-label="Plan approval"');
+    for (const x of ["plan-grant", "Open the PRs when they are ready"]) expect(page(off)).not.toContain(x);
+    keepPlanForm(off, { ...loadPlanForm(off), autoOpen: true });
+    expect(page(off)).not.toContain("plan-grant");
+    dropPlanForm(901);
+    expect(loadPlanForm(off).autoOpen).toBe(false);
   });
 
   test("a new plan never ticks it again after the user cleared it, and never keeps a tick of an older plan", () => {

@@ -207,12 +207,12 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - As built (WP-FS7, 2026-12-13): three more places ignore the new files of the checks.
   - clean() counts the app files as new files. Before WP-FS7, check output made the check head null. A stale baseline then never ran again, and gateDone never held.
   - The fix-run compare uses the set with the flag. A fix run whose Bash only rewrites or deletes check output changed no file. The tracked stamp rule is the same.
-  - The pointer uses the set with the flag. The main worktree keeps the files. The submodule reset (`git clean -ffd`) removes them in the submodule, as it resets the tracked set there.
+  - The pointer uses the set with the flag. The main worktree keeps the files. The submodule reset removes them in the submodule, as it resets the tracked set there. Each other untracked file stays (spec.md AC-PRG67).
   - A Write or Edit target of a Claude run leaves the set, so none of the three hides Claude's own new file.
   - The task DTO leaves out `made` and `madeNew`. The database keeps them. The web UI never read them.
   - Limits:
     - clean() reads the status of the main worktree only. Check output inside an edit submodule shows its gitlink as changed.
-    - The setup mark files still refuse the pointer, because madeSet does not hold them.
+    - madeSet does not hold the setup mark files. The new ones no longer refuse the pointer, and they stay on disk (spec.md AC-PRG67).
     - The `large_repos` stop of a large build uses the set without the flag. New check files in a submodule still stop it.
 
 ## 5. C. Claude finds a fix (fallback)
@@ -485,7 +485,7 @@ As built: machine.ts proposalMachine, with the events APPROVE (guard same), DISC
 - WP-FS7 (check output in three more places, the old base row in the repair run):
   - base-checks.test.ts: check output on disk does not stop a stale baseline from running again. The task DTO has no `made` and no `madeNew`.
   - base-checks.test.ts: a fix run whose Bash only rewrites check output gives check_env after one fix run.
-  - pointer.test.ts: new check files do not refuse the pointer. A new file that Claude wrote still refuses it. The submodule reset removes the check file there.
+  - pointer.test.ts: new check files do not refuse the pointer. A new file that Claude wrote refused it until AC-PRG67 of spec.md. The submodule reset removes the check file there.
   - base-checks.test.ts: the repair run on the red_before stop of an old row gets the base result with its mark. A row with other setup commands gives "not run". baseline.md names the old row.
 - WP-FS3 (folded into WP-FS1 by Q1): checkEnv adds no CI variable (checks.test.ts). No switch, Settings save, or capability line exists.
 - WP-FS4 (tests/tasks/machine.test.ts, which covers every state and event pair with the new guard; a new tests/tasks/repair.test.ts):

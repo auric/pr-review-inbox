@@ -2081,6 +2081,7 @@ export const taskPlanInput = z.object({
   // self-approved-plans.md section 3.2: who reviews a large plan. Absent with size large: "spec-pr".
   review: z.enum(PLAN_REVIEWS).optional(),
   // spec.md section 6.38: the tick "Open the PRs when they are ready". Absent: off. The approval of "Add to plan" can only turn it off.
+  // True while the grant is switched off: 400.
   autoOpen: z.boolean().optional(),
   // spec.md section 6.20.5: the plan of a sub-task task. parts: the start of each plan part n; after names a part number or a tracked
   // sub-task key. existing: the found branch of the part key. track: the PR that the app follows for a sub-task with several open PRs.
@@ -2770,7 +2771,8 @@ export type TaskPlanDto = {
   shellWarning: boolean;
   // spec.md section 6.38, the tick "Open the PRs when they are ready". on: its first value, the choice of the newest other task of the
   // repository. reviewers: whom the app invites now, for each repository that the task can change. The opening reads them again.
-  grant: { on: boolean; reviewers: { project: string; repo: string; logins: string[] }[] };
+  // null: the grant is switched off (tasks.ts PR_GRANT), so the page shows no tick.
+  grant: { on: boolean; reviewers: { project: string; repo: string; logins: string[] }[] } | null;
 };
 
 // spec.md section 6.21: the commands that Claude may run in the repository of the task. warned: the first-use warning was accepted.

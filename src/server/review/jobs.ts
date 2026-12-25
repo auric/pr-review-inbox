@@ -108,7 +108,7 @@ import { prRecord } from "../tasks/record";
 import { taskRepos } from "../tasks/repos";
 import { originsOf, type StepShell } from "../tasks/shell";
 import { liveCard, liveTaskPart, storedPlan, taskPrText } from "../tasks/task-pr";
-import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
+import { recoverTasks, setPrGrant, stepAnswers, taskRow } from "../tasks/tasks";
 import { CARD, inside, tasksRoot } from "../tasks/worktree";
 import {
   adviceAgent,
@@ -503,6 +503,8 @@ export type ReviewJobsOptions = {
   now?: () => number;
   // Absent: SESSION_GATES (claude.ts). The tests turn a gate on.
   sessionGates?: typeof SESSION_GATES;
+  // Absent: PR_GRANT (tasks.ts). The tests turn the PR grant on.
+  prGrant?: boolean;
   // Eval only (scripts/eval/run.ts record and replay). Absent: the plain runner.
   runnerWrap?: (r: Runner) => Runner;
   // Absent: JIRA_WAIT_MS. The tests pass a shorter wait.
@@ -797,6 +799,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   function open(): Database | null {
     const db = settings.db();
     if (db && !recovered.has(db)) {
+      if (opts.prGrant !== undefined) setPrGrant(db, opts.prGrant);
       db.transaction(() => {
         // recoverTasks finds the tasks by their running runs, so it runs first.
         recoverTasks(db, now(), dataDir);

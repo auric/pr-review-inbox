@@ -209,7 +209,7 @@ export const PLAN: NonNullable<TaskDto["plan"]> = {
   check: null,
   allow: [],
   shellWarning: true,
-  grant: { on: false, reviewers: [] },
+  grant: null,
 };
 
 export const prRow = (o: Partial<TaskPrDto> & Pick<TaskPrDto, "taskRepo" | "repo">): TaskPrDto => ({

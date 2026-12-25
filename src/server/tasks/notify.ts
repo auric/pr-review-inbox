@@ -9,7 +9,7 @@ import type { Database } from "bun:sqlite";
 import type { ClaimedTaskEvent, PartWaitKind, TaskRowDto } from "../../shared/dto";
 import { type PartKind, RUN_CANCELLED, type TaskEventKind } from "../../shared/task";
 import { rowStatus } from "../../shared/task-status";
-import { baseCheckOf, opensItself, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow, taskSettingsOf } from "./tasks";
+import { baseCheckOf, hasGrant, opensItself, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow } from "./tasks";
 
 const SQL = {
   last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref NOT LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
@@ -161,7 +161,7 @@ export function noteTaskWaits(
   let added = false;
   for (const id of ids) {
     const t = taskRow(db, id);
-    const grant = t !== null && taskSettingsOf(t).autoOpen === true;
+    const grant = t !== null && hasGrant(db, t);
     if (t && t.closed_at === null) {
       // AC-PRG28: no notice while the app can still open the PR by itself.
       for (const p of db.query(SQL.ready).all({ task: id }) as Ready[])

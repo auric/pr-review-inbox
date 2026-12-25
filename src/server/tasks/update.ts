@@ -429,13 +429,15 @@ export async function headsOf(trees: readonly RepoTree[], mainBase: string | nul
 }
 
 // A submodule without commits of the task follows the gitlink of its parent after the update (its parent first). A missing commit is
-// fetched from the base branch, then from every branch (spec.md section 6.16.5, Fetch). Returns the moved rows with their new commit.
+// fetched from the base branch, then from every branch (spec.md section 6.16.5, Fetch). keep saves a commit by hand before the reset
+// (AC-PRG60). Returns the moved rows with their new commit.
 export async function followGitlinks(
   dataDir: string,
   task: number,
   trees: readonly RepoTree[],
   changed: ReadonlySet<number>,
   remote: (project: string, repo: string) => Promise<BranchRemote>,
+  keep: (t: RepoTree, commit: string) => Promise<void>,
 ): Promise<{ row: TaskRepoRow; commit: string }[]> {
   const moved: { row: TaskRepoRow; commit: string }[] = [];
   for (const t of [...trees].sort((a, b) => a.row.depth - b.row.depth)) {
@@ -462,6 +464,7 @@ export async function followGitlinks(
     }
     if (!(await has()))
       throw new UpdateAbort(`The new base of the repository points ${t.full} at a commit that is on no branch of its server.`);
+    await keep(t, want);
     await resetWorktree(t.wt, want);
     moved.push({ row: t.row, commit: want });
   }

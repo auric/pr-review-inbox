@@ -267,7 +267,7 @@ export function PlanApproval(
             ...(plan.warning && { warning: true }),
             allow: shell.allow,
             ...(shellWarning && { shellWarning: true }),
-            autoOpen,
+            autoOpen: plan.grant !== null && autoOpen,
             ...branch,
             ...(several && { bases: basePicks(t) }),
             ...(sub && {
@@ -286,7 +286,9 @@ export function PlanApproval(
         else approve(false);
       }}
     >
-      <GrantBox reviewers={plan.grant.reviewers} on={autoOpen} disabled={props.busy} onChange={(on) => set(() => ({ autoOpen: on }))} />
+      {plan.grant && (
+        <GrantBox reviewers={plan.grant.reviewers} on={autoOpen} disabled={props.busy} onChange={(on) => set(() => ({ autoOpen: on }))} />
+      )}
       {sub && (
         <SubtaskPlan
           t={t}
@@ -450,7 +452,7 @@ export function PlanApproval(
 
 // spec.md section 6.38: the tick of the PR grant. It stands first, near "Approve the plan", because the user gives a consent here.
 function GrantBox(props: {
-  reviewers: NonNullable<TaskDto["plan"]>["grant"]["reviewers"];
+  reviewers: NonNullable<NonNullable<TaskDto["plan"]>["grant"]>["reviewers"];
   on: boolean;
   disabled: boolean;
   onChange: (on: boolean) => void;

@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. The criteria are AC-PRG1 to AC-PRG58 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. The grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts) until a further attack test finds nothing. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. An attack test then found one more hole in G16 and three older faults, so AC-PRG59 to AC-PRG64 follow. AC-PRG65 and AC-PRG66 describe the switch. AC-PRG67 is the rule of the pointer click for files that are not committed. The criteria are AC-PRG1 to AC-PRG67 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -39,6 +39,12 @@ Two points of the old row are out of date:
 **Proposed wording:** "The plan approval can grant 'Open the PRs when they are ready'. The app then pushes and creates the first PRs of each part once, after the checks and the own review pass at that commit. It uses Claude's text, or the plan text. Every push keeps the lease rules. The grant covers no later push, PR update, move, reply, or merge. The user can end it at any time. Off by default."
 
 ## 3. Design
+
+**Switch** (`PR_GRANT`, 2026-12-25)
+- Off: the approval page shows no tick, because `TaskPlanDto.grant` is null. The approval refuses `autoOpen: true` and stores none.
+- Off: `hasGrant` is false for a stored grant too. So the guards of grant.ts, the notices, and "Opening the PR" of the lists treat the task as a task without a grant.
+- The page has no switch of its own. `TaskDto.settings.autoOpen` is absent, so the Task view shows no grant line.
+- The tests turn it on with `ReviewJobsOptions.prGrant` or `setPrGrant`. Before the switch goes on, decide what a grant from before it does: it counts again.
 
 **Storage**
 - Use `autoOpen` in the task settings. It exists and nothing reads it (`src/shared/task.ts:872`), so no migration is needed.
@@ -85,9 +91,9 @@ Two points of the old row are out of date:
 - **G13** also covers a file that a setup or check command made and that Claude changed after it. The commit leaves such a file out (fix-setup-checks.md section 4.2), so the app stores the content hash after the commands and compares it before the next ones.
 - **G14** also holds after a pure question. The app cannot tell a question from a request that Claude did not do, because both end with "no change". Your click opens the PR.
 - **G14** exists because a Stop puts back the old commit with its green checks. A newer request ends the hold, and your click opens the PR. A Stop that undoes a changed decision makes it an assumption again.
-- **G16** closes a class: a hand commit, merge, amend, reset, or rebase, and a commit of a check command. The app learns of it in one place, `commitTask` (implement.ts). Before each commit row, it compares the tip of each editable repository with the commit that the rows hold. `StepDetail.foreign` of that row names each repository with another tip, so the hold survives a restart. An update writes the rows itself, so its row stores the same list before its git work.
+- **G16** closes a class: a hand commit, merge, amend, reset, or rebase, and a commit of a check command. The app learns of it in one place, `commitTask` (implement.ts). Before each commit row, it compares the tip of each editable repository with the commit that the rows hold. `StepDetail.foreign` of that row names each repository with another tip, so the hold survives a restart. An update writes the rows itself. So its row stores the same list before its git work, right before it changes each repository, and after the last one (AC-PRG59).
 - **G16, own commits.** The app stores each commit that it made in `StepDetail.ownCommits` of the newest ended row until a commit row holds it. So a lock or an app end between the commit and its row gives no hold.
-- **G16 limits.** The app does not see a commit in a read-only submodule (the pointer check covers it), a commit of the user in the moment of an update between its check and its git work, or a hand commit that somebody took back before the next checks. A row that was lost without an own-commit note counts as a foreign commit. A commit in a Claude run never gets here: the check after the run takes it back (AC-PRG56).
+- **G16 limits.** The app does not see a commit in a read-only submodule (the pointer check covers it, and a backup ref keeps it), a commit of the user in the moment between the last read of HEAD and a git command of an update, or a hand commit that somebody took back before the next checks. A row that was lost without an own-commit note counts as a foreign commit. A commit in a Claude run never gets here: the check after the run takes it back (AC-PRG56).
 - **The checks of the grant only read** (AC-PRG54). `dueWork` and `leftFiles` open the worktrees with `look`. A folder that is gone or not on its branch holds the part.
 - **A base that only moved does not stop the grant.** This follows `task-builder-v2.md:319`. Conflicts then show on the PR.
 
@@ -260,6 +266,13 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | A submodule at a commit of its base branch: no push and no PR for it, and the main PR opens | Keep its row |
 | A hand commit during a Claude run: a backup ref keeps it | Write no backup ref |
 | A refused Start again names the patch | Leave the patch out |
+| A hand commit while an update reads the server: the update row names the repository, and an abort keeps the commit | Remove the second read of HEAD, then the new abort head |
+| A hand commit in a submodule that the update moves: a backup ref keeps it, and a note names it | Leave `keep` out of `followGitlinks` |
+| A hand commit in a read-only submodule, then Update or Tell Claude: the same. A normal reset writes no ref | Leave `keepLocked` out, then keep each head |
+| A hand pointer in the parent, then Update: it stops, and the pointer stays | Remove `pointerBack` from `driveUpdate` |
+| An app end after the commit of a plan change: one commit and no hold. A hand commit with the same file is not the commit of the app | Remove the second proof of `committedChange`, then its message check |
+| A pointer click with files that are not committed: they stay, and only a staged file, a changed submodule file, or a collision stops it | Clean the submodule, then leave each refusal out |
+| The switch is off: no tick, 400 for a tick, and a stored grant opens nothing | Turn `PR_GRANT` on |
 
 **Other risks**
 - If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).
@@ -278,7 +291,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 
 ## 6. Texts for G3
 
-G3 put these texts into the files together with the code. "Old" is the sentence before G3. "New" replaced it.
+G3 put these texts into the files together with the code. "Old" is the sentence before G3. "New" replaced it. The files have the old sentences again while the grant is switched off. Put the new ones back with the switch. The pictures of the plan screen then need the tick again. `git show 6553045c:docs/guide/tasks.md` shows the small sentences that point to the new section.
 
 **SECURITY.md, line 28**
 - Old: "PR Review Inbox pushes only on your click."
@@ -320,18 +333,25 @@ Tick "Open the PRs when they are ready" when you approve the plan. The app then 
 While the app works on the pull request, the Tasks list says "Opening the PR", and you do nothing. Sometimes the app leaves the pull request to you. The list then says "Needs you: push and open the PR", and the Task view shows the reason and the normal button "Push and open the PR…". The app waits for your click in these cases:
 
 - Claude made its own decision during the build of the part. Look at "Decisions Claude made". Then click the button, or click Change.
-- Claude asked for a newer base branch, and you did not update yet.
+- Claude asked for a newer base branch, and you did not update yet. When the base has no new commits, look at the change and open the pull request.
+- You stopped the last request for the part, or it failed. Send it again, or open the pull request.
+- Claude changed no file for your last request, for example because it was a question. Look at the answer, then open the pull request.
+- The pull request of the part below was declined.
 - Claude moved a planned step to your checklist.
-- The app's own review did not finish, or did not check a blocker or major point.
+- You changed the commits in the folder of the part, for example with a commit, a merge, or a rebase by hand. A check command that commits counts too. Look at these commits, then open the pull request.
+- The folder of the part is not on its branch, for example during a rebase by hand. End that work first.
+- The app's own review did not finish.
+- The own review has an open question, or a possible blocker or major problem that it could not confirm. The Task view lists these problems and questions under the reason. "Show the points of the own review" goes to the full points. Answer a question in "Tell Claude".
+- The setup, the checks, or the own review are not up to date. Click "Run the checks again" in More.
 - You clicked "Go on without these fixes".
 - No own review covers the last commit, for example after an update from the base branch.
-- The checks used a new file that is not in the commit. The pull request will not have it. The Task view names the file and shows its folder with a copy button. If the file belongs to the change, tell Claude to add it.
+- The checks used a new file that is not in the commit. The pull request will not have it. The Task view names the file and shows its folder with a copy button. If the file belongs to the change, tell Claude to add it. The same holds for a file that your setup or check commands made and that Claude changed after them.
 - No checks ran in a changed repository. This is always so for a repository that you added to the task. The checks of the main repository also count for its submodules.
 - The app corrected line endings after the checks.
 - You stopped or changed the task while the app opened its pull requests.
-- Claude changed no file for your last request.
-- The pull request of the part below was declined.
 - The part goes on with a branch that was already on the server.
+
+In a task with several parts, the other parts still open by themselves. The line beside "Stop opening PRs by itself" names a part that waits for your click. While the task is stopped or needs you, only the button shows. While the app works on another part, your click must wait for the end of that work.
 
 To end this, click "Stop opening PRs by itself" on the Task view. Each later part then waits for your click.
 
