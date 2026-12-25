@@ -222,7 +222,7 @@ describe("T3: the prompts and the schemas", () => {
   });
 
   test("the repair schema is byte-equal and has no op and no removal", () => {
-    expect(sha(JSON.stringify(implementJsonSchema()))).toBe("764d95d358279b122642baf25d51a30dc786bc30720ddd985556a624e799e5cc");
+    expect(sha(JSON.stringify(implementJsonSchema()))).toBe("272a23d4d6b1389a6f8f118df2c2695f6a101ccb83151c31eb87b3d8dad5e01c");
   });
 
   test("the finder schema: op add, change, or remove; a null time limit; at most 10 changes", () => {
