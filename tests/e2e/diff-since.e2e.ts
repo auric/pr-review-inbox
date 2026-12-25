@@ -54,7 +54,10 @@ async function showInDiff(page: Page, note: string) {
   const head = thread.locator("button[aria-expanded]").first();
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
   await thread.getByRole("button", { name: "More for this thread" }).click();
-  await page.getByRole("menuitem", { name: "Show in diff" }).click();
+  const item = page.getByRole("menuitem", { name: "Show in diff" });
+  await item.click();
+  // The menu fades out. The next call must not find its item.
+  await expect(item).toHaveCount(0);
 }
 
 // PR 1001 at the native commit: flush.ts, two C++ files, and a Python file.
