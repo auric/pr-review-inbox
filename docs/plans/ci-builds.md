@@ -78,7 +78,7 @@ Commits: 2734de5 (server), 58013cb (UI).
 
 **Wording changes (done in WP-CA3)**
 - BRIEF 3.6: a new bullet for the build status reads.
-- Spec 6.10: the part gate reads `pr_build`.
+- Spec 6.10: the part gate names the build state from `pr_build`. Since 2026-12-24 a build never holds the gate.
 - Spec 6.12: the three build rows.
 - Spec 6.13: notifications for build failed and build passed on the user's own PRs.
 

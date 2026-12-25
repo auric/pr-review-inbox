@@ -4,6 +4,7 @@
 // The part gate and the part events of the sync (docs/plans/review-v2/spec.md sections 6.10, 6.20.7, and 6.20.11). Nothing here
 // pushes, posts, or reads a server: the sync wrote every fact to SQLite before.
 import type { Database } from "bun:sqlite";
+import type { BuildState } from "../../shared/build";
 import type { PartKind, PartState } from "../../shared/task";
 import { buildOf } from "../inbox/builds";
 import type { PartEvent } from "./machine";
@@ -38,10 +39,19 @@ type Reviewer = { name: string; status: string };
 const reviewersOf = (json: string | null): Reviewer[] => (json === null ? [] : (JSON.parse(json) as Reviewer[]));
 const asksOf = (list: Reviewer[]) => list.filter((r) => r.status === "NEEDS_WORK").map((r) => r.name);
 
+const BUILD_WHY: Record<BuildState, string> = {
+  none: "No builds reported.",
+  failed: "A build failed.",
+  running: "A build runs.",
+  passed: "The builds passed.",
+  other: "A build was cancelled, or its state is unknown.",
+};
+
 export const approvalsOf = (db: Database, t: TaskRow) => taskSettingsOf(t).approvals ?? repoSettings(db, t.project, t.repo).approvals;
 
-// null: the part has no open PR. A pr_build row of an older head counts as not read (spec.md section 6.10). The sync stores no
-// properties.openTaskCount, so no task rule applies (section 6.20.11). kind spec: the spec gate, which reads no build (section 6.10).
+// null: the part has no open PR. Builds never hold the gate, and why names their state (spec.md section 6.10). A pr_build row of an older
+// head counts as not read. The sync stores no properties.openTaskCount, so no task rule applies (section 6.20.11). kind spec: the spec
+// gate, which reads no build (section 6.10).
 export function partGate(db: Database, part: { pr: number | null; kind?: PartKind }, approvals: number): PartGate | null {
   if (part.pr === null) return null;
   const pr = db.query(SQL.pr).get({ id: part.pr }) as { state: string | null; reviewers_json: string | null } | null;
@@ -53,10 +63,7 @@ export function partGate(db: Database, part: { pr: number | null; kind?: PartKin
   if (approved < approvals) return { pass: false, why: `Waits for approvals: ${approved} of ${approvals}.` };
   if (part.kind === "spec") return { pass: true, why: "Approved." };
   const build = buildOf(db, part.pr);
-  if (!build) return { pass: false, why: "The app has not read the builds of the newest commit yet." };
-  if (build.counts.failed > 0) return { pass: false, why: "A build failed." };
-  if (build.counts.inProgress > 0) return { pass: false, why: "A build runs." };
-  return { pass: true, why: build.state === "none" ? "Approved. No builds reported." : "Approved. The builds passed." };
+  return { pass: true, why: `Approved. ${build ? BUILD_WHY[build.state] : "The app has not read the builds of the newest commit yet."}` };
 }
 
 // The event of one part for the synced PR. The part machine refuses an event that its state does not take.

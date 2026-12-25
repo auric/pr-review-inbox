@@ -1,6 +1,6 @@
 # Jenkins logs for a red build of a task PR (PS7b, new design of 2026-12-24)
 
-Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is in work. The hold of the next part and JL-1 start after the PR grant.
+Status: designed on 2026-12-24. The user approved both recommendations on 2026-12-24. JL-0 is in work. The hold of the next part is removed (built on 2026-12-25). JL-1 starts after the PR grant.
 
 This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan.md` sections 2.2 and 6. Migration, `ciMachine`, the `ci-mode` route, and "red-build fixes" (pushes without a click) are not in this design. They can come later.
 
@@ -11,13 +11,13 @@ This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan
 - **The flow has three clicks:** find the cause, fix it, push. The first run cannot change files. Nothing starts by itself.
 - **No migration is needed.** The new data goes into JSON columns that exist.
 
-**Does a red build stop other work today?** Yes, in one place.
+**Does a red build stop other work today?** No. Until 2026-12-25 it held the next part.
 
 | Work | Stopped by a red build? | Evidence |
 |---|---|---|
-| The next part that builds on this part | **Yes.** A running build and a build that the app did not read yet also stop it. "Start now" skips the wait. | `gates.ts:55-58`, `schedule.ts:40`, `model.ts:2415` |
+| The next part that builds on this part | No, since question 2 is built. The same holds for a running build and a build that the app did not read yet. The approvals still count, and "Needs work" still holds the part. | `gates.ts` (`partGate`), `schedule.ts` (`startOf`) |
 | "Update" from the base branch | No | `tasks.ts:1892` (`updateTarget`) |
-| The PR grant | Not directly. It waits when the next part waits. | no build read in `grant.ts` of the worktree |
+| The PR grant | No | no build read in `grant.ts` of the worktree |
 | "A reviewer asks for changes" | Not stopped, but hidden. The red build comes first in the row. | `task-status.ts:171-172` |
 
 **One behavior does not fit the rules of the user yet.** "Let Claude fix the build" changes code before it names a cause to you. Its causes (code, test, infra, unknown) do not say whose change broke the build (`task.ts:902`, `implement.ts:902-909`). JL-1 fixes that, and it can ship without Jenkins.
@@ -25,7 +25,7 @@ This replaces the PS7b parts of `part-session.md` section 2.15 and `ps6-ps7-plan
 ## Questions for you
 
 1. **Should Claude show the cause first and wait for your click before it changes code?** Recommended: yes. A wrong fix leaves a commit that you must push or remove. Until then the app refuses the next request with "Push the new commits first." (`loop.ts:5987`).
-2. **Should a red or running build stop holding the next part?** Recommended: yes, because the app cannot know that a red QA build is simply broken. The cost: the next part can build on code that a real red build would have stopped. It is a small removal in `gates.ts`. The approval of a colleague still counts.
+2. **Should a red or running build stop holding the next part?** Recommended: yes, because the app cannot know that a red QA build is simply broken. The cost: the next part can build on code that a real red build would have stopped. It is a small removal in `gates.ts`. The approval of a colleague still counts. **Answer of 2026-12-24: yes. Built.**
 
 ## 1. Facts: what is verified
 
@@ -174,7 +174,7 @@ A failed look leaves no reason on the task and restores the earlier one. So it h
 - `spec.md` 6.28 and the row at line 1893, `part-session.md` 2.15, `ps6-ps7-plan.md`, `ci-builds.md`, `tasks.md`, the CLAUDE.md status line.
 - `docs/guide/tasks.md`, `getting-started.md` line 89 ("No feature reads build logs yet"), `safety-and-privacy.md`, and a new part in `smoke-task.md`.
 
-If you say yes to question 2, that change is its own S package in `gates.ts`. It waits for no Jenkins fact.
+The change of question 2 is built: `partGate` no longer reads a build to decide.
 
 ## 6. Do not build
 

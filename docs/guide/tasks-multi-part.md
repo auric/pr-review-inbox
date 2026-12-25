@@ -19,7 +19,7 @@ A medium or large plan shows "Plan review" under its size, with two choices.
 
 - Part 1 starts from the target branch.
 - Each later part builds on the branch of the part before it. Its pull request targets that branch.
-- A part waits for the review of the part below it. "Start now" overrides the wait.
+- A part waits for the approvals of the part below it. "Start now" overrides the wait. A failed or running build of the part below does not hold the part.
 - Each part gets the task card of its own part of the plan. Its pull request lists the tasks of that card.
 - The Task view lists the parts, such as "ABC-10 (2 of 3)", under "Parts: 3, one PR each".
 
@@ -87,7 +87,7 @@ Limits on the plan screen:
 
 The build makes sub-tasks that do not wait for each other at the same time, up to "Parts that build at once".
 
-- A sub-task on top of another one waits for the pull request of that sub-task.
+- A sub-task on top of another one waits for the pull request of that sub-task and its approvals. A failed or running build of that pull request does not hold it.
 - With 2 or more, each build runs beside your reviews, so a review never waits for a build.
 - The Tasks list names each part that builds, such as "Building parts 2 and 3 of 4".
 

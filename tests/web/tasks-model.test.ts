@@ -2117,6 +2117,19 @@ describe("sub-task rows: one sentence and one actor (spec.md section 6.20.13)", 
     expect(partLabel(t, p13())).toBe("ABC-13 (2 of 3)");
   });
 
+  test("an approved part names a failed or running build of its PR; the spec PR reads no build", () => {
+    const at = (state: BuildDto["state"], o: Partial<TaskPartDto> = {}) => {
+      const counts = { successful: 1, inProgress: 0, failed: 0, cancelled: 0, unknown: 0 };
+      const build: BuildDto = { head: "a".repeat(40), state, counts, builds: null, readAt: 1 };
+      return subtaskRows(subTask([p12(), p13({ state: "approved", remotePr: 52, build, ...o })]), SUB_OPTS).find((r) => r.part?.id === 13)
+        ?.text;
+    };
+    expect(at("failed")).toBe("Approved. A build failed. Waits for the merge.");
+    expect(at("running")).toBe("Approved. A build runs. Waits for the merge.");
+    expect(at("passed")).toBe("Approved. Waits for the merge.");
+    expect(at("failed", { kind: "spec" })).toBe("Approved. Waits for the merge.");
+  });
+
   test("each part state has one sentence and one actor", () => {
     const cases: [Partial<TaskPartDto>, string, string][] = [
       [{ state: "self_reviewed" }, "Ready. Push it and open its PR.", "You"],

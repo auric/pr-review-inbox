@@ -261,7 +261,7 @@ Settings, Repository commands and rules shows the task rules of each repository 
 |---|---|
 | Plan folder | The folder of the plan files of a new task. `{key}` stands for the task key. Default `specs/{key}/`. |
 | Line budget | The changed lines of one part PR. Over it, the commit row gets a note. |
-| Approvals needed | A part PR passes its gate with this many approvals and no failed or running build. |
+| Approvals needed | A part PR passes its gate with this many approvals and no "Needs work". Then the next part can start. A failed or running build does not hold it. |
 | Open PRs at most | How many stacked part PRs of a large plan that you approve yourself can be open at once. |
 | Excluded files | Globs that do not count against the line budget. Empty means the lock files. |
 

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
 import { partGate, startable, syncParts } from "../../src/server/tasks/gates";
+import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { taskDto, taskRow } from "../../src/server/tasks/tasks";
 
 for (const m of ["tasks/gates", "tasks/tasks"])
@@ -81,7 +82,7 @@ function task(
 const stateOf = (part: number) => (db.query("SELECT state FROM task_part WHERE id = $part").get({ part }) as { state: string }).state;
 
 describe("partGate (spec.md sections 6.10 and 6.20.11, AC-B84)", () => {
-  test("approvals, NEEDS_WORK, and the build counts of the newest head", () => {
+  test("approvals and NEEDS_WORK decide; a failed or running build passes and why names it", () => {
     const one = pr("OPEN", [["Anna", "APPROVED"]]);
     build(one, { successful: 2 });
     expect(partGate(db, { pr: one }, 1)).toEqual({ pass: true, why: "Approved. The builds passed." });
@@ -97,21 +98,23 @@ describe("partGate (spec.md sections 6.10 and 6.20.11, AC-B84)", () => {
 
     const failed = pr("OPEN", [["Anna", "APPROVED"]]);
     build(failed, { successful: 1, failed: 1 });
-    expect(partGate(db, { pr: failed }, 1)).toEqual({ pass: false, why: "A build failed." });
+    expect(partGate(db, { pr: failed }, 1)).toEqual({ pass: true, why: "Approved. A build failed." });
+    expect(partGate(db, { pr: failed }, 2)).toEqual({ pass: false, why: "Waits for approvals: 1 of 2." });
     const running = pr("OPEN", [["Anna", "APPROVED"]]);
     build(running, { successful: 1, inProgress: 1 });
-    expect(partGate(db, { pr: running }, 1)).toEqual({ pass: false, why: "A build runs." });
+    expect(partGate(db, { pr: running }, 1)).toEqual({ pass: true, why: "Approved. A build runs." });
   });
 
-  test("no build statuses count as green; a read of an older head or no read counts as not read", () => {
+  test("no build statuses, a read of an older head, and no read pass too; why names the difference", () => {
     const none = pr("OPEN", [["Anna", "APPROVED"]]);
     build(none, {});
     expect(partGate(db, { pr: none }, 1)).toEqual({ pass: true, why: "Approved. No builds reported." });
     const old = pr("OPEN", [["Anna", "APPROVED"]]);
     build(old, { successful: 1 }, OLD);
-    expect(partGate(db, { pr: old }, 1)?.pass).toBe(false);
+    const notRead = { pass: true, why: "Approved. The app has not read the builds of the newest commit yet." };
+    expect(partGate(db, { pr: old }, 1)).toEqual(notRead);
     const unread = pr("OPEN", [["Anna", "APPROVED"]]);
-    expect(partGate(db, { pr: unread }, 1)).toEqual({ pass: false, why: "The app has not read the builds of the newest commit yet." });
+    expect(partGate(db, { pr: unread }, 1)).toEqual(notRead);
   });
 
   // spec-pr-path.md section 3.5 (AC-SP7): the spec gate counts approvals and NEEDS_WORK and reads no build.
@@ -227,22 +230,18 @@ describe("syncParts (spec.md sections 6.20.7 and 6.20.11)", () => {
     expect(startable(db, t.id)).toBe(false);
     expect(dto().parts[1]?.wait).toBe(`Waits for a review of ${dto().parts[0]?.keys[0]}.`);
 
-    // A failed build.
+    // No build moves the approved part: a failed one, a running one, and a new commit whose builds the app has not read yet.
     db.query("UPDATE pull_request SET reviewers_json = $json WHERE id = $id").run({ id: p, json: anna("APPROVED") });
     expect(syncParts(db, [p], 7)).toEqual([t.id]);
     expect(stateOf(lower)).toBe("approved");
     build(p, { failed: 1 });
-    expect(syncParts(db, [p], 8)).toEqual([t.id]);
-    expect(stateOf(lower)).toBe("pr_open");
-
-    // A new commit whose builds the app has not read yet.
-    build(p, {});
-    expect(syncParts(db, [p], 9)).toEqual([t.id]);
+    expect(syncParts(db, [p], 8)).toEqual([]);
+    build(p, { inProgress: 1 });
+    expect(syncParts(db, [p], 9)).toEqual([]);
     db.query("UPDATE pull_request SET source_head = $head WHERE id = $id").run({ id: p, head: OLD });
-    expect(syncParts(db, [p], 10)).toEqual([t.id]);
-    expect(stateOf(lower)).toBe("pr_open");
-    // A failed gate of a pr_open part changes nothing.
-    expect(syncParts(db, [p], 11)).toEqual([]);
+    expect(syncParts(db, [p], 10)).toEqual([]);
+    expect(stateOf(lower)).toBe("approved");
+    expect(startable(db, t.id)).toBe(true);
   });
 
   test("a failed gate sends no event; a PR that is not in the list is not read", () => {
@@ -301,16 +300,51 @@ describe("syncParts (spec.md sections 6.20.7 and 6.20.11)", () => {
 });
 
 describe("startable: the sync kicks the loop only for a task with a startable part (AC-B84)", () => {
-  test("a part on top of a lower part starts after the gate passed, never before", () => {
+  // User decision of 2026-12-24: a build of the lower part never holds the next part.
+  const BUILDS: [string, Partial<typeof ZERO> | null][] = [
+    ["no reported", {}],
+    ["failed", { successful: 1, failed: 1 }],
+    ["running", { inProgress: 1 }],
+    ["not read", null],
+  ];
+  test.each(BUILDS)(
+    "%s builds: the next part starts after the approvals, not before, and not while a reviewer asks for changes",
+    (_, counts) => {
+      const at = (...reviewers: [string, string][]) => {
+        const p = pr("OPEN", reviewers);
+        if (counts) build(p, counts);
+        const t = task(
+          [
+            { state: "pr_open", pr: p },
+            { state: "planned", start: "stack", after: 0 },
+          ],
+          { approvals: 2 },
+        );
+        const before = startable(db, t.id);
+        syncParts(db, [p], 5);
+        return [before, startable(db, t.id), stateOf(t.parts[0] as number)];
+      };
+      expect(at(["Anna", "APPROVED"], ["Ben", "APPROVED"])).toEqual([false, true, "approved"]);
+      expect(at(["Anna", "APPROVED"], ["Ben", "UNAPPROVED"])).toEqual([false, false, "pr_open"]);
+      expect(at(["Anna", "APPROVED"], ["Ben", "APPROVED"], ["Cleo", "NEEDS_WORK"])).toEqual([false, false, "changes_requested"]);
+    },
+  );
+
+  test("a failed build of an approved part lets the next part start and still gives the notice", () => {
     const p = pr("OPEN", [["Anna", "APPROVED"]]);
+    build(p, { failed: 1 });
     const t = task([
       { state: "pr_open", pr: p },
       { state: "planned", start: "stack", after: 0 },
     ]);
-    expect(startable(db, t.id)).toBe(false);
-    build(p, {});
     syncParts(db, [p], 5);
     expect(startable(db, t.id)).toBe(true);
+    noteTaskWaits(db, [t.id], 6, { me: null });
+    expect(
+      claimTaskEvents(db, 7, null)
+        .filter((e) => e.task === t.id)
+        .map((e) => [e.kind, e.text]),
+    ).toEqual([["needs_you", "Needs you: the PR build failed"]]);
   });
 
   test("no kick while a part builds, at the limit, for a blocked task, or for a task in another state", () => {

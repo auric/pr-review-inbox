@@ -57,7 +57,7 @@ A colleague's app gives unrestricted Bash, local git with push denied, a push an
 | 3. Approve | Size; "I approve it myself" or "Colleagues review the plan and design in a spec PR" (medium and large); the PR tick (D1); the shell mode when it gives no Bash | Writes the parts, the checklist rows, and the commands in one transaction. With the spec PR, it commits the plan files, pushes, and opens the spec PR on the same click. Replaced on 2026-12-11 by two clicks (section 8 note) | Nothing |
 | 4. Build | One row per part, the checklist, and an ask card only for a real decision | Setup, baseline, checks in kind order, own review, commit. Turns an env failure into an ask. Moves tasks Claude cannot do to the checklist | Builds the Claude tasks, runs commands as the manifest allows, ticks the tasks |
 | 5. PRs | "Open N PRs", or nothing under the D1 grant; CI state per PR | Push with an explicit lease; PRs with submodules first; stacks; CI read; red-build fixes within the budget; "Point at merged commit" | Fixes red builds and PR comments in the part session |
-| 6. Review | Comment groups, update offers | Sync; gate from reviewers and builds; update from the base | Works on the comments |
+| 6. Review | Comment groups, update offers | Sync; gate from reviewers; update from the base | Works on the comments |
 | 7. End | "Done", or "Abandoned" after "Abandon" | FINISHED when all parts are merged or dropped and the checklist is done or waived. ABANDON from any state that is not final | Nothing |
 
 ## 4. Capability manifest

@@ -2435,8 +2435,12 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
     case "changes_requested":
       if (p.adopted) return { text: changesText(p), actor: "The PR author", action: goPr };
       return { text: changesText(p), actor: "You", action: { kind: "tell", label: `Tell ${R}` } };
-    case "approved":
-      return { text: "Approved. Waits for the merge.", actor: "The merger", action: goPr };
+    case "approved": {
+      // Builds do not hold the part gate, so the merger reads their state here. The spec PR reads no build.
+      const state = spec ? null : p.build?.state;
+      const ci = state === "failed" ? " A build failed." : state === "running" ? " A build runs." : "";
+      return { text: `Approved.${ci} Waits for the merge.`, actor: "The merger", action: goPr };
+    }
     case "merged":
       return { text: "Merged.", actor: "No one", action: null };
     case "declined":

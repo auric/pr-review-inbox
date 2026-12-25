@@ -29,6 +29,7 @@
 - App: a second copy of the app on the same data folder no longer starts, also on another port. Before, it ended the running reviews of the first copy. The message gives the address of the copy that runs.
 - Inbox: a task that you resolve no longer makes the comment of the other person unread.
 - Inbox: "Mark unread" no longer picks your own message when your Bitbucket user name differs from your profile name.
+- Build a Jira task: a failed or running build of a part no longer holds the next part. The next part starts after the approvals, and a "Needs work" still holds it. You still get "Needs you: the PR build failed", and the row of an approved part names a failed or running build.
 - Review: a change of the checks or of the volume in the brief now applies to that run only. "Save to the <name> profile" keeps it for later reviews, and Details of the run shows the choices.
 - Review: a cancelled review has "Start again". It uses the same profile and the same choices.
 - Ask, reply drafts, Judge comments, and Fix: a cancelled run has "Start again" too. It uses the same question, comments, findings, options, and profile.

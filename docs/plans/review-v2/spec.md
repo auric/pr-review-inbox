@@ -1697,7 +1697,7 @@ part state self_reviewed         -> primary "Open PR for part k of n"; with auto
 |---|---|---|---|
 | createPullRequest | POST /rest/api/1.0/projects/{p}/repos/{r}/pull-requests `{title, description, fromRef: {id: "refs/heads/<b>", repository: {slug, project: {key}}}, toRef: {...}, reviewers: [{user: {name}}]}` | spec PR, code PRs | 7.21 docs (REPO_READ). DC 9.x: Gate G2. |
 | updatePullRequest | PUT /rest/api/1.0/projects/{p}/repos/{r}/pull-requests/{id} `{version, toRef?, title?, description?, reviewers?}` | retarget, title and text updates | 7.21 docs ("destination branch"; author with REPO_READ). DC 9.x: Gate G4. |
-| buildStats | GET /rest/build-status/1.0/commits/stats/{commitId} → `{successful, inProgress, failed}` | part gate | 7.21 build docs (LICENSED). DC 9.x: Gate G3. |
+| buildStats | GET /rest/build-status/1.0/commits/stats/{commitId} → `{successful, inProgress, failed}` | build state of a task PR | 7.21 build docs (LICENSED). DC 9.x: Gate G3. |
 | repository | GET /rest/api/1.0/projects/{p}/repos/{r} → links.clone http | remote of a task without a PR | Not checked in docs here: Gate G1. |
 | push | git push from the cache, token in the GIT_CONFIG env | branches | Needs Repository write: Gate G1. |
 
@@ -1712,8 +1712,9 @@ Section 6.16.10 adds the reads for the base branch, the branch search, the write
 ### 6.10 Gates
 
 - Spec gate: the spec PR has at least `approvals` approvals in reviewers_json, no reviewer with status NEEDS_WORK, and no open blocker task. Or it merged. It reads no build. The spec PR belongs to the spec part (section 6.36). When the gate passes, the spec part goes to approved, and code part 1 starts by itself. The override is "Start without approval", the "Start now" of code part 1. It confirms "Colleagues have not approved the spec yet. Start building anyway?".
-- Part gate: the same review rules on the part PR, plus buildStats of its head: failed 0 and inProgress 0. No build statuses at all count as green, and the UI says "No builds reported." The user can override with one confirm.
-- The part gate reads the build counts from `pr_build` (docs/plans/ci-builds.md, Layer A). The sync writes that row for the source head of each open followed PR. A row for an older head counts as not read.
+- Part gate: the same review rules on the part PR. A failed, running, or not read build does not hold it (user decision of 2026-12-24), because the app cannot know that a red QA build is simply broken. The user can override the gate with one confirm.
+- The reason of a passed part gate names the build state, for example "Approved. A build failed." or "Approved. No builds reported." The row of the part names a failed or running build too (section 6.20.13). The notice "Needs you: the PR build failed" stays (section 6.12).
+- The part gate takes the build state from `pr_build` (docs/plans/ci-builds.md, Layer A). The sync writes that row for the source head of each open followed PR. A row for an older head counts as not read.
 - The app reads the gate facts on each sync of the PR (no new polling loop). A PR that is not followed gets followed when the task opens it.
 
 ### 6.11 Routes (zod inputs)
@@ -2604,7 +2605,7 @@ Task states use the small path of the machine (APPROVE with size small): intervi
 | planned, declined | ABANDON | abandoned | "Drop this sub-task" |
 
 - "Drop this sub-task" refuses while a started part builds on it: "ABC-13 builds on ABC-12. Move or drop ABC-13 first." A planned part that builds on it starts from the base, with a note.
-- An approved part leaves approved when a later sync finds that its part gate fails: a removed approval, a failed or running build, or a new commit with unread builds. A planned part that builds on it waits again.
+- An approved part leaves approved when a later sync finds that its part gate fails: a removed approval, or more approvals needed. A build never moves it. A planned part that builds on it waits again.
 - PART_EVENTS adds ADOPT_OPEN, ADOPT_MERGED, and GATE_FAILED. The planned state takes both. tests/tasks/machine.test.ts and the README diagram snapshot follow (the machine.ts rule).
 
 #### 6.20.8 Data model (the next free migration number: `0NN_task_subtasks.sql`)
@@ -2737,7 +2738,7 @@ The update and instruct routes take the part in the path or the body, as today. 
 | self_reviewed | "Ready. Push it and open its PR." | you | Push and open the PR… |
 | pr_open | "In review by Anna." | Anna | Go to the PR |
 | changes_requested | "Anna asks for changes." | you | Tell Claude (moves the focus) |
-| approved | "Approved. Waits for the merge." | merger | Go to the PR |
+| approved | "Approved. Waits for the merge.", with a red or running build "Approved. A build failed. Waits for the merge." or "Approved. A build runs. Waits for the merge." | merger | Go to the PR |
 | lower merged | "ABC-11 merged. Move ABC-12 to develop." | you | the move action |
 | merged | "Merged." | nobody | none |
 | adopted | "In review outside the app: PR #41." | Anna | Go to the PR |
@@ -2783,7 +2784,7 @@ The update and instruct routes take the part in the path or the body, as today. 
 10. AC-B81. A squash-merged gives the three merges (argv spy), and `git diff develop...B` lists only B's files. An edited squash fails the tree check and takes the fallback with a resolve step. B not pushed takes `rebase --onto`.
 11. AC-B82. No push argv after the first push has a force flag or a `+` refspec. "Push and move" with a failed PUT keeps the push and offers "Try again".
 12. AC-B83. A part on a part that changed another repository blocks with "Wait for the merge".
-13. AC-B84. The part gate counts approvals, NEEDS_WORK, openTaskCount, and pr_build failed and in progress. The kick callback fires only for a task with a startable part.
+13. AC-B84. The part gate counts approvals, NEEDS_WORK, and openTaskCount. A failed, running, or not read build does not hold the next part. The kick callback fires only for a task with a startable part.
 14. AC-B85. The sync reads the Jira status once per JIRA_STATUS_AGE_MS per open sub-task task (fake clock), and never for a closed task. The view read runs at most once per JIRA_VIEW_AGE_MS. A failed read keeps the stored status.
 15. AC-B86. "Move in Jira" lists the transitions, and only the confirm sends one POST with X-Atlassian-Token: no-check. A 400 gives "Jira refused the move (HTTP 400). Move ABC-12 in Jira." The fake Jira runs as Server and as Cloud, and both pass.
 16. AC-B87. A new key in Jira gives the row "ABC-17 is new in Jira." "Add to plan" adds a part only after the user approves the changed plan. No built, open, or merged part changes. A removed key gives "Removed in Jira." with Drop.

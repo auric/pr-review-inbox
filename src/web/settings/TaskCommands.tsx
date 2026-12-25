@@ -471,7 +471,12 @@ function RepoRules(props: { id: string; rows: RuleRows; problems: RuleProblems; 
       </Field>
       <div className="grid gap-3 sm:grid-cols-3">
         {number("budget", "Line budget", "The changed lines of one part PR. Over it, the commit row gets a note.", 1)}
-        {number("approvals", "Approvals needed", "A part PR passes its gate with this many and no failed or running build.", 0)}
+        {number(
+          "approvals",
+          "Approvals needed",
+          'A part PR passes its gate with this many and no "Needs work". Builds do not hold the next part.',
+          0,
+        )}
         {number("maxOpen", "Open PRs at most", "The stacked part PRs of a large plan that you approve yourself.", 1)}
       </div>
       <Field data-task-rule="exclude" data-invalid={problems.exclude ? true : undefined} className="gap-1">

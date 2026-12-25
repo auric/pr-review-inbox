@@ -169,7 +169,7 @@ Today each Ask is a fresh run. Earlier answers reach it only through context/his
 | B8 | Own review (the part 1 finder and verify phase) before any PR. The loop fixes confirmed blocker and major points, at most 2 tries. | Open the PR and let colleagues find them. | Colleagues see fewer known defects. |
 | B9 | Push and PR only on a click. One exception since 2026-12-24: the PR grant (spec.md section 6.38). Only branches the task created. Never the target branch. A force push only after a confirm, with a lease. | Auto-push. | BRIEF: nothing goes to Bitbucket without an explicit action. |
 | B10 | At most 2 open code PRs per task. After a lower PR merges, the app proposes to move the next PR to the new target in one click. After a squash merge, the update merges the base in three steps (spec.md section 6.20). It never needs a force push. "Push and move" pushes and retargets in one click with one confirm (B32). | Unlimited stack. Auto-retarget. | Reviewer load and review safety. |
-| B11 | The next part starts when the PR before it has at least 1 approval, no "Needs work", no open blocker task, and green or no builds on its head. The user can override with one confirm. | Wait for the merge. | Fast flow with a review gate. Section 10 Q19. |
+| B11 | The next part starts when the PR before it has at least 1 approval, no "Needs work", and no open blocker task. Builds do not hold it (user decision of 2026-12-24). The user can override with one confirm. | Wait for the merge. | Fast flow with a review gate. Section 10 Q19. |
 | B12 | The loop shares the one run slot step by step. It takes the slot for each Claude step and frees it between steps. Amended (limits.md decision 1): a pool of N slots, see spec section 6.26. | A second slot for tasks. | Constitution principle 5: one run at a time. A review click waits at most one step. |
 | B13 | Living spec: when the code shows the spec is wrong, the loop proposes a commit to the spec files and stops for the user. | Drift silently. | The spec stays the truth. |
 | B14 | All Claude runs of a task are review_run rows with a task column. pr becomes nullable for them. | A second run table. | Reuse of slot, log, cancel, usage, and restart recovery. 44 queries need an audit (tasks.md WP-B0). |
@@ -393,7 +393,7 @@ for each task of the part:
     implement step -> checks -> red: fix step (at most 3) -> green: commit (tick the task in tasks.md)
     size check -> over budget: stop, propose a split
 own review (finder + verify on part base..head) -> blocker or major: fix step (at most 2) -> checks -> verify again
-ready -> "Open PR for part 2 of 4" (click) -> push + create PR -> wait for review and builds
+ready -> "Open PR for part 2 of 4" (click) -> push + create PR -> wait for review
 ```
 
 Stop points (each one says why and offers one button): red after 3 fixes; a check that times out twice; a blocker after 2 fixes; a question from Claude; a spec change proposal; a denied path; over the line budget; over the time, turn, or cost budget; usage limit or auth problem; Cancel. Resume restarts the stopped step from the last commit. The app keeps the discarded changes as a patch file in the task folder.
@@ -562,7 +562,7 @@ The user answered every question on 2026-10-22. Q1 to Q5 change BRIEF hard rules
 16. Q16 Medium and large code: it stacks on the spec branch and does not wait for the spec merge.
 17. Q17 Line budget per PR: 400 changed lines, lock files excluded, per repository setting.
 18. Q18 Open code PRs per task at once: 2.
-19. Q19 Gate for the next part: 1 approval, no Needs work, no open blocker task, builds green or none. One confirm overrides it.
+19. Q19 Gate for the next part: 1 approval, no Needs work, no open blocker task, builds green or none. One confirm overrides it. Changed on 2026-12-24: builds no longer count.
 20. Q20 Open part PRs without a click: off. A per-task switch "Open part PRs for me" sits under More. Replaced on 2026-12-24: the tick "Open the PRs when they are ready" at the plan approval takes the place of that switch (spec.md section 6.38).
 21. Q21 Minor points of the own review: listed in the Task view, not fixed by the loop. "Fix these too" is one click.
 22. Q22 Attachments of tasks started outside a PR: later. v1 lists them by name only.
