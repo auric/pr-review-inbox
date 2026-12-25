@@ -104,7 +104,6 @@ import { noteTaskWaits } from "../tasks/notify";
 import { keepTaskLines } from "../tasks/pr";
 import { prRecord } from "../tasks/record";
 import { taskRepos } from "../tasks/repos";
-import { ruleProjects } from "../tasks/rules";
 import { originsOf, type StepShell } from "../tasks/shell";
 import { liveCard, liveTaskPart, storedPlan, taskPrText } from "../tasks/task-pr";
 import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
@@ -113,7 +112,6 @@ import {
   adviceAgent,
   alwaysLines,
   askAgent,
-  changedLineCount,
   checkSalvageAgent,
   createDocServers,
   DEFAULT_PROFILE,
@@ -125,10 +123,8 @@ import {
   explorerAgent,
   fixAgent,
   GIT_SERVER,
-  handoff,
   judgeProof,
   type ListTools,
-  lineHistory,
   lists2,
   type McpUse,
   MIN_EDIT_TURNS,
@@ -155,7 +151,6 @@ import {
   skillLines,
   taskDescribeAgent,
   twice,
-  twiceSmall,
   VERIFIER,
   VERIFY_SPLIT,
   verdictAgent,
@@ -174,7 +169,6 @@ import {
 import {
   type AgentSpec,
   createClaudeRunner,
-  MAX_ARGV,
   type McpServerSpec,
   RUN_TIMEOUT_MS,
   type RunnerCheck,
@@ -1273,28 +1267,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     return failed;
   }
 
-  // docs/plans/review-v2/line-history.md section 2.5: the allowed project keys of the "Task keys" lines. They come from the Task ID
-  // rules at the run start. undefined: every key. A list that makes the rl-git command line longer than MAX_ARGV fails closed: the
-  // tool names no key.
-  function historyProjects(j: Job | TaskJob, ws: Parameters<typeof gitMcpServer>[0]): readonly string[] | undefined {
-    const projects = ruleProjects(settings.config()?.taskRules);
-    if (!projects) return undefined;
-    const spec = gitMcpServer(ws, MAIN_ENTRY, { lineHistory: true, taskProjects: projects });
-    // The formula of claude.ts prepare.
-    if (JSON.stringify([spec.command, ...spec.args]).length <= MAX_ARGV) return projects;
-    log(
-      `Review run ${j.id}: the project keys of the Task ID rules are too long for the rl-git command line. git_line_history names no task key.`,
-    );
-    return [];
-  }
-  // line-history.md section 4.2: the rl-git entry of each run whose agents can hold LINE_HISTORY_LINES. The three run sites with such
-  // agents build their entry here. Without the variant "line-history", it is the entry of prompt 2.9. taskProjects: historyProjects,
-  // read once per run.
-  const historyGit = (ws: Parameters<typeof gitMcpServer>[0], profile: Profile, taskProjects: readonly string[] | undefined) =>
-    lineHistory(profile)
-      ? gitMcpServer(ws, MAIN_ENTRY, { lineHistory: true, ...(taskProjects && { taskProjects }) })
-      : gitMcpServer(ws, MAIN_ENTRY);
-
   // The docs servers and the user servers of the profile. A picked codegraph server indexes repo first. null: Cancel came.
   async function profileServers(j: Job | TaskJob, profile: Profile, repo: string, ref: { project: string; repo: string }) {
     const [docs, user] = await Promise.all([
@@ -1650,8 +1622,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const profile = j.profile;
     const tools = await profileServers(j, profile, ws.repo, pr);
     if (!tools) return cancelled();
-    const projects = lineHistory(profile) ? historyProjects(j, ws) : undefined;
-    const mcpServers = { [GIT_SERVER]: historyGit(ws, profile, projects), ...tools.servers };
+    const mcpServers = { [GIT_SERVER]: gitMcpServer(ws, MAIN_ENTRY), ...tools.servers };
     const { used, unmarked } = tools;
     const skills = runSkills(j, profile, join(ws.work, "skills"));
     if (skills.lost) return skills.lost;
@@ -1782,27 +1753,18 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const cut = await recheckPhase(j, ws, { profile, context, input, folders, always, used, mcpServers });
       if (cut) return cut;
     }
-    // line-history.md section 3.1: the key rule goes to each agent with LINE_HISTORY_LINES: the finders, Ask, and the finding talk.
-    const keys = lineHistory(profile) && (finder || question !== null || Boolean(d));
     // docs/plans/review-v2/thorough-review.md D1: arm 2 gets its snapshot and servers before either finder starts. An index sets the
     // phase, so this runs before the phase finding. lost: why arm 2 did not start (section 3, row A2).
     let b: Arm | null = null;
     let lost: string | null = null;
-    const small = finder && !carry ? twiceSmall(profile, changedLineCount(changed)) : null;
-    if (small) log(`Review run ${j.id}: twice-small: ${small.lines} changed lines, limit ${small.max}, run 2 ${small.ran ? "on" : "off"}.`);
-    // The summary of a twice-small run records the size gate. A failed run has no result.
-    const gated = (e: Ending): Ending => {
-      if (small && e.result) e.result.summary.twiceSmall = small;
-      return e;
-    };
-    if (finder && !carry && (twice(profile) || small?.ran)) {
+    if (finder && !carry && twice(profile)) {
       j.twin = newRunner();
       j.abort = new AbortController();
       try {
         held.twin = await twinWorkspace(ws, String(j.id), dataDir, { signal: j.abort.signal, timeoutMs: RUN_TIMEOUT_MS });
         const t = await profileServers(j, profile, held.twin.repo, pr);
         if (!t) return cancelled();
-        const servers = { [GIT_SERVER]: historyGit(held.twin, profile, projects), ...t.servers };
+        const servers = { [GIT_SERVER]: gitMcpServer(held.twin, MAIN_ENTRY), ...t.servers };
         b = { ws: held.twin, runner: j.twin, mcpServers: servers, used: t.used, gaps: [...t.gaps, ...skills.gaps, ...readLeft] };
       } catch (e) {
         if (j.cancelled) return cancelled();
@@ -1831,9 +1793,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           prompt,
           ...(followUp !== undefined && { followUp }),
           main: withDelegation(
-            withMcp(withSkills(withLanguages(main, langs, lists), folders, always), a.used, finder || explain, keys),
+            withMcp(withSkills(withLanguages(main, langs, lists), folders, always), a.used, finder || explain),
             delegate,
-            handoff(profile),
           ),
           maxTurns: d
             ? Math.min(profile.maxTurns, DISCUSS_MAX_TURNS)
@@ -1848,12 +1809,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
             ? {
                 [REVIEWER]: withInstructions(
                   withInstructions(
-                    withMcp(
-                      withSkills(withLanguages(reviewer, langs, lists), folders, always),
-                      a.used,
-                      finder && (handoff(profile) ? "files" : true),
-                      keys,
-                    ),
+                    withMcp(withSkills(withLanguages(reviewer, langs, lists), folders, always), a.used, finder),
                     instructions.text,
                   ),
                   noteSection(brief.note),
@@ -1918,7 +1874,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // SESSION_GATES also turns it off.
     const more = finder && !carry && whatElse(profile) && gates.live;
     if (finder && !carry && profile.variants.includes("what-else") && !more)
-      log(`Review run ${j.id}: the variant what-else is off, because twice or twice-small is on, or the live gate is off.`);
+      log(`Review run ${j.id}: the variant what-else is off, because twice is on, or the live gate is off.`);
     if (b || lost !== null) {
       // thorough-review.md section 3, rows A3 to A11: arm k runs the one-run tail of a full review in its own folder with its own runner.
       // D4: its event IDs start with pass<k>:, and arm 2 numbers its events from ARM_SEQ.
@@ -1997,7 +1953,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       // Row J5: the run ends after both arms, with the usage and the events of both.
       if (j.cancelled) return { ...cancelledEnding(m.outcome), usage: m.usage ?? null };
       if (lost !== null) m.result?.summary.coverage.notChecked.push(`Run 2 of 2 did not start: ${lost}`);
-      return gated(m.outcome ? notedBy(m.outcome)(m) : m);
+      return m.outcome ? notedBy(m.outcome)(m) : m;
     }
     const o = await findRun(spec.main, reviewerAgent(profile, context), spec.prompt, undefined, own, more ? WHAT_ELSE_PROMPT : undefined);
     let find: RunPhase = { name: "find", startedAt: findStart, endedAt: now(), usage: usageOf(o) };
@@ -2100,7 +2056,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (more) log(`Review run ${j.id}: no what-else turn, because the first turn gave no result with structured output.`);
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
-    const e = gated(noted(settled(found, find, v)));
+    const e = noted(settled(found, find, v));
     if (more && e.result) e.result.summary.whatElse = { found: 0, failed: "not sent" };
     return e;
   }
@@ -2431,12 +2387,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       seq: e.seq + offset,
     });
     const verifier = withInstructions(
-      withMcp(
-        withSkills(verifierAgent(profile, context, asked > 0, risks > 0), folders, always, task),
-        used,
-        task ? "task" : true,
-        lineHistory(profile),
-      ),
+      withMcp(withSkills(verifierAgent(profile, context, asked > 0, risks > 0), folders, always, task), used, task ? "task" : true),
       r.instructions.text,
     );
     // No await between this check and run(), so a later Cancel reaches the new process.
@@ -2453,7 +2404,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
             withSkills(verifyAgent(profile, context, asked > 0, risks > 0, obligations), folders, always, task),
             used,
             task ? "task" : true,
-            lineHistory(profile),
           ),
           split,
           asked > 0,
@@ -3049,8 +2999,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const profile = j.profile;
     const tools = await profileServers(j, profile, ws.repo, t);
     if (!tools) return cancelledEnding();
-    const projects = lineHistory(profile) ? historyProjects(j, ws) : undefined;
-    const mcpServers = { [GIT_SERVER]: historyGit(ws, profile, projects), ...tools.servers };
+    const mcpServers = { [GIT_SERVER]: gitMcpServer(ws, MAIN_ENTRY), ...tools.servers };
     const skills = await taskSkills(j, join(ws.work, "skills"), taskSkillRepos(j.db, t.task));
     if (skills.lost) return skills.lost;
     const { folders, always } = skills;
@@ -3130,14 +3079,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         prompt: buildPrompt(input),
         schema: reviewJsonSchema(false),
         main: withDelegation(
-          withMcp(
-            withSkills(withLanguages(mainAgent(profile, context), langs, lists), folders, always, true),
-            tools.used,
-            "task",
-            lineHistory(profile),
-          ),
+          withMcp(withSkills(withLanguages(mainAgent(profile, context), langs, lists), folders, always, true), tools.used, "task"),
           delegate,
-          handoff(profile),
         ),
         maxTurns: profile.maxTurns,
         model: profile.model,
@@ -3150,7 +3093,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                   withSkills(withLanguages(reviewerAgent(profile, context), langs, lists), folders, always, true),
                   tools.used,
                   "task",
-                  lineHistory(profile),
                 ),
                 instructions.text,
               ),

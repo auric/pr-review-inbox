@@ -210,3 +210,23 @@ Each removal keeps the read side, so stored runs still render: `RunSummary.secon
 ## 9. Answers
 
 Answers (the user, 2026-12-10): Q1 B (only show-unsure leaves the fold; blind-spots stays first in the fold). Q2 A (remove second-look, lenses3, and verify-scope). Q3 A (for stage 3, count for each variant only the must-finds from runs without it, plus other reviewers' comments; the grow-set builder needs an origin mark). Q4 A (run R4 and R5 now).
+
+## 10. Removal of 2026-12-25
+
+The user decided on 2026-12-24 to remove five variants, because none showed a gain in the measurements.
+
+| Variant | Kind | Reason |
+|---|---|---|
+| line-history (Line history) | Experimental switch | Probe P-LH2 of 2026-12-19: the same bugs with and without the switch. The tool ran in 4 of 15 runs. |
+| architecture (Design rules) | Experimental switch | Never measured. The eval sets cannot measure it. |
+| handoff (Helper handoff) | Experimental switch | Never measured. The eval sets cannot measure it. |
+| twice-small | Hidden | Inconclusive on 40 cases: d +4.2 points (0.0 to +8.2), usage 1.42 times. The gain did not come from the second run. |
+| verify-first | Hidden | Replay of 2026-12-20: d -2.1 points, 90% range -8.2 to +3.9. It showed no harm and no gain. |
+
+- The fold keeps four switches: What else?, Companion edits and criteria, Spec checks, and Blind-spot checks. The hidden variant lists2 stays.
+- The default git tools stay in every review: `git_blame`, `git_log`, `git_show`, and `git_diff`. Only `git_line_history`, its prompt lines, its caps, and the lookup of old task keys are gone.
+- A stored profile drops a removed name on read and keeps every other edit. The next save stores the profile without the name. `PROFILES_VERSION` stays 12.
+- A profile without these variants gets the same prompt bytes, so `REVIEW_PROMPT_VERSION` does not change.
+- The read side stays. An old run keeps its prompt version text, for example "2.11+line-history". Its log still names the tool. A stored run summary of twice-small still parses.
+- An old eval result still scores. A recording with verify-first still replays, because the variant changed only the first check.
+- The seed kind "architecture" of the seeded set stays.

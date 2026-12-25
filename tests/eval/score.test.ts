@@ -285,9 +285,8 @@ describe("opened-file facts (docs/plans/review-v3.md WP-V13)", () => {
     expect(s.cases.b?.partsRead).toEqual({ mean: 1, min: 1, max: 1 });
   });
 
-  test("lineHistory (WP-LHM2) does not change the score, and an old result file without it scores the same", () => {
-    expect(RESULT.runs.some((r) => "lineHistory" in r)).toBe(false);
-    const counted: EvalResult = { ...RESULT, runs: RESULT.runs.map((r) => ({ ...r, lineHistory: { find: 2, check: 1 } })) };
+  test("an old result file with the removed field lineHistory scores the same", () => {
+    const counted = { ...RESULT, runs: RESULT.runs.map((r) => ({ ...r, lineHistory: { find: 2, check: 1 } })) } as EvalResult;
     expect(score(counted)).toEqual(score(RESULT));
     expect(summaryText(counted)).toBe(summaryText(RESULT));
   });

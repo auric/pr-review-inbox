@@ -79,9 +79,9 @@ export const swapPhase = (flag: Swap["flag"]) =>
   flag.startsWith("verifier-") ? "verify" : flag.startsWith("reviewer-") ? "reviewer" : "main";
 export const swapText = (swaps: readonly Swap[]) => swaps.map((w) => `${w.flag}:${w.value}`).join(", ") || "none";
 
-// measurement.md B1: the variants whose extra pass marks its items with pass 2. The removed variant "second-look" stays in the list, so
-// a stored result with it keeps its class.
-export const ADD_ON: readonly string[] = [...(["what-else", "twice-small", "twice"] satisfies Variant[]), "second-look"];
+// measurement.md B1: the variants whose extra pass marks its items with pass 2. The removed variants "twice-small" and
+// "second-look" stay in the list, so a stored result with one of them keeps its class.
+export const ADD_ON: readonly string[] = [...(["what-else", "twice"] satisfies Variant[]), "twice-small", "second-look"];
 
 // measurement.md B1: the class of an arm from its variants. show-unsure is in VERIFY_ONLY, but it only changes the display, so it rescores.
 // No variant: arms. Throws on variants of different classes.
@@ -292,7 +292,7 @@ const checkCost = (x: CaseRun) => {
   const check = (x.phases ?? []).filter((p) => p.name === "check" || p.name === "second-check");
   return !x.phases || check.some((p) => !p.usage) ? null : check.reduce((s, p) => s + (p.usage?.costUsd ?? 0), 0);
 };
-// The cost of the add-on find of a run (dto.ts RunSummary). A what-else turn that was not sent cost nothing, and a twice-small run whose
+// The cost of the add-on find of a run (dto.ts RunSummary). A what-else turn that was not sent cost nothing, and a stored twice-small run whose
 // arm 2 did not start has no add-on. null: the run records no add-on cost, as in files made before 2026-12-01 and in "twice".
 const pass2Cost = (x: CaseRun) => {
   if (x.whatElse) return x.whatElse.costUsd ?? (x.whatElse.failed === "not sent" ? 0 : null);

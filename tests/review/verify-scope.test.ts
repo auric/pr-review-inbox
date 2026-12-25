@@ -6,7 +6,6 @@
 // in prompt.test.ts.
 import { describe, expect, test } from "bun:test";
 import {
-  architecture,
   DO_NOT_FLAG,
   mainAgent,
   NO_CONTEXT,
@@ -83,7 +82,7 @@ describe("variant spec-focus (miss analysis 2026-11-28)", () => {
   test("rl-main and rl-reviewer get the lines last among the variant lines, before the do-not-flag list", () => {
     for (const p of reviews)
       for (const c of CONTEXTS)
-        for (const extra of [[], ["architecture"]] as Variant[][])
+        for (const extra of [[], ["what-else"]] as Variant[][])
           for (const build of [(x: Shipped) => mainAgent(x, c), (x: Shipped) => reviewerAgent(x, c)]) {
             const base = lines(build(withV(p, ...extra)).prompt);
             const got = lines(build(withV(p, ...extra, "spec-focus")).prompt);
@@ -91,7 +90,6 @@ describe("variant spec-focus (miss analysis 2026-11-28)", () => {
             expect(got[k + SPEC_FOCUS_LINES.length]).toMatch(/^Do not report the points below/);
             expect(got.slice(k, k + SPEC_FOCUS_LINES.length)).toEqual(SPEC_FOCUS_LINES);
             onlyAdded(base, got, SPEC_FOCUS_LINES);
-            expect(architecture(withV(p, ...extra))).toBe(extra.length > 0);
           }
   });
 
@@ -110,9 +108,7 @@ describe("variant spec-focus (miss analysis 2026-11-28)", () => {
 
   test("the prompt version gets +spec-focus, and the variants sort", () => {
     expect(promptVersion(withV(general, "spec-focus"))).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure+spec-focus`);
-    expect(promptVersion(withV(general, "spec-focus", "architecture"))).toBe(
-      `${REVIEW_PROMPT_VERSION}+architecture+show-unsure+spec-focus`,
-    );
+    expect(promptVersion(withV(general, "spec-focus", "obligations"))).toBe(`${REVIEW_PROMPT_VERSION}+obligations+show-unsure+spec-focus`);
   });
 });
 

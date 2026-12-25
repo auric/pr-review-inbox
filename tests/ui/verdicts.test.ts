@@ -130,7 +130,7 @@ describe("the Experimental help texts", () => {
       "Measured on 41 cases: gain not proven yet. The measurement stopped after block 1 because the result could not reach the limit. Compared with the review without it: known problems found -12.3 points (95% range -45.6 to +78.9), usage 12.34 times.",
     );
     for (const s of sentences(futile)) expect(words(s), futile).toBeLessThanOrEqual(20);
-    expect(verdictChip("architecture", { architecture: { ...base, state: "trade-off" } })).toBe(
+    expect(verdictChip("spec-focus", { "spec-focus": { ...base, state: "trade-off" } })).toBe(
       "More problems found, with more false findings. Usage 12.34 times.",
     );
     // Class addon: d is the credit of the extra step, never a difference to the review without it.

@@ -51,12 +51,11 @@ const shape = (argv: string[]) => argv.map((a) => (isAbsolute(a) ? basename(a) :
 const inputsOf = (record: string) => readRecords<{ input?: string }>(record).flatMap((r) => r.input ?? []);
 
 describe("whatElse and WHAT_ELSE_PROMPT", () => {
-  test("twice and twice-small win; the removed name lenses3 does not turn it off; the prompt keeps ASD-STE100 sentence length", () => {
+  test("twice wins; the removed name lenses3 does not turn it off; the prompt keeps ASD-STE100 sentence length", () => {
     expect(whatElse({ variants: ["what-else"] })).toBe(true);
     expect(whatElse({ variants: [] })).toBe(false);
     expect(whatElse({ variants: ["what-else", "lenses3"] as Variant[] })).toBe(true);
     expect(whatElse({ variants: ["what-else", "twice"] })).toBe(false);
-    expect(whatElse({ variants: ["what-else", "twice-small"] })).toBe(false);
     for (const s of WHAT_ELSE_PROMPT.split("\n").flatMap((l) => l.split(/(?<=[.!?:])\s+/)))
       expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
   });

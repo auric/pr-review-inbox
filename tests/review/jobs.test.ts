@@ -12,13 +12,10 @@ import { writeConfig } from "../../src/server/config";
 import { createJiraSource } from "../../src/server/context/jira";
 import { createLive, type LiveEvent } from "../../src/server/live";
 import {
-  ARCHITECTURE_LINES,
   DEFAULT_PROFILE,
   DOC_SERVERS,
   DOCS_RULE,
   ISSUE_LINES,
-  KEY_LINES,
-  KEYS_ISSUE_LINE,
   type ListTools,
   PREEXISTING_LINES,
   type Profile,
@@ -26,6 +23,7 @@ import {
   profileRevision,
   REMOTE_RULE,
   SHIPPED_PROFILES,
+  SPEC_FOCUS_LINES,
   STACK_FINDER,
   STACK_LINES,
   STACK_PREEXISTING,
@@ -62,7 +60,6 @@ import { displayGroup, type FindingPayload, REVIEW_PROMPT_VERSION } from "../../
 import { FAKE_TOKEN, FAKE_USER, type FakeBitbucket, key, type Route, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoExplain, type FakeScenario, readRecords, statusRecordOf } from "../support/fake-claude";
 import { attachmentPath, type FakeJira, JIRA_TOKEN, pngOf, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
-import { lineHistory, paired } from "../support/line-history";
 import { bareRepo, gitmodules } from "../tasks/repos-fixture";
 
 for (const m of ["review/jobs", "context/task-fetch"])
@@ -1328,53 +1325,6 @@ describe("editable profiles (M4)", () => {
       const explain = await hungAgents(h, h.start);
       expect(explain.kind).toBe("explain");
       expect(explain.agents["rl-main"]?.prompt.endsWith(ISSUE_LINES.join("\n"))).toBe(true);
-      // line-history.md section 3.1: without the variant "line-history", no run gets a key line.
-      for (const r of [
-        agents["rl-main"].prompt,
-        agents["rl-reviewer"].prompt,
-        check.agents["rl-main"]?.prompt,
-        ask.agents["rl-main"]?.prompt,
-      ])
-        for (const l of [KEYS_ISSUE_LINE, ...KEY_LINES]) expect(r).not.toContain(l);
-
-      // With the variant, the finders and the check get the key lines after ISSUE_LINES. Ask and the finding talk get the key rule
-      // without the "read the tasks of this change" line. Explain and reply runs get no key line.
-      const lh: ProfileInput["variants"] = ["line-history"];
-      expect(
-        (
-          await putProfiles(h, [
-            { ...general, mcp, variants: lh },
-            { ...explainProfile, mcp, variants: lh },
-          ])
-        ).status,
-      ).toBe(200);
-      const issueKeys = [...ISSUE_LINES, ...KEY_LINES].join("\n");
-      await h.brief(NOTE, "general");
-      h.scenario({ fixture: subagentRun() });
-      // The absent fake server makes the run incomplete, as the run above.
-      const done = await h.finish((await h.start()).body.id);
-      expect(done.run.status).toBe(d.run.status);
-      const calls = h.calls().filter((c) => !!c.argv?.includes("-p")) as (Call & { agents: Record<string, { prompt: string }> })[];
-      const find = calls.filter(finderCall).at(-1);
-      for (const name of ["rl-main", "rl-reviewer"]) expect(find?.agents[name]?.prompt).toContain(issueKeys);
-      expect(calls.at(-1)?.agents["rl-main"]?.prompt.endsWith(issueKeys)).toBe(true);
-      const keys = [KEYS_ISSUE_LINE, ISSUE_LINES[2], ...KEY_LINES].join("\n");
-      const ask2 = await hungAgents(h, () => h.json<RunDto>(`/api/prs/${h.pr}/ask`, { body: { question: "Why?" } }));
-      expect(ask2.agents["rl-main"]?.prompt.endsWith(keys)).toBe(true);
-      const finding = done.items.find((i) => i.kind === "finding");
-      const talk = await hungAgents(h, () =>
-        h.json<RunDto>(`/api/items/${finding?.id}/discuss`, { body: { message: "Why?", revision: 0 } }),
-      );
-      expect(talk.kind).toBe("discuss");
-      expect(talk.agents["rl-main"]?.prompt.endsWith(keys)).toBe(true);
-      const reply = await hungAgents(h, () => h.json<RunDto>(`/api/prs/${h.pr}/reply-run`, { body: { threads: [101] } }));
-      expect(reply.kind).toBe("reply");
-      expect(reply.agents["rl-main"]?.prompt).toContain("The user added these MCP tools: mcp__fake__search, mcp__fake__note_tool.");
-      for (const l of [...ISSUE_LINES, KEYS_ISSUE_LINE, ...KEY_LINES]) expect(reply.agents["rl-main"]?.prompt).not.toContain(l);
-      await h.brief(NOTE, "explain");
-      const explain2 = await hungAgents(h, h.start);
-      expect(explain2.kind).toBe("explain");
-      expect(explain2.agents["rl-main"]?.prompt.endsWith(ISSUE_LINES.join("\n"))).toBe(true);
     },
     SLOW,
   );
@@ -2032,24 +1982,24 @@ describe("language checks", () => {
     "review v3 WP-V2: the profile variants reach rl-main and rl-reviewer of review and re-review runs; only review rows record them",
     async () => {
       const h = await setup();
-      const variants: ProfileInput["variants"] = ["architecture"];
+      const variants: ProfileInput["variants"] = ["spec-focus"];
       expect(
         (await h.json("/api/settings", { method: "PUT", body: { baseUrl: h.fake.url, profiles: [{ ...general, variants }] } })).status,
       ).toBe(200);
       await h.brief(NOTE, "general");
       const review = await hungAgents(h, h.start);
-      for (const name of ["rl-main", "rl-reviewer"]) expect(review.agents[name]?.prompt).toContain(`\n${ARCHITECTURE_LINES.join("\n")}\n`);
+      for (const name of ["rl-main", "rl-reviewer"]) expect(review.agents[name]?.prompt).toContain(`\n${SPEC_FOCUS_LINES.join("\n")}\n`);
 
       h.scenario({ fixture: subagentRun() });
       const base = await h.finish((await h.start()).body.id);
       h.db.query("UPDATE review_run SET source_head = $head WHERE id = $id").run({ head: h.repo.base, id: base.run.id });
       const rereview = await hungAgents(h, () => h.json<RunDto>(`/api/prs/${h.pr}/rereview`, { method: "POST" }));
       expect(rereview.stdin).toContain(`An earlier run reviewed this change at ${h.repo.base}.`);
-      expect(rereview.agents["rl-main"]?.prompt).toContain(`\n${ARCHITECTURE_LINES.join("\n")}\n`);
+      expect(rereview.agents["rl-main"]?.prompt).toContain(`\n${SPEC_FOCUS_LINES.join("\n")}\n`);
       const ask = await hungAgents(h, () => h.json<RunDto>(`/api/prs/${h.pr}/ask`, { body: { question: "Why?" } }));
       expect(Object.keys(ask.agents)).toEqual(["rl-main"]);
-      expect(ask.agents["rl-main"]?.prompt).not.toContain(ARCHITECTURE_LINES[0]);
-      const switched = `${REVIEW_PROMPT_VERSION}+architecture`;
+      expect(ask.agents["rl-main"]?.prompt).not.toContain(SPEC_FOCUS_LINES[0]);
+      const switched = `${REVIEW_PROMPT_VERSION}+spec-focus`;
       expect(h.db.query("SELECT kind, prompt_version FROM review_run ORDER BY id").all()).toEqual([
         ...[1, 2, 3].map(() => ({ kind: "review", prompt_version: switched })),
         { kind: "ask", prompt_version: REVIEW_PROMPT_VERSION },
@@ -2091,7 +2041,7 @@ describe("language checks", () => {
   );
 
   test(
-    "review v3 WP-V6 and the architecture rule: the pre-existing mark is a default, the variants reach the finder agents; a pre-existing finding stores in its group",
+    "review v3 WP-V6: the pre-existing mark is a default, the variants reach the finder agents; a pre-existing finding stores in its group",
     async () => {
       const h = await setup();
       // README.md is the same at base and head, so a finding there is in unchanged code.
@@ -2131,19 +2081,18 @@ describe("language checks", () => {
       expect(plain.schema).toContain('"preexisting"');
       for (const name of ["rl-main", "rl-reviewer"]) {
         expect(plain.agents[name]?.prompt).toContain(`\n${PREEXISTING_LINES.join("\n")}\n`);
-        expect(plain.agents[name]?.prompt).not.toContain(ARCHITECTURE_LINES[0]);
+        expect(plain.agents[name]?.prompt).not.toContain(SPEC_FOCUS_LINES[0]);
       }
       const kept = plain.d.items.filter((i) => i.anchor?.path === "README.md");
       expect(kept.map((i) => [i.status, displayGroup(i.payload as FindingPayload, "balanced")])).toEqual([["new", "preexisting"]]);
-      // architecture-bugs.md WP-AR1.
-      const on = await run(["architecture"]);
+      const on = await run(["spec-focus"]);
       expect(on.schema).toContain('"preexisting"');
       for (const name of ["rl-main", "rl-reviewer"]) {
         expect(on.agents[name]?.prompt).toContain(`\n${PREEXISTING_LINES.join("\n")}\n`);
-        expect(on.agents[name]?.prompt).toContain(`\n${ARCHITECTURE_LINES.join("\n")}\n`);
+        expect(on.agents[name]?.prompt).toContain(`\n${SPEC_FOCUS_LINES.join("\n")}\n`);
       }
       const row = h.db.query("SELECT prompt_version FROM review_run WHERE id = $id").get({ id: on.d.run.id }) as { prompt_version: string };
-      expect(row.prompt_version).toBe(`${REVIEW_PROMPT_VERSION}+architecture`);
+      expect(row.prompt_version).toBe(`${REVIEW_PROMPT_VERSION}+spec-focus`);
     },
     SLOW,
   );
@@ -3639,128 +3588,6 @@ describe("Jira reads at the run start (jira-context.md WP-JC3)", () => {
       SLOW,
     );
   });
-});
-
-// docs/plans/review-v2/line-history.md sections 2.5 and 4.2 (AC-LH17 to AC-LH19): the opt-in variant "line-history". verify.test.ts,
-// twice.test.ts, and discuss.test.ts check that a profile without it gets no tool and no line.
-describe("line history on demand (line-history.md WP-LH3)", () => {
-  const general = GENERAL;
-  const WITH_LINES = ["rl-main", "rl-reviewer"];
-  const putVariants = (h: Awaited<ReturnType<typeof setup>>, variants: ProfileInput["variants"]) =>
-    h.json("/api/settings", {
-      method: "PUT",
-      body: { baseUrl: h.fake.url, profiles: [{ ...general, variants }, ...SHIPPED_PROFILES.slice(1)] },
-    });
-
-  test(
-    "AC-LH17 and AC-LH18: with the variant, each PR run registers git_line_history; review, re-review, and Ask agents hold the lines; Explain, reply, and fix do not; without it, no run has the tool",
-    async () => {
-      const h = await setup();
-      h.db.query("UPDATE pull_request SET my_role = 'AUTHOR' WHERE id = $pr").run({ pr: h.pr });
-      const of = async (start: () => Promise<{ body: { id: number; kind?: string } }>) => {
-        const r = await hungAgents(h, start);
-        expect(paired(r.call)).toBe(true);
-        return { kind: r.kind, ...lineHistory(r.call) };
-      };
-      const off = { tool: false, projects: null, lines: [], tools: [] };
-      await h.brief(NOTE, "general");
-      expect(await of(h.start)).toEqual({ kind: "review", ...off });
-      expect(await of(() => h.json<RunDto>(`/api/prs/${h.pr}/ask`, { body: { question: "Why?" } }))).toEqual({ kind: "ask", ...off });
-
-      expect((await putVariants(h, ["line-history"])).status).toBe(200);
-      await h.brief(NOTE, "general");
-      // No stored Task ID rules: the default rules allow every key, so no --task-projects.
-      const on = { tool: true, projects: null };
-      expect(await of(h.start)).toEqual({ kind: "review", ...on, lines: WITH_LINES, tools: WITH_LINES });
-      expect(await of(() => h.json<RunDto>(`/api/prs/${h.pr}/ask`, { body: { question: "Why?" } }))).toEqual({
-        kind: "ask",
-        ...on,
-        lines: ["rl-main"],
-        tools: ["rl-main"],
-      });
-      // Tool yes, lines no.
-      for (const [kind, path] of [
-        ["reply", "reply-run"],
-        ["fix", "fix-run"],
-      ])
-        expect(await of(() => h.json<RunDto>(`/api/prs/${h.pr}/${path}`, { body: { threads: [101] } }))).toEqual({
-          kind,
-          ...on,
-          lines: [],
-          tools: ["rl-main"],
-        });
-      // The shipped Explain profile has no variant.
-      await h.brief(NOTE, "explain");
-      expect(await of(h.start)).toEqual({ kind: "explain", ...off });
-
-      // A re-review: the base run reviewed the merge base, so the source head has new commits.
-      await h.brief(NOTE, "general");
-      h.scenario({ fixture: subagentRun() });
-      const before = h.calls().length;
-      const base = await h.finish((await h.start()).body.id);
-      expect(base.run.status).toBe("completed");
-      // The finder and the verify process of the finished run.
-      const done = h
-        .calls()
-        .slice(before)
-        .filter((c) => c.argv?.includes("-p"));
-      expect(done.map((c) => [finderCall(c), paired(c), lineHistory(c)])).toEqual([
-        [true, true, { ...on, lines: WITH_LINES, tools: WITH_LINES }],
-        [false, true, { ...on, lines: ["rl-main"], tools: ["rl-main"] }],
-      ]);
-      h.db.query("UPDATE review_run SET source_head = $head WHERE id = $id").run({ head: h.repo.base, id: base.run.id });
-      const rereview = await hungAgents(h, () => h.json<RunDto>(`/api/prs/${h.pr}/rereview`, { method: "POST" }));
-      expect(rereview.stdin).toContain(`An earlier run reviewed this change at ${h.repo.base}.`);
-      expect(paired(rereview.call)).toBe(true);
-      expect(lineHistory(rereview.call)).toEqual({ ...on, lines: WITH_LINES, tools: WITH_LINES });
-    },
-    SLOW,
-  );
-
-  test(
-    "AC-LH19: --task-projects is the union of the rule keys, absent when a rule has none, and empty when the list is too long for the command line",
-    async () => {
-      const h = await setup();
-      expect((await putVariants(h, ["line-history"])).status).toBe(200);
-      await h.brief(NOTE, "general");
-      const rule = (source: string, keys?: string[]) => ({ source, pattern: String.raw`[A-Z][A-Z0-9_]*-\d+`, ...(keys && { keys }) });
-      const run = async (taskRules: unknown[]) => {
-        expect((await h.json("/api/settings", { method: "PUT", body: { baseUrl: h.fake.url, taskRules } })).status).toBe(200);
-        const lines: string[] = [];
-        const spy = spyOn(console, "log").mockImplementation((...l: unknown[]) => {
-          lines.push(l.map(String).join(" "));
-        });
-        try {
-          const r = await hungAgents(h, h.start);
-          return { ...lineHistory(r.call), log: lines.filter((l) => l.includes("git_line_history")) };
-        } finally {
-          spy.mockRestore();
-        }
-      };
-      const both = { tool: true, lines: WITH_LINES, tools: WITH_LINES, log: [] };
-      expect(await run([rule("branch", ["ABC", "DEF"]), rule("title", ["DEF", "XY_Z"])])).toEqual({ ...both, projects: "ABC,DEF,XY_Z" });
-      // A rule without keys allows every key, so no filter applies.
-      expect(await run([rule("branch", ["ABC"]), rule("title")])).toEqual({ ...both, projects: null });
-      // 20 rules of 50 keys of 64 characters pass the settings check and need 65,000 characters. The tool then names no key.
-      const long = Array.from({ length: 20 }, (_, i) =>
-        rule(
-          "description",
-          Array.from({ length: 50 }, (_, k) => `K${i}_${k}_`.padEnd(64, "A")),
-        ),
-      );
-      const closed = await run(long);
-      expect(closed).toEqual({
-        ...both,
-        projects: "",
-        log: [
-          expect.stringMatching(
-            /^Review run \d+: the project keys of the Task ID rules are too long .* git_line_history names no task key\.$/,
-          ),
-        ],
-      });
-    },
-    SLOW,
-  );
 });
 
 describe("checks and volume for one run (ux-review-2026-11-27.md S15)", () => {

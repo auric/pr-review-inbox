@@ -359,7 +359,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 33. AC-R33. candidates.md holds a "## Question N" block for each finder question after the finding candidates. N continues after the last candidate number. A question gets a block only when every candidate has one. The byte cap and MAX_FINDINGS cover both kinds. A finder result with questions and no finding starts the verify phase. A check of questions only shows "Checking N questions…".
 34. AC-R34. A refuted finder question drops, and summary.finderQuestions.answers keeps its text and the answer. A confirmed one with a place that the finder validator anchors becomes a finding with category "question" and the verdict severity. A confirmed one without such a place keeps the question with the verdict reason in why. A question verdict keeps the question with the verdict text and reason. Unsure, duplicate, and no verdict keep the finder question. A question without a verdict never makes the run incomplete. Question verdicts do not change summary.verify.
 35. AC-R35. rl-verify and rl-verifier hold the question line, the answer line, and the trigger line of review-questions.md. The "## Question N" lines are only in a prompt whose candidates.md holds questions. Above VERIFY_SPLIT blocks, the delegation of rl-verify also names the questions.
-36. AC-R36. With picked MCP tools, the issue lines and the remote exception of review-questions.md are in the review finder (rl-main and rl-reviewer), the verify phase, the salvage run, Explain (since 2026-11-23), and the own review of a task. Fix, reply runs, and task steps do not get them. With the variant "line-history", Ask and Discuss get only the key rule of section 1.12. Without picked tools, no run has them. No line names a server.
+36. AC-R36. With picked MCP tools, the issue lines and the remote exception of review-questions.md are in the review finder (rl-main and rl-reviewer), the verify phase, the salvage run, Explain (since 2026-11-23), and the own review of a task. Fix, reply runs, and task steps do not get them. Without picked tools, no run has them. No line names a server.
 37. AC-R37. The intent module lists the acceptance criteria, reads them with an issue tool when the MCP list has one, reports an unmet criterion with a quote, and puts a criterion that the code cannot show into coverage notChecked.
 38. AC-R38. summary.finderQuestions of a review run holds asked, answered, findings, kept, and answers. Settings, Review quality sums the counts per profile and prompt version and shows "Questions: N asked, A answered, F to findings, K kept" in the Check cell. A group without such a run shows no question line. The own review of a task stays out.
 39. AC-R39. Each run that offers the Agent tool has `Agent(model:*)` and `Agent(effort:*)` in `--disallowedTools`. A run without it keeps its flags. Each lead with the Agent tool has the line "Never pass model or effort on an Agent call. Each agent has its own model and effort." A refused Agent call gets a Log note that names the asked model or effort. REVIEW_PROMPT_VERSION is "2.8" (Gate B38, review-quality-2026.md item 9).
@@ -385,7 +385,7 @@ Status: removed on 2026-12-21 (user decisions of 2026-12-11 and 2026-12-21). The
 - Turn cap: max(12, min(maxTurns, 10 + RECHECK_TURNS × k)) for k targets, with RECHECK_TURNS = 10 (catalog.ts `recheckMaxTurns`). A talk about one finding used 12 to 25 turns, and the targets share the setup reads.
 - ./context/recheck.md holds one "## Candidate N" block per target. A block has the reason and the evidence of the first check, as untrusted data. The stdin prompt lists the file.
 - Task line: "Check only candidates N, M in ./context/candidates.md against the change A..B in ./repo. Give one verdict for each of them." The other stdin sections are those of the verify prompt.
-- Rules (D-R3). The agent starts with the opening of rl-verify and the line "You check the candidates that the request names." Then come the context block, the line history lines of section 1.12 (with the variant "line-history" only), the verify rules, RECHECK_LINES, and the coverage line. The verify rules have no question and no risk block rules here. RECHECK_LINES say this:
+- Rules (D-R3). The agent starts with the opening of rl-verify and the line "You check the candidates that the request names." Then come the context block, the verify rules, RECHECK_LINES, and the coverage line. The verify rules have no question and no risk block rules here. RECHECK_LINES say this:
   - A first check could not settle the named candidates, and recheck.md gives its reason for each.
   - Check each named candidate on its own: read the code at its anchor and follow its trigger again.
   - Look first for the proof that the reason names as missing.
@@ -428,41 +428,11 @@ Acceptance criteria (removed 2026-12-21 with the variants; no test checks them n
 
 ### 1.12 Line history on demand (docs/plans/review-v2/line-history.md, user answers of 2026-12-10 and 2026-12-11)
 
-Status: the opt-in variant "line-history", the Experimental switch "Line history" (user decision of 2026-12-11). The probe P-LH showed that the plain git tools already reach old reason commits, so it is not a default. The variant "git-history" and its switch were removed on 2026-12-19 (user decision of 2026-12-18). Gate B40 (real CLI) is open. The table and the rules below hold only for a profile with the variant. Without it, each run equals prompt 2.10.
+Status: removed on 2026-12-25 (user decision of 2026-12-24, experimental-switches.md section 10). The variant "line-history", its switch, the tool `git_line_history`, its prompt lines, and the lookup of old task keys are gone. Probe P-LH2 found the same bugs with and without it.
 
-- Tool. rl-git registers `git_line_history` with `--line-history`. It lists the commits that changed a line range, newest first. Each entry has the full message and a "Task keys" line, and no patch (line-history.md section 2).
-- Lines. `LINE_HISTORY_LINES` name the tool and say when to call it. No line forces a call.
-- Key rule. With a picked MCP tool, a key on a "Task keys" line may go to an issue tool. Only the key goes. The run reads at most 3 such earlier tasks. `KEY_LINES` hold these texts.
-- Projects. `--task-projects` is the union of the `keys` of the Task ID rules. When a rule has no `keys`, the flag is absent, and each key-shaped token counts (answer Q4). A list can make the rl-git command line longer than `MAX_ARGV`. Then the app passes an empty list: the tool names no key, and the app log gets one line. With no rule at all, the list is empty too. A rule that timed out still counts.
-
-| Run | Tool | Lines | Key lines (with a picked MCP tool) |
-|---|---|---|---|
-| Review and re-review: rl-main, rl-reviewer | yes | yes, after ARCHITECTURE_LINES | ISSUE_LINES, then KEY_LINES |
-| Verify: lead and rl-verifier. | yes | yes, after the context block | ISSUE_LINES, then KEY_LINES |
-| Run 2 of a Thorough review | yes | yes | as run 1 |
-| Own review of a task, and its critic | yes | yes | ISSUE_LINES with ISSUE_TASK_LINE first (mode "task"), then KEY_LINES |
-| Ask, Discuss | yes | yes, before the trust lines | "Some tools in this list can read issues from the issue tracker.", the read-only line, then KEY_LINES |
-| Explain (a profile with the variant), salvage, check salvage | yes | no | ISSUE_LINES only |
-| Re-check of posted findings (recheck-findings.md) | no | no | ISSUE_LINES only |
-| Reply, fix, describe. The PR text and the second opinion of a task. | yes | no | none |
-| Task steps: interview, spec, plan check, implement, repair | no | no | none |
-
-- The second check of a failed check (jobs.ts verifyPhase) is the verify rules for named candidates. It equals rl-verifier without the report line. So it holds the lines as the verify agents do.
-- The remote sentence: a review kind gets the sentence of AC-R36, then 'A key on a "Task keys" line of git_line_history is a second exception.' Ask and Discuss get 'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.'
-- A stored profile with "git-history" drops that name on read and keeps "line-history". `PROFILES_VERSION` stays 9.
-- Review quality groups by the prompt version text, so runs with the variant show as "2.11+line-history".
-
-Acceptance criteria (tests/review/line-history.test.ts, tests/review/prompt.test.ts, tests/review/jobs.test.ts, tests/review/twice.test.ts; the default-off checks in tests/review/verify.test.ts, discuss.test.ts, describe.test.ts, check-salvage.test.ts, tests/tasks/loop.test.ts, tasks.test.ts, and plan-check.test.ts). AC-LH1 to AC-LH10 are in line-history.md section 2.6.
-
-1. AC-LH11. The variant does not raise `REVIEW_PROMPT_VERSION`. Without the variant, each pinned prompt keeps its bytes, and no run has the tool.
-2. AC-LH12. With the variant, seven agents hold the two lines once, in one piece, at the place of the table. They are rl-main, rl-reviewer, the verify lead, rl-verifier, the recheck agent, Ask, and Discuss. No other agent holds one.
-3. AC-LH13. The variant "line-history" adds no line of `HISTORY_LINES`.
-4. AC-LH14. `mcpLines` gives the texts of the table with keys. Without keys, it keeps the bytes of prompt 2.10.
-5. AC-LH15. `VARIANTS` holds "line-history" and not the removed "git-history". No shipped profile has "line-history". `promptVersion` gives "2.11+line-history".
-6. AC-LH16. The keys of `verdicts.json` equal `VARIANTS`.
-7. AC-LH17. With the variant, each run of the table has the tool or not, as the table says. Without it, no run has the tool. With the tool, `mcp.json` holds `--line-history` in the rl-git args. Each agent of that run then lists `mcp__rl-git__git_line_history` in its tools.
-8. AC-LH18. Pairing: in each run kind, an agent prompt with the lines has `mcp__rl-git__git_line_history` in its tools. The rl-git args then hold `--line-history`.
-9. AC-LH19. `--task-projects` follows the rules. It is the union when each rule has `keys`, and absent when a rule has none. It is empty, with one log line, when the list is too long for the command line.
+- Every review keeps the four rl-git tools: `git_blame`, `git_log`, `git_show`, and `git_diff`. rl-git registers no other tool.
+- A stored profile drops the name on read. `PROFILES_VERSION` and `REVIEW_PROMPT_VERSION` do not change.
+- Review quality groups by the prompt version text, so an old run with the variant still shows as "2.11+line-history".
 
 ## 2. Part 2: Discuss a finding
 

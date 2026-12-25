@@ -1,9 +1,0 @@
-diff --git a/src/pay/types.ts b/src/pay/types.ts
-index d0b9fb3..b68b78d 100644
---- a/src/pay/types.ts
-+++ b/src/pay/types.ts
-@@ -1,2 +1,2 @@
--export type OrderItem = { sku: string; name: string; quantity: number; unitCents: number; cartRow: number };
--export type Order = { id: string; reference: string; currency: string; items: OrderItem[] };
-+export type OrderItem = { readonly sku: string; readonly name: string; readonly quantity: number; readonly unitCents: number; readonly cartRow: number };
-+export type Order = { readonly id: string; readonly reference: string; readonly currency: string; readonly items: readonly OrderItem[] };

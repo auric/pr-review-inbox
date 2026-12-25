@@ -179,7 +179,7 @@ beforeAll(async () => {
 const opts = (o: Partial<AbOptions> = {}): AbOptions => ({
   repeat: "1",
   candidateRepeat: null,
-  variants: ["architecture", "handoff"],
+  variants: ["lists2", "spec-focus"],
   modules: ["tests"],
   baseEffort: null,
   effort: null,
@@ -300,7 +300,7 @@ describe("eval:ab --baseline checks", () => {
       if ("error" in o) throw new Error(o.error);
       return o;
     };
-    const cut = ["--clean", "8", "--repeat", "2", "--candidate-variants", "architecture", "--candidate-effort", "low", "--review-only"];
+    const cut = ["--clean", "8", "--repeat", "2", "--candidate-variants", "lists2", "--candidate-effort", "low", "--review-only"];
     const saved = runFlags(parsed(cut));
     expect(flagsRefusal(saved, parsed(cut))).toBeNull();
     // A flags file made before --candidate-verifier-model still resumes.
@@ -309,8 +309,8 @@ describe("eval:ab --baseline checks", () => {
     // A changed or dropped flag of the cut run, and a flag that it did not have.
     const changes: [string[], string][] = [
       [
-        cut.map((x) => (x === "architecture" ? "handoff" : x)),
-        "--candidate-variants architecture, but this run has --candidate-variants handoff.",
+        cut.map((x) => (x === "lists2" ? "spec-focus" : x)),
+        "--candidate-variants lists2, but this run has --candidate-variants spec-focus.",
       ],
       [cut.map((x) => (x === "low" ? "high" : x)), "--candidate-effort low, but this run has --candidate-effort high."],
       [
@@ -583,12 +583,12 @@ describe("eval:ab arguments", () => {
       "fake",
     ]);
     expect(runArgs("review", "candidate", opts(), "o")).toEqual([
-      ...["--set", "local", "--repeat", "1", "--variants", "architecture,handoff", "--modules", `${shippedModules},tests`],
+      ...["--set", "local", "--repeat", "1", "--variants", "lists2,spec-focus", "--modules", `${shippedModules},tests`],
       ...["--ordinals", "--out", "o", "--runner", "fake"],
     ]);
     // --candidate-effort: only the candidate gets --effort.
     expect(runArgs("review", "candidate", opts({ effort: "xhigh" }), "")).toEqual([
-      ...["--set", "local", "--repeat", "1", "--variants", "architecture,handoff", "--modules", `${shippedModules},tests`],
+      ...["--set", "local", "--repeat", "1", "--variants", "lists2,spec-focus", "--modules", `${shippedModules},tests`],
       ...["--effort", "xhigh", "--ordinals", "--runner", "fake"],
     ]);
     expect(runArgs("review", "baseline", opts({ effort: "xhigh" }), "")).not.toContain("--effort");
@@ -611,7 +611,7 @@ describe("eval:ab arguments", () => {
     ]);
     // A re-review candidate gets the same variants as a review candidate.
     expect(runArgs("rereview", "candidate", opts({ runner: null }), "")).toEqual([
-      ...["--set", "local", "--repeat", "1", "--rereview", "--variants", "architecture,handoff"],
+      ...["--set", "local", "--repeat", "1", "--rereview", "--variants", "lists2,spec-focus"],
       ...["--modules", `${shippedModules},tests`, "--ordinals", "--real"],
     ]);
     // Bisect: no variants and no extra module.
@@ -625,22 +625,28 @@ describe("eval:ab arguments", () => {
 
   // review-quality-2026.md WP-R1: the retired variants are refused before any build.
   test("--candidate-variants takes the opt-in variants and refuses the retired variants", () => {
-    expect(parseAb(["--candidate-variants", "handoff,architecture"])).toMatchObject({ variants: ["handoff", "architecture"] });
-    expect(parseAb(["--candidate-variants", "architecture"])).toMatchObject({ variants: ["architecture"] });
+    expect(parseAb(["--candidate-variants", "spec-focus,lists2"])).toMatchObject({ variants: ["spec-focus", "lists2"] });
+    expect(parseAb(["--candidate-variants", "lists2"])).toMatchObject({ variants: ["lists2"] });
     // The flags of the Gate A command.
     const gate = ["--review-only", "--clean", "8", "--repeat", "2"];
-    expect(parseAb([...gate, "--candidate-variants", "handoff"])).toMatchObject({ variants: ["handoff"], repeat: "2", reviewOnly: true });
+    expect(parseAb([...gate, "--candidate-variants", "spec-focus"])).toMatchObject({
+      variants: ["spec-focus"],
+      repeat: "2",
+      reviewOnly: true,
+    });
     // Prompt 2.9 ships "preexisting" and "risk-check" as defaults, so their names are retired. The variants that failed their gates
-    // were removed on 2026-11-27 and 2026-11-28. The Experimental switches of experimental-switches.md ES1 to ES3 went on 2026-12-11.
+    // were removed on 2026-11-27 and 2026-11-28. The Experimental switches of experimental-switches.md ES1 to ES3 went on 2026-12-11,
+    // and those of section 10 on 2026-12-25.
     for (const retired of [
       ...["signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check"],
       ...["broad", "verify2", "security2", "security2-verify", "refute-issue", "runs3"],
       ...["callers", "classes", "parts", "minor-fold", "codegraph"],
       ...["second-look", "lenses3", "verify-scope"],
+      ...["architecture", "handoff", "line-history", "twice-small", "verify-first"],
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, blind-spots, build-record, handoff, judge-proof, line-history, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
+          "--variants must be a comma list of blind-spots, build-record, judge-proof, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, twice, what-else.",
         ),
       });
   });
@@ -687,9 +693,7 @@ describe("eval:ab arguments", () => {
       ["--candidate-reviewer-effort", "low"],
       ["--candidate-reviewer-mode", "off"],
       ["--candidate-modules", "tests"],
-      ["--candidate-variants", "architecture"],
-      // delegation-gaps.md: handoff changes the rl-reviewer prompt.
-      ["--candidate-variants", "handoff"],
+      ["--candidate-variants", "lists2"],
       // catalog.ts checked(): the verify mode changes the finder prompt.
       ["--candidate-verifier", "off"],
       // The miss analysis of 2026-11-28: spec-focus adds finder lines.
@@ -705,11 +709,6 @@ describe("eval:ab arguments", () => {
     expect(parseAb(["--candidate-replay", "--candidate-variants", "obligations"])).toMatchObject({
       replay: true,
       variants: ["obligations"],
-    });
-    // eval-method-review-2026-12-18.md section 4b: verify-first changes only the rl-verify prompt.
-    expect(parseAb(["--candidate-replay", "--candidate-variants", "verify-first"])).toMatchObject({
-      replay: true,
-      variants: ["verify-first"],
     });
     // tests-and-docs.md WP-TD3: request-scope changes only the verify rules.
     expect(parseAb(["--candidate-replay", "--candidate-variants", "request-scope"])).toMatchObject({

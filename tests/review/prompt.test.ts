@@ -63,14 +63,11 @@ import {
   upgradeProfile,
   VERIFY_BATCH,
   VERIFY_DELEGATE,
-  VERIFY_FIRST_NOTES,
-  VERIFY_FIRST_ORDER,
   VERIFY_GROUP,
   VERIFY_SPLIT,
   VOLUME_NITS,
   verifierAgent,
   verifyAgent,
-  verifyFirst,
   verifyRules,
   withDelegation,
   withExplorer,
@@ -915,7 +912,7 @@ describe("review v3 prompt switches", () => {
   const rereviewInput = { ...full, since: "c".repeat(40), rangeBase: "d".repeat(40), earlier: [1, 2] };
   const withVariants = (...variants: ProfileInput["variants"]) => ({ ...general, variants });
 
-  test("twice-small, show-unsure, and what-else change no prompt and no agent of a review, a re-review, or a check", () => {
+  test("twice, show-unsure, and what-else change no prompt and no agent of a review, a re-review, or a check", () => {
     const texts = (p: typeof general) =>
       JSON.stringify([
         mainAgent(p, FULL),
@@ -925,7 +922,7 @@ describe("review v3 prompt switches", () => {
         verifyAgent(p, FULL),
         verifierAgent(p, FULL),
       ]);
-    for (const v of ["twice-small", "show-unsure", "what-else"] as const) expect(texts(withVariants(v))).toBe(texts(withVariants()));
+    for (const v of ["twice", "show-unsure", "what-else"] as const) expect(texts(withVariants(v))).toBe(texts(withVariants()));
   });
 
   test("the default prompt of each run kind is byte for byte the same as its pinned hash (prompt version 2.11)", () => {
@@ -1088,14 +1085,11 @@ describe("review v3 prompt switches", () => {
   test("the prompt version gets the sorted variants; profileRevision and the parse keep old profiles as they were", () => {
     expect(promptVersion(withVariants())).toBe(REVIEW_PROMPT_VERSION);
     expect(promptVersion(general)).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure`);
-    expect(promptVersion(withVariants("handoff", "architecture"))).toBe("2.11+architecture+handoff");
+    expect(promptVersion(withVariants("spec-focus", "obligations"))).toBe("2.11+obligations+spec-focus");
     expect(VARIANTS).toEqual([
-      "architecture",
       "blind-spots",
       "build-record",
-      "handoff",
       "judge-proof",
-      "line-history",
       "lists2",
       "obligations",
       "request-scope",
@@ -1104,8 +1098,6 @@ describe("review v3 prompt switches", () => {
       "stack",
       "submodules",
       "twice",
-      "twice-small",
-      "verify-first",
       "what-else",
     ]);
     const { variants: _, ...old } = general;
@@ -1124,9 +1116,12 @@ describe("review v3 prompt switches", () => {
     retired.push("git-history", "style55");
     // Removed 2026-12-21 after the paid probe failed (docs/plans/review-v2/recheck-unsure.md).
     retired.push("recheck", "recheck-plain");
-    expect(
-      profileInput.parse({ ...old, variants: ["handoff", ...retired.slice(-5), "bogus", 7, "architecture", "handoff"] }).variants,
-    ).toEqual(["architecture", "handoff"]);
+    // Removed 2026-12-25 (docs/plans/review-v2/experimental-switches.md section 10).
+    retired.push("architecture", "handoff", "line-history", "twice-small", "verify-first");
+    expect(profileInput.parse({ ...old, variants: ["twice", ...retired.slice(-5), "bogus", 7, "spec-focus", "twice"] }).variants).toEqual([
+      "spec-focus",
+      "twice",
+    ]);
     // The retired trial module drops like any unknown module.
     expect(profileInput.parse({ ...old, modules: ["failures", "security"] }).modules).toEqual(["security"]);
     expect(profileInput.parse({ ...old, variants: ["verify2"] }).variants).toEqual([]);
@@ -1135,10 +1130,10 @@ describe("review v3 prompt switches", () => {
       expect(profileInput.parse({ ...old, variants: retired.slice(i, i + 20) }).variants).toEqual([]);
     const revisions = [
       general,
-      withVariants("architecture"),
+      withVariants("spec-focus"),
       withVariants("blind-spots"),
-      withVariants("handoff"),
-      withVariants("line-history"),
+      withVariants("obligations"),
+      withVariants("twice"),
     ].map(profileRevision);
     expect(new Set(revisions).size).toBe(revisions.length);
     // spec.md section 1.8: outcome hide parses to no key and keeps the revision. Demote changes it.
@@ -1165,7 +1160,6 @@ describe("the Agent parameter rule", () => {
     for (const p of [
       withDelegation(main, "always").prompt,
       withDelegation(main, "auto").prompt,
-      withDelegation(main, "auto", true).prompt,
       withVerifyDelegation(verifyAgent(general), true, true).prompt,
       withExplorer(main).prompt,
     ])
@@ -1514,53 +1508,6 @@ describe("stack lines (stacked-prs.md section 5.5, WP-SK2)", () => {
       expect(improve).not.toContain(l);
       expect(sharedRules(general).join("\n")).not.toContain(l);
     }
-  });
-});
-
-// docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b: the hidden variant "verify-first".
-describe("the hidden variant verify-first", () => {
-  const on = { ...general, variants: ["verify-first" as const] };
-  const contexts: ReviewContext[] = [NO_CONTEXT, { ...NO_CONTEXT, history: true, taskFile: true }];
-  const flags = [false, true];
-
-  test("no shipped profile has it, and the prompt version names it", () => {
-    for (const p of SHIPPED_PROFILES) expect(verifyFirst(p)).toBe(false);
-    expect(verifyFirst(on)).toBe(true);
-    expect(promptVersion(on)).toBe(`${REVIEW_PROMPT_VERSION}+verify-first`);
-  });
-
-  test("it adds its lines to rl-verify after the verify rules; the order line comes only with questions or risks", () => {
-    for (const c of contexts)
-      for (const q of flags)
-        for (const r of flags)
-          for (const o of flags) {
-            const off = verifyAgent(general, c, q, r, o).prompt.split("\n");
-            const got = verifyAgent(on, c, q, r, o).prompt.split("\n");
-            const added = [...(q || r ? [VERIFY_FIRST_ORDER] : []), ...VERIFY_FIRST_NOTES];
-            const at = verifyRules(general, c, q, r).length + off.indexOf(verifyRules(general, c, q, r)[0] as string);
-            expect(got).toEqual([...off.slice(0, at), ...added, ...off.slice(at)]);
-          }
-  });
-
-  test("it changes no finder prompt, no rl-verifier, salvage, or second check prompt, and no stdin prompt", () => {
-    for (const c of contexts) {
-      expect(mainAgent(on, c).prompt).toBe(mainAgent(general, c).prompt);
-      expect(reviewerAgent(on, c).prompt).toBe(reviewerAgent(general, c).prompt);
-      for (const q of flags)
-        for (const r of flags) {
-          expect(verifierAgent(on, c, q, r).prompt).toBe(verifierAgent(general, c, q, r).prompt);
-          expect(checkSalvageAgent(on, c, q, r, "turns").prompt).toBe(checkSalvageAgent(general, c, q, r, "turns").prompt);
-        }
-      expect(secondCheckAgent(on, c).prompt).toBe(secondCheckAgent(general, c).prompt);
-    }
-    expect(salvageAgent(on).prompt).toBe(salvageAgent(general).prompt);
-    expect(buildVerifyPrompt({ ...input, profile: on, count: 2, risks: 1, rereview: false })).toBe(
-      buildVerifyPrompt({ ...input, profile: general, count: 2, risks: 1, rereview: false }),
-    );
-  });
-
-  test("ASD-STE100: every line has at most 20 words", () => {
-    expect(longSentences([VERIFY_FIRST_ORDER, ...VERIFY_FIRST_NOTES])).toEqual([]);
   });
 });
 

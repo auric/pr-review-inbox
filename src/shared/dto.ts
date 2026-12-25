@@ -233,29 +233,25 @@ export const DEFAULT_REVIEWER: ReviewerSetup = { model: null, effort: null, mode
 // docs/plans/review-v2/spec.md sections 1.2 to 1.4: the check sections of the finder prompt, the volume, and the verify phase.
 export const MODULE_IDS = ["security", "concurrency", "performance", "tests", "api", "docs", "simplify", "rules", "intent"] as const;
 export type ModuleId = (typeof MODULE_IDS)[number];
-// Opt-in, except "show-unsure": the shipped Review profile has it from PROFILES_VERSION 11. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "architecture":
-// docs/plans/review-v2/architecture-bugs.md WP-AR1. "stack": docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules":
-// docs/plans/review-v2/submodule-prs.md WP-SM2. "twice": docs/plans/review-v2/thorough-review.md WP-T1a. "handoff":
-// docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4. "line-history": docs/plans/review-v2/line-history.md.
+// Opt-in, except "show-unsure": the shipped Review profile has it from PROFILES_VERSION 11. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "stack":
+// docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules": docs/plans/review-v2/submodule-prs.md WP-SM2. "twice":
+// docs/plans/review-v2/thorough-review.md WP-T1a.
 // "lists2": docs/plans/review-v2/language-checks.md WP-LC2, hidden. "spec-focus": the miss analysis of 2026-11-28
-// (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
-// variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
-// section 8. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
+// (docs/plans/review-v2/review-ledger.md). "show-unsure": docs/eval/results.md, section "2026-11-29 next variants". "what-else": docs/plans/review-v2/what-else.md.
+// "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md section 8.
 // "request-scope": docs/plans/review-v2/tests-and-docs.md section 3, a hidden verify-only variant.
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
 // "build-record": docs/plans/review-v2/build-record.md, hidden. It changes only the comment runs of a task part. A reply run on a PR
 // of a live task part always has the record (probe G-BR-P).
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
-// "verify-scope", "git-history", "style55", "recheck", "recheck-plain") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
-// "risk-check" as defaults.
+// "verify-scope", "git-history", "style55", "recheck", "recheck-plain", "architecture", "handoff", "line-history", "twice-small",
+// "verify-first") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and "risk-check" as
+// defaults.
 export const VARIANTS = [
-  "architecture",
   "blind-spots",
   "build-record",
-  "handoff",
   "judge-proof",
-  "line-history",
   "lists2",
   "obligations",
   "request-scope",
@@ -264,8 +260,6 @@ export const VARIANTS = [
   "stack",
   "submodules",
   "twice",
-  "twice-small",
-  "verify-first",
   "what-else",
 ] as const;
 export type Variant = (typeof VARIANTS)[number];
@@ -775,10 +769,10 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   secondLook?: { found: number; failed?: string; costUsd?: number };
   // docs/plans/review-v2/what-else.md: a run of the variant "what-else". found: the candidates of the second turn before the check.
   // failed: why the second turn gave no findings. "not sent": the first turn gave no result with structured_output. Absent: the
-  // variant is off, twice or twice-small wins, or the run is no full review. costUsd: the cost of the second turn; absent when it gave no usage.
+  // variant is off, twice wins, or the run is no full review. costUsd: the cost of the second turn; absent when it gave no usage.
   whatElse?: { found: number; failed?: string; costUsd?: number };
-  // The variant "twice-small": lines: the changed lines of the diff. ran: arm 2 started, or tried to start, because lines <= max.
-  // Absent: the variant is off, "twice" wins, or the run is no full review.
+  // A stored run of the removed variant "twice-small". lines: the changed lines of the diff. ran: arm 2 started, or tried to start,
+  // because lines <= max. Absent: any other run.
   twiceSmall?: { lines: number; max: number; ran: boolean };
   // A full review run: the changed files that no agent read (judge.ts unreadFiles). Absent: none, a re-review, or a run from before
   // 2026-11-28.

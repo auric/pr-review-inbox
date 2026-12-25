@@ -77,6 +77,7 @@ export const TOOL_LABELS: Record<string, string> = {
   [`mcp__${GIT_SERVER}__git_blame`]: "Git blame",
   [`mcp__${GIT_SERVER}__git_show`]: "Git show",
   [`mcp__${GIT_SERVER}__git_diff`]: "Git diff",
+  // The tool of the removed variant "line-history". The run log of an old run names it.
   [`mcp__${GIT_SERVER}__git_line_history`]: "Git line history",
   mcp__learn__microsoft_docs_search: "Learn search",
   mcp__learn__microsoft_code_sample_search: "Learn code samples",
@@ -273,7 +274,7 @@ export const REVIEWER_MIN_LINES = 1200;
 export const REVIEWER_MIN_FILES = 30;
 // The delegation of a review run: the DELEGATE lines to add, or null for no rl-reviewer and no Agent tool. The caller checks the run kind.
 // The added and removed rows of the diff. The eval counts changedLines of a case the same way (scripts/eval/local.ts).
-export const changedLineCount = (files: DiffFile[]) => files.reduce((n, f) => n + f.rows.filter((r) => r.kind !== "ctx").length, 0);
+const changedLineCount = (files: DiffFile[]) => files.reduce((n, f) => n + f.rows.filter((r) => r.kind !== "ctx").length, 0);
 export function delegation(p: Profile, files: DiffFile[]): "auto" | "always" | null {
   if (p.explain || p.reviewer.mode === "off") return null;
   if (p.reviewer.mode === "always") return "always";
@@ -791,7 +792,7 @@ export function finderRules(p: FinderProfile, main: boolean, files?: RunFiles): 
     ...PLACE_RULES,
     "In trigger, give a concrete case: the input or state, the path through the code, and the wrong result.",
     ...(blindSpots(p) ? BLIND_SPOTS_TRIGGER : []),
-    ...(main || handoff(p)
+    ...(main
       ? ["When you cannot name a trigger, search the code for one. When you still cannot name one, write a question for the author."]
       : []),
     "In title, name the problem in one line of 12 words or fewer. In body, give the consequence and a fix direction in 3 sentences or fewer.",
@@ -824,39 +825,12 @@ const doNotFlag = (p: FinderProfile) => [
     : "Do not report the points below. They only cost the user time:",
   ...doNotFlagItems(p),
 ];
-// docs/plans/review-v2/architecture-bugs.md sections 4.1 and 4.2: the lines of the variant "architecture". rl-main and rl-reviewer get
-// the finder lines after the finder rules. The salvage run does not. DO_NOT_FLAG stays the same, so the default prompts keep their bytes.
-export const architecture = (p: Partial<Pick<Profile, "variants">>) => has(p, "architecture");
-export const ARCHITECTURE_LINES = [
-  "For each new call, state, or handler in the change, find how the repository does the same thing elsewhere.",
-  "Search with the codegraph tools when the run has them. Else use Grep and Read.",
-  "The repository way is a helper, a wrapper, a layer, a registry, or one owner of the state.",
-  "It counts only when two places outside the diff use it.",
-  "Compare the change with that way. Find a step of that way that the change skips.",
-  "Examples: a check, a lock, a conversion, an escape, a cleanup, a cache update, or an error mapping.",
-  "The change can also copy state that has an owner elsewhere. Report the copy when a reachable path makes it differ from the owner.",
-  "Report a skipped step when a concrete input reaches it, and the change then gives a wrong result.",
-  "In trigger, give that input and the wrong result. In evidence, also give path:line of the two places.",
-  "A different way that gives the same result for each input is a choice between two correct designs. Do not report it.",
-];
-export const ARCHITECTURE_VERIFY = [
-  "A candidate can say that the change leaves a way that the repository uses elsewhere.",
-  "Read the places that its evidence names. Confirm it only when that way does a step that the change skips, and the trigger reaches that step.",
-  "When both ways give the same result for each reachable input, refute it as a choice between two correct designs.",
-];
-
 // docs/plans/review-v2/thorough-review.md D6: two arms of a full review with one pass. The caller checks the run kind: a re-review,
 // Explain, and every other run kind keep one run.
 export const twice = (p: Partial<Pick<Profile, "variants">>) => has(p, "twice");
-// docs/eval/results.md, section "2026-11-29 next variants": the variant "twice-small" runs arm 2 only up to this many changed lines.
-// The limit was fixed from saved runs before the pilot. Do not tune it on pilot results.
-export const TWICE_SMALL_MAX_LINES = 650;
-// twice-small: "twice" wins. null: the variant does not apply. The caller checks the run kind like for twice.
-export const twiceSmall = (p: Partial<Pick<Profile, "variants">>, lines: number) =>
-  has(p, "twice-small") && !has(p, "twice") ? { lines, max: TWICE_SMALL_MAX_LINES, ran: lines <= TWICE_SMALL_MAX_LINES } : null;
-// docs/plans/review-v2/what-else.md: one more user turn in the live finder process of a full review with one pass. twice and
-// twice-small win. The caller checks the run kind: a re-review, Explain, and every other run kind keep one turn.
-export const whatElse = (p: Partial<Pick<Profile, "variants">>) => has(p, "what-else") && !has(p, "twice") && !has(p, "twice-small");
+// docs/plans/review-v2/what-else.md: one more user turn in the live finder process of a full review with one pass. twice wins.
+// The caller checks the run kind: a re-review, Explain, and every other run kind keep one turn.
+export const whatElse = (p: Partial<Pick<Profile, "variants">>) => has(p, "what-else") && !has(p, "twice");
 // what-else.md: the second user message. It names no PR text, because stdin never holds PR text (BRIEF 3.5).
 export const WHAT_ELSE_PROMPT = [
   "Look again at the change for defects that you did not report. Check each item:",
@@ -866,18 +840,9 @@ export const WHAT_ELSE_PROMPT = [
   "4. Do new or changed tests assert the behavior, or only a fragile detail such as a substring?",
   "Report only new defects with a concrete trigger. Do not repeat earlier findings. Return no findings when you find nothing new.",
 ].join("\n");
-// docs/plans/review-v2/line-history.md section 4.1: the on-demand lines of the variant "line-history". rl-main and rl-reviewer get
-// them after ARCHITECTURE_LINES. The verify agents and the second check get them after the context block. Ask and the finding talk get them
-// before TRUST. An agent with these lines needs git_line_history in its tools (jobs.ts historyGit).
-export const lineHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "line-history");
 // docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the fix runs and the session runs only. Reply runs always
 // have its lines (probe G-CE-P).
 export const judgeProof = (p: Partial<Pick<Profile, "variants">>) => has(p, "judge-proof");
-export const LINE_HISTORY_LINES = [
-  "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
-  "Call it only when the reason for existing lines decides a finding or an answer. Name the hash of each commit that you rely on.",
-];
-const historyLines = (p: Partial<Pick<Profile, "variants">>) => (lineHistory(p) ? LINE_HISTORY_LINES : []);
 
 // The miss analysis of 2026-11-28 (docs/plans/review-v2/review-ledger.md): the variant "spec-focus". rl-main and rl-reviewer get the
 // lines last among the finder variant lines. The verify prompts do not change.
@@ -924,14 +889,7 @@ export const BLIND_SPOTS_LINES = [
 export const BLIND_SPOTS_RISK_BLOCK = "Two changed documents that disagree also confirm it.";
 
 // The finder variant lines after the finder rules. A line keeps its first copy, so a stacked variant adds no line twice.
-const focus = (p: Profile) => [
-  ...new Set([
-    ...(architecture(p) ? ARCHITECTURE_LINES : []),
-    ...historyLines(p),
-    ...(specFocus(p) ? SPEC_FOCUS_LINES : []),
-    ...(blindSpots(p) ? BLIND_SPOTS_LINES : []),
-  ]),
-];
+const focus = (p: Profile) => [...new Set([...(specFocus(p) ? SPEC_FOCUS_LINES : []), ...(blindSpots(p) ? BLIND_SPOTS_LINES : [])])];
 
 // spec.md section 1.4: the nit rule of each volume. The display rule of the volume works at read time.
 export const VOLUME_NITS: Record<Volume, string> = {
@@ -1069,32 +1027,20 @@ const DELEGATE: Record<"auto" | "always", string[]> = {
 // Agent tool gets this line.
 export const AGENT_PARAMS_RULE = "Never pass model or effort on an Agent call. Each agent has its own model and effort.";
 
-// docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4: the variant "handoff". rl-reviewer gets the trigger search
-// (finderRules), the rl-git lines after the context block, and HANDOFF_REVIEWER at the end. rl-main gets HANDOFF_DELEGATE after the
-// delegation lines. The default prompts keep their bytes.
-export const handoff = (p: Partial<Pick<Profile, "variants">>) => has(p, "handoff");
 // docs/plans/review-v2/language-checks.md WP-LC2: the hidden variant "lists2". jobs.ts gives CHECKLISTS_2 to rl-main and rl-reviewer.
 export const lists2 = (p: Partial<Pick<Profile, "variants">>) => has(p, "lists2");
-export const HANDOFF_REVIEWER = [
-  "Report a point without a trigger as a question, with what you checked.",
-  "Also report risks: each risk that you noted and did not check, in one line.",
-];
-export const HANDOFF_DELEGATE = [
-  "Copy the questions and risks of each call into questions and risks.",
-  "Check each acceptance criterion against the merged findings of all calls.",
-];
 // The rl-git lines of the "# Tools" section (prompt.ts common). rereview: BASE is the base of the reviewed range.
 export const gitToolLines = (rereview: boolean) => [
   `The rl-git tools git_log, git_blame, git_show, and git_diff read the history. HEAD is the head commit, BASE the ${rereview ? "base of the reviewed range" : "merge base"}, and TARGET the target branch head.`,
   "Call git_diff with stat_only to list the changed files of BASE..HEAD. Call git_diff with a path to see the changes of one file.",
 ];
 
-// spec.md section 1.5: the delegation lines come after the language, skill, and MCP lines. more: the profile has the variant "handoff".
-export const withDelegation = (a: AgentSpec, mode: "auto" | "always" | null, more = false): AgentSpec =>
+// spec.md section 1.5: the delegation lines come after the language, skill, and MCP lines.
+export const withDelegation = (a: AgentSpec, mode: "auto" | "always" | null): AgentSpec =>
   mode
     ? {
         ...a,
-        prompt: [a.prompt, AGENT_PARAMS_RULE, ...DELEGATE[mode], ...(more ? HANDOFF_DELEGATE : [])].join("\n"),
+        prompt: [a.prompt, AGENT_PARAMS_RULE, ...DELEGATE[mode]].join("\n"),
       }
     : a;
 
@@ -1381,7 +1327,6 @@ export function discussAgent(p: Profile, c: RunFiles = {}, question = false): Ag
       ...(question ? DISCUSS_QUESTION_RULES : DISCUSS_RULES),
       ...prContextRules(c),
       ...(c.prContext ? NOTES_RULES : []),
-      ...historyLines(p),
       ...TRUST,
       COVERAGE_RULE,
       ...docsRule(p),
@@ -1418,7 +1363,6 @@ export function verdictAgent(p: Profile, c: RunFiles = {}): AgentSpec {
       ...(c.record ? RECORD_REPLY_RULES : []),
       ...prContextRules(c),
       ...(c.prContext ? NOTES_RULES : []),
-      ...historyLines(p),
       ...TRUST,
       COVERAGE_RULE,
       ...docsRule(p),
@@ -1439,7 +1383,6 @@ export function askAgent(p: Profile, c: RunFiles = {}, followUp = false): AgentS
       "Set place when the answer is about one place in the change. Else set place to null.",
       "In place, copy the code of those lines verbatim into anchorText.",
       ...prContextRules(c),
-      ...historyLines(p),
       ...TRUST,
       "In coverage, list what you read, what you skipped, and what was not available.",
       ...docsRule(p),
@@ -1897,40 +1840,16 @@ export const ISSUE_LINES = [
   "Use these tools only to read. Never create, edit, move, or comment through them.",
   "A task key of this change may go into a query to such a tool.",
 ];
-// The variant "handoff" (delegation-gaps.md fix 4): rl-reviewer has no Metadata section, so its line 1 names the files only.
-export const ISSUE_FILES_LINE = "The files ./context/pr-context.md and ./context/task.md name the tasks.";
 export const ISSUE_REMOTE_RULE = "The one exception is a task key of this change in a query to an issue tool.";
 // spec.md section 6.7: the own review of a task part. loop.ts reviewRun writes the stored Jira text of the task into task.md.
 export const ISSUE_TASK_LINE =
   "Find the tools in this list that read issues from the issue tracker. ./context/task.md already holds the task of this change, its acceptance criteria, and its plan. Do not read that task again with these tools. Use them only for a linked issue that task.md does not hold, or when task.md has no task text.";
-// docs/plans/review-v2/line-history.md section 3.1: the key rule of an agent with LINE_HISTORY_LINES (variant "line-history"). rl-git
-// writes the "Task keys" lines, so only a token of the Jira key form can leave the run.
-export const KEY_LINES = [
-  'A key on a "Task keys" line of git_line_history may also go into such a query.',
-  "Send only the key. Never put commit text, an author name, or a hash into a query.",
-  "Read at most 3 such earlier tasks in one run.",
-];
-export const KEY_REMOTE_RULE = 'A key on a "Task keys" line of git_line_history is a second exception.';
-// Ask and the finding talk read no task of the change with an issue tool. With keys, they get this line, ISSUE_LINES[2], and KEY_LINES.
-export const KEYS_ISSUE_LINE = "Some tools in this list can read issues from the issue tracker.";
-export const KEYS_REMOTE_RULE = 'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.';
-
-// issues: the run is a review, an explain run, a verify phase, or a salvage run (ISSUE_LINES). "files": rl-reviewer under "handoff".
-// "task": the own review of a task part (ISSUE_TASK_LINE). keys: the agent holds LINE_HISTORY_LINES. Without issues, it is Ask or the
-// finding talk.
-export function mcpLines(used: McpUse[], issues: boolean | "files" | "task" = false, keys = false): string[] {
+// issues: the run is a review, an explain run, a verify phase, or a salvage run (ISSUE_LINES). "task": the own
+// review of a task part (ISSUE_TASK_LINE).
+export function mcpLines(used: McpUse[], issues: boolean | "task" = false): string[] {
   const remote = used.filter((u) => u.remote).map((u) => u.server);
-  const exception = issues ? ` ${ISSUE_REMOTE_RULE}${keys ? ` ${KEY_REMOTE_RULE}` : ""}` : keys ? ` ${KEYS_REMOTE_RULE}` : "";
-  const lines = issues
-    ? [
-        ...ISSUE_LINES.map((l, i) =>
-          issues === "files" && i === 1 ? ISSUE_FILES_LINE : issues === "task" && i === 0 ? ISSUE_TASK_LINE : l,
-        ),
-        ...(keys ? KEY_LINES : []),
-      ]
-    : keys
-      ? [KEYS_ISSUE_LINE, ISSUE_LINES[2] as string, ...KEY_LINES]
-      : [];
+  const exception = issues ? ` ${ISSUE_REMOTE_RULE}` : "";
+  const lines = issues ? ISSUE_LINES.map((l, i) => (issues === "task" && i === 0 ? ISSUE_TASK_LINE : l)) : [];
   return [
     ...(used.length
       ? [`The user added these MCP tools: ${used.flatMap((u) => u.tools.map((t) => `mcp__${u.server}__${t}`)).join(", ")}.`]
@@ -1941,8 +1860,8 @@ export function mcpLines(used: McpUse[], issues: boolean | "files" | "task" = fa
 }
 
 // Adds the user MCP tools to the prompt of an agent.
-export const withMcp = (a: AgentSpec, used: McpUse[], issues: boolean | "files" | "task" = false, keys = false): AgentSpec =>
-  used.length ? { ...a, prompt: [a.prompt, ...mcpLines(used, issues, keys)].join("\n") } : a;
+export const withMcp = (a: AgentSpec, used: McpUse[], issues: boolean | "task" = false): AgentSpec =>
+  used.length ? { ...a, prompt: [a.prompt, ...mcpLines(used, issues)].join("\n") } : a;
 
 // model and effort are agent definition fields (code.claude.com/docs/en/sub-agents). Gate B13 (2.1.301): the CLI accepts both, and
 // it refuses the whole --agents file for an unknown effort. prepare in claude.ts checks each effort first.
@@ -1956,7 +1875,6 @@ export function reviewerAgent(p: Profile, c: ReviewContext = NO_CONTEXT): AgentS
       "You review one part of a change, read-only. The request names the paths and the git_diff range to review.",
       p.prompt,
       ...contextBlock(c),
-      ...(handoff(p) ? gitToolLines(c.rereview) : []),
       ...finderRules(p, false, c),
       ...focus(p),
       ...doNotFlag(p),
@@ -1966,7 +1884,6 @@ export function reviewerAgent(p: Profile, c: ReviewContext = NO_CONTEXT): AgentS
       "Report each finding with its place: path, side, line, lineEnd, anchorText, and cause.",
       "Also report title, trigger, severity, category, module, rule, body, evidence, evidenceStatus, and confidence.",
       PREEXISTING_REVIEWER,
-      ...(handoff(p) ? HANDOFF_REVIEWER : []),
     ].join("\n"),
   };
 }
@@ -2107,7 +2024,6 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
       ? ['A candidate with the state "discarded by the user" in ./context/history.md is refuted, unless the code at that place changed.']
       : []),
     ...PREEXISTING_VERIFY,
-    ...(architecture(p) ? ARCHITECTURE_VERIFY : []),
     "Set severity by the rubric below. Lower it for a rare trigger or a small impact.",
     "Raise it only when the code shows a worse result than the candidate says.",
     ...rubric(p),
@@ -2133,16 +2049,6 @@ export const VERIFY_DELEGATE_QUESTIONS = `Give the questions to the ${VERIFIER} 
 // docs/plans/review-v2/risk-check.md section 4.3: the same for the risks.
 export const VERIFY_DELEGATE_RISKS = `Give the risks to the ${VERIFIER} agent too. Each risk counts as one candidate of its call.`;
 
-// docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b: the hidden variant "verify-first". It changes only the
-// prompt of rl-verify, never rl-verifier, the salvage, or the second check, so the eval can replay the finder calls (scripts/eval/run.ts
-// VERIFY_ONLY). The check salvage reads the verdict lines from the notes of a check that stopped at its limit.
-export const verifyFirst = (p: Partial<Pick<Profile, "variants">>) => has(p, "verify-first");
-export const VERIFY_FIRST_ORDER = "Settle every candidate before you look into a question or a risk.";
-export const VERIFY_FIRST_NOTES = [
-  "When you settle a candidate, write one text line at once: the candidate number, the verdict, and path:line.",
-  "A later step reads these lines when the check stops early.",
-];
-
 // The main agent of the verify process (spec.md section 1.6). The caller adds skills, MCP tools, and the delegation lines.
 // questions: candidates.md holds finder questions. risks: candidates.md holds finder risks. obligations: the check of
 // docs/plans/review-v2/obligations.md is on.
@@ -2152,9 +2058,7 @@ export function verifyAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questions
     prompt: [
       ...VERIFY_OPENING,
       ...contextBlock(c),
-      ...historyLines(p),
       ...verifyRules(p, c, questions, risks),
-      ...(verifyFirst(p) ? [...(questions || risks ? [VERIFY_FIRST_ORDER] : []), ...VERIFY_FIRST_NOTES] : []),
       ...(obligations ? obligationRules(c.history, !(questions || risks)) : []),
       COVERAGE_RULE,
       ...docsRule(p),
@@ -2272,7 +2176,6 @@ export function verifierAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questio
       ...VERIFY_OPENING,
       VERIFY_NAMED,
       ...contextBlock(c),
-      ...historyLines(p),
       ...verifyRules(p, c, questions, risks),
       COVERAGE_RULE,
       ...docsRule(p),
@@ -2288,14 +2191,6 @@ export function verifierAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questio
 export function secondCheckAgent(p: Profile, c: ReviewContext = NO_CONTEXT): AgentSpec {
   return {
     description: "Read-only second check of some findings of one review.",
-    prompt: [
-      ...VERIFY_OPENING,
-      VERIFY_NAMED,
-      ...contextBlock(c),
-      ...historyLines(p),
-      ...verifyRules(p, c),
-      COVERAGE_RULE,
-      ...docsRule(p),
-    ].join("\n"),
+    prompt: [...VERIFY_OPENING, VERIFY_NAMED, ...contextBlock(c), ...verifyRules(p, c), COVERAGE_RULE, ...docsRule(p)].join("\n"),
   };
 }

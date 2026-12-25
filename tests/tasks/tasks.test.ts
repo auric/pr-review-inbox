@@ -63,7 +63,6 @@ import { rowStatus } from "../../src/shared/task-status";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { attachmentPath, ISSUE_KEY, JIRA_TOKEN, pngOf, startFakeJira } from "../support/fake-jira";
-import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 import { commitOnMain } from "./fixture";
 import { bareRepo } from "./repos-fixture";
@@ -318,8 +317,6 @@ describe("the profile of a task (spec.md section 6.2)", () => {
         expect(call.agents?.["rl-explorer"]?.tools).toEqual(["Read", "Grep", "Glob"]);
         // It runs on the model of the review subagents.
         expect(call.agents?.["rl-explorer"]?.model).toBe("haiku");
-        // line-history.md section 4.2: the interview and the spec run get no git_line_history and no on-demand line.
-        expect(lineHistory(call)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       }
       // A skill that the profile does not tick is stored as available, so the run log does not read it as loaded.
       for (const r of h.db.query("SELECT skills_json FROM review_run WHERE task = $task").all({ task: c.body.id }) as {

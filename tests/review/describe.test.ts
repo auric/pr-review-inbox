@@ -25,7 +25,6 @@ import { describeJsonSchema, describeResult } from "../../src/shared/review";
 import { specResult } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
-import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
 for (const m of ["review/jobs", "review/catalog", "review/prompt", "tasks/pr", "publish/plan"])
@@ -212,8 +211,6 @@ describe("describe runs", () => {
       expect(flag(call.argv, "--advisor")).toBe("fable");
       expect(Object.keys(schema.properties).sort()).toEqual(["coverage", "description", "title"]);
       expect(flag(call.argv, "--tools").split(",")).not.toContain("Agent");
-      // line-history.md section 4.2: without the variant "line-history", a describe run has no git_line_history.
-      expect(lineHistory(call)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       expect(call.argv).not.toContain("--bare");
       expect(call.stdin).toContain(`Write the title and the description of the pull request for the change ${d.run.mergeBase}..`);
       // An echo title names the head commit of the task line.

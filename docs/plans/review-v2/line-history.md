@@ -1,5 +1,7 @@
 # Line history on demand (design, 2026-12-10)
 
+Status: removed on 2026-12-25 (user decision of 2026-12-24, experimental-switches.md section 10): the variant "line-history", its switch, the tool, the key rule, and the probe cases. Probe P-LH2 found the same bugs with and without it. The default git tools stay. The text below describes the state before.
+
 Status (2026-12-19): the variant "git-history" and its switch "Git history" are removed (user decision of 2026-12-18). The text below that keeps them describes the state before.
 
 1. Add one rl-git tool, `git_line_history`. It lists the commits that changed a line range, with full messages and task keys, and no patch.

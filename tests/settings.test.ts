@@ -1115,14 +1115,14 @@ describe("settings API", () => {
     expect([general.variants, explain.variants]).toEqual([["show-unsure"], []]);
     const { file, write } = await oldConfig();
     const none = shippedHash([]);
-    const own: Profile = { ...custom, variants: ["handoff"] };
+    const own: Profile = { ...custom, variants: ["spec-focus"] };
     for (const [version, old, want] of [
       [10, { id: "general" }, general],
       [10, { id: "general", maxTurns: 150, edited: { maxTurns: shippedHash(100) } }, { ...general, maxTurns: 150 }],
       [
         10,
-        { id: "general", variants: ["handoff", "what-else"], edited: { variants: none } },
-        { ...general, variants: ["handoff", "show-unsure", "what-else"] },
+        { id: "general", variants: ["spec-focus", "what-else"], edited: { variants: none } },
+        { ...general, variants: ["show-unsure", "spec-focus", "what-else"] },
       ],
       [10, { id: "general", variants: ["show-unsure"], edited: { variants: none } }, general],
       [6, { ...general, variants: [], note: "Mine" }, { ...general, note: "Mine" }],
@@ -1142,12 +1142,40 @@ describe("settings API", () => {
 
   test("version 11: show-unsure turned off stays off after a reload, alone and with another switch on", async () => {
     const { file, load } = await oldConfig();
-    for (const variants of [[], ["handoff"]] as Profile["variants"][]) {
+    for (const variants of [[], ["spec-focus"]] as Profile["variants"][]) {
       const s = setup();
       expect((await s.put({ baseUrl: fake.url, profiles: [{ ...general, variants }, explain] })).status).toBe(200);
       s.settings.close();
       expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ profiles: [{ id: "general", variants }, { id: "explain" }] });
       expect((await load())[0]).toEqual({ ...general, variants });
+    }
+  });
+
+  // ---------- Removed 2026-12-25: five review variants (docs/plans/review-v2/experimental-switches.md section 10) ----------
+
+  test("a stored profile loses only its removed variant and keeps every other edit, after the load and after a save", async () => {
+    const { file, write } = await oldConfig();
+    const none = shippedHash([]);
+    for (const gone of ["architecture", "handoff", "line-history", "twice-small", "verify-first"]) {
+      const kept = ["blind-spots", "lists2", "twice"] as Profile["variants"];
+      const own: Profile = { ...custom, variants: kept, note: "Mine" };
+      const old = (version: number) =>
+        version === 6
+          ? { ...general, variants: [gone, ...kept], note: "Mine" }
+          : { id: "general", variants: [gone, ...kept], note: "Mine", edited: { variants: none, note: shippedHash(general.note) } };
+      for (const version of [6, 10, 11, 12]) {
+        // Version 11 turned show-unsure on. A stored list of a later version is the choice of the user.
+        const variants = version < 11 ? ["blind-spots", "lists2", "show-unsure", "twice"] : kept;
+        const want = [{ ...general, variants, note: "Mine" }, explain, own] as Profile[];
+        write(version, [old(version), version === 6 ? explain : { id: "explain" }, { ...own, variants: [...kept, gone] }]);
+        const s = setup();
+        const got = (await s.get()).profiles;
+        expect({ gone, version, got }).toEqual({ gone, version, got: want });
+        expect((await s.put({ baseUrl: fake.url, profiles: got })).status).toBe(200);
+        s.settings.close();
+        expect(readFileSync(file, "utf8")).not.toContain(`"${gone}"`);
+        expect(readConfig(dir)?.profiles).toEqual(want);
+      }
     }
   });
 

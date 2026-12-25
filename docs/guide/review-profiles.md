@@ -135,6 +135,3 @@ All its switches are off by default. The measured switches come first. The full 
 | Companion edits and criteria | Checks the edits that must come with the change, and the acceptance criteria of the task. |
 | Spec checks | Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals. |
 | Blind-spot checks | Makes a risk that the code proves a finding. Also names defects in changed tests, such as a hang, a skipped cleanup, or an assertion that cannot fail. Also names wrong or contradictory statements in changed documents. Most of these findings are minor. The gain is not measured, and it can cost more usage. |
-| Design rules | Adds rules for design problems. |
-| Helper handoff | Makes the helper agents report their open questions and risks to the main run. |
-| Line history | Gives Claude the earlier commits of any line, with their full messages. It works in reviews, the check step, Ask, and talks about a finding. Claude reads them only when the reason for existing code decides a finding or an answer. With an issue tool in the profile, Claude can also look up a task key of such a commit. A Jira MCP server is such a tool. Only the key goes to that tool. The app names at most 3 keys per commit. The "Keys" of the rules in Settings, Task IDs, limit which keys it names. |

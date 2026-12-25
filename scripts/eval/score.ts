@@ -117,8 +117,8 @@ export type EvalItem = {
   cause?: { path: string; side: Side; line: number; lineEnd: number | null; anchorText: string };
   // docs/plans/review-v2/minor-fold.md section 6.2: a polish point (variant "minor-fold"). Absent: false.
   polish?: boolean;
-  // focused-passes.md WP-L2: the finder pass, from 1: the arm of "twice" or "twice-small", or the turn of "what-else". A stored run of the
-  // removed variant "lenses3" has passes 1 to 3. Absent: a one-pass run.
+  // focused-passes.md WP-L2: the finder pass, from 1: the arm of "twice", or the turn of "what-else". A stored run of the removed variant
+  // "twice-small" has the arms of "twice", and one of "lenses3" has passes 1 to 3. Absent: a one-pass run.
   pass?: number;
 };
 
@@ -162,9 +162,6 @@ export type CaseRun = {
   agentCalls?: number;
   opened?: string[];
   toolsPerCall?: number;
-  // line-history-probe-plan-2026-12-19.md WP-LHM2 (run.ts runFacts): the git_line_history calls of the find and check phases, also those
-  // inside rl-reviewer calls. Absent in files made before this field existed.
-  lineHistory?: { find: number; check: number };
   // docs/plans/review-v3.md WP-V14 (run.ts partFacts): the part files of the run, and those that an rl-reviewer call read. Absent in
   // files made before these fields existed.
   parts?: number;

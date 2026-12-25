@@ -1,5 +1,7 @@
 # Re-measure plan: opt-in review variants
 
+Status (2026-12-25): the variants "architecture", "handoff", and "twice-small" are removed (experimental-switches.md section 10), so their measurements below do not run.
+
 Status (2026-12-19): the variant "git-history" is removed (user decision of 2026-12-18), so its measurements below do not run.
 
 Status: superseded on 2026-12-01 by measurement.md (the measurement system plan). This file stays for its noise-rule record and its design SD numbers (section 6a).

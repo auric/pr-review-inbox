@@ -331,11 +331,11 @@ describe("arms and classes (measurement.md B1)", () => {
     expect(classOf(["obligations", "verify-scope"])).toBe("replay");
     // show-unsure is in VERIFY_ONLY, but it rescores.
     expect(classOf(["show-unsure"])).toBe("rescore");
-    expect(classOf(["architecture", "handoff"])).toBe("arms");
+    expect(classOf(["lists2", "spec-focus"])).toBe("arms");
     expect(classOf([])).toBe("arms");
     expect(parseArm("lists2@all", 1)).toMatchObject({ name: "lists2@all", variants: ["lists2"], subset: { kind: "all" } });
     expect(classOf(["lists2"])).toBe("arms");
-    expect(() => classOf(["what-else", "architecture"])).toThrow("Refused: the variants what-else, architecture have different classes");
+    expect(() => classOf(["what-else", "lists2"])).toThrow("Refused: the variants what-else, lists2 have different classes");
     expect(() => parseArm("what-else+obligations@all", 1)).toThrow("different classes (addon, replay)");
   });
 
@@ -348,8 +348,8 @@ describe("arms and classes (measurement.md B1)", () => {
       subset: { kind: "out", file: resolve("C:/x/p10.json") },
       cls: "addon",
     });
-    expect(parseArm("architecture+handoff@large", 2)).toMatchObject({
-      dir: "arm2-architecture+handoff",
+    expect(parseArm("lists2+spec-focus@large", 2)).toMatchObject({
+      dir: "arm2-lists2+spec-focus",
       subset: { kind: "large" },
       cls: "arms",
     });
@@ -361,7 +361,7 @@ describe("arms and classes (measurement.md B1)", () => {
     const plain = synth(ids, [], 1);
     expect(storedClass(plain, synth(ids, ["what-else"], 1))).toBe("addon");
     expect(storedClass(plain, plain)).toBe("arms");
-    expect(storedClass(synth(ids, ["architecture"], 1), synth(ids, ["architecture", "verify-scope"], 1))).toBe("replay");
+    expect(storedClass(synth(ids, ["lists2"], 1), synth(ids, ["lists2", "verify-scope"], 1))).toBe("replay");
     expect(storedClass(plain, { ...plain, unsureShown: true })).toBe("rescore");
     expect(chosenClass(undefined, "addon")).toBe("addon");
     expect(chosenClass("arms", "addon")).toBe("arms");
@@ -410,11 +410,11 @@ describe("arms and classes (measurement.md B1)", () => {
   });
 
   test("the options: --real needs --model, --real and --runner refuse each other, and --blocks keeps the --repeat limit", () => {
-    const base = ["--arms", "architecture@all", "--blocks", "2", "--results", "r"];
+    const base = ["--arms", "lists2@all", "--blocks", "2", "--results", "r"];
     expect(parseMeasure([...base, "--real"])).toEqual({ error: "--real needs --model, so each run pins the same model." });
     expect(parseMeasure([...base, ...runner])).toEqual({ error: "--real needs --model, so each run pins the same model." });
     expect(parseMeasure([...base, "--model", "opus", "--real", ...runner])).toEqual({ error: "Pass --real or --runner, not both." });
-    expect(parseMeasure(["--arms", "architecture@all", "--blocks", "11", "--results", "r"])).toEqual({
+    expect(parseMeasure(["--arms", "lists2@all", "--blocks", "11", "--results", "r"])).toEqual({
       error: "--blocks must be 1 to 10.",
     });
     expect(parseMeasure([...base, "--effort", "huge"])).toMatchObject({ error: expect.stringContaining("--effort must be one of") });
@@ -500,12 +500,12 @@ describe("block order and arm states (measurement.md B2)", () => {
 
   test("C1 to C4: the arm rules, the swap limit per phase, the interval level, and the verdict options of each arm", () => {
     const sw = (...flags: Swap["flag"][]) => ({ swaps: flags.map((flag) => ({ flag, value: "x" })) });
-    expect(armRefusal({ variants: ["architecture"] }, "gain", sw("model").swaps)).toBe("a swap needs an arm without a variant (C2).");
-    expect(armRefusal({ variants: ["architecture"] }, "cheaper", [])).toBe("goal cheaper needs an arm without a variant (C1).");
+    expect(armRefusal({ variants: ["lists2"] }, "gain", sw("model").swaps)).toBe("a swap needs an arm without a variant (C2).");
+    expect(armRefusal({ variants: ["lists2"] }, "cheaper", [])).toBe("goal cheaper needs an arm without a variant (C1).");
     expect(armRefusal({ variants: [] }, "target", [])).toBe("goal target needs a variant (C3, C4).");
     expect(armRefusal({ variants: [] }, "trade-off", [])).toBe("goal trade-off needs a variant (C3, C4).");
     expect(armRefusal({ variants: [] }, "cheaper", [])).toBeNull();
-    expect(armRefusal({ variants: ["architecture"] }, "trade-off", [])).toBeNull();
+    expect(armRefusal({ variants: ["lists2"] }, "trade-off", [])).toBeNull();
     // A swap arm counts once in each phase that it changes; the A/A arm (no swap) counts in none.
     const three = [sw("verifier-model"), sw("verifier-effort"), sw("verifier-model", "verifier-effort")];
     expect(swapLimit(three)).toBe("Refused: 3 swap arms change the verify phase. C2 allows at most 2 on one control.");
@@ -521,7 +521,7 @@ describe("block order and arm states (measurement.md B2)", () => {
       block: { b: 1, blocks: 2, finalLevel: 0.9 },
     });
     // A plan.json made before the goal field: goal gain, and a variant arm is no swap arm.
-    expect(armJudge([{ variants: ["architecture"] }], 0, 2, 2)).toEqual({
+    expect(armJudge([{ variants: ["lists2"] }], 0, 2, 2)).toEqual({
       final: true,
       level: 0.9,
       goal: "gain",
@@ -536,7 +536,7 @@ describe("block order and arm states (measurement.md B2)", () => {
       effort: "medium",
       design: null,
       control: { cases: "h", count: 2 },
-      arms: [{ part: "arm1", name: "architecture@all", variants: ["architecture"], class: "arms" as const, cases: "h", count: 2 }],
+      arms: [{ part: "arm1", name: "lists2@all", variants: ["lists2"], class: "arms" as const, cases: "h", count: 2 }],
     };
     expect(planRefusal(key, key)).toBeNull();
     expect(planRefusal(key, { ...key, model: null })).toBeNull();
@@ -549,7 +549,7 @@ describe("block order and arm states (measurement.md B2)", () => {
       "Refused: the wave in this folder ran --advisor off, but this command has no --advisor.",
     );
     expect(planRefusal(key, { ...key, design: "d" })).toContain("another --design set");
-    expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: architecture@all");
+    expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: lists2@all");
     // C0.1: a plan.json made before the goal field reads as goal gain with no swap.
     const arm = key.arms[0] as (typeof key.arms)[number];
     const gain = { ...key, arms: [{ ...arm, goal: "gain" as const, swaps: [] }] };
@@ -609,7 +609,7 @@ describe("block order and arm states (measurement.md B2)", () => {
     expect(error(["1=cheaper"], ["1=model:sonnet", "1=model:haiku"])).toBe("--swap: arm 1 has more than one model swap.");
     const o = parseMeasure([
       "--arms",
-      "architecture@all,obligations@all",
+      "lists2@all,obligations@all",
       "--blocks",
       "2",
       "--results",
@@ -620,7 +620,7 @@ describe("block order and arm states (measurement.md B2)", () => {
       "2=verifier-effort:low",
     ]);
     expect("error" in o ? o.error : o.goals).toEqual(["gain", "cheaper"]);
-    expect(parseMeasure(["--arms", "architecture@all", "--blocks", "2", "--results", "r", "--goal", "2=gain"])).toEqual({
+    expect(parseMeasure(["--arms", "lists2@all", "--blocks", "2", "--results", "r", "--goal", "2=gain"])).toEqual({
       error: "--goal 2=gain: give the arm number 1 to 1, then =.",
     });
   });
@@ -741,7 +741,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const host = caseFile("wave-host", [nat.host]);
       // The steps print case IDs: the output guard replaces each one.
       const { deps, calls } = standIns({ leak: true });
-      const arms = `architecture@all,obligations@all,show-unsure@all,what-else@in:${host}`;
+      const arms = `lists2@all,obligations@all,show-unsure@all,what-else@in:${host}`;
       const { code, text } = await capture(() => main(argv(results, arms), deps));
       expect(code).toBe(0);
       const controlFile = fileIn(join(results, "control"));
@@ -749,10 +749,10 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       expect(r.map((c) => `${c.part}#${c.repeat}`)).toEqual([
         "control#1",
         "arm2-obligations#1",
-        "arm1-architecture#1",
+        "arm1-lists2#1",
         "arm4-what-else#1",
         "arm4-what-else#2",
-        "arm1-architecture#2",
+        "arm1-lists2#2",
         "control#2",
         "arm2-obligations#2",
       ]);
@@ -766,10 +766,10 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         "control",
         "arm2-obligations",
         "arm3-show-unsure",
-        "arm1-architecture",
+        "arm1-lists2",
         "arm4-what-else",
         "arm4-what-else",
-        "arm1-architecture",
+        "arm1-lists2",
         "control",
         "arm2-obligations",
         "arm3-show-unsure",
@@ -798,7 +798,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         control: { cases: casesHash(ids), count: 2 },
       });
       expect(plan.arms.map((a) => [a.name, a.class, a.count])).toEqual([
-        ["architecture@all", "arms", 2],
+        ["lists2@all", "arms", 2],
         ["obligations@all", "replay", 2],
         ["show-unsure@all", "rescore", 2],
         ["what-else@in", "addon", 1],
@@ -830,19 +830,19 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const results = folder("limit");
       let cut = true;
       const s1 = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 && cut });
-      const first = await capture(() => main(argv(results, "architecture@all,obligations@all"), s1.deps));
+      const first = await capture(() => main(argv(results, "lists2@all,obligations@all"), s1.deps));
       expect(first.code).toBe(3);
       expect(first.text).toContain("The usage limit is reached: control, block 2, step run. The state is saved.");
       expect(steps(results)).toEqual({ control: "running(2)", arm1: "ran(2)", arm2: "next(2)" });
       cut = false;
       const s2 = standIns();
-      const second = await capture(() => main(argv(results, "architecture@all,obligations@all"), s2.deps));
+      const second = await capture(() => main(argv(results, "lists2@all,obligations@all"), s2.deps));
       expect(second.code).toBe(0);
       expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}${c.resume ? " resume" : ""}`)).toEqual([
         "control#2 resume",
         "arm2-obligations#2 resume",
       ]);
-      expect(s2.calls.filter((c) => c.kind === "label").map((c) => c.part)).toEqual(["arm1-architecture", "control", "arm2-obligations"]);
+      expect(s2.calls.filter((c) => c.kind === "label").map((c) => c.part)).toEqual(["arm1-lists2", "control", "arm2-obligations"]);
       const control = read(fileIn(join(results, "control")));
       expect(control.runs.every(keptRun)).toBe(true);
       expect(control.runs.length).toBe(4);
@@ -856,15 +856,15 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     "a usage limit of eval:label (exit 3) saves ran(b); the rerun labels again and runs no case",
     async () => {
       const results = folder("label-limit");
-      const s1 = standIns({ labelCode: (part, n) => (part === "arm1-architecture" && n === 2 ? 3 : 0) });
-      const first = await capture(() => main(argv(results, "architecture@all"), s1.deps));
+      const s1 = standIns({ labelCode: (part, n) => (part === "arm1-lists2" && n === 2 ? 3 : 0) });
+      const first = await capture(() => main(argv(results, "lists2@all"), s1.deps));
       expect(first.code).toBe(3);
-      expect(first.text).toContain("The usage limit is reached: arm 1 architecture@all, block 1, step label.");
+      expect(first.text).toContain("The usage limit is reached: arm 1 lists2@all, block 1, step label.");
       expect(steps(results)).toEqual({ control: "labelled(1)", arm1: "ran(1)" });
       const s2 = standIns();
-      expect((await capture(() => main(argv(results, "architecture@all"), s2.deps))).code).toBe(0);
-      expect(s2.calls.slice(0, 1)).toEqual([{ kind: "label", part: "arm1-architecture" }]);
-      expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual(["arm1-architecture#2", "control#2"]);
+      expect((await capture(() => main(argv(results, "lists2@all"), s2.deps))).code).toBe(0);
+      expect(s2.calls.slice(0, 1)).toEqual([{ kind: "label", part: "arm1-lists2" }]);
+      expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual(["arm1-lists2#2", "control#2"]);
     },
     SLOW,
   );
@@ -880,20 +880,20 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         let n = 0;
         // plan.json and its check take the first two calls. Block 2 sees the change.
         const s = standIns({ checkout: () => (++n <= 2 ? { commit: "abc123", dirty: false } : change) });
-        const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
+        const { code, text } = await capture(() => main(argv(results, "lists2@all"), s.deps));
         expect(code).toBe(2);
         expect(text).toContain("Refused: the wave runs at commit abc123, but the checkout is at");
         expect(runs(s.calls).map((c) => c.repeat)).toEqual([1, 1]);
         expect(steps(results)).toEqual({ control: "next(2)", arm1: "next(2)" });
         // The rerun at the changed checkout is refused before any run.
         const again = standIns({ checkout: () => change });
-        expect((await capture(() => main(argv(results, "architecture@all"), again.deps))).code).toBe(2);
+        expect((await capture(() => main(argv(results, "lists2@all"), again.deps))).code).toBe(2);
         expect(again.calls).toEqual([]);
       }
       const results = folder("cli");
       let k = 0;
       const s = standIns({ version: () => (++k > 1 ? "2.1.301" : "2.1.300") });
-      const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
+      const { code, text } = await capture(() => main(argv(results, "lists2@all"), s.deps));
       expect(code).toBe(0);
       expect(text).toContain("Warning: the wave started with CLI 2.1.300. Block 2 runs CLI 2.1.301.");
     },
@@ -904,7 +904,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     const results = folder("tracked");
     let n = 0;
     const s = standIns({ checkout: () => ({ commit: "abc123", dirty: ++n > 1 }) });
-    const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
+    const { code, text } = await capture(() => main(argv(results, "lists2@all"), s.deps));
     expect(code).toBe(2);
     expect(text).toContain("Refused: the results folder changes the git state of this checkout.");
     expect(existsSync(join(results, "plan.json"))).toBe(false);
@@ -918,14 +918,14 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("mismatch");
       const s = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
-      expect((await capture(() => main(argv(results, "architecture@all"), s.deps))).code).toBe(3);
+      expect((await capture(() => main(argv(results, "lists2@all"), s.deps))).code).toBe(3);
       const host = caseFile("mismatch-host", [nat.host]);
       const variants = [
-        argv(results, "architecture@all").map((x) => (x === "2" ? "3" : x)),
-        argv(results, "architecture@all", ["--effort", "high"]),
-        argv(results, "architecture@all").map((x) => (x === "opus" ? "sonnet" : x)),
+        argv(results, "lists2@all").map((x) => (x === "2" ? "3" : x)),
+        argv(results, "lists2@all", ["--effort", "high"]),
+        argv(results, "lists2@all").map((x) => (x === "opus" ? "sonnet" : x)),
         argv(results, "spec-focus@all"),
-        argv(results, `architecture@in:${host}`),
+        argv(results, `lists2@in:${host}`),
       ];
       for (const a of variants) {
         const again = standIns();
@@ -943,22 +943,22 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     mkdirSync(results);
     writeFileSync(join(results, "stored.json"), JSON.stringify(synth(ids, [], 1)));
     const s = standIns();
-    const real = await capture(() => main(argv(results, "architecture@all"), s.deps));
+    const real = await capture(() => main(argv(results, "lists2@all"), s.deps));
     expect(real.code).toBe(2);
     expect(real.text).toContain(
       "Refused: the results folder holds 1 result file that this wave did not make. New runs never pool with stored runs.",
     );
     expect(s.calls).toEqual([]);
-    const dry = await capture(() => main(["--arms", "architecture@all", "--blocks", "2", "--results", results], s.deps));
+    const dry = await capture(() => main(["--arms", "lists2@all", "--blocks", "2", "--results", results], s.deps));
     expect(dry.code).toBe(2);
     expect(dry.text).toContain("Refused: the results folder holds 1 result file");
     // A stored file copied into the folder of the control after the plan: it is older than plan.json.
     const cut = folder("foreign-cut");
     const s1 = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
-    expect((await capture(() => main(argv(cut, "architecture@all"), s1.deps))).code).toBe(3);
+    expect((await capture(() => main(argv(cut, "lists2@all"), s1.deps))).code).toBe(3);
     writeFileSync(join(cut, "control", "old.json"), JSON.stringify(synth(ids, [], 1, "2026-01-01T00:00:00.000Z")));
     const s2 = standIns();
-    const again = await capture(() => main(argv(cut, "architecture@all"), s2.deps));
+    const again = await capture(() => main(argv(cut, "lists2@all"), s2.deps));
     expect(again.code).toBe(2);
     expect(again.text).toContain("Refused: the results folder holds 1 result file");
     expect(s2.calls).toEqual([]);
@@ -969,16 +969,16 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("stop");
       const host = caseFile("stop-host", [nat.host]);
-      // architecture costs 3 times the control: fail-cost after block 1 with the real verdict, which needs MIN_GROUPS PR groups.
+      // lists2 costs 3 times the control: fail-cost after block 1 with the real verdict, which needs MIN_GROUPS PR groups.
       process.env.REVIEW_LOOP_EVAL_LOCAL = wideSet();
       try {
-        const s = standIns({ cost: { architecture: 3 } });
-        const arms = `architecture@all,spec-focus@in:${host}`;
+        const s = standIns({ cost: { lists2: 3 } });
+        const arms = `lists2@all,spec-focus@in:${host}`;
         const { code, text } = await capture(() => main(argv(results, arms), s.deps));
         expect(code).toBe(0);
         expect(runs(s.calls).map((c) => `${c.part}#${c.repeat}:${c.cases}`)).toEqual([
           `control#1:${MIN_GROUPS}`,
-          `arm1-architecture#1:${MIN_GROUPS}`,
+          `arm1-lists2#1:${MIN_GROUPS}`,
           "arm2-spec-focus#1:1",
           "arm2-spec-focus#2:1",
           `control#2:${MIN_GROUPS}`,
@@ -988,7 +988,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
           arm1: "stopped(fail-cost, block 1)",
           arm2: "final(not-measured, block 2)",
         });
-        expect(text).toContain("[block 1/2] arm 1 architecture@all: verdict fail-cost, stopped(fail-cost, block 1)");
+        expect(text).toContain("[block 1/2] arm 1 lists2@all: verdict fail-cost, stopped(fail-cost, block 1)");
         // A13: the stop before the final block reads the 95% interval.
         expect(text).toContain("c (variant over control run cost): 3.00, 95% interval 3.00 to 3.00");
         expect(stateOf(results).verdicts.map((v) => [v.part, v.b, v.state])).toEqual([
@@ -999,7 +999,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", results], s.deps));
         expect(dry.code).toBe(2);
         expect(dry.text).toContain(
-          "Saved state: control final(done, block 2); arm 1 architecture@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
+          "Saved state: control final(done, block 2); arm 1 lists2@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
         );
         expect(dry.text).toContain(
           "Open label work: 0 matcher chunk pairs or more, 0 findings without a judge label, 0 cases without calibration.",
@@ -1027,7 +1027,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
             : { state: "inconclusive", why: "Not final.", text: "Verdict: inconclusive." };
         },
       });
-      expect((await capture(() => main(argv(results, "architecture@all", ["--no-design-waiver", "A free pilot."]), s.deps))).code).toBe(0);
+      expect((await capture(() => main(argv(results, "lists2@all", ["--no-design-waiver", "A free pilot."]), s.deps))).code).toBe(0);
       expect(finals).toEqual([false, true]);
       expect(waivers).toEqual(["A free pilot.", "A free pilot."]);
       expect(steps(results).arm1).toBe("final(pass, block 2)");
@@ -1046,7 +1046,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
           return { state: "inconclusive", why: "Open.", text: "Verdict: inconclusive." };
         },
       });
-      const three = argv(results, "architecture@all").map((x) => (x === "2" ? "3" : x));
+      const three = argv(results, "lists2@all").map((x) => (x === "2" ? "3" : x));
       expect((await capture(() => main(three, s.deps))).code).toBe(0);
       expect(levels).toEqual([0.95, 0.95, 0.9]);
     },
@@ -1058,7 +1058,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("goal");
       const more = ["--goal", "2=cheaper", "--swap", "2=verifier-model:sonnet"];
-      const arms = "architecture@all,@all";
+      const arms = "lists2@all,@all";
       const s = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
       const first = await capture(() => main(argv(results, arms, more), s.deps));
       expect(first.code).toBe(3);
@@ -1211,14 +1211,14 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const s = standIns({
         verdict: () => ({ state: "inconclusive", why: "Stopped for futility at block 1.", futile: 1, text: "Verdict: inconclusive." }),
       });
-      const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
+      const { code, text } = await capture(() => main(argv(results, "lists2@all"), s.deps));
       expect(code).toBe(0);
       expect(steps(results)).toEqual({ control: "final(done, block 1)", arm1: "stopped(inconclusive, block 1)" });
       expect(runs(s.calls).map((c) => [c.part, c.repeat])).toEqual([
         ["control", 1],
-        ["arm1-architecture", 1],
+        ["arm1-lists2", 1],
       ]);
-      expect(text).toContain("arm 1 architecture@all: stopped(inconclusive, block 1). Stopped for futility at block 1.");
+      expect(text).toContain("arm 1 lists2@all: stopped(inconclusive, block 1). Stopped for futility at block 1.");
     },
     SLOW,
   );
@@ -1226,11 +1226,11 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
   test("C1 and C2 refusals before any run: a swap or goal cheaper on a variant arm, and 3 swap arms in one phase", async () => {
     const dry = (arms: string, more: string[]) =>
       capture(() => main(["--arms", arms, "--blocks", "2", "--results", folder("refuse"), ...more], standIns().deps));
-    const swap = await dry("architecture@all", ["--swap", "1=model:sonnet"]);
+    const swap = await dry("lists2@all", ["--swap", "1=model:sonnet"]);
     expect(swap.code).toBe(2);
-    expect(swap.text).toBe("Refused: arm 1 architecture@all: a swap needs an arm without a variant (C2).");
-    expect((await dry("architecture@all", ["--goal", "1=cheaper"])).text).toBe(
-      "Refused: arm 1 architecture@all: goal cheaper needs an arm without a variant (C1).",
+    expect(swap.text).toBe("Refused: arm 1 lists2@all: a swap needs an arm without a variant (C2).");
+    expect((await dry("lists2@all", ["--goal", "1=cheaper"])).text).toBe(
+      "Refused: arm 1 lists2@all: goal cheaper needs an arm without a variant (C1).",
     );
     const three = await dry("@all,@all,@all", [
       ...["--swap", "1=verifier-model:sonnet", "--swap", "2=verifier-model:haiku", "--swap", "3=verifier-effort:high"],
@@ -1290,10 +1290,10 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     ).d;
     if (!d) throw new Error("no d");
     const v = d.mustFinds * ((d.high - d.low) / 3.29) ** 2;
-    const wide = await dry("architecture@all", ["--v-from", file]);
+    const wide = await dry("lists2@all", ["--v-from", file]);
     expect(wide.code).toBe(2);
     expect(wide.text).toBe(
-      `Refused: C5 check, arm 1 architecture@all: V ${v.toFixed(3)} (1 against 1, from --v-from), M 4, 2 blocks: 1.645 × SE_B = ${(1.645 * Math.sqrt(v / 8) * 100).toFixed(1)} pts. It is above 6 pts, so the arm cannot show a gain. Give it more cases or blocks.`,
+      `Refused: C5 check, arm 1 lists2@all: V ${v.toFixed(3)} (1 against 1, from --v-from), M 4, 2 blocks: 1.645 × SE_B = ${(1.645 * Math.sqrt(v / 8) * 100).toFixed(1)} pts. It is above 6 pts, so the arm cannot show a gain. Give it more cases or blocks.`,
     );
     // Another class has a smaller V; a cheaper arm has no such check.
     const replay = await dry("obligations@all", ["--v-from", file]);
@@ -1303,7 +1303,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     expect((await dry("@all", ["--goal", "1=cheaper", "--v-from", file])).text).not.toMatch(/Note:|C5 check/);
     const one = join(TMP, "v-from-one.json");
     writeFileSync(one, JSON.stringify({ ...stored, runs: stored.runs.filter((x) => x.repeat === 1) }));
-    expect((await dry("architecture@all", ["--v-from", one])).text).toBe(
+    expect((await dry("lists2@all", ["--v-from", one])).text).toBe(
       "Refused: --v-from needs a result with 2 repeats whose A/A gives an interval of d (C5).",
     );
   });
@@ -1325,7 +1325,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
             return { state: "inconclusive", why: "Open.", text: "Verdict: inconclusive." };
           },
         });
-        expect((await capture(() => main(argv(results, "architecture@all", ["--design", design]), s.deps))).code).toBe(0);
+        expect((await capture(() => main(argv(results, "lists2@all", ["--design", design]), s.deps))).code).toBe(0);
         expect(seen).toEqual([[EXTRA[0], EXTRA[1]].sort(), [EXTRA[0], EXTRA[1]].sort()] as string[][]);
         // plan.json keeps the hash of the IDs of the design file.
         expect(read<Plan>(join(results, "plan.json")).design).toBe(casesHash(["other-case", EXTRA[0] as string]));
@@ -1371,21 +1371,21 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const [a, b] = ids as [string, string];
       let n = 0;
       // The first call of block 2 fails case b of repeat 2. The second call runs it again.
-      const s1 = standIns({ fail: (c, id, k) => c.part === "arm1-architecture" && c.repeat === 2 && id === b && k === 2 && ++n === 1 });
-      const r1 = await capture(() => main(argv(once, "architecture@all"), s1.deps));
+      const s1 = standIns({ fail: (c, id, k) => c.part === "arm1-lists2" && c.repeat === 2 && id === b && k === 2 && ++n === 1 });
+      const r1 = await capture(() => main(argv(once, "lists2@all"), s1.deps));
       expect(r1.code).toBe(0);
       expect(runs(s1.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual([
         "control#1",
-        "arm1-architecture#1",
-        "arm1-architecture#2",
-        "arm1-architecture#2",
+        "arm1-lists2#1",
+        "arm1-lists2#2",
+        "arm1-lists2#2",
         "control#2",
       ]);
-      expect(read(fileIn(join(once, "arm1-architecture"))).runs.every(keptRun)).toBe(true);
+      expect(read(fileIn(join(once, "arm1-lists2"))).runs.every(keptRun)).toBe(true);
 
       const twice = folder("final-twice");
       const s2 = standIns({ fail: (c, id, k) => c.part === "control" && id === a && k === 2 });
-      const r2 = await capture(() => main(argv(twice, "architecture@all"), s2.deps));
+      const r2 = await capture(() => main(argv(twice, "lists2@all"), s2.deps));
       expect(r2.code).toBe(0);
       expect(
         runs(s2.calls)
@@ -1396,7 +1396,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       // A failed run of an earlier block waits for the next block.
       const early = folder("early");
       const s3 = standIns({ fail: (c, id, k) => c.repeat === 1 && c.part === "control" && id === a && k === 1 });
-      const r3 = await capture(() => main(argv(early, "architecture@all"), s3.deps));
+      const r3 = await capture(() => main(argv(early, "lists2@all"), s3.deps));
       expect(
         runs(s3.calls)
           .filter((c) => c.part === "control")
@@ -1504,8 +1504,7 @@ describe("a stored control (--control and --extend)", () => {
     async () => {
       const files = [save("control", stored()), save("more", stored(4, [ids[0] as string]))];
       const results = folder("arm");
-      const args = (more: string[], control = files.join(",")) =>
-        cmd(results, 4, ["--arms", "architecture@all", "--control", control, ...more]);
+      const args = (more: string[], control = files.join(",")) => cmd(results, 4, ["--arms", "lists2@all", "--control", control, ...more]);
       const seen: unknown[] = [];
       const s = standIns({
         like: stored(),
@@ -1518,14 +1517,14 @@ describe("a stored control (--control and --extend)", () => {
       });
       expect((await capture(() => main(args(["--optional", "1"]), s.deps))).code).toBe(3);
       expect(s.calls.map((c) => `${c.kind} ${c.part}#${c.repeat ?? ""}`)).toEqual([
-        "run arm1-architecture#1",
+        "run arm1-lists2#1",
         // Block 1 labels each file of the control.
         `label ${basename(dirname(files[0] as string))}#`,
         `label ${basename(dirname(files[1] as string))}#`,
-        "label arm1-architecture#",
-        "run arm1-architecture#2",
-        "label arm1-architecture#",
-        "run arm1-architecture#3",
+        "label arm1-lists2#",
+        "run arm1-lists2#2",
+        "label arm1-lists2#",
+        "run arm1-lists2#3",
       ]);
       const block = (b: number) => ({ b, blocks: 4, finalLevel: 0.9, control: 6 });
       expect(seen).toEqual([1, 2].map((b) => [[6, 2], [b, b], "arms", true, block(b)]));
@@ -1551,7 +1550,7 @@ describe("a stored control (--control and --extend)", () => {
   );
 
   test("the refusals: each setting of the stored control that differs, before any run and with a clear text", async () => {
-    const base = ["--arms", "architecture@all"];
+    const base = ["--arms", "lists2@all"];
     const refused = async (
       r: EvalResult,
       want: string,
@@ -1599,7 +1598,7 @@ describe("a stored control (--control and --extend)", () => {
       "Refused: the stored control ran set fingerprint ffffffffffff, but this run has",
     );
     await refused(stored(), "A and B gave the reviewer different case names: naming 1 and 2.", {
-      more: ["--arms", "architecture@all", "--control-range", "x"],
+      more: ["--arms", "lists2@all", "--control-range", "x"],
       mix: stored(2, ids, { naming: undefined }),
     });
     await refused(
@@ -1632,7 +1631,7 @@ describe("a stored control (--control and --extend)", () => {
     });
     await refused(stored(2, ids, { dirty: true }), "Refused: the stored control ran at commit abc123 with uncommitted changes.");
     // The arms.
-    await refused(stored(2, ids.slice(0, 1)), "Refused: arm 1 architecture@all has 1 case without a run in the stored control.");
+    await refused(stored(2, ids.slice(0, 1)), "Refused: arm 1 lists2@all has 1 case without a run in the stored control.");
     await refused(stored(), "goal cheaper needs a control of the same wave (C1).", { more: ["--arms", "@all", "--goal", "1=cheaper"] });
     await refused(stored(), "only a variant can be an optional switch.", { more: ["--arms", "@all", "--optional", "1"] });
     await refused(
@@ -1720,7 +1719,7 @@ describe("a stored control (--control and --extend)", () => {
     async () => {
       const results = folder("range");
       const args = cmd(results, 1, [
-        ...["--arms", "architecture@all", "--control", save("control", stored())],
+        ...["--arms", "lists2@all", "--control", save("control", stored())],
         ...["--control-range", "Only a new variant."],
       ]);
       const { code, text } = await capture(() => main(args, standIns({ like: stored(), changed: ["src/a.ts"] }).deps));
@@ -1746,10 +1745,10 @@ describe("a stored control (--control and --extend)", () => {
         return code;
       };
       const { code, text } = await capture(() =>
-        main(cmd(folder("model"), 2, ["--arms", "architecture@all", "--control", save("control", like)]), s.deps),
+        main(cmd(folder("model"), 2, ["--arms", "lists2@all", "--control", save("control", like)]), s.deps),
       );
       expect(code).toBe(2);
-      expect(text).toContain("Refused: arm 1 architecture@all ran model claude-next, but the stored control ran opus.");
+      expect(text).toContain("Refused: arm 1 lists2@all ran model claude-next, but the stored control ran opus.");
       expect(runs(s.calls)).toHaveLength(1);
     },
     SLOW,
@@ -1805,18 +1804,7 @@ describe("a stored control (--control and --extend)", () => {
     const half = 1.645 * Math.sqrt((v * (1 / 3 + 1 / 4)) / (2 * 4));
     const { text } = await capture(() =>
       main(
-        [
-          "--arms",
-          "architecture@all",
-          "--blocks",
-          "4",
-          "--results",
-          folder("power"),
-          "--control",
-          `${control},${more}`,
-          "--v-from",
-          control,
-        ],
+        ["--arms", "lists2@all", "--blocks", "4", "--results", folder("power"), "--control", `${control},${more}`, "--v-from", control],
         standIns().deps,
       ),
     );
@@ -1829,15 +1817,15 @@ describe("a stored control (--control and --extend)", () => {
       return "error" in o ? o.error : null;
     };
     expect(error("--extend")).toBe("--extend needs --control and takes no --arms.");
-    expect(error("--extend", "--control", "a.json", "--arms", "architecture@all")).toBe("--extend needs --control and takes no --arms.");
+    expect(error("--extend", "--control", "a.json", "--arms", "lists2@all")).toBe("--extend needs --control and takes no --arms.");
     expect(error("--control", "a.json")).toBe("--arms, --blocks, and --results are required.");
-    expect(error("--arms", "architecture@all", "--control", "a.json,a.json")).toBe("--control names a file more than once.");
-    expect(error("--arms", "architecture@all", "--control-range", "x")).toBe("--control-range needs a reason and --control.");
-    expect(error("--arms", "architecture@all", "--control", "a.json", "--control-range", " ")).toBe(
+    expect(error("--arms", "lists2@all", "--control", "a.json,a.json")).toBe("--control names a file more than once.");
+    expect(error("--arms", "lists2@all", "--control-range", "x")).toBe("--control-range needs a reason and --control.");
+    expect(error("--arms", "lists2@all", "--control", "a.json", "--control-range", " ")).toBe(
       "--control-range needs a reason and --control.",
     );
-    expect(error("--arms", "architecture@all", "--optional", "2")).toBe("--optional 2: give the arm number 1 to 1.");
-    expect(parseMeasure(["--blocks", "2", "--results", "r", "--arms", "architecture@all,handoff@all", "--optional", "2"])).toMatchObject({
+    expect(error("--arms", "lists2@all", "--optional", "2")).toBe("--optional 2: give the arm number 1 to 1.");
+    expect(parseMeasure(["--blocks", "2", "--results", "r", "--arms", "lists2@all,spec-focus@all", "--optional", "2"])).toMatchObject({
       optional: [false, true],
       control: [],
       extend: false,

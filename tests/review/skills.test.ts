@@ -237,7 +237,7 @@ describe("skill prompts and profiles", () => {
         "security2",
         "security2-verify",
         "refute-issue",
-        "handoff",
+        "spec-focus",
         "classes",
         "parts",
         "minor-fold",
@@ -246,7 +246,7 @@ describe("skill prompts and profiles", () => {
     };
     json(join(dir, "config.json"), { baseUrl: "https://example.test", userSlug: "me", notifications: false, profiles: [stored] });
     const read = readConfig(dir)?.profiles?.find((p) => p.id === general.id);
-    expect(read).toEqual({ ...general, variants: ["handoff"] });
+    expect(read).toEqual({ ...general, variants: ["spec-focus"] });
   });
 
   test("the profile schema dedupes skills and refuses bad IDs", () => {

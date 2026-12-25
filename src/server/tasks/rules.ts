@@ -14,12 +14,6 @@ export const DEFAULT_TASK_RULES: TaskRule[] = (["branch", "title", "description"
   pattern: String.raw`[A-Z][A-Z0-9]+-\d+`,
 }));
 
-// docs/plans/review-v2/line-history.md section 2.5: the project filter of the "Task keys" lines of rl-git. undefined: a rule without
-// keys allows every key, so no filter applies. The worker reads an empty keys list as "no key", and so does the union. With no rule,
-// no key is a task key, so the list is empty.
-export const ruleProjects = (rules: readonly TaskRule[] = DEFAULT_TASK_RULES): string[] | undefined =>
-  rules.every((r) => r.keys) ? [...new Set(rules.flatMap((r) => r.keys ?? []))] : undefined;
-
 // D9: the union of all rules, in rule order, deduped, at most MAX_TASKS (limits.md decision 2).
 export const MAX_TASKS = 50;
 export const BUDGET_MS = 100;

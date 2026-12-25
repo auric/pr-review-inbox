@@ -17,7 +17,6 @@ import { PROFILES_VERSION, writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
 import { removePathSync } from "../../src/server/remove";
 import {
-  GIT_SERVER,
   type ListTools,
   type Profile,
   profileOf,
@@ -33,7 +32,6 @@ import { createClaudeRunner, type RunOutcome } from "../../src/server/review/cla
 import type { Stack, StackPr } from "../../src/server/review/context-files";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
-import { LINE_HISTORY_TOOL } from "../../src/server/review/git-mcp";
 import { saveInstructionSettings } from "../../src/server/review/instructions";
 import { createReviewJobs, RECHECK_POSTED, type ReviewJobs, type ReviewJobsOptions, type Runner } from "../../src/server/review/jobs";
 import { openedFiles } from "../../src/server/review/judge";
@@ -360,9 +358,10 @@ export function evalProfile(o: Options) {
 export const callsDir = (result: string) => result.replace(/\.json$/, ".calls");
 type Recorded = { kind: "find" | "verify" | "recheck"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
-// variants "recheck", "recheck-plain", "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
+// variants "verify-first", "recheck", "recheck-plain", "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
-  ...(["obligations", "request-scope", "show-unsure", "verify-first"] satisfies Variant[]),
+  ...(["obligations", "request-scope", "show-unsure"] satisfies Variant[]),
+  "verify-first",
   "recheck",
   "recheck-plain",
   "verify-scope",
@@ -416,7 +415,7 @@ export function replayRefusal(rec: EvalResult, o: Options, profile: Profile): st
   if ((rec.set ?? "v1") !== o.set) return `${it}: the recording ran set ${rec.set ?? "v1"}, but this run has set ${o.set}.`;
   if (o.repeat > rec.repeat) return `${it}: the recording has ${rec.repeat} repeats, but this run asks for ${o.repeat}.`;
   // thorough-review.md section 9: the recorder numbers a salvage call of "twice" in end order, so a replay can read the wrong call.
-  // "twice-small" runs the same two arms on a small diff.
+  // A recording of the removed variant "twice-small" has the same two arms on a small diff.
   const twice = (v: unknown) => Array.isArray(v) && (v.includes("twice") || v.includes("twice-small"));
   if (twice(rec.profile.variants) || twice(profile.variants))
     return `${it}: a Thorough review (variant twice or twice-small) cannot replay. Its salvage calls have no stable order.`;
@@ -496,25 +495,19 @@ export async function checkoutState() {
   }
 }
 
-// The CLI names an MCP tool mcp__<server key>__<tool>. jobs.ts registers the git server under the key GIT_SERVER.
-const LINE_HISTORY = `mcp__${GIT_SERVER}__${LINE_HISTORY_TOOL}`;
-
 // docs/plans/review-v3.md WP-V13: the rl-reviewer calls and the files that the finder opened (judge.ts openedFiles). The verify
-// phase does not count. line-history-probe-plan-2026-12-19.md WP-LHM2: lineHistory counts the git_line_history calls per phase.
+// phase does not count.
 export function runFacts(events: RunEvent[]): {
   agentCalls: number;
   opened: string[];
   toolsPerCall: number;
-  lineHistory: { find: number; check: number };
 } {
   const find = events.filter((e) => eventPhase(e) === "find");
   const calls = find.filter((e) => e.tool === "Agent" && e.agent === REVIEWER);
-  const history = (phase: "find" | "check") => events.filter((e) => e.tool === LINE_HISTORY && eventPhase(e) === phase).length;
   return {
     agentCalls: calls.length,
     opened: [...openedFiles(find)].sort(),
     toolsPerCall: Math.max(0, ...calls.map((c) => find.filter((e) => e.parent === c.id).length)),
-    lineHistory: { find: history("find"), check: history("check") },
   };
 }
 
@@ -1087,7 +1080,6 @@ async function runCase(
           }),
           ...(r.summary?.runs !== undefined && { runs: r.summary.runs }),
           ...(r.summary?.whatElse !== undefined && { whatElse: r.summary.whatElse }),
-          ...(r.summary?.twiceSmall !== undefined && { twiceSmall: r.summary.twiceSmall }),
           ...(r.summary?.unreadFiles !== undefined && { unreadFiles: r.summary.unreadFiles }),
           ...runFacts(d.events),
           ...(rr && { resolves, answerCloses }),
@@ -1390,11 +1382,7 @@ export async function main(argv: string[]): Promise<number> {
           : "";
         const error = !run.error ? "" : o.ordinals ? " (an error: the result file holds it)" : ` (${run.error})`;
         const mention = run.mentioned === undefined ? "" : `, mention ${run.mentioned ? "yes" : "no"}`;
-        const lh = run.lineHistory;
-        const history = lh && lh.find + lh.check ? `, line history ${lh.find} find + ${lh.check} check` : "";
-        console.log(
-          `[${n}/${total}] ${name(c.id)} #${repeat}: ${run.status}${time}, ${shown} shown, ${recall}${mention}${history}${error}${gaps}`,
-        );
+        console.log(`[${n}/${total}] ${name(c.id)} #${repeat}: ${run.status}${time}, ${shown} shown, ${recall}${mention}${error}${gaps}`);
       }
     console.log(`\n${summaryText(result, score(result), name)}\nResult: ${file}`);
     return stopping ? 130 : 0;

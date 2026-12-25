@@ -169,7 +169,7 @@ const quiet = async (f: () => Promise<number>) => {
 const control = result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 1)]));
 const costly = result(
   CASES.map((c) => run(c.id, 1, 3)),
-  ["architecture"],
+  ["lists2"],
 );
 
 describe("entryOf and write (measurement.md B4)", () => {
@@ -201,9 +201,9 @@ describe("entryOf and write (measurement.md B4)", () => {
     expect(entryOf(e, "inconclusive", { source: "wave", date: DATE, goal: "gain" })).toEqual(plain);
     const futile = entryOf(e, "inconclusive", { source: "wave", date: DATE, goal: "target", slice: "large", futility: 1 });
     expect(futile).toMatchObject({ goal: "target", slice: "large", futility: 1 });
-    expect(verdictsFile.parse({ architecture: futile }).architecture).toEqual(futile);
-    expect(entryLine("architecture", futile)).toContain(", goal target on the large slice, class arms,");
-    expect(entryLine("architecture", futile)).toEndWith(". Stopped for futility at block 1.");
+    expect(verdictsFile.parse({ lists2: futile }).lists2).toEqual(futile);
+    expect(entryLine("lists2", futile)).toContain(", goal target on the large slice, class arms,");
+    expect(entryLine("lists2", futile)).toEndWith(". Stopped for futility at block 1.");
     expect(entryText(futile)).toContain(
       ": gain not proven yet. The measurement stopped after block 1 because the result could not reach the limit.",
     );
@@ -214,15 +214,13 @@ describe("entryOf and write (measurement.md B4)", () => {
     const before = readFileSync(p.results, "utf8");
     const e = estimate({ r: control }, { r: costly }, "arms");
     const entry = entryOf(e, "fail-cost", { source: "stored", date: DATE });
-    write([{ variant: "architecture", entry, controlRepeats: 2 }], "verdict of architecture, stored files", p);
+    write([{ variant: "lists2", entry, controlRepeats: 2 }], "verdict of lists2, stored files", p);
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
-    expect(v).toEqual({ architecture: entry });
+    expect(v).toEqual({ lists2: entry });
     const results = readFileSync(p.results, "utf8");
     expect(results.startsWith(before.trimEnd())).toBe(true);
     const added = results.slice(before.trimEnd().length);
-    expect(added).toStartWith(
-      `\n\n### ${DATE}: verdict of architecture, stored files (eval:measure record)\n\n- architecture: fail-cost (`,
-    );
+    expect(added).toStartWith(`\n\n### ${DATE}: verdict of lists2, stored files (eval:measure record)\n\n- lists2: fail-cost (`);
     expect(added).toContain("c 3.00 (3.00 to 3.00) whole run");
     expect(added).toContain(`${CASES.length} cases, 1 variant repeat. Control repeats: 2.\n`);
     const ledger = readFileSync(p.ledger, "utf8");
@@ -241,7 +239,7 @@ describe("entryOf and write (measurement.md B4)", () => {
     expect(again.split(LEDGER_BEGIN).length).toBe(2);
     expect(again.split(LEDGER_END).length).toBe(2);
     const twice = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
-    expect(Object.keys(twice)).toEqual(["architecture", "twice"]);
+    expect(Object.keys(twice)).toEqual(["lists2", "twice"]);
     expect(again).toContain(ledgerBlock(twice));
     expect(again).toContain("- twice: not-measured (2026-12-02). Only a two-case pilot without labels ran.");
     expect(again).toContain("- what-else: no entry.");
@@ -270,10 +268,10 @@ describe("eval:measure record, stored files and not-measured", () => {
     const wrong = await quiet(() => main(["what-else", c, v], p, DATE));
     expect(wrong.code).toBe(2);
     expect(wrong.out).toContain("must add only what-else");
-    const ok = await quiet(() => main(["architecture", c, v], p, DATE));
+    const ok = await quiet(() => main(["lists2", c, v], p, DATE));
     expect(ok.code).toBe(0);
-    expect(ok.out).toContain("Recorded architecture: fail-cost.");
-    expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture?.state).toBe("fail-cost");
+    expect(ok.out).toContain("Recorded lists2: fail-cost.");
+    expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).lists2?.state).toBe("fail-cost");
     // The real repo files stay as they are: the CLI of measure.ts dispatches to record with the default paths only.
     const all = text(p);
     for (const id of CASES.map((x) => x.id)) expect(all).not.toContain(id);
@@ -288,13 +286,13 @@ describe("eval:measure record, stored files and not-measured", () => {
     expect(reasonRefusal("One two three four five six seven eight nine ten eleven twelve thirteen.")).toContain("12 words");
     expect(reasonRefusal("Two sentences. Here.")).toContain("one sentence");
     expect(reasonRefusal("Only a 2-case pilot ran.")).toContain("no digit");
-    const bad = await quiet(() => main(["handoff", "--not-measured", "no full stop"], p, DATE));
+    const bad = await quiet(() => main(["spec-focus", "--not-measured", "no full stop"], p, DATE));
     expect(bad.code).toBe(2);
     const unknown = await quiet(() => main(["nope", "--not-measured", "A reason."], p, DATE));
     expect(unknown.code).toBe(2);
-    const ok = await quiet(() => main(["handoff", "--not-measured", "The current eval sets cannot measure it."], p, DATE));
+    const ok = await quiet(() => main(["spec-focus", "--not-measured", "The current eval sets cannot measure it."], p, DATE));
     expect(ok.code).toBe(0);
-    expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).handoff).toEqual(
+    expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")))["spec-focus"]).toEqual(
       notMeasured("The current eval sets cannot measure it.", DATE),
     );
   });
@@ -304,11 +302,11 @@ describe("eval:measure record, stored files and not-measured", () => {
     const [c, v] = [join(RES, "stored", "c2.json"), join(RES, "stored", "v2.json")];
     save(c, control);
     save(v, costly);
-    expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
+    expect((await quiet(() => main(["lists2", c, v], p, DATE))).code).toBe(0);
     const before = text(p);
-    const r = await quiet(() => main(["architecture", "--not-measured", "The current eval sets cannot measure it."], p, DATE));
+    const r = await quiet(() => main(["lists2", "--not-measured", "The current eval sets cannot measure it."], p, DATE));
     expect(r.code).toBe(2);
-    expect(r.out).toContain("architecture has the measured state fail-cost");
+    expect(r.out).toContain("lists2 has the measured state fail-cost");
     expect(text(p)).toBe(before);
   });
 
@@ -334,12 +332,12 @@ describe("eval:measure record, stored files and not-measured", () => {
     const [c, v] = [join(RES, "stored", "c3.json"), join(RES, "stored", "v3.json")];
     save(c, control);
     save(v, costly);
-    expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
-    const measured = read().architecture;
-    expect((await quiet(() => main(["architecture", "--probe", probe], p, DATE))).code).toBe(0);
-    expect(read().architecture).toEqual({ ...measured, probe } as never);
-    expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
-    expect(read().architecture?.probe).toBe(probe);
+    expect((await quiet(() => main(["lists2", c, v], p, DATE))).code).toBe(0);
+    const measured = read().lists2;
+    expect((await quiet(() => main(["lists2", "--probe", probe], p, DATE))).code).toBe(0);
+    expect(read().lists2).toEqual({ ...measured, probe } as never);
+    expect((await quiet(() => main(["lists2", c, v], p, DATE))).code).toBe(0);
+    expect(read().lists2?.probe).toBe(probe);
   });
 
   test("--no-design-waiver needs a reason and no --design; stored files print it in the reason of the verdict", async () => {
@@ -348,22 +346,22 @@ describe("eval:measure record, stored files and not-measured", () => {
     // Both arms find no must-find at the same cost, with an empty label store: inconclusive.
     const runs = CASES.map((x) => run(x.id, 1, 1));
     save(c, { ...result(runs), fingerprint: "fp-flat" });
-    save(v, { ...result(runs, ["architecture"]), fingerprint: "fp-flat" });
+    save(v, { ...result(runs, ["lists2"]), fingerprint: "fp-flat" });
     mkdirSync(join(TMP, "local", "labels", "fp-flat"), { recursive: true });
     for (const bad of [[" "], ["A free pilot.", "--design", c]]) {
-      const r = await quiet(() => main(["architecture", c, v, "--no-design-waiver", ...bad], p, DATE));
+      const r = await quiet(() => main(["lists2", c, v, "--no-design-waiver", ...bad], p, DATE));
       expect(r.code).toBe(2);
       expect(r.out).toContain("--no-design-waiver needs a reason and no --design.");
     }
     const probe = "On its probe set it found 6 of 8 omissions in each of 3 repeats.";
-    const probed = await quiet(() => main(["architecture", "--probe", probe, "--no-design-waiver", "A free pilot."], p, DATE));
+    const probed = await quiet(() => main(["lists2", "--probe", probe, "--no-design-waiver", "A free pilot."], p, DATE));
     expect(probed.code).toBe(2);
     expect(probed.out).toContain("Usage:");
-    const plain = await quiet(() => main(["architecture", c, v], p, DATE));
+    const plain = await quiet(() => main(["lists2", c, v], p, DATE));
     expect(plain.out).toContain("no design set (--design) and no waiver (--no-design-waiver)");
-    const waived = await quiet(() => main(["architecture", c, v, "--no-design-waiver", "A free pilot."], p, DATE));
+    const waived = await quiet(() => main(["lists2", c, v, "--no-design-waiver", "A free pilot."], p, DATE));
     expect(waived.code).toBe(0);
-    expect(waived.out).toContain("Recorded architecture: inconclusive.");
+    expect(waived.out).toContain("Recorded lists2: inconclusive.");
     expect(waived.out).toContain("The design rule is waived: A free pilot.");
     expect(waived.out).not.toContain("no waiver");
   });
@@ -396,7 +394,7 @@ describe("eval:measure record, a wave folder", () => {
     const dir = join(RES, `wave-${++n}`);
     const ctl = result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)]));
     if (!o.stored) save(join(dir, "control", "t-c.json"), ctl);
-    save(join(dir, "arm1-architecture", "t-c.json"), costly);
+    save(join(dir, "arm1-lists2", "t-c.json"), costly);
     const plan = {
       format: 1,
       createdAt: "2026-12-01T00:00:00.000Z",
@@ -408,8 +406,8 @@ describe("eval:measure record, a wave folder", () => {
       arms: [
         {
           part: "arm1",
-          name: "architecture@all",
-          variants: ["architecture"],
+          name: "lists2@all",
+          variants: ["lists2"],
           class: o.cls ?? "arms",
           cases: casesHash(CASES.map((c) => c.id)),
           count: CASES.length,
@@ -434,8 +432,8 @@ describe("eval:measure record, a wave folder", () => {
           ? [
               {
                 part: "arm2",
-                name: "handoff+what-else@all",
-                variants: ["handoff", "what-else"],
+                name: "spec-focus+what-else@all",
+                variants: ["spec-focus", "what-else"],
                 class: "arms" as const,
                 cases: "x",
                 count: CASES.length,
@@ -467,12 +465,12 @@ describe("eval:measure record, a wave folder", () => {
   test("a stopped arm recomputes on the control repeats of its block and records the state of state.json", async () => {
     const p = copies();
     const r = await quiet(() => main([makeWave()], p, DATE));
-    expect(r.out).toContain("Recorded architecture: fail-cost.");
+    expect(r.out).toContain("Recorded lists2: fail-cost.");
     expect(r.code).toBe(0);
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
-    expect(v.architecture).toMatchObject({ state: "fail-cost", source: "wave", repeats: 1 });
-    expect(v.architecture?.c?.value).toBeCloseTo(3);
-    expect(readFileSync(p.results, "utf8")).toContain("verdicts of a wave, architecture (eval:measure record)");
+    expect(v.lists2).toMatchObject({ state: "fail-cost", source: "wave", repeats: 1 });
+    expect(v.lists2?.c?.value).toBeCloseTo(3);
+    expect(readFileSync(p.results, "utf8")).toContain("verdicts of a wave, lists2 (eval:measure record)");
     expect(readFileSync(p.results, "utf8")).toContain("Control repeats: 1.");
     expect(text(p)).not.toContain("wombat");
   });
@@ -481,7 +479,7 @@ describe("eval:measure record, a wave folder", () => {
     const p = copies();
     const r = await quiet(() => main([makeWave(), "--no-design-waiver", "A free pilot."], p, DATE));
     expect(r.code).toBe(0);
-    expect(r.out).toContain("Recorded architecture: fail-cost.");
+    expect(r.out).toContain("Recorded lists2: fail-cost.");
     const both = await quiet(() => main([makeWave(), "--no-design-waiver", "A free pilot.", "--design", "d.json"], p, DATE));
     expect(both.code).toBe(2);
     expect(both.out).toContain("--no-design-waiver needs a reason and no --design.");
@@ -491,9 +489,9 @@ describe("eval:measure record, a wave folder", () => {
     const p = copies();
     const r = await quiet(() => main([makeWave({ pair: true })], p, DATE));
     expect(r.code).toBe(0);
-    expect(r.out).toContain("Arm handoff+what-else@all has more than one variant; not recorded.");
+    expect(r.out).toContain("Arm spec-focus+what-else@all has more than one variant; not recorded.");
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
-    expect(Object.keys(v)).toEqual(["architecture"]);
+    expect(Object.keys(v)).toEqual(["lists2"]);
   });
 
   test("refuses a state that differs from state.json, an arm that is not done, and a missing design set; nothing is written", async () => {
@@ -514,7 +512,7 @@ describe("eval:measure record, a wave folder", () => {
     expect(text(p)).toBe(before);
     const ok = await quiet(() => main([makeWave({ design: hash }), "--design", design], p, DATE));
     expect(ok.code).toBe(0);
-    expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture?.design).toBe(true);
+    expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).lists2?.design).toBe(true);
   });
 
   test("C0.1: the record reads the goal and the interval level of the wave, and a swap arm is not recorded", async () => {
@@ -523,11 +521,11 @@ describe("eval:measure record, a wave folder", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("Arm base@all is a swap arm without a variant; not recorded.");
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
-    expect(Object.keys(v)).toEqual(["architecture"]);
+    expect(Object.keys(v)).toEqual(["lists2"]);
     // The stop at block 1 of 2 read the 95% interval, so the entry says so.
-    expect(v.architecture).toMatchObject({ state: "fail-cost", goal: "trade-off", level: 0.95 });
+    expect(v.lists2).toMatchObject({ state: "fail-cost", goal: "trade-off", level: 0.95 });
     expect(readFileSync(p.ledger, "utf8")).toContain(
-      "- architecture: fail-cost (2026-12-02, wave files), goal trade-off, class arms, d +0.0 (+0.0 to +0.0) points, c 3.00 (3.00 to 3.00) whole run, j not computable, 95% intervals, 17 cases, 1 variant repeat.",
+      "- lists2: fail-cost (2026-12-02, wave files), goal trade-off, class arms, d +0.0 (+0.0 to +0.0) points, c 3.00 (3.00 to 3.00) whole run, j not computable, 95% intervals, 17 cases, 1 variant repeat.",
     );
   });
 
@@ -542,7 +540,7 @@ describe("eval:measure record, a wave folder", () => {
       fingerprint: "fp-flat",
     });
     save(join(dir, "control", "t-c.json"), flat([]));
-    save(join(dir, "arm1-architecture", "t-c.json"), flat(["architecture"]));
+    save(join(dir, "arm1-lists2", "t-c.json"), flat(["lists2"]));
     mkdirSync(join(TMP, "local", "labels", "fp-flat"), { recursive: true });
     return dir;
   }
@@ -556,8 +554,8 @@ describe("eval:measure record, a wave folder", () => {
     expect(text(p)).toBe(before);
     const r = await quiet(() => main([flatWave({ at: "stopped", b: 1, state: "no-gain" })], p, DATE));
     expect(r.code).toBe(0);
-    expect(r.out).toContain("Arm architecture@all: the zero-width guard changed the stored verdict no-gain to inconclusive.");
-    const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture;
+    expect(r.out).toContain("Arm lists2@all: the zero-width guard changed the stored verdict no-gain to inconclusive.");
+    const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).lists2;
     expect(v).toMatchObject({ state: "inconclusive", d: { value: 0, low: 0, high: 0 } });
   });
 
@@ -567,12 +565,12 @@ describe("eval:measure record, a wave folder", () => {
     const r = await quiet(() => main([flatWave({ at: "stopped", b: 1, state: "inconclusive" })], p, DATE));
     expect(r.code).toBe(2);
     expect(r.out).toContain(
-      "Refused: arm architecture@all recomputes to inconclusive, but state.json has inconclusive with a futility stop. Nothing is written.",
+      "Refused: arm lists2@all recomputes to inconclusive, but state.json has inconclusive with a futility stop. Nothing is written.",
     );
     expect(text(p)).toBe(before);
   });
 
-  const entryIn = (p: Paths) => verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture;
+  const entryIn = (p: Paths) => verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).lists2;
 
   test("a wave with a stored control needs the same --control files and pools all their runs, as the wave does", async () => {
     const p = copies();
@@ -589,7 +587,7 @@ describe("eval:measure record, a wave folder", () => {
     expect((await quiet(() => main([makeWave(), "--control", a], p, DATE))).out).toContain("Refused: the control ran in the wave.");
     expect(text(p)).toBe(before);
     const r = await quiet(() => main([dir, "--control", `${a},${b}`], p, DATE));
-    expect([r.code, r.out]).toEqual([0, "Recorded architecture: fail-cost."]);
+    expect([r.code, r.out]).toEqual([0, "Recorded lists2: fail-cost."]);
     expect(entryIn(p)?.c?.value).toBeCloseTo(2.4);
     expect(entryIn(p)?.files?.control).toBe("ctl/a.json,ctl/b.json");
     expect(readFileSync(p.results, "utf8")).toContain("Control repeats: 3.");
@@ -602,7 +600,7 @@ describe("eval:measure record, a wave folder", () => {
     save(a, result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)])));
     save(b, result(CASES.map((c) => run(c.id, 1, 10))));
     const r = await quiet(() => main([makeWave({ stored: [a, b], cls: "replay" }), "--control", `${a},${b}`], p, DATE));
-    expect(r.out).toBe("Recorded architecture: fail-cost.");
+    expect(r.out).toBe("Recorded lists2: fail-cost.");
     expect(entryIn(p)?.c?.value).toBeCloseTo(3);
   });
 
@@ -610,17 +608,17 @@ describe("eval:measure record, a wave folder", () => {
     const p = copies();
     const dir = flatWave({ at: "final", b: 2, state: "inconclusive" }, { optional: true }, 3);
     const wave = await quiet(() => main([dir], p, DATE));
-    expect(wave.out).toBe("Recorded architecture: inconclusive.");
+    expect(wave.out).toBe("Recorded lists2: inconclusive.");
     expect(entryIn(p)).toMatchObject({ state: "inconclusive", optional: true });
-    expect(readFileSync(p.ledger, "utf8")).toContain("- architecture: inconclusive (2026-12-02, wave files), optional switch, class arms,");
+    expect(readFileSync(p.ledger, "utf8")).toContain("- lists2: inconclusive (2026-12-02, wave files), optional switch, class arms,");
     expect((await quiet(() => main([dir, "--optional"], p, DATE))).out).toContain("Usage:");
-    const files = [join(dir, "control", "t-c.json"), join(dir, "arm1-architecture", "t-c.json")];
-    expect((await quiet(() => main(["architecture", ...files], p, DATE))).out).toContain("Recorded architecture: fail-cost.");
+    const files = [join(dir, "control", "t-c.json"), join(dir, "arm1-lists2", "t-c.json")];
+    expect((await quiet(() => main(["lists2", ...files], p, DATE))).out).toContain("Recorded lists2: fail-cost.");
     expect(entryIn(p)?.optional).toBeUndefined();
-    const stored = await quiet(() => main(["architecture", ...files, "--optional"], p, DATE));
-    expect(stored.out).toContain("Recorded architecture: inconclusive.");
+    const stored = await quiet(() => main(["lists2", ...files, "--optional"], p, DATE));
+    expect(stored.out).toContain("Recorded lists2: inconclusive.");
     expect(entryIn(p)).toMatchObject({ state: "inconclusive", source: "stored", optional: true });
-    expect((await quiet(() => main(["architecture", ...files, "--control", files[0] as string], p, DATE))).out).toContain("Usage:");
+    expect((await quiet(() => main(["lists2", ...files, "--control", files[0] as string], p, DATE))).out).toContain("Usage:");
   });
 
   test("the gain floor comes from plan.json, and a plan without it reads as +4 points", async () => {
@@ -639,7 +637,7 @@ describe("eval:measure record, a wave folder", () => {
         fingerprint: "fp-floor",
       });
       save(join(dir, "control", "t-c.json"), arm([]));
-      save(join(dir, "arm1-architecture", "t-c.json"), arm(["architecture"]));
+      save(join(dir, "arm1-lists2", "t-c.json"), arm(["lists2"]));
       return dir;
     };
     const key = `${itemHash(hit)} bug:B1 m${MATCHER_VERSION} ${MATCHER_HASH}`;
@@ -650,12 +648,12 @@ describe("eval:measure record, a wave folder", () => {
     });
     const { gain: _, ...bare } = VERDICT_RULE;
     for (const rule of [{ ...VERDICT_RULE, gain: 0.04 }, bare, undefined])
-      expect((await quiet(() => main([wave(at, rule)], p, DATE))).out).toBe("Recorded architecture: no-gain.");
+      expect((await quiet(() => main([wave(at, rule)], p, DATE))).out).toBe("Recorded lists2: no-gain.");
     expect((await quiet(() => main([wave(at, VERDICT_RULE)], p, DATE))).out).toContain(
       "recomputes to inconclusive, but state.json has no-gain",
     );
     const now = await quiet(() => main([wave({ ...at, at: "final", state: "inconclusive" }, VERDICT_RULE)], p, DATE));
-    expect(now.out).toBe("Recorded architecture: inconclusive.");
+    expect(now.out).toBe("Recorded lists2: inconclusive.");
   });
 });
 
@@ -667,16 +665,16 @@ describe("eval:measure record, stored facts and the stale mark (eval-suite-code-
     const before = text(p);
     const [c, two, cv] = ["c5", "two5", "cv5"].map((f) => join(RES, "stored", `${f}.json`)) as [string, string, string];
     save(c, control);
-    save(two, result(costly.runs, ["architecture", "handoff"]));
-    save(cv, result(control.runs, ["handoff"]));
-    const both = await quiet(() => main(["architecture", c, two], p, DATE));
+    save(two, result(costly.runs, ["lists2", "spec-focus"]));
+    save(cv, result(control.runs, ["spec-focus"]));
+    const both = await quiet(() => main(["lists2", c, two], p, DATE));
     expect(both.code).toBe(2);
-    expect(both.out).toContain("must add only architecture to the control. They add: architecture, handoff.");
+    expect(both.out).toContain("must add only lists2 to the control. They add: lists2, spec-focus.");
     const v = join(RES, "stored", "v5.json");
     save(v, costly);
-    const onlyControl = await quiet(() => main(["architecture", cv, v], p, DATE));
+    const onlyControl = await quiet(() => main(["lists2", cv, v], p, DATE));
     expect(onlyControl.code).toBe(2);
-    expect(onlyControl.out).toContain("the control files have variants that the variant files lack: handoff.");
+    expect(onlyControl.out).toContain("the control files have variants that the variant files lack: spec-focus.");
     expect(text(p)).toBe(before);
   });
 
@@ -686,10 +684,10 @@ describe("eval:measure record, stored facts and the stale mark (eval-suite-code-
     save(c, control);
     save(v, { ...costly, requested: { model: "default", effort: "high" } });
     save(d, result([], [], [kase(1)]));
-    const args = ["architecture", `${c},${c}#2`, v, "--cases-from", v, "--no-design-waiver", "A free pilot."];
+    const args = ["lists2", `${c},${c}#2`, v, "--cases-from", v, "--no-design-waiver", "A free pilot."];
     const r = await quiet(() => main(args, p, DATE));
     expect(r.code).toBe(0);
-    const e = read(p).architecture;
+    const e = read(p).lists2;
     expect(e?.warnings).toBe("The arms ran different models or --effort values.");
     expect(e?.files).toEqual({
       control: "stored/m2/c6.json,stored/m2/c6.json#2",
@@ -700,14 +698,14 @@ describe("eval:measure record, stored facts and the stale mark (eval-suite-code-
     expect(e?.waiver).toBe("A free pilot.");
     expect(e?.stale).toBeUndefined();
     expect(text(p)).not.toContain(TMP);
-    const designed = await quiet(() => main(["architecture", c, v, "--design", d], p, DATE));
+    const designed = await quiet(() => main(["lists2", c, v, "--design", d], p, DATE));
     expect(designed.code).toBe(0);
-    expect(read(p).architecture?.files?.design).toBe("stored/m2/d6.json");
-    expect(read(p).architecture?.waiver).toBeUndefined();
+    expect(read(p).lists2?.files?.design).toBe("stored/m2/d6.json");
+    expect(read(p).lists2?.waiver).toBeUndefined();
     const outside = join(TMP, "elsewhere", "v6.json");
     save(outside, costly);
     const before = text(p);
-    const refused = await quiet(() => main(["architecture", c, outside], p, DATE));
+    const refused = await quiet(() => main(["lists2", c, outside], p, DATE));
     expect(refused.code).toBe(2);
     expect(refused.out).toContain("not in an eval-results folder");
     expect(text(p)).toBe(before);
@@ -717,29 +715,29 @@ describe("eval:measure record, stored facts and the stale mark (eval-suite-code-
   test("a later record marks an entry stale after a scope edit and clears the mark when the scope is back; old entries keep their bytes", async () => {
     const p = copies();
     const old = { ...notMeasured("A reason.", DATE), probe: "An old probe." };
-    writeFileSync(p.verdicts, `${JSON.stringify({ handoff: old }, null, 2)}\n`);
+    writeFileSync(p.verdicts, `${JSON.stringify({ "spec-focus": old }, null, 2)}\n`);
     const [c, v] = [join(RES, "stored", "c7.json"), join(RES, "stored", "v7.json")];
     save(c, control);
     save(v, costly);
-    expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
-    expect(read(p).architecture?.warnings).toBeUndefined();
+    expect((await quiet(() => main(["lists2", c, v], p, DATE))).code).toBe(0);
+    expect(read(p).lists2?.warnings).toBeUndefined();
     const scopeFile = join(TMP, "local", "labels", "fp-scope-test", "scope.json");
     save(scopeFile, { format: 1, cases: {} });
     try {
       expect((await quiet(() => main(["twice", "--not-measured", "Only a pilot without labels ran."], p, DATE))).code).toBe(0);
-      const stale = read(p).architecture;
+      const stale = read(p).lists2;
       expect(stale?.stale).toBe(true);
       expect(entryText(stale as VerdictEntry)).toContain(
         "The known problems changed after this measurement, so the numbers may be out of date.",
       );
       expect(readFileSync(p.ledger, "utf8")).toContain("Stale: the must-find scope changed after this record.");
-      expect(read(p).handoff).toEqual(old);
+      expect(read(p)["spec-focus"]).toEqual(old);
     } finally {
       rmSync(scopeFile);
     }
     expect((await quiet(() => main(["twice", "--not-measured", "Only a pilot without labels ran."], p, DATE))).code).toBe(0);
-    expect(read(p).architecture?.stale).toBeUndefined();
+    expect(read(p).lists2?.stale).toBeUndefined();
     expect(readFileSync(p.ledger, "utf8")).not.toContain("Stale:");
-    expect(readFileSync(p.ledger, "utf8")).toContain(entryLine("handoff", old));
+    expect(readFileSync(p.ledger, "utf8")).toContain(entryLine("spec-focus", old));
   });
 });

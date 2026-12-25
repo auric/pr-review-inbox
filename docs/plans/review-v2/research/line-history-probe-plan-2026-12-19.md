@@ -1,5 +1,7 @@
 # Line history: paid measurement plan (2026-12-19)
 
+Status: the switch and the probe cases were removed on 2026-12-25 (user decision of 2026-12-24, experimental-switches.md section 10).
+
 ## Result 2026-12-19
 
 - Gate A failed twice: the control found probe-payment-items in 3 of 3 runs at commit 743f2f10, and again at e2c2c7b2 after rewrite round 1.

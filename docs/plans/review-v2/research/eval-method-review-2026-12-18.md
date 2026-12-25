@@ -2,6 +2,8 @@
 
 Source: a Fable review of aggregate eval data only (no case content), on main 4aab31c4. Baseline natural-r6/baseline-v10 (prompt 2.10, profiles 10). All 8 stored verdicts are old pairs (prompt 2.9, profiles 9). The numbers in section 1 are the reviewer's arithmetic, not a tool run. Decisions in this file wait for the user unless marked.
 
+Status: the variants "verify-first" (section 4b) and "twice-small" were removed on 2026-12-25 (user decision of 2026-12-24, experimental-switches.md section 10).
+
 ## 1. Verdict on the method
 
 - The estimators and the pairing are sound. B3 cannot give a "pass" today, and it gives "no-gain" only for the replay class. "Inconclusive" is the expected result of the design, not a sign of weak variants.

@@ -1,18 +1,4 @@
 {
-  "architecture": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-02",
-    "source": null,
-    "reason": "The current eval sets cannot measure it."
-  },
   "blind-spots": {
     "state": "not-measured",
     "class": null,
@@ -42,20 +28,6 @@
     "reason": "Hidden in comment runs, which no probe measured.",
     "probe": "Probe G-BR-P 2026-12-22: the open decision went to the user in 5 of 5 runs, without it in 0."
   },
-  "handoff": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-02",
-    "source": null,
-    "reason": "The current eval sets cannot measure it."
-  },
   "judge-proof": {
     "state": "not-measured",
     "class": null,
@@ -70,21 +42,6 @@
     "source": null,
     "reason": "Reply runs have its lines by default, and fix runs stay unmeasured.",
     "probe": "Probe G-CE-P 2026-12-20: refuse and agree 0 of 30 in each arm."
-  },
-  "line-history": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-11",
-    "source": null,
-    "reason": "No eval wave measured it.",
-    "probe": "Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs."
   },
   "lists2": {
     "state": "inconclusive",
@@ -250,54 +207,6 @@
     "source": null,
     "reason": "Only a two-case pilot without labels ran.",
     "probe": "Free check on 41 cases: two merged runs found 30 of 48 known problems against 22 and 25; upper bound."
-  },
-  "twice-small": {
-    "state": "inconclusive",
-    "class": "addon",
-    "d": {
-      "value": 0.041667,
-      "low": 0,
-      "high": 0.081967
-    },
-    "c": {
-      "value": 1.420539,
-      "low": 1.222798,
-      "high": 1.64261
-    },
-    "j": {
-      "value": 0.0625,
-      "low": -0.027027,
-      "high": 0.148649
-    },
-    "costKind": "whole run",
-    "cases": 40,
-    "repeats": 1,
-    "design": true,
-    "recorded": "2026-12-18",
-    "source": "stored",
-    "reason": null,
-    "warnings": "The compared runs ran more than one CLI version.",
-    "files": {
-      "control": "natural-r6/baseline/2026-11-24T15-21-49-827Z-a84610d33be5.json",
-      "variant": "twice-small/r6/2026-11-29T02-37-28-065Z-d2ef0f2e95f8.json",
-      "design": "natural-r6/baseline/2026-11-24T15-21-49-827Z-a84610d33be5.json"
-    },
-    "scope": "6f906d244ed44052"
-  },
-  "verify-first": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-20",
-    "source": null,
-    "reason": "A harm replay without a live control did not rule out harm.",
-    "probe": "Harm replay 2026-12-20: d -2.1 points, 90% interval -8.2 to +3.9, no live control."
   },
   "what-else": {
     "state": "inconclusive",

@@ -612,17 +612,9 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and Experimental switches", () => {
-  test("the Experimental fold has the seven unproven variants in evidence order with one short help line each; a hidden variant has no switch", () => {
+  test("the Experimental fold has the four unproven variants in evidence order with one short help line each; a hidden variant has no switch", () => {
     // experimental-switches.md section 4: measured switches first, then the switches that are not measured.
-    expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
-      "what-else",
-      "obligations",
-      "spec-focus",
-      "blind-spots",
-      "architecture",
-      "handoff",
-      "line-history",
-    ]);
+    expect(EXPERIMENTAL.map(([v]) => v)).toEqual(["what-else", "obligations", "spec-focus", "blind-spots"]);
     // The user decision of 2026-12-10: "Blind-spot checks" is an opt-in switch, and its help ends with its recorded verdict.
     const [, blindLabel, blindHelp] = EXPERIMENTAL.find(([v]) => v === "blind-spots") ?? [];
     expect(blindLabel).toBe("Blind-spot checks");
@@ -655,20 +647,11 @@ describe("stack, submodules, twice, and Experimental switches", () => {
       expect(help.endsWith(verdictText(v)), v).toBe(true);
       expect(withVariant([], v, true)).toEqual([v]);
     }
-    // The user decision of 2026-12-02: the help of handoff and architecture says that the current sets cannot measure them.
-    for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "handoff" || v === "architecture"))
-      expect(help.endsWith("Not measured. The current eval sets cannot measure it."), v).toBe(true);
-    // The user decision of 2026-12-11: "Line history" is opt-in, and its help names the probe P-LH.
-    const [, lhLabel, lhHelp] = EXPERIMENTAL.find(([v]) => v === "line-history") ?? [];
-    expect(lhLabel).toBe("Line history");
-    expect(lhHelp?.endsWith(verdictText("line-history"))).toBe(true);
-    expect(verdictText("line-history")).toStartWith("Not measured.");
-    expect(verdictText("line-history")).toContain("Probe P-LH2");
     for (const [, label, help] of SWITCHES) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
     }
-    expect(EXPERIMENTAL.some(([v]) => (v as string) === "twice-small")).toBe(false);
+    expect(EXPERIMENTAL.some(([v]) => (v as string) === "lists2")).toBe(false);
   });
 
   test("settings-redesign.md 3.6: one table gives each switch a hand-set tier; the tiers keep the Experimental count", () => {
@@ -681,42 +664,39 @@ describe("stack, submodules, twice, and Experimental switches", () => {
       "obligations:experimental",
       "spec-focus:experimental",
       "blind-spots:experimental",
-      "architecture:experimental",
-      "handoff:experimental",
-      "line-history:experimental",
     ]);
     expect(switchesOf("check")).toEqual([SHOW_UNSURE]);
     // Show low-confidence findings is no Experimental switch, so the fold, the closed row, and the brief do not count it.
-    const [d] = toDrafts([p("x", "X", { variants: ["show-unsure", "handoff"] })]) as [Draft];
+    const [d] = toDrafts([p("x", "X", { variants: ["show-unsure", "spec-focus"] })]) as [Draft];
     expect(rowSummary(d, "default model, default effort")).toBe("Runs with default model, default effort. Experimental: 1 on.");
     // A hidden variant has no row, so a save keeps it untouched.
-    expect(SWITCHES.some(([v]) => (v as string) === "twice-small" || (v as string) === "recheck")).toBe(false);
+    expect(SWITCHES.some(([v]) => (v as string) === "lists2" || (v as string) === "recheck")).toBe(false);
   });
 
   test("withVariant changes only its own name and keeps the VARIANTS order", () => {
-    expect(withVariant(["architecture", "twice-small"], "stack", true)).toEqual(["architecture", "stack", "twice-small"]);
-    expect(withVariant(["twice-small", "stack", "submodules"], "stack", false)).toEqual(["submodules", "twice-small"]);
+    expect(withVariant(["blind-spots", "lists2"], "stack", true)).toEqual(["blind-spots", "lists2", "stack"]);
+    expect(withVariant(["lists2", "stack", "submodules"], "stack", false)).toEqual(["lists2", "submodules"]);
     expect(withVariant([], "submodules", false)).toEqual([]);
     expect(withVariant(["submodules"], "submodules", true)).toEqual(["submodules"]);
-    expect(withVariant(["stack", "handoff"], "twice", true)).toEqual(["handoff", "stack", "twice"]);
-    expect(withVariant(["twice", "handoff"], "twice", false)).toEqual(["handoff"]);
-    expect(withVariant(["twice", "handoff"], "line-history", true)).toEqual(["handoff", "line-history", "twice"]);
-    expect(withVariant(["line-history", "twice-small"], "line-history", false)).toEqual(["twice-small"]);
+    expect(withVariant(["stack", "obligations"], "twice", true)).toEqual(["obligations", "stack", "twice"]);
+    expect(withVariant(["twice", "obligations"], "twice", false)).toEqual(["obligations"]);
+    expect(withVariant(["twice", "obligations"], "what-else", true)).toEqual(["obligations", "twice", "what-else"]);
+    expect(withVariant(["what-else", "lists2"], "what-else", false)).toEqual(["lists2"]);
   });
 
   test("an edit of the switch saves the server form, so the saved list compares equal", () => {
-    // twice-small has no switch in the editor, so a save must keep it.
-    const saved = p("general", "General", { variants: ["architecture", "twice-small"] });
+    // lists2 has no switch in the editor, so a save must keep it.
+    const saved = p("general", "General", { variants: ["blind-spots", "lists2"] });
     const next = change(toDrafts([saved]), {
       act: "edit",
       i: 0,
-      patch: { variants: withVariant(["architecture", "twice-small"], "stack", true) },
+      patch: { variants: withVariant(["blind-spots", "lists2"], "stack", true) },
     });
     const out = toProfiles(next);
     const parsed = profileInput.parse(out[0]);
-    expect(parsed.variants).toEqual(["architecture", "stack", "twice-small"]);
+    expect(parsed.variants).toEqual(["blind-spots", "lists2", "stack"]);
     expect(sameProfiles(out, [parsed])).toBe(true);
-    expect(toProfiles(change(next, { act: "duplicate", i: 0 }))[1]?.variants).toEqual(["architecture", "stack", "twice-small"]);
+    expect(toProfiles(change(next, { act: "duplicate", i: 0 }))[1]?.variants).toEqual(["blind-spots", "lists2", "stack"]);
   });
 });
 
@@ -928,7 +908,7 @@ describe("profile list, Kind, and shipped status", () => {
     const [plain, rich] = toDrafts([
       p("general", "General"),
       p("x", "X", {
-        variants: ["twice", "stack", "handoff", "blind-spots", "show-unsure"],
+        variants: ["twice", "stack", "spec-focus", "blind-spots", "show-unsure"],
         skills: ["a", "b"],
         mcp: [{ server: "docs", tools: [] }],
       }),

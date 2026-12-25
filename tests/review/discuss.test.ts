@@ -59,7 +59,6 @@ import {
 } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
-import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -348,8 +347,6 @@ describe("discuss runs", () => {
       );
       const agents = JSON.parse(readFileSync(flag(call.argv, "--agents"), "utf8")) as Record<string, { prompt: string }>;
       expect(Object.keys(agents)).toEqual(["rl-main"]);
-      // line-history.md section 4.2: without the variant "line-history", the talk has no line and no git_line_history.
-      expect(lineHistory(call)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       const prompt = agents["rl-main"]?.prompt ?? "";
       for (const l of [...DISCUSS_RULES, ...NOTES_RULES, PR_CONTEXT_RULES[0] as string]) expect(prompt).toContain(`${l}\n`);
 
@@ -775,8 +772,6 @@ describe("discuss runs", () => {
       expect(revision).toContain('"why"');
       expect(revision).not.toContain('"severity"');
       const agents = JSON.parse(readFileSync(flag(call.argv, "--agents"), "utf8")) as Record<string, { prompt: string }>;
-      // line-history.md section 4.2: without the variant "line-history", the talk has no line and no git_line_history.
-      expect(lineHistory(call)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       const prompt = agents["rl-main"]?.prompt ?? "";
       for (const l of DISCUSS_QUESTION_RULES) expect(prompt).toContain(`${l}\n`);
       expect(prompt).not.toContain(DISCUSS_RULES[0] as string);

@@ -20,7 +20,6 @@ import type { ProfileInput, ReviewItemDto, RunDetail, RunDto, Variant } from "..
 import { type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
-import { lineHistory, paired } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -91,7 +90,6 @@ async function setup(o: { reviewTimeMs?: number } = {}) {
   const profiles: ProfileInput[] = [
     general,
     { ...general, id: "twice", name: "Twice", variants: ["twice"], reviewer: always },
-    { ...general, id: "twice-lh", name: "Twice with line history", variants: ["line-history", "twice"], reviewer: always },
     // A stored profile with the removed variant lenses3 (experimental-switches.md ES2).
     { ...general, id: "lenses3", name: "Lenses twice", variants: ["lenses3", "twice"] as Variant[], reviewer: always },
   ];
@@ -185,7 +183,7 @@ describe("twice (catalog)", () => {
     expect(twice({ variants: ["twice"] })).toBe(true);
     expect(twice({ variants: [] })).toBe(false);
     expect(twice({ variants: ["lenses3", "twice"] as Variant[] })).toBe(true);
-    expect(twice({ variants: ["twice", "handoff"] })).toBe(true);
+    expect(twice({ variants: ["twice", "spec-focus"] })).toBe(true);
   });
 });
 
@@ -295,26 +293,6 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
       expect(h.version(id)).toBe(`${REVIEW_PROMPT_VERSION}+twice`);
       expect(existsSync(join(h.runs, `${id}-2`))).toBe(false);
       expect(existsSync(join(h.runs, String(id)))).toBe(false);
-    },
-    SLOW,
-  );
-
-  test(
-    "line-history.md AC-LH18: with the variant, both runs register git_line_history, in the finder and in the check, for each agent with the lines",
-    async () => {
-      const h = await setup();
-      h.runner.write({ fixture: h.stream(RESULT([F(1, "A one.")])), delayMs: 20 });
-      expect((await h.done(h.start("twice-lh"))).run.status).toBe("completed");
-      const both = { tool: true, projects: null, lines: ["rl-main", "rl-reviewer"], tools: ["rl-main", "rl-reviewer"] };
-      const lead = { tool: true, projects: null, lines: ["rl-main"], tools: ["rl-main"] };
-      const kinds = h.kinds();
-      const held = h.calls().map((c, i) => [kinds[i], paired(c), lineHistory(c)] as const);
-      expect(held.sort((x, y) => String(x[0]).localeCompare(String(y[0])))).toEqual([
-        ["find1", true, both],
-        ["find2", true, both],
-        ["verify1", true, lead],
-        ["verify2", true, lead],
-      ]);
     },
     SLOW,
   );

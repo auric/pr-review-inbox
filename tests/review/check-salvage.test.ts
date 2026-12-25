@@ -22,7 +22,6 @@ import { type Anchor, type FindingPayload, type Severity, type VerifyVerdict, ve
 import { eventPhase, LIMIT_HINTS } from "../../src/shared/run-log";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
-import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -352,8 +351,6 @@ describe("the check salvage after the check turn cap", () => {
       expect(flag(salvage.argv, "--tools")).toBe("Read,Grep,Glob");
       expect(salvage.argv).not.toContain("--resume");
       expect(Object.keys(salvage.agents)).toEqual(["rl-main"]);
-      // line-history.md section 4.2: without the variant, a check salvage run has no git_line_history.
-      expect(lineHistory(salvage)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       const prompt = salvage.agents["rl-main"]?.prompt as string;
       expect(prompt).toStartWith("You finish a check that reached its turn cap.");
       expect(prompt).not.toContain("Give one entry in verdicts for each candidate.");

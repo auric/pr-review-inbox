@@ -777,14 +777,14 @@ describe("estimate and reportText", () => {
     expect(estimate(control, { ...variant, r: { ...variant.r, profile: b.r.profile } }, "arms").scope).toBeUndefined();
   });
 
-  test("truth origin matches exact variant names today: a must-find from a twice run counts for twice-small (A15)", () => {
+  test("truth origin matches exact variant names today: a must-find from a twice run counts for what-else (A15)", () => {
     const cs = [kase(ID(1), { group: "g1", bugs: [{ ...bug("B1"), origin: ["twice"] }] })];
     const g = grounding({ b1: ["bug:B1"] });
     const a: Arm = { r: result(cs, [run(ID(1), 1, [])]), g };
-    const b: Arm = { r: result(cs, [run(ID(1), 1, [item("b1")])], { profile: { ...a.r.profile, variants: ["twice-small"] } }), g };
+    const b: Arm = { r: result(cs, [run(ID(1), 1, [item("b1")])], { profile: { ...a.r.profile, variants: ["what-else"] } }), g };
     const e = estimate(a, b, "arms");
     expect(e.d).toMatchObject({ mustFinds: 1, value: 1 });
-    expect(e.scope).toContain("Truth origin: 0 must-finds come from review runs with twice-small");
+    expect(e.scope).toContain("Truth origin: 0 must-finds come from review runs with what-else");
   });
 
   test("a mined bug (origin fix) counts for every arm, and it is no must-find without an origin mark", () => {

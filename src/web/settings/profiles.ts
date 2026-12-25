@@ -80,7 +80,7 @@ export type Draft = {
   // outcome: what a refuted finding does (spec.md section 1.8).
   verifier: { mode: ProfileInput["verifier"]["mode"]; model: string; effort: Effort | ""; outcome: VerifierOutcome };
   // docs/plans/review-v3.md WP-V2: opt-in variants. The editor has switches for "stack", "submodules", "twice", and the EXPERIMENTAL
-  // variants. A save keeps the others ("twice-small").
+  // variants. A save keeps the others ("lists2").
   variants: ProfileInput["variants"];
 };
 
@@ -370,15 +370,6 @@ export const SWITCHES: readonly Switch[] = (
       "experimental",
       true,
     ],
-    ["architecture", "Design rules", "Adds rules for design problems.", "experimental", false],
-    ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run.", "experimental", false],
-    [
-      "line-history",
-      "Line history",
-      "Reviews, checks, Ask, and finding talks can read the earlier commits of a line, with full messages and task keys.",
-      "experimental",
-      false,
-    ],
   ] as const satisfies readonly Switch[]
 ).map(withVerdict);
 
@@ -579,14 +570,11 @@ export type Part =
   | "twice"
   | "experimental"
   | "advanced"
-  | "handoff"
-  | "architecture"
   | "obligations"
   | "what-else"
   | "spec-focus"
   | "show-unsure"
   | "blind-spots"
-  | "line-history"
   | "model"
   | "model-id"
   | "effort"

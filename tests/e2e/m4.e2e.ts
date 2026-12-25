@@ -1026,7 +1026,7 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await openSettings(page);
   const fold = page.locator("#profile-0-experimental");
   await expect(fold).not.toHaveAttribute("open");
-  await expect(page.locator("#profile-0-handoff")).toBeHidden();
+  await expect(page.locator("#profile-0-spec-focus")).toBeHidden();
   // settings-redesign.md 3.6: "Show low-confidence findings" sits next to "Refuted findings" in the Check step, in the Advanced fold.
   const unsure = field(page, "Show low-confidence findings", 1);
   await expect(unsure).toBeHidden();
@@ -1040,26 +1040,23 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect(fold).toContainText("No switch here has a proven gain. Each chip shows the measured result.");
   await expect(fold).toContainText("Gain not proven yet.");
   expect(await fold.locator('input[type="checkbox"]').evaluateAll((els) => els.map((e) => e.id))).toEqual(
-    ["what-else", "obligations", "spec-focus", "blind-spots", "architecture", "handoff", "line-history"].map((v) => `profile-0-${v}`),
+    ["what-else", "obligations", "spec-focus", "blind-spots"].map((v) => `profile-0-${v}`),
   );
-  const handoff = field(page, "Helper handoff", 1);
-  await expect(handoff).not.toBeChecked();
-  await expect(page.locator("#profile-0-handoff-help")).toHaveText(
-    "Helper agents report their open questions and risks to the main run. Not measured. The current eval sets cannot measure it.",
-  );
+  const spec = field(page, "Spec checks", 1);
+  await expect(spec).not.toBeChecked();
   // The user decision of 2026-12-10: "Blind-spot checks" is off by default, and its help ends with its recorded verdict.
   await expect(field(page, "Blind-spot checks", 1)).not.toBeChecked();
   await expect(page.locator("#profile-0-blind-spots-help")).toContainText(
     "It can cost more. Not measured. No run has measured the gain of the new checks.",
   );
-  await handoff.check();
+  await spec.check();
   await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["handoff", "show-unsure"]);
+  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure", "spec-focus"]);
   await expect(fold.locator("summary")).toContainText("Experimental (1 on)");
   await reloadSettings(page);
   await page.locator("#profile-0-experimental summary").click();
-  await expect(field(page, "Helper handoff", 1)).toBeChecked();
-  await field(page, "Helper handoff", 1).uncheck();
+  await expect(field(page, "Spec checks", 1)).toBeChecked();
+  await field(page, "Spec checks", 1).uncheck();
   await saved(page);
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure"]);
 });
@@ -1068,8 +1065,8 @@ test("the brief lists the review profiles and names the switches that are on; Ed
   page,
 }) => {
   await connect(page);
-  // Two opt-in switches, two Experimental switches, and the hidden variant twice-small.
-  await setVariants(page, "security", ["blind-spots", "handoff", "stack", "twice", "twice-small"]);
+  // Two opt-in switches, two Experimental switches, and the hidden variant lists2.
+  await setVariants(page, "security", ["blind-spots", "lists2", "spec-focus", "stack", "twice"]);
   await page.keyboard.press("Shift+R");
   const brief = page.locator("#brief");
   // The Edit link keeps its own name: the radio group is named "Profile" only.
@@ -1079,7 +1076,7 @@ test("the brief lists the review profiles and names the switches that are on; Ed
   await expect(brief.getByRole("radio")).toHaveCount(3);
   await expect(brief.getByRole("radio", { name: /^Explain/ })).toHaveCount(0);
   await brief.getByRole("radio", { name: /^Security/ }).check();
-  // Security sets no effort flag. The hidden variant twice-small does not count.
+  // Security sets no effort flag. The hidden variant lists2 does not count.
   await expect(page.locator("#brief-setup")).toHaveText(
     "Profile: default model, default effort. Reviewer agents: Auto. No skills or MCP servers. Stacked PRs, Thorough review. 2 experimental switches.",
   );

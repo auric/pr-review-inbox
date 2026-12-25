@@ -1,6 +1,6 @@
 # What else: one more turn in the live finder session
 
-Status: Opt-in switch 'What else?' under Experimental (user decision 2026-11-29). The smoke passed on 2026-11-29. The pilot failed on 2026-11-29 on cost and noise. See docs/eval/results.md, section "2026-11-29 twice-small and what-else". The variants "second-look" and "lenses3" were removed on 2026-12-11 (experimental-switches.md ES1 and ES2). Since then, only twice and twice-small turn what-else off.
+Status: Opt-in switch 'What else?' under Experimental (user decision 2026-11-29). The smoke passed on 2026-11-29. The pilot failed on 2026-11-29 on cost and noise. See docs/eval/results.md, section "2026-11-29 twice-small and what-else". The variants "second-look" and "lenses3" were removed on 2026-12-11 (experimental-switches.md ES1 and ES2). twice-small was removed on 2026-12-25, so only twice turns what-else off now.
 
 - Pilot (10 cases, repeat 1, against r6): grounded recall 14 of 28 against 11.5 of 28 (+8.9 points), noise 1.60 against 1.10 (limit +0.11), cost 1.61x (limit 1.4x).
 - Turn 2 alone gives 3 of the 14 must-finds at about $0.17 per case (6.6% of run cost) and +0.30 judge-true noise. This reading is an estimate from one repeat. The user decision is open.
