@@ -1654,10 +1654,13 @@ export function taskView(
       const also = kids(failed).filter((r) => r.remotePr !== null);
       return {
         ...base,
-        status: `${opened} of ${rows.length} PRs are open. The ${one ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.${
-          also.length ? ` “Try again” also pushes the new commits of ${listText(also.map(prName))}.` : ""
-        }`,
-        detail: first.error,
+        // spec.md AC-PRG81: a failed row without a sentence was cut by an app end.
+        status: `${opened} of ${rows.length} PRs are open. ${
+          failed.some((r) => r.error)
+            ? `The ${one ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.`
+            : `The app stopped before the server confirmed the PR for ${listText(failed.map(prName))}.`
+        }${also.length ? ` “Try again” also pushes the new commits of ${listText(also.map(prName))}.` : ""}`,
+        detail: failed.find((r) => r.error)?.error ?? (auto && !auto.opens ? auto.text : null),
         primary: { kind: "retry-prs", label: one ? `Try again for ${prName(first)}` : `Try again for ${failed.length} PRs` },
         more: opened ? [goPr] : [{ kind: "show-diff", label: "Show the diff" }],
         screen: "pr",
@@ -2163,11 +2166,10 @@ export function grantOf(t: TaskDto, p: TaskPartDto, others = false): { opens: bo
   const wait = t.progress.waits.find((w) => w.part === p.id);
   if (t.settings.autoOpen !== true || (wait?.kind !== "open-pr" && wait?.kind !== "open-failed")) return null;
   const rows = partRows(t, p);
-  if (wait.auto)
-    return {
-      opens: true,
-      text: `The app opens its ${rows.length > 1 ? "PRs" : "PR"} by itself${others ? " when the work on the other parts ends" : ""}.`,
-    };
+  if (wait.auto) {
+    const when = needsUser(t.blocked) ? " when the task goes on" : others ? " when the work on the other parts ends" : "";
+    return { opens: true, text: `The app opens its ${rows.length > 1 ? "PRs" : "PR"} by itself${when}.` };
+  }
   if (p.grantHold) {
     // Without new commits on the base, the page has no update button.
     const text = p.grantHold === GRANT_BASE && !movedBases(p).length ? GRANT_BASE_HERE : p.grantHold;
@@ -2229,7 +2231,9 @@ export function prRowLook(r: TaskPrDto, steps: readonly TaskStepDto[], sentAt: n
     s.state !== "running" &&
     s.state !== "waiting";
   if (sentAt !== null && !steps.some(ended)) return { state: "waiting", text: r.waits ? `Waits for ${r.waits}` : "Waiting" };
-  if (r.state === "failed") return { state: "failed", text: r.error ? `Failed: ${r.error}` : "Failed" };
+  // A failed row without a sentence was cut by an app end.
+  if (r.state === "failed")
+    return { state: "failed", text: r.error ? `Failed: ${r.error}` : `${r.pushed === r.head ? "PR" : "Push"} not confirmed` };
   if (r.state === "pushed") return { state: "waiting", text: "Pushed, no PR yet" };
   // spec.md AC-PRG42: an app end during a push ends its step without a note, and the server can hold the branch.
   const cut = steps.some(
@@ -2684,6 +2688,9 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       return { text: work || `${R} builds it.`, actor: s && work && APP_AT.has(rowPhase(s)) ? "The app" : R, action: null };
     }
     case "self_reviewed": {
+      // The server refuses the click while the part has a reason (pr.ts ready).
+      const reason = reasonOf(t, p);
+      if (reason && needsUser(reason)) return { text: reason.text, actor: "You", action: withoutSpec(p) };
       const auto = grantOf(t, p, t.working);
       const ready = spec ? SPEC_READY : "Ready.";
       if (auto?.opens) return { text: `${ready} ${auto.text}`, actor: "The app", action: null };

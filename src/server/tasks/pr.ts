@@ -5,8 +5,8 @@
 // part after its lower part merged (section 6.20.10), and the part diff of the Diff tab. The pushes, the PR creates, and the PR moves
 // run only on the user's click: the routes are that click. The one exception is openRows with a GrantedOpen (section 6.38). push.ts
 // refuses the target branch and every branch that is not a part branch of the task before git runs. Each push is a fast-forward with
-// the lease of the last push. With several repositories, all pushes run first, deepest first, then the creates, submodules first, and
-// each description links the other PRs. "Point <parent> at the merged commit" commits the gitlink of a merged submodule and pushes the
+// the lease of the last push, or of the commit on the server that the pushed commit holds. With several repositories, all pushes run
+// first, deepest first, then the creates, submodules first, and each description links the other PRs. "Point <parent> at the merged commit" commits the gitlink of a merged submodule and pushes the
 // parent, also only on its click.
 import type { Database } from "bun:sqlite";
 import type { PointerLeave, TaskDiffDto } from "../../shared/dto";
@@ -133,6 +133,8 @@ const Q = {
   // A row with a PR keeps the state of its PR (sync/engine.ts taskPrs).
   subPushed: `UPDATE task_pr SET pushed = $commit, state = iif(remote_pr IS NULL, 'pushed', state), error = NULL
     WHERE part = $part AND task_repo = $repo`,
+  // The server is not at a commit that the app pushed, so the row has a push to do.
+  subLease: "UPDATE task_pr SET pushed = $commit, state = iif(state = 'pushed', 'changed', state) WHERE part = $part AND task_repo = $repo",
   subFailed: `UPDATE task_pr SET state = iif(remote_pr IS NULL, 'failed', state), error = $error
     WHERE part = $part AND task_repo = $repo`,
   subLinked: `UPDATE task_pr SET pr = $pr, remote_pr = $remote, state = 'pr_open', error = NULL, pointer_state = 'task_branch'
@@ -381,6 +383,14 @@ const thrown = (branch: string, e: unknown) => {
   return { error, notes: [error, `git: ${noUrl(message)}`] };
 };
 
+// Why a create cannot work, or why the PR grant does not try it (spec.md AC-PRG68, AC-PRG74).
+const unreadText = (branch: string, repo: string) =>
+  `The app could not read the branch ${branch} of ${repo} on the server. Open the PR to go on.`;
+const noTargetText = (branch: string, repo: string) =>
+  `The PR goes into the branch ${branch} of ${repo}, but the server does not have that branch. Bring the branch back, then try again.`;
+const offTargetText = (branch: string, repo: string) =>
+  `The change in ${repo} starts from a commit that the branch ${branch} on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.`;
+
 const createSentence = (e: unknown, at: { project: string; repo: string }) =>
   e instanceof ForgeError ? writeProblem(e, "create", at).sentence : `The PR create failed: ${noUrl((e as Error).message)}`;
 
@@ -540,9 +550,11 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
     // spec.md section 6.16.7: the pre-flight runs again before each push.
     const main = prRows(db, t, part).filter((r) => r.role === "main");
-    const sends = part.pushed !== head;
-    const pf = await beforePush(db, t, part, main, sends);
+    const pf = await beforePush(db, t, part, main, part.pushed !== head);
     if (pf) return fail(409, pf.text);
+    // The pre-flight can change it.
+    const lease = fresh(db, id, part.id).part.pushed;
+    const sends = lease !== head;
     const want = main.map((r) => r.taskRepo);
     const stray = await strayPointer(db, id, part.id, want);
     if (stray) return fail(409, stray.text);
@@ -557,7 +569,7 @@ export function createPrOpener(deps: OpenPrDeps) {
           config: remote.config,
           commit: head,
           branch: part.branch,
-          lease: part.pushed,
+          lease,
           task: pushTask(db, t, part, t.target_branch),
         });
     } catch (e) {
@@ -585,7 +597,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     } catch (e) {
       // The step must end in every case, or the task stays busy.
       log(`Task ${id}: the PR create of ${part.branch} failed: ${noUrl((e as Error).message)}`);
-      return fail(502, createSentence(e, t), prStep);
+      return fail(502, await createFailed(e, main[0] as PrRow), prStep);
     }
     linkMain(db, t, part, created, prStep);
     void deps.syncNow();
@@ -670,10 +682,17 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (grant) yields.add(id);
     let pf: Awaited<ReturnType<typeof preflight>>;
     try {
-      // spec.md section 6.16.7: the pre-flight before each push, with the lease of each row. A merged branch takes no push.
+      // spec.md section 6.16.7: the pre-flight before each push, with the lease of each row. AC-PRG79: only the rows of the click and the
+      // submodules that go before them count.
       const listed = all.filter((r) => want.includes(r.taskRepo));
-      const sends = [...listed, ...childPushes(all, listed)].some((r) => r.pushed !== r.head);
-      pf = await beforePush(db, t, part, merged ? listed : all, sends);
+      const rows = [...listed, ...childPushes(all, listed)];
+      pf = await beforePush(
+        db,
+        t,
+        part,
+        rows,
+        rows.some((r) => r.pushed !== r.head),
+      );
     } catch (e) {
       pf = { kind: "preflight", step: null, text: `Needs you: the pre-flight failed. ${noUrl((e as Error).message)}` };
     } finally {
@@ -714,9 +733,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     const repos = taskRepos(db, t);
     const dir = longPath(deps.review.dataDir);
     const { env } = gitSetup(dir);
-    const start = (repo: number) => (db.query(Q.startCommit).get({ part: partId, repo }) as { base_commit: string } | null)?.base_commit;
+    const start = (repo: number) => startOf(db, t, part, { role: "submodule", taskRepo: repo });
     for (const row of rows) {
-      const from = row.role === "main" ? (part.base_commit ?? t.base_commit) : start(row.taskRepo);
+      const from = startOf(db, t, part, row);
       if (!want.includes(row.taskRepo) || !row.head || row.head === row.pushed || !from) continue;
       try {
         for (const { path, head } of await gitlinksOf(cachePath(dir, { project: row.project, repo: row.repo, id }), env, from, row.head)) {
@@ -741,6 +760,55 @@ export function createPrOpener(deps: OpenPrDeps) {
     return null;
   }
 
+  // The commit that the branch of a row starts from. An update moves it to the new base commit.
+  const startOf = (db: Database, t: TaskRow, part: PartRow, r: Pick<PrRow, "role" | "taskRepo">) =>
+    r.role === "main"
+      ? (part.base_commit ?? t.base_commit)
+      : (db.query(Q.startCommit).get({ part: part.id, repo: r.taskRepo }) as { base_commit: string } | null)?.base_commit;
+
+  // true: the target branch of the row is on the server. A failed read throws.
+  const hasTarget = async (r: PrRow) =>
+    (await remoteBranches(deps.review.dataDir, await deps.review.taskRemote(r.project, r.repo), r.baseBranch)).has(r.baseBranch);
+
+  // The sentence of a failed create. Bitbucket answers 404 for a missing branch as for a missing repository.
+  const createFailed = async (e: unknown, r: PrRow) =>
+    e instanceof ForgeError && e.kind === "not_found" && !(await hasTarget(r).catch(() => true))
+      ? noTargetText(r.baseBranch, nameOf(r))
+      : createSentence(e, r);
+
+  // spec.md AC-PRG74: a PR shows each commit that its target branch does not have. So under the PR grant, the target on the server must hold
+  // the start commit of each row of list, else the PR has commits that no check of the grant saw. Returns the first other row.
+  async function offTarget(
+    db: Database,
+    id: number,
+    partId: number,
+    list: readonly number[],
+  ): Promise<{ row: PrRow; text: string } | null> {
+    const { t, part, rows } = fresh(db, id, partId);
+    const { dataDir } = deps.review;
+    for (const row of rows) {
+      if (!list.includes(row.taskRepo) || row.remotePr !== null) continue;
+      const at = { project: row.project, repo: row.repo };
+      const from = startOf(db, t, part, row);
+      try {
+        if (!(await hasTarget(row))) return { row, text: noTargetText(row.baseBranch, nameOf(row)) };
+        const repo = { row: { id: row.taskRepo }, ...at, base: row.baseBranch } as UpdateRepo;
+        const target = await fetchBase(dataDir, id, repo, await deps.review.taskRemote(row.project, row.repo));
+        if (!from || (await mergeBase(dataDir, cachePath(longPath(dataDir), { ...at, id }), from, target)) !== from)
+          return { row, text: offTargetText(row.baseBranch, nameOf(row)) };
+      } catch (e) {
+        log(`Task ${id}: cannot read ${row.baseBranch} of ${nameOf(row)}: ${noUrl((e as Error).message)}`);
+        return { row, text: unreadText(row.baseBranch, nameOf(row)) };
+      }
+    }
+    return null;
+  }
+
+  // commit: what the server has on the branch of the row, null for no branch.
+  function storeLease(db: Database, r: PrRow, commit: string | null) {
+    if (r.role === "main") db.query(Q.pushed).run({ id: r.part, commit, now: now() });
+    else db.query(Q.subLease).run({ part: r.part, repo: r.taskRepo, commit });
+  }
   function storePush(db: Database, r: PrRow) {
     if (r.role === "main") db.query(Q.pushed).run({ id: r.part, commit: r.head, now: now() });
     else db.query(Q.subPushed).run({ part: r.part, repo: r.taskRepo, commit: r.head });
@@ -750,13 +818,29 @@ export function createPrOpener(deps: OpenPrDeps) {
   // push and before the app stored it. The branch is then exactly at the commit of the row, and the app stores that push here. The rules of
   // push.ts still hold, and a branch with a PR that the app did not create is never such a push. sends: false when the click only creates
   // PRs. A branch that somebody else moved after the push of the app then stops nothing (AC-PRG68), because no lease is used.
+  // AC-PRG76: a new commit that holds the commit on the server is a fast-forward, so the push leases that commit.
+  // AC-PRG77: a branch that somebody deleted before its PR opened is new again.
   function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[], sends = true) {
-    const landed = (taskRepo: number, head: string) => {
+    const landed = async (taskRepo: number, head: string | null) => {
       const r = rows.find((x) => x.taskRepo === taskRepo);
-      if (!sends && r?.head && r.pushed === r.head) return true;
-      if (!r || r.head !== head) return false;
+      if (!r?.head) return false;
+      if (head === null) {
+        if (r.remotePr === null) storeLease(db, r, null);
+        return true;
+      }
+      if (!sends && r.pushed === r.head) return true;
+      if (r.head !== head) {
+        if (r.pushed === null || r.pushed === r.head) return false;
+        const { dataDir } = deps.review;
+        const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id: t.id });
+        if ((await mergeBase(dataDir, cache, head, r.head)) !== head) return false;
+      }
       if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return false;
       if (db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch })) return false;
+      if (r.head !== head) {
+        storeLease(db, r, head);
+        return true;
+      }
       db.transaction(() => {
         storePush(db, r);
         // The step of the push ended as failed at the restart, so a new one takes its place on the row.
@@ -823,7 +907,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         : `The branch ${r.branch} of ${nameOf(r)} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
     } catch (e) {
       log(`Task ${id}: cannot read ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
-      return `The app could not read the branch ${r.branch} of ${nameOf(r)} on the server. Open the PR to go on.`;
+      return unreadText(r.branch, nameOf(r));
     }
   }
 
@@ -845,7 +929,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const listed = all.filter((r) => want.includes(r.taskRepo));
     const kids = childPushes(all, listed).filter((r) => r.remotePr !== null);
     const list = [...want, ...kids.map((r) => r.taskRepo)];
-    const stray = await strayPointer(db, id, partId, list);
+    const stray = (await strayPointer(db, id, partId, list)) ?? (grant ? await offTarget(db, id, partId, list) : null);
     if (stray) return !grant || grant.holds() ? refuse(db, id, partId, stray.text, stray.row) : undefined;
     const { rows } = fresh(db, id, partId);
     // AC-PRG32: no push of a commit that the checks and the own review did not see. No await may come between here and the first push.
@@ -857,9 +941,13 @@ export function createPrOpener(deps: OpenPrDeps) {
     const provider = await deps.settings.provider().catch(() => null);
     const urls = new Map<number, string>();
     let opened = 0;
+    // AC-PRG75: the open PRs of somebody else that the create found.
+    const theirs = new Set<number>();
     for (const taskRepo of order) {
       // No await may come between this read and the create, so the check for a Stop comes after it.
-      const other = grant ? await notAtPushed(db, id, partId, taskRepo) : null;
+      const other = grant
+        ? ((await notAtPushed(db, id, partId, taskRepo)) ?? (await offTarget(db, id, partId, [taskRepo]))?.text ?? null)
+        : null;
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
       const stop = halted() ? STOPPED_OPENING : other;
@@ -888,12 +976,13 @@ export function createPrOpener(deps: OpenPrDeps) {
         });
         if (res.pr.webUrl) urls.set(r.taskRepo, res.pr.webUrl);
         const created = createdOf(res, r.head as string, r);
+        if (grant && res.status === "exists") theirs.add(r.taskRepo);
         opened++;
         if (r.role === "main") linkMain(db, t, part, created, step);
         else linkSub(db, id, r, created, step);
       } catch (e) {
         log(`Task ${id}: the PR create of ${r.branch} in ${nameOf(r)} failed: ${noUrl((e as Error).message)}`);
-        const error = provider ? createSentence(e, r) : (e as Error).message;
+        const error = provider ? await createFailed(e, r) : (e as Error).message;
         db.transaction(() => {
           endStep(db, step, "failed", { notes: [error] }, now());
           if (r.role !== "main") db.query(Q.subFailed).run({ part: partId, repo: r.taskRepo, error });
@@ -901,7 +990,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         changed(id);
       }
     }
-    if (opened && provider) await linkRows(db, id, partId, provider, urls);
+    if (opened && provider) await linkRows(db, id, partId, provider, urls, theirs);
     if (opened) void deps.syncNow();
   }
 
@@ -950,8 +1039,15 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // spec.md section 6.16.8, Links: after the last create, each open PR of the part lists the other PRs. A fresh read gives the version
-  // and the text of each PR; a PR that changed in between keeps its text, and the log says so.
-  async function linkRows(db: Database, id: number, partId: number, provider: ForgeProvider, urls: Map<number, string>) {
+  // and the text of each PR; a PR that changed in between keeps its text, and the log says so. theirs: the rows whose PR keeps its text.
+  async function linkRows(
+    db: Database,
+    id: number,
+    partId: number,
+    provider: ForgeProvider,
+    urls: Map<number, string>,
+    theirs: ReadonlySet<number>,
+  ) {
     const listed = fresh(db, id, partId).rows.filter((r) => r.remotePr !== null);
     if (listed.length < 2) return;
     const read = new Map<number, PullRequest>();
@@ -963,7 +1059,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       }
     for (const r of listed) {
       const pr = read.get(r.taskRepo);
-      if (r.state !== "pr_open" || !pr) continue;
+      if (r.state !== "pr_open" || !pr || theirs.has(r.taskRepo)) continue;
       const others = listed
         .filter((o) => o !== r)
         .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: read.get(o.taskRepo)?.webUrl ?? urls.get(o.taskRepo) }));

@@ -440,8 +440,10 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       AND (kind IN ('push', 'pr') OR (kind = 'retarget' AND json_extract(detail_json, '$.otherHead') IS NOT NULL)) ORDER BY id DESC`,
     )
     .all({ part: part.id }) as { item: string | null; other: string | null }[];
-  const otherHead = (state: TaskPrDto["state"], items: string[]) => {
-    const text = state === "pr_open" && ended.find((s) => s.item !== null && items.includes(s.item))?.other;
+  // AC-PRG78: no line while the open PR is at the pushed commit. source: the commit of the PR at the last sync.
+  const otherHead = (state: TaskPrDto["state"], items: string[], pushed: string | null, source: string | null) => {
+    const text =
+      state === "pr_open" && (!source || source !== pushed) && ended.find((s) => s.item !== null && items.includes(s.item))?.other;
     return text ? { otherHead: text } : null;
   };
   const newest = (items: string[]) => steps.find((s) => s.item !== null && items.includes(s.item));
@@ -481,7 +483,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       ...((p.head === p.base_commit || (p.state === "merged" && p.head !== p.pushed && p.head === p.source_head)) && {
         same: true as const,
       }),
-      ...otherHead(p.state, [`${r.project}/${r.repo}`]),
+      ...otherHead(p.state, [`${r.project}/${r.repo}`], p.pushed, p.source_head),
       parent: r.parent,
       depth: r.depth,
       access: r.access,
@@ -499,6 +501,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
         : part.pushed !== null && part.pushed === part.head
           ? "pushed"
           : "changed";
+  const own = db.query("SELECT source_head FROM pull_request WHERE id = $pr").get({ pr: part.pr }) as { source_head: string | null } | null;
   const notes = failed ? ((JSON.parse(last.detail_json) as { notes?: string[] }).notes ?? []) : [];
   out.push({
     id: null,
@@ -521,7 +524,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     running: running(items),
     pointer: null,
     waits: null,
-    ...otherHead(state, items),
+    ...otherHead(state, items, part.pushed, own?.source_head ?? null),
     parent: null,
     depth: 0,
     access: main.access,

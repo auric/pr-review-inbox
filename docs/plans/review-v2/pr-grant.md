@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. The grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts) until a further attack test finds nothing. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. An attack test then found one more hole in G16 and three older faults, so AC-PRG59 to AC-PRG64 follow. AC-PRG65 and AC-PRG66 describe the switch. AC-PRG67 is the rule of the pointer click for files that are not committed. A sixth attack test found two holes: a push of a colleague between the push and the create, and grants from before the switch. AC-PRG68, AC-PRG69, and migration 078 close them. The criteria are AC-PRG1 to AC-PRG69 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. The grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts) until a further attack test finds nothing. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. An attack test then found one more hole in G16 and three older faults, so AC-PRG59 to AC-PRG64 follow. AC-PRG65 and AC-PRG66 describe the switch. AC-PRG67 is the rule of the pointer click for files that are not committed. A sixth attack test found two holes: a push of a colleague between the push and the create, and grants from before the switch. AC-PRG68, AC-PRG69, and migration 078 close them. A seventh attack test found that a granted PR could show commits of other people, and that the app wrote into a PR of somebody else. It also found six faults of the normal click and of the page. AC-PRG74 to AC-PRG81 close them. The criteria are AC-PRG1 to AC-PRG81 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -105,8 +105,11 @@ Two points of the old row are out of date:
 
 - Before each push and each create, look again for a Stop and for a head that is not the checked one. On either, send nothing more and write a failed push step with the reason. A revoke lets the opening finish.
 - Right before each create, read the branch on the server (`pr.ts` `notAtPushed`). Bitbucket makes the PR from the branch, so a push of somebody else would go into it unseen. When the branch is not at the pushed commit, or the read fails, send nothing more and fail the row with the reason (AC-PRG68).
+- Before the first push, fetch the target branch of each row (`pr.ts` `offTarget`). The target must hold the start commit of the row, else the PR shows commits that no check saw. Examples: a submodule pinned at a commit of another branch, a lower branch that somebody force-pushed, and a target that somebody reset. Look again before each create. A correct part always passes: the build, "Continue on", an update, "Push and move", and the pointer click each take the start commit from the target branch, and a normal target only moves ahead (AC-PRG74).
+- When the create finds an open PR that the app did not create, link it and write nothing into it (AC-PRG75).
 - After each create, also with your click, compare the source commit of the answer with the pushed commit. A push can still come between the read and the create. The part then shows one line, and the PR stays as it is (AC-PRG69).
 - Your click opens a PR also on a branch that somebody else moved, when it sends no commit. The pre-flight then checks no lease.
+- Your click takes the lease from the server in two cases: the new commit holds the commit on the server, or somebody deleted the branch before its PR opened (AC-PRG76, AC-PRG77). Both pushes overwrite nothing. A click checks only its own repositories (AC-PRG79).
 
 **Pointers.** Two rules keep each submodule pointer on the server. Both also hold for your own click.
 - The rows follow git. A commit in an editable repository can exist without its row: a lock stopped the main commit, or you committed by hand. GO then has work. The next checks record that commit, and the own review reads it, like a commit of a run.
@@ -147,9 +150,11 @@ Two points of the old row are out of date:
 | The line end repair | The app changed line endings after the checks. Look at the change, then open the PR. |
 | Stop during the opening | You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest. |
 
-Two reasons before a create are the error of the row, so `grantHold` is empty and the page puts "The app could not open this PR:" before them:
+These reasons are the error of the row, so `grantHold` is empty and the page puts "The app could not open this PR:" before them:
 - The branch <branch> of <repo> is not at the commit that the app pushed. Look at the branch, then open the PR.
 - The app could not read the branch <branch> of <repo> on the server. Open the PR to go on.
+- The change in <repo> starts from a commit that the branch <base> on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.
+- The PR goes into the branch <base> of <repo>, but the server does not have that branch. Bring the branch back, then try again.
 
 Two waits have no sentence here, because the page shows another reason. A failed push or create has the error of its row. A part that waits for something else (G2) has that wait.
 
@@ -168,6 +173,8 @@ Two waits have no sentence here, because the page shows another reason. A failed
 | opening | The line end repair changed a head | - | yours | Nothing is pushed. Write a failed push step with the reason |
 | opening | A Stop, or another head, before the next push or create | - | yours | Nothing more is sent. Write a failed push step with the reason |
 | opening | The branch is not at the pushed commit right before a create, or the read fails | - | yours | Nothing more is sent. Write a failed push step on the row |
+| opening | The target branch does not hold the start commit, is not on the server, or the read fails | - | yours | Nothing more is sent. Write a failed push step on the row |
+| opening | The create finds a PR that the app did not create | - | opening | Link it, write nothing into it, and go on |
 | opening | Push or create refused | - | yours | The existing failed step |
 | opening | The new PR is not at the pushed commit | - | opening | Store the line of the row, and go on |
 | opening | Main PR created | - | open | Existing `PR_OPENED`, plus a notice |
@@ -288,6 +295,12 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | A push of a colleague during a create, with the grant and with your click: one line, and the PR stays | Remove `otherHead` |
 | An app end after the server took a push: "Push not confirmed" | Read no cut step |
 | A stored grant of an older version is gone, and each other setting stays | Leave migration 078 out |
+| A start commit that is not on the target, a target that the app cannot read, and a lower branch that is gone or rewritten: no push | Leave `offTarget` out |
+| A target that only moved ahead, and a part after a squash merge, an update, and a move: the PR opens | Compare the start commit with the head of the target |
+| A PR of somebody else: no write under the grant | Leave `theirs` out |
+| A commit of a colleague that you took in: the push goes on with the read lease. A commit that you did not take in: 409 | Leave the merge base check out |
+| A deleted branch: the click pushes it again with an empty lease | Keep the old lease |
+| A click for one repository while the branch of another one is taken | Give the pre-flight all rows |
 
 **Other risks**
 - If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).

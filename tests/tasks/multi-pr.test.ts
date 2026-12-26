@@ -306,6 +306,78 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     SLOW,
   );
 
+  // A commit of a colleague on the task branch of a remote, or on another commit.
+  const colleague = async (r: { remote: string; env: Record<string, string> }, on = `refs/heads/${BRANCH}`) => {
+    const g = async (...args: string[]) => (await git(["--git-dir", r.remote, ...args], { env: r.env })).trim();
+    const commit = await g("commit-tree", `${on}^{tree}`, "-p", on, "-m", "A colleague");
+    await g("update-ref", `refs/heads/${BRANCH}`, commit);
+    return commit;
+  };
+
+  test(
+    "AC-PRG76: a commit of a colleague stops the push, and after the user took it in, the push goes on as a fast-forward",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const t = dto(s);
+      expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) })).status).toBe(202);
+      await op.idle(s.task);
+      const theirs = await colleague(s.m.app);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      const push = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      const before = rowOf(dto(s), "app").pushed;
+      expect(await push()).toMatchObject({ status: 409, error: `Someone else pushed to ${BRANCH}. Get their commits first.` });
+      expect([rowOf(dto(s), "app").pushed, await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([before, theirs]);
+
+      const w = await s.wt();
+      const who = ["-c", "user.name=Ada Example", "-c", "user.email=ada@example.invalid"];
+      await git(["-C", w.repo, "fetch", "-q", s.m.app.remote, BRANCH], { env: { ...w.env, ...s.m.app.env } });
+      await git(["-C", w.repo, ...who, "merge", "-q", "-m", "Take it in", "FETCH_HEAD"], { env: w.env });
+      await s.commitMore({ "src/more.ts": "export const more = 2;\n" });
+      const spy = spyGit();
+      expect((await push().finally(spy.restore)).status).toBe(202);
+      const { head } = s.part();
+      expect([s.part().pushed, await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([head, head]);
+      const pushes = spy.calls.filter((a) => a.includes("push"));
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0]).toContain(`--force-with-lease=refs/heads/${BRANCH}:${theirs}`);
+      expect(pushes[0]?.at(-1)).toBe(`${head}:refs/heads/${BRANCH}`);
+      await git(["--git-dir", s.m.app.remote, "merge-base", "--is-ancestor", theirs, head], { env: s.m.app.env });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG79: a click for one repository that sends no commit does not wait for a branch of another repository",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
+      const real = s.fake.routes[create];
+      s.fake.routes[create] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      const click = async (...repos: string[]) => {
+        const t = dto(s);
+        const rows = allRows(t).filter((r) => repos.some((x) => rowOf(t, x).taskRepo === r.taskRepo));
+        const r = await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows });
+        await op.idle(s.task);
+        return r;
+      };
+      expect((await click("lib")).status).toBe(202);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "failed", pushed: rowOf(dto(s), "lib").head });
+      s.fake.routes[create] = real as NonNullable<typeof real>;
+      // The branch name is taken in app, which has commits that are not on the server.
+      const theirs = await colleague(s.m.app, "refs/heads/main");
+      expect((await click("lib")).status).toBe(202);
+      expect(dto(s).prs.map((r) => [r.repo, r.state])).toEqual([
+        ["lib", "pr_open"],
+        ["app", "changed"],
+      ]);
+      expect(await click("app")).toMatchObject({ status: 409, error: existsText(BRANCH) });
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(theirs);
+    },
+    SLOW,
+  );
+
   test(
     "AC-B39: a refused create leaves the other PRs open; the retry of that row creates only its PR, and every PR links the other two",
     async () => {

@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MetaDto, TaskDto, TaskPartDto, TaskPrDto, TaskQuestionDto, TaskStepDto } from "../../src/shared/dto";
 import { BLOCKED_KINDS, GRANT_BASE, stepDetail } from "../../src/shared/task";
-import { grantLine as lineOf, NO_REVIEW, noReviewText, rowStatus, shownView, subtaskRows } from "../../src/web/tasks/model";
+import { grantLine as lineOf, NO_REVIEW, noReviewText, prRowLook, rowStatus, shownView, subtaskRows } from "../../src/web/tasks/model";
 import { GrantFolder, GrantPoints } from "../../src/web/tasks/OwnPoints";
 import { dropPlanForm, keepPlanForm, loadPlanForm } from "../../src/web/tasks/plan-form";
 import { NOW, PLAN, part, prRow, step, task } from "../support/task-samples";
@@ -206,6 +206,44 @@ describe("the Task view with the PR grant", () => {
     const v = show(spec);
     expect([v.status, v.primary]).toEqual(["The plan is ready for colleagues. The app opens the spec PR by itself.", null]);
     expect(v.more.map((a) => a.label)).toContain("Open the spec PR…");
+  });
+
+  test("AC-PRG80: while the task waits for the user, no row says that the app opens its PR now", () => {
+    const text = "Needs you: Claude needs another repository: PROJ/lib.";
+    const at = (o: object, settings: TaskDto["settings"] = { autoOpen: true, planReview: "self" }) =>
+      subtaskRows(
+        ready({
+          size: "large",
+          settings,
+          parts: [part({ state: "self_reviewed" }), part({ id: 9, ord: 2, state: "implementing" })],
+          blocked: { kind: "repo", step: null, text, ...o },
+        }),
+        OPTS,
+      ).map((r) => [r.text, r.actor, r.action?.kind ?? null])[0];
+    // The reason of the part itself, with and without the grant: the server refuses the click until the user decided.
+    expect([at({ part: 7 }), at({ part: 7 }, { planReview: "self" })]).toEqual([
+      [text, "You", null],
+      [text, "You", null],
+    ]);
+    // The reason of another part.
+    expect(at({ part: 9 })).toEqual(["Ready. The app opens its PR by itself when the task goes on.", "The app", null]);
+    // These waits end without the user.
+    for (const o of [{ kind: "slot" }, { kind: "usage", armed: true, part: 9 }])
+      expect(at(o)?.[0]).toBe("Ready. The app opens its PR by itself.");
+  });
+
+  test("AC-PRG81: an app end during the create of the last PR: the page says that the PR is not confirmed", () => {
+    const hold = "The opening stopped before the end. PR open: PROJ/lib. Branch pushed, PR not confirmed: PROJ/repo. Open the PR to go on.";
+    const cut = prRow({ taskRepo: 1, repo: "repo", state: "failed", error: null, pushed: HEAD, head: HEAD });
+    const lib = prRow({ taskRepo: 2, repo: "lib", state: "pr_open", remotePr: 4, pushed: HEAD });
+    const FAILED = waits({ ...WAIT, kind: "open-failed", n: 1 });
+    const status = "1 of 2 PRs are open. The app stopped before the server confirmed the PR for PROJ/repo.";
+    const v = show(ready(FAILED, { grantHold: hold }, [lib, cut]));
+    expect([v.status, v.detail, v.primary?.label]).toEqual([status, hold, "Try again for PROJ/repo"]);
+    const off = show(ready({ ...FAILED, settings: {} }, {}, [lib, cut]));
+    expect([off.status, off.detail]).toEqual([status, null]);
+    expect(prRowLook(cut, [], null).text).toBe("PR not confirmed");
+    expect(prRowLook({ ...cut, pushed: null }, [], null).text).toBe("Push not confirmed");
   });
 
   test("with several parts, the line names no part that waits for the click as one that the app opens", () => {

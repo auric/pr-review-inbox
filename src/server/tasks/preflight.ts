@@ -76,16 +76,16 @@ export async function ruledName(
 }
 
 // Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
-// task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: true when the
-// head of the branch on the server is a push of the app that it did not store (pr-grant.md package G1), so the lease does not count. A
-// first-level submodule without write gets access read with its reason.
+// task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: gets each head
+// that is not the lease, null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A first-level
+// submodule without write gets access read with its reason.
 export async function preflight(
   db: Database,
   deps: PreflightDeps,
   t: TaskRef,
   branch: string,
   leases: ReadonlyMap<number, string | null> | null = null,
-  landed: (taskRepo: number, head: string) => boolean = () => false,
+  landed: (taskRepo: number, head: string | null) => boolean | Promise<boolean> = () => false,
 ): Promise<TaskBlocked | null> {
   const now = deps.now ?? Date.now;
   const p = await deps.provider();
@@ -130,9 +130,9 @@ export async function preflight(
       }
     }
     // Step 4 (section 6.16.4): a branch that exists needs the lease of Continue; a lease needs the remote at that commit.
-    const head = found.get(branch);
+    const head = found.get(branch) ?? null;
     const lease = leases?.get(r.id) ?? null;
-    if (head && head !== lease && landed(r.id, head)) continue;
+    if (head !== lease && (await landed(r.id, head))) continue;
     if (head && lease === null && leases?.has(r.id)) return blocked(existsText(branch));
     if (head && lease !== null && head !== lease) return blocked(staleText(branch));
   }

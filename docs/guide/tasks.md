@@ -500,6 +500,17 @@ The replies to these comments have one place, the task. On the pull request, the
   - "Push and post 2 replies" pushes the submodule first, then the main repository. When a push fails, the app posts no reply.
 - When a comment asks for a change to the PR text, the part row in the Plan tab shows "Description may be out of date". Its click opens the pull request, where the chip starts "Write description".
 
+### Somebody else changed the task branch
+
+A colleague can push to the branch of your task. The next push then stops with "Someone else pushed to <branch>. Get their commits first." The app never overwrites their commits, and it has no button that takes them in.
+
+1. Open the folder of the repository from "Folders on this computer".
+2. Fetch the branch from the server and merge it with git.
+3. In More, click "Run the checks again".
+4. Push again.
+
+When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again.
+
 ### Update from the base branch
 
 When the base branch has new commits since the branch point, the view says how many. It offers "Update from <base>", for example "Update from release/2.1".

@@ -1935,6 +1935,12 @@ describe("the PR grant (spec.md section 6.38)", () => {
           at === "lib" ? [OTHER("lib"), undefined] : [undefined, OTHER("app")],
         );
         expect(await remoteHead(s.m[at])).toBe(foreign);
+        // AC-PRG78: the sync stores the commit of the open PR. The line ends at the pushed commit and comes back with another one.
+        const line = (commit: string | null) => {
+          s.db.query("UPDATE pull_request SET source_head = $commit WHERE repo = $repo").run({ commit, repo: at });
+          return rowOf(s, at)?.otherHead;
+        };
+        expect([line(foreign), line(rowOf(s, at)?.pushed ?? null), line(foreign)]).toEqual([OTHER(at), undefined, OTHER(at)]);
       },
       SLOW,
     );
@@ -2036,6 +2042,128 @@ describe("the PR grant (spec.md section 6.38)", () => {
       w.grant.recover(s.db);
       await w.rest();
       expect(held(s)).toBe(`${start} Branch pushed, PR not confirmed: PROJ/lib. ${end}`);
+    },
+    SLOW,
+  );
+
+  // The server moves main to a commit without history, so no commit of the task is on it.
+  const resetMain = (r: { remote: string; env: Record<string, string> }) => {
+    const g = (...args: string[]) => gitSync(["--git-dir", r.remote, ...args], r.env).trim();
+    g("update-ref", "refs/heads/main", g("commit-tree", "refs/heads/main^{tree}", "-m", "Another history"));
+  };
+  const OFF = (repo: string) =>
+    `The change in PROJ/${repo} starts from a commit that the branch main on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.`;
+
+  for (const at of ["lib", "app"] as const)
+    test(
+      `the start commit of ${at} is not on its target branch: nothing goes out, and the click opens the PRs (AC-PRG74)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        setGrant(s, true);
+        await reviewed(s);
+        resetMain(s.m[at]);
+        const w = wire(s);
+        poke(s);
+        await w.rest(() => opening(s).length > 0);
+        expect([opening(s), rowOf(s, at)?.error, creates(s)]).toEqual([[`push:PROJ/${at}:failed`], OFF(at), []]);
+        expect([await remoteHead(s.m.lib), await remoteHead(s.m.app), s.part().state]).toEqual([null, null, "self_reviewed"]);
+        expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
+        await click(s, w);
+      },
+      SLOW,
+    );
+
+  test(
+    "a target branch that only has new commits stops no opening, and a target that changes before the create does (AC-PRG74)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      await remoteCommit(s.m.lib, "main", { "new.c": "int more;\n" });
+      await remoteCommit(s.m.app, "main", { "new.txt": "more\n" });
+      atCreate(s, "lib", () => resetMain(s.m.app));
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/app:failed") || s.part().state === "pr_open");
+      expect(opening(s)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:ok", "pr:PROJ/lib:ok", "push:PROJ/app:failed"]);
+      expect(rowOf(s, "app")?.error).toBe(OFF("app"));
+    },
+    SLOW,
+  );
+
+  test(
+    "the app cannot read the target branch: nothing goes out (AC-PRG74)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const real = s.jobs.taskRemote;
+      // The pre-flight reads the provider, and then each repository once.
+      let reads = 0;
+      const w = wire(s, {
+        lookup: () => {
+          reads = 0;
+        },
+      });
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (++reads > 2 && !opening(s).length) throw new Error("The server is down.");
+        return real(p, r);
+      }) as typeof real;
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 0);
+      expect([opening(s), await remoteHead(s.m.lib), rowOf(s, "lib")?.error]).toEqual([
+        ["push:PROJ/lib:failed"],
+        null,
+        "The app could not read the branch main of PROJ/lib on the server. Open the PR to go on.",
+      ]);
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "a PR that somebody else opened on the branch: the grant changes nothing in it (AC-PRG75)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const url = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
+      const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+      s.fake.routes[url] = async (req) => {
+        s.fake.routes[url] = post;
+        const body = { ...(await req.clone().json()), title: "Mine", description: "Written by a person." };
+        await post(new Request(req.url, { method: "POST", body: JSON.stringify(body) }));
+        return post(req);
+      };
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open");
+      const { lib, app } = s.m.forges;
+      expect(lib?.writes.filter((x) => x.method === "PUT")).toEqual([]);
+      expect([...(lib?.prs.values() ?? [])].map((x) => [x.title, x.description])).toEqual([["Mine", "Written by a person."]]);
+      expect(app?.prs.get(101)?.description).toContain("Related PRs:\n- [PROJ/lib #101]");
+    },
+    SLOW,
+  );
+
+  test(
+    "somebody deleted the pushed branch: the grant waits, and the click pushes it again as a new branch (AC-PRG77)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      let gone = false;
+      const lookup = () => {
+        if (gone || !opening(s).includes("push:PROJ/app:ok")) return;
+        gone = true;
+        gitSync(["--git-dir", s.m.lib.remote, "update-ref", "-d", `refs/heads/${BRANCH}`], s.m.lib.env);
+      };
+      const w = wire(s, { lookup });
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/lib:failed") || s.part().state === "pr_open");
+      expect([creates(s), rowOf(s, "lib")?.error, await remoteHead(s.m.lib)]).toEqual([[], HOLDS("lib"), null]);
+      const spy = spyPush();
+      await click(s, w).finally(spy.restore);
+      const row = rowOf(s, "lib");
+      expect([row?.state, row?.pushed, await remoteHead(s.m.lib)]).toEqual(["pr_open", row?.head, row?.head]);
+      expect(spy.calls).toHaveLength(1);
+      expect(spy.calls[0]).toContain(`--force-with-lease=refs/heads/${BRANCH}:`);
     },
     SLOW,
   );

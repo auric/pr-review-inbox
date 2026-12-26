@@ -26,7 +26,7 @@ import { pushRefusal } from "../../src/server/tasks/push";
 import { approveSubtasks } from "../../src/server/tasks/subtasks";
 import { ADOPTED, advancePart, partDocsOf, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
-import type { ApiError, TaskDiffDto } from "../../src/shared/dto";
+import type { ApiError, TaskDiffDto, TaskPrDto } from "../../src/shared/dto";
 import { specResult, stepDetail, type TaskBlocked } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, key, type Reply, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec } from "../support/fake-claude";
@@ -608,6 +608,96 @@ test(
   },
   SLOW,
 );
+
+describe("the target branch of an upper part (AC-PRG74, AC-PRG77)", () => {
+  // The opening of the PR grant for part B, as grant.ts calls it.
+  const granted = async (s: S) => {
+    const row = taskDto(s.db, s.t()).prs.find((r) => r.part === s.pB) as TaskPrDto;
+    const grant = { heads: new Map([[row.taskRepo, row.head as string]]), holds: () => true, stopped: () => false };
+    const r = await s.prs.openRows(s.db, s.task, s.pB, { ...version(s), rows: [{ taskRepo: row.taskRepo, reviewers: [] }] }, grant);
+    expect(r.status).toBe(202);
+    await s.prs.idle(s.task);
+    const { error, state } = taskDto(s.db, s.t()).prs.find((r) => r.part === s.pB) as TaskPrDto;
+    return { error, state };
+  };
+  const OFF = `The change in PROJ/repo starts from a commit that the branch ${A} on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.`;
+  const GONE = `The PR goes into the branch ${A} of PROJ/repo, but the server does not have that branch. Bring the branch back, then try again.`;
+
+  test(
+    "a rewritten lower branch stops the opening of the grant; new commits on it do not",
+    async () => {
+      const s = await setup({ openB: false });
+      const old = await s.remoteHead(A);
+      const move = async (...parent: string[]) =>
+        s.r.g(["update-ref", `refs/heads/${A}`, await s.r.g(["commit-tree", `${old}^{tree}`, "-p", ...parent, "-m", "A colleague"])]);
+      await move(`${old}^`);
+      expect(await granted(s)).toEqual({ state: "failed", error: OFF });
+      expect(s.part(s.pB).pushed).toBeNull();
+      await move(old);
+      expect((await granted(s)).state).toBe("pr_open");
+    },
+    SLOW,
+  );
+
+  test(
+    "after a squash merge of the lower part, the update and the move, the grant opens the PR",
+    async () => {
+      const s = await setup({ openB: false });
+      await s.mergeA({ squash: true });
+      s.merged("part");
+      expect((await s.update(s.pB)).status).toBe(202);
+      expect((await s.prs.move(s.db, s.task, s.pB, version(s))).status).toBe(202);
+      expect((await granted(s)).state).toBe("pr_open");
+      expect(s.prOf(s.pB)?.toRef.id).toBe("refs/heads/main");
+    },
+    SLOW,
+  );
+
+  test(
+    "a deleted lower branch: the grant pushes nothing, the click gives the reason, and the app does not push the lower branch",
+    async () => {
+      const s = await setup({ openB: false });
+      await s.r.g(["update-ref", "-d", `refs/heads/${A}`]);
+      expect(await granted(s)).toEqual({ state: "failed", error: GONE });
+      expect(s.part(s.pB).pushed).toBeNull();
+      const url = key("POST", `${s.w.path}/pull-requests`);
+      const post = s.fake.routes[url] as NonNullable<(typeof s.fake.routes)[string]>;
+      s.fake.routes[url] = { status: 404, body: { errors: [{ message: "The branch does not exist." }] } };
+      const { taskRepo } = taskDto(s.db, s.t()).prs.find((r) => r.part === s.pB) as TaskPrDto;
+      const both = [
+        () => s.prs.open(s.db, s.task, s.pB, { ...version(s), reviewers: [] }),
+        () => s.prs.openRows(s.db, s.task, s.pB, { ...version(s), rows: [{ taskRepo, reviewers: [] }] }),
+      ];
+      for (const click of both) {
+        await click();
+        await s.prs.idle(s.task);
+        expect(taskDto(s.db, s.t()).prs.find((r) => r.part === s.pB)?.error).toBe(GONE);
+      }
+      expect(await s.remoteHead(A).catch(() => null)).toBeNull();
+      s.fake.routes[url] = post;
+      // The way out: the branch is back.
+      await s.r.g(["update-ref", `refs/heads/${A}`, s.aHead]);
+      expect((await s.prs.open(s.db, s.task, s.pB, { ...version(s), reviewers: [] })).status).toBe(200);
+    },
+    SLOW,
+  );
+  test(
+    "the click of one PR pushes a deleted branch again",
+    async () => {
+      const s = await setup({ openB: false });
+      const url = key("POST", `${s.w.path}/pull-requests`);
+      const post = s.fake.routes[url] as NonNullable<(typeof s.fake.routes)[string]>;
+      s.fake.routes[url] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      const click = () => s.prs.open(s.db, s.task, s.pB, { ...version(s), reviewers: [] });
+      expect((await click()).status).toBe(502);
+      s.fake.routes[url] = post;
+      await s.r.g(["update-ref", "-d", `refs/heads/${B}`]);
+      expect((await click()).status).toBe(200);
+      expect([s.part(s.pB).pushed, await s.remoteHead(B)]).toEqual([s.bHead, s.bHead]);
+    },
+    SLOW,
+  );
+});
 
 describe("the push guard (spec.md sections 6.20.2 and 6.20.12)", () => {
   test(

@@ -12,6 +12,12 @@
 - Build a Jira task: when somebody else pushed to the branch before the pull request opened, the Task view says so in one line. Before, the pull request held commits that the app never saw, and nothing told you.
 - Build a Jira task: when the app pushed a branch but opened no pull request, your next click opens it also after somebody else pushed to that branch. Before, the app refused with "Get their commits first".
 - Build a Jira task: when the app ends during a push of a submodule, "Push and open PRs" says "Push not confirmed". Before, it said "Not pushed", also when the branch was on the server.
+- Build a Jira task: after you merged the commits of a colleague into the task branch, the push goes on. Before, it still said "Get their commits first".
+- Build a Jira task: when somebody deleted the task branch before its pull request opened, your next click pushes the branch again and opens the pull request. When the branch under a part is gone, the message names it.
+- Build a Jira task: "Push and open PRs" for one repository no longer fails because of the branch of another repository.
+- Build a Jira task: the line about a pull request with other commits goes away when the pull request is back at the commit that the app pushed.
+- Build a Jira task: when the app ends while it opens the last of several pull requests, the page says that the pull request is not confirmed. Before, it said that it failed, with no reason.
+- Build a Jira task: the row of a part that waits for your answer shows the reason. Before, it said "Ready." with a button that did not work.
 - After the pull request of a submodule merged, "Update from" takes the newer submodule commit of the base branch. Before, the update stopped or could move the submodule back to the commit of the task.
 - "Point <repo> at the merged commit" pushes nothing when the pull request of that repository merged or was declined in the meantime.
 - "Point <repo> at the merged commit" keeps your work: it saves your changes to files that a check or setup command made, and the Log tab names the patch. It also stops when the merged commit makes a file of a folder that holds new files of yours.
