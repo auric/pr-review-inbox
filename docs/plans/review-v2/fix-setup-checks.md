@@ -207,7 +207,7 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - As built (WP-FS7, 2026-12-13): three more places ignore the new files of the checks.
   - clean() counts the app files as new files. Before WP-FS7, check output made the check head null. A stale baseline then never ran again, and gateDone never held.
   - The fix-run compare uses the set with the flag. A fix run whose Bash only rewrites or deletes check output changed no file. The tracked stamp rule is the same.
-  - The pointer uses the set with the flag. The main worktree keeps the files. The submodule reset removes them in the submodule, as it resets the tracked set there. A file whose content changed after the commands goes to a patch first. Each other untracked file stays (spec.md AC-PRG67).
+  - The pointer uses the set with the flag. The main worktree keeps the files. The submodule reset removes them in the submodule, as it resets the tracked set there. Each of them goes to a patch first. Each other untracked file stays (spec.md AC-PRG67).
   - A Write or Edit target of a Claude run leaves the set, so none of the three hides Claude's own new file.
   - The task DTO leaves out `made` and `madeNew`. The database keeps them. The web UI never read them.
   - Limits:

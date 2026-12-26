@@ -15,19 +15,16 @@ import { heldBy, inTheWay, moveText, moveTree, others } from "./move";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer, fetchSub } from "./update";
 import {
-  contentHash,
   copyNotes,
   freePatch,
   gitlinkAt,
   headOf,
   keepSub,
-  madeHolds,
   madeNote,
   openRepoTrees,
   openWorktree,
   patchFile,
   type RepoTree,
-  readMadeMark,
   refusePaused,
   removeUnder,
   restorePaths,
@@ -234,7 +231,7 @@ export async function commitGitlink(i: {
       error: `${t.project}/${t.repo} has staged changes, and the pointer commit would take them: ${listOf(staged)}. Unstage them with git -C "${main.repo}" restore --staged . and then try again.`,
     };
   // fix-setup-checks.md section 4.2: the command-made set with the new files of the checks does not count as a change. The move removes it
-  // in the submodule, after a copy of each file that something changed since then. Each other untracked file stays there.
+  // in the submodule after a copy. Each other untracked file stays there.
   const made = madeSet(i.db, part.id, main, { untracked: true });
   const first: Move = { t: { ...tree, wt: tree.wt }, from: i.from, to: i.commit };
   // spec.md AC-PRG71: the submodules inside it.
@@ -252,9 +249,8 @@ export async function commitGitlink(i: {
   }
   const moving = moves.filter((m) => m.from !== m.to);
   const links = new Set(moving.map((m) => m.t.full));
-  const mark = readMadeMark(main);
-  // The command-made paths of each repository, which the move removes. copy: the ones that need a copy first.
-  const drops: { t: Move["t"]; paths: string[]; copy: string[] }[] = [];
+  // The command-made paths of each repository, which the move removes after a copy.
+  const drops: { t: Move["t"]; paths: string[] }[] = [];
   for (const m of new Set([first, ...moving])) {
     const { full, wt } = m.t;
     const isMade = (p: string) => made.has(`${full}/${p}`);
@@ -273,17 +269,13 @@ export async function commitGitlink(i: {
         error: `${full} has files that no commit holds, and the merged commit would replace them: ${listOf(way)}. Move them out of the folder ${wt.repo}, then try again.`,
       };
     const loose = (await status(wt)).filter((e) => e.xy === "??").map((e) => e.path);
-    // AC-PRG47: the mark has the content of each command-made file at the end of the commands. An equal file needs no copy. A folder is a
-    // git repository of its own, and the mark does not know what it holds.
-    const same = (p: string) => madeHolds(mark, p, contentHash(join(main.repo, ...p.split("/"))));
-    const paths = [...new Set([...tracked, ...loose, ...all])].filter(isMade);
-    drops.push({ t: m.t, paths, copy: paths.filter((p) => !same(`${full}/${p}`)) });
+    drops.push({ t: m.t, paths: [...new Set([...tracked, ...loose, ...all])].filter(isMade) });
   }
   if (moving.length) {
     const file = freePatch(patchFile(i.dataDir, i.db, t.id, i.step), trees);
     for (const x of drops) {
-      if (!x.copy.length) continue;
-      const c = await saveTree(x.t.wt, treePatch(file, x.t), x.copy, true);
+      if (!x.paths.length) continue;
+      const c = await saveTree(x.t.wt, treePatch(file, x.t), x.paths, true);
       i.notes.push(...copyNotes(c));
       const { aside } = stepDetailOf(i.db, i.step);
       patchStep(i.db, i.step, { aside: [...aside, ...(c.patch ? [madeNote(c.patch)] : []), ...c.moved] });

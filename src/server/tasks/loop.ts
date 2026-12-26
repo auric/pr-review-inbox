@@ -332,7 +332,6 @@ import {
   keepLocked,
   keepSub,
   lockedAt,
-  madeHolds,
   madeNote,
   matchEol,
   mergeBase,
@@ -2292,7 +2291,7 @@ export function createLoop(opts: LoopOptions) {
           newFiles,
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
-      if (r.status === "ran") await markMade(c, rewritten, was);
+      if (r.status === "ran") await markMade(c, rewritten);
       changed(c.id);
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
@@ -2309,42 +2308,31 @@ export function createLoop(opts: LoopOptions) {
     const { at, changed } = readMadeMark(c.wt);
     return [...was].filter(([p, v]) => changed.includes(p) || (at[p] !== undefined && at[p] !== v.h)).map(([p]) => p);
   }
-  // The copy of the work that an update, its end, or its Undo drops. The app files that can hold an edit of the user get their own patch,
-  // and moved is empty, because aside names those folders. aside: the sentences of the Task view. cut: the worktrees whose patch also holds
+  // The copy of the work that an update, its end, or its Undo drops. The app files get their own patch, because an edit of the user can be
+  // among them, and moved is empty, because aside names those folders. aside: the sentences of the Task view. cut: the worktrees whose patch also holds
   // files that a merge or a rebase staged, so the page names no command for it.
   async function saveForUpdate(
     db: Database,
     part: number,
     trees: RepoTree[],
     file: string,
-    entries: (wt: Worktree) => Promise<StatusEntry[]> = status,
+    entries: (wt: Worktree) => Promise<StatusEntry[]> = workEntries,
     cut: ReadonlySet<Worktree> = new Set(),
   ) {
     const app = appFileSet(db, part, trees[0]?.wt as Worktree);
-    const same = await asMade(db, part, trees);
     const c = await saveWork(trees, file, app, entries, true);
-    const made = await saveWork(trees, file, { has: (p) => !app.has(p) || same.has(p) }, entries, true).catch((e) => {
+    const made = await saveWork(trees, file, { has: (p) => !app.has(p) }, entries, true).catch((e) => {
       throw withCopies(e, c.moved);
     });
     const own = made.files.map((f) => madeNote(f.patch));
     const aside = [...c.files.filter((f) => !cut.has(f.wt)).map((f) => backNote(f.wt, f.patch)), ...own, ...c.moved, ...made.moved];
     return { patch: c.patch, work: c.work, moved: [] as string[], aside, notes: [...copyNotes(c), ...own, ...made.moved] };
   }
-  // The app files that hold what a command wrote. The made mark proves it. An app file that is not in this set can hold an edit of the user.
-  async function asMade(db: Database, part: number, trees: readonly RepoTree[]): Promise<Set<string>> {
-    const main = trees[0]?.wt as Worktree;
-    const mark = readMadeMark(main);
-    const now = await seen(trees);
-    return new Set([...appFileSet(db, part, main)].filter((p) => madeHolds(mark, p, now.get(p)?.h)));
-  }
-  // The end of the commands. changed: rewrittenFiles from before them. was: the files before them. A file that the commands left as it was
-  // is theirs only when the mark before them says so. appFileSet can name a file of the user that setup found in the folder.
-  async function markMade(c: Ctx, changed: readonly string[], was: Seen) {
+  // The end of the commands. changed: rewrittenFiles from before them.
+  async function markMade(c: Ctx, changed: readonly string[]) {
     const own = appFiles(c);
-    const old = readMadeMark(c.wt).at;
-    const now = await seen(c.trees);
-    const at = [...now].flatMap(([p, { h }]) => (own.has(p) && (was.get(p)?.h !== h || old[p] === h) ? [[p, h] as const] : []));
-    writeMadeMark(c.wt, { at: Object.fromEntries(at), changed: changed.filter((p) => own.has(p) && now.has(p)) });
+    const at = new Map([...(await seen(c.trees))].flatMap(([p, v]) => (own.has(p) ? [[p, v.h] as const] : [])));
+    writeMadeMark(c.wt, { at: Object.fromEntries(at), changed: changed.filter((p) => at.has(p)) });
   }
 
   // No worktree of the part has a change but the command-made set and, as new files, the app files.
@@ -3842,7 +3830,6 @@ export function createLoop(opts: LoopOptions) {
     dropSetupMark(c.wt);
     const untracked = async () => (await status(c.wt)).filter((e) => e.xy === "??").map((e) => e.path);
     const before = new Set(await untracked());
-    const was = await seen(c.trees);
     const kept = (p: string) => !before.has(p) || old.has(p) || (fresh && !known.has(p) && !p.startsWith(plan));
     const files = async () => (await untracked()).filter(kept);
     let green = false;
@@ -3881,7 +3868,7 @@ export function createLoop(opts: LoopOptions) {
       writeSetupMark(c.wt, { hash, files: after.filter(kept), changed: tracked, complete: fresh || after.every(kept) });
       green = true;
       // Only the setup mark names the new files of setup.
-      await markMade(c, readMadeMark(c.wt).changed, was);
+      await markMade(c, readMadeMark(c.wt).changed);
     } finally {
       if (!green) writeSetupMark(c.wt, { hash: "", files: await files().catch(() => [...old]) });
     }

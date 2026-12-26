@@ -720,7 +720,7 @@ describe("Resets of an update keep the work (spec.md section 6.18.4, Copy)", () 
   );
 
   test(
-    "the recovery of a cut rebase keeps the resolved text; files that only the app wrote give no copy, and a second recovery does nothing",
+    "the recovery of a cut rebase keeps the resolved text; the files of the commands get their own patch, and a second recovery does nothing",
     async () => {
       const s = await builtTask();
       const head = s.part().head;
@@ -759,14 +759,16 @@ describe("Resets of an update keep the work (spec.md section 6.18.4, Copy)", () 
       endStep(s.db, check, "ok", { madeNew: ["out/stamp.txt"] });
       const own = { ".venv/site.py": "# venv\n", "out/stamp.txt": "1\n" };
       await write(after, own);
-      // The made mark of the commands (loop.ts markMade) proves that nothing changed the files after them.
-      const at = Object.entries(own).map(([p, x]) => [p, Bun.hash(Buffer.from(x)).toString(36)]);
+      // The mark of the commands (loop.ts markMade) names the same content, which the user can have written.
+      const at = Object.entries(own).map(([p, x]) => [p, Bun.hash(x).toString(36)]);
       writeMadeMark(after, { at: Object.fromEntries(at), changed: [] });
       const second = cutUpdate(s, head);
       recoverTasks(s.db, Date.now());
       await recover();
       expect(s.steps().find((x) => x.id === second)?.detail.update).toMatchObject({ recovered: true });
-      expect(readdirSync(dir)).toEqual(files);
+      const made = readdirSync(dir).filter((f) => !files.includes(f));
+      expect(made).toHaveLength(1);
+      expect(readFileSync(join(dir, made[0] as string), "utf8")).toContain("+# venv");
       expect(await status(after)).toEqual([]);
     },
     SLOW,

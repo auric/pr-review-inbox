@@ -16,7 +16,9 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -31,8 +33,10 @@ import { inTheReplay } from "../../src/server/tasks/move";
 import { shellEnv } from "../../src/server/tasks/shell";
 import { commitPointer, continueUpdate, mergeInto } from "../../src/server/tasks/update";
 import {
+  backNote,
   branchName,
   commitStep,
+  contentHash,
   freeBranch,
   gitFileOk,
   gitLinkOk,
@@ -42,6 +46,7 @@ import {
   hooksDir,
   inside,
   linksOn,
+  madeNote,
   newFiles,
   oneParent,
   openWorktree,
@@ -62,6 +67,7 @@ import {
   statusSync,
   tasksRoot,
   type Worktree,
+  writeMadeMark,
   writeSetupMark,
   wtGit,
 } from "../../src/server/tasks/worktree";
@@ -1057,6 +1063,128 @@ describe("the guard of a reset (spec.md section 6.8, Guard)", () => {
       await resetWorktree(wt, old, [], (n) => said.push(n));
       expect(said).toEqual([]);
       expect(patches(wt)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "a file that changed while the commands ran gets a copy in its own patch, with its own sentence",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "stamp.txt"), "stamp\n");
+      writeFileSync(join(wt.repo, "mine.txt"), "mine\n");
+      writeMadeMark(wt, { at: { "stamp.txt": contentHash(join(wt.repo, "stamp.txt")) }, changed: [] });
+      const said: string[] = [];
+      await resetWorktree(wt, s.base, [], (n) => said.push(n));
+      const [mine, made] = patches(wt).sort((a, b) => a.length - b.length) as [string, string];
+      expect(said).toEqual([backNote(wt, mine), madeNote(made)]);
+      expect(readFileSync(mine, "utf8")).not.toContain("stamp.txt");
+      await apply(wt, made);
+      expect(String(bytes(wt, "stamp.txt"))).toBe("stamp\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a cut patch stops the reset: no file goes, and the cut patch goes",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const bin = Buffer.from(Array.from({ length: 9000 }, (_, k) => (k * 7919) % 256));
+      writeFileSync(join(wt.repo, "a.bin"), bin);
+      writeFileSync(join(wt.repo, "b.txt"), CP1251);
+      writeFileSync(join(wt.repo, "c.txt"), "one\ntwo\n");
+      const real = Bun.spawn;
+      // A full disk: git diff --output ends with exit 0 and a short file.
+      for (const part of [0, 0.3, 0.9, "b.txt", "c.txt"] as const) {
+        const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], o: object) => {
+          const p = real(cmd, o as never);
+          const file = cmd.find((a) => a.startsWith("--output="))?.slice(9);
+          if (!file) return p;
+          const exited = p.exited.then((code) => {
+            const text = readFileSync(file);
+            const at = typeof part === "number" ? Math.floor(text.length * part) : text.indexOf(`diff --git a/${part}`);
+            truncateSync(file, at);
+            return code;
+          });
+          return new Proxy(p, {
+            get: (t, k) =>
+              k === "exited" ? exited : typeof t[k as never] === "function" ? (t[k as never] as () => void).bind(t) : t[k as never],
+          });
+        }) as never);
+        const error = await resetWorktree(wt, s.base).catch((e) => e.message);
+        spy.mockRestore();
+        expect(error).toStartWith("The app could not save a copy");
+        expect(bytes(wt, "a.bin").equals(bin)).toBe(true);
+        expect(bytes(wt, "b.txt").equals(CP1251)).toBe(true);
+        expect(patches(wt)).toEqual([]);
+      }
+      await resetWorktree(wt, s.base);
+      await apply(wt, patches(wt)[0] as string);
+      expect(bytes(wt, "a.bin").equals(bin)).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "a large file goes to the .files folder, and the small files stay in the patch",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const big = Buffer.alloc(51 * 2 ** 20, "0123456789abcde\n");
+      writeFileSync(join(wt.repo, "dump.bin"), big);
+      writeFileSync(join(wt.repo, "src", "app.ts"), big);
+      writeFileSync(join(wt.repo, "small.txt"), "small\n");
+      const said: string[] = [];
+      await resetWorktree(wt, s.base, [], (n) => said.push(n));
+      const [files, patch] = patches(wt).sort() as [string, string];
+      expect(files).toEndWith(".files");
+      expect(statSync(patch).size).toBeLessThan(1000);
+      expect(said.slice(1)).toEqual([
+        `The app moved dump.bin to the folder "${files}", because the file is too large for a patch.`,
+        `The app copied src/app.ts to the folder "${files}", because the file is too large for a patch.`,
+      ]);
+      for (const p of ["dump.bin", "src/app.ts"]) expect(readFileSync(join(files, p)).equals(big)).toBe(true);
+      expect(existsSync(join(wt.repo, "dump.bin"))).toBe(false);
+      expect(String(bytes(wt, "src/app.ts"))).toBe("src/app.ts\n");
+      await apply(wt, patch);
+      expect(String(bytes(wt, "small.txt"))).toBe("small\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a file that becomes a folder, and a folder that becomes a file, come back",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      rmSync(join(wt.repo, "README.md"));
+      mkdirSync(join(wt.repo, "README.md"));
+      writeFileSync(join(wt.repo, "README.md", "in.txt"), "in\n");
+      rmSync(join(wt.repo, "src"), { recursive: true });
+      writeFileSync(join(wt.repo, "src"), "file\n");
+      await resetWorktree(wt, s.base);
+      expect(String(bytes(wt, "src/app.ts"))).toBe("src/app.ts\n");
+      expect(patches(wt)).toHaveLength(1);
+      await apply(wt, patches(wt)[0] as string);
+      expect(String(bytes(wt, "README.md/in.txt"))).toBe("in\n");
+      expect(String(bytes(wt, "src"))).toBe("file\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a patch with a file that the app hides comes back with --3way, with the other files",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "AGENTS.md"), "mine\n");
+      writeFileSync(join(wt.repo, "README.md"), "mine\n");
+      await resetWorktree(wt, s.base);
+      expect(existsSync(join(wt.repo, "AGENTS.md"))).toBe(false);
+      await apply(wt, patches(wt)[0] as string);
+      for (const p of ["AGENTS.md", "README.md"]) expect(String(bytes(wt, p))).toBe("mine\n");
     },
     SLOW,
   );

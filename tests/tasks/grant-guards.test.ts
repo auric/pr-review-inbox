@@ -450,7 +450,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
   test(
     "AC-PRG66: while the switch is off, a stored grant opens nothing, also after a restart, and the part waits for the click",
     async () => {
-      expect(PR_GRANT).toBe(true);
+      expect(PR_GRANT).toBe(false);
       const s = await reviewed(await multiTask({ forge: true }));
       const w = wire(s);
       setPrGrant(s.db, false);

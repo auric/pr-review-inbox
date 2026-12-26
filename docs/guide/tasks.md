@@ -542,7 +542,8 @@ How the update works:
 - Claude resolves conflicts in a step that may change only the files with conflicts.
 - It moves your files that are not committed into a patch first. A line under the buttons names the repositories with such files before you click.
 - After the update, the view shows the path of the patch and the command that brings the files back. When git refuses the patch, add `--3way` after `apply`. Solve each conflict that git marks, then run `git restore --staged .` in that folder.
-- Your edits of files that a setup or check command wrote go into a patch of their own.
+- The files that changed while a setup or check command ran go into a patch of their own. An edit of yours can be among them.
+- A file that is too large for a patch goes to a folder beside the patches. The view names the folder.
 - The update, its Undo, and Stop delete no work of yours without a copy. This includes files that git ignores and staged changes. The view names each patch.
 - A git repository of its own in the folder moves to the patches folder. The view names its new place.
 - When the new commits add a file with the name of a file that git ignores, the update stops. The text names the files and the folder.

@@ -119,6 +119,7 @@ import {
   keepLocked,
   keepSub,
   linksOn,
+  listOf,
   lockedAt,
   moveWorktree,
   newFiles,
@@ -145,6 +146,8 @@ import {
   wtGit,
   wtGitSync,
 } from "./worktree";
+
+export { listOf } from "./worktree";
 
 // spec.md section 6.8: the names that the sparse patterns hide. "!**/<name>" hides the name at any depth, "!/<name>" at the root only.
 const HIDDEN_ANY = new Set([".claude", ".mcp.json", "claude.md", "claude.local.md", "agents.md"]);
@@ -1924,8 +1927,6 @@ export type StepStart =
   | { status: 409; blocked: TaskBlocked }
   | { status: 409; stopped: true };
 
-export const listOf = (names: readonly string[]) =>
-  `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 const namesOf = (p: readonly PathProblem[]) => listOf(p.map((x) => x.path));
 const deniedText = (p: PathProblem[]) =>
   `Needs you: the step changed ${namesOf(p)}, which Claude may not change. The app undid the step and saved a patch.`;

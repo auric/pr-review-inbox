@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { insertStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { commitStep, resetWorktree, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { commitStep, gitlinkAt, resetWorktree, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import { sendOf, shownView } from "../../src/web/tasks/model";
 import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
 
@@ -119,7 +119,7 @@ test(
 );
 
 test(
-  "a file of a check that the user edited goes into a patch of its own, and a file that the check wrote does not",
+  "the files of a check go into a patch of their own, also when nothing changed them after the check",
   async () => {
     const s = await builtTask();
     const w = await s.wt();
@@ -139,7 +139,7 @@ test(
     expect([patch.includes("+my line"), patch.includes("+my readme"), patch.includes("not edited"), patch.includes("mine.txt")]).toEqual([
       true,
       true,
-      false,
+      true,
       false,
     ]);
     // The checks of the update wrote their files again, and the command still brings the other files back.
@@ -387,8 +387,76 @@ test(
     const dir = join(w.dir, "..", "patches");
     const all = (existsSync(dir) ? readdirSync(dir) : []).map((f) => readFileSync(join(dir, f), "utf8")).join("");
     expect(`${read(w, "gen.cfg")}${all}`).toContain("my line");
-    expect(all).not.toContain("not edited");
-    expect(detail(s)).toContain("The app moved the uncommitted files into a patch");
+    expect(all).toContain("not edited");
+    expect(detail(s)).toContain("The app saved the files that changed while the setup or the checks ran in the patch");
+  },
+  SLOW,
+);
+
+test(
+  "work in a submodule only: the page names its patch and no empty one",
+  async () => {
+    const s = await multiTask({});
+    const w = await s.wt();
+    await write(w, { "lib/mine.txt": "mine\n" });
+    await remoteCommit({ remote: s.m.app.remote, env: s.m.app.env }, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    const files = await bringBack(detail(s));
+    expect(files.map((f) => readFileSync(f, "utf8").includes("mine.txt"))).toEqual([true]);
+    expect(readdirSync(join(w.dir, "..", "patches"))).toHaveLength(1);
+    expect(read(w, "lib/mine.txt")).toBe("mine\n");
+  },
+  SLOW,
+);
+
+test(
+  "Start this part again saves the work of the user and the files of the checks",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    await checksThatWrite(s, { "gen.cfg": "written while the check ran\n" });
+    await write(w, { "README.md": "by hand\n", "mine.txt": "mine\n" });
+    const r = await s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version });
+    expect(r.status).toBe(200);
+    await s.loop.idle(s.task);
+    const dir = join(w.dir, "..", "patches");
+    const all = readdirSync(dir)
+      .map((f) => readFileSync(join(dir, f), "utf8"))
+      .join("");
+    for (const text of ["+by hand", "+mine", "+written while the check ran"]) expect(all).toContain(text);
+  },
+  SLOW,
+);
+
+test(
+  "the base removes a submodule: the work in it is in a patch, and its ignored file stays",
+  async () => {
+    const s = await multiTask({});
+    const env = s.m.app.env;
+    const deep = (await s.tree("lib/deep")).wt as Worktree;
+    const exclude = (await wtGit(deep, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])).trim();
+    mkdirSync(join(exclude, ".."), { recursive: true });
+    writeFileSync(exclude, "*.local\n");
+    await write(deep, { "a.local": "my a\n", "mine.txt": "mine\n" });
+    await remoteCommit({ remote: s.m.lib.remote, env }, "main", { deep: null });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    expect(await gitlinkAt((await s.tree("lib")).wt as Worktree, "HEAD", "deep")).toBe(null);
+    expect([read(deep, "mine.txt"), read(deep, "a.local")]).toEqual([null, "my a\n"]);
+    expect(await bringBack(detail(s))).toHaveLength(1);
+    expect(read(deep, "mine.txt")).toBe("mine\n");
+  },
+  SLOW,
+);
+
+test.if(process.platform === "win32")(
+  "the update stops before it replaces an ignored file whose name differs only in letter case",
+  async () => {
+    const s = await builtTask({ commits: [{ ".gitignore": "*.local\n" }] });
+    const w = await s.wt();
+    await write(w, { "Notes.local": "mine\n" });
+    await remoteCommit(s.r, "main", { "notes.local": "base\n" });
+    expect((await update(s))?.detail.update?.result).toBe("aborted");
+    expect(read(w, "Notes.local")).toBe("mine\n");
   },
   SLOW,
 );

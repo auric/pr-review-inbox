@@ -393,7 +393,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
   const pointerNotes = (s: S) => s.steps().findLast((x) => x.item === "pointer")?.detail.notes ?? [];
 
   test(
-    "AC-PRG67: a file that a command made and that something changed later goes to a patch before the move, and the step names it",
+    "AC-PRG67: the files that changed while a command ran go to a patch before the move, and the step names it",
     async () => {
       const { s, wt, click, put, text, done } = await clicked();
       put("lib/lib.c", "int lib = 3; // mine\n");
@@ -401,9 +401,8 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       put("lib/same.cfg", "of the check\n");
       const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
       endStep(s.db, check, "ok", { made: ["lib/lib.c"], madeNew: ["lib/report.cfg", "lib/same.cfg"] });
-      // The mark of the commands (loop.ts markMade): report.cfg had another content then.
-      const hash = (x: string) => Bun.hash(x).toString(36);
-      const at = { "lib/report.cfg": hash("of the check\n"), "lib/same.cfg": hash("of the check\n") };
+      // The mark of the commands (loop.ts markMade) names the content of same.cfg, which the user can have written.
+      const at = { "lib/same.cfg": Bun.hash("of the check\n").toString(36) };
       writeFileSync(join(wt.admin, "rl-made"), JSON.stringify({ at, changed: [] }));
       await click();
       await done();
@@ -414,7 +413,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect([patch?.text.includes("+int lib = 3; // mine"), patch?.text.includes("+mine"), patch?.text.includes("same.cfg")]).toEqual([
         true,
         true,
-        false,
+        true,
       ]);
       expect(pointerNotes(s)[1]).toBe(`The work that was not committed is in the patch ${patch?.f}.`);
     },
