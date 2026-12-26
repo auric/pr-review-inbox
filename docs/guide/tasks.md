@@ -528,6 +528,10 @@ How the update works:
 - Before the first push, it rebases the task branch on the new base.
 - After the first push, it merges the base into the branch, so the next push needs no force.
 - Claude resolves conflicts in a step that may change only the files with conflicts.
+- It moves your files that are not committed into a patch first. A line under the buttons names the repositories with such files before you click.
+- After the update, the view shows the path of the patch and the command that brings the files back. When git says that the patch does not apply, add `--3way` to the command.
+- Your edits of files that a setup or check command wrote go into a patch of their own.
+- When the new commits add a file with the name of a file that git ignores, the update stops. The text names the files and the folder.
 - When a conflict marker stays, or Claude cannot resolve a file, the update stops and says "The branch is as it was." with "Try again".
 - When your tests fail after the update, "Undo the update" in More puts the branch back.
 - A failed update puts every repository of the task back at its commit before the update.

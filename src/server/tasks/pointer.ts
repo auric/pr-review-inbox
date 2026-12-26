@@ -172,7 +172,7 @@ const others = async (wt: Worktree) => (await wtGit(wt, ["ls-files", "-z", "--ot
 // The untracked paths on disk that a move of the files of wt from one commit to another would replace. `git reset --hard` replaces them
 // without a word, also the files that git ignores, and the files in a folder that becomes a file. A path that differs only in case from a
 // path that goes away can be the same file.
-async function inTheWay(wt: Worktree, from: string, to: string): Promise<string[]> {
+export async function inTheWay(wt: Worktree, from: string, to: string): Promise<string[]> {
   const out = (await wtGit(wt, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to])).split("\0");
   const paths = (kind: string) => out.flatMap((p, k) => (k % 2 && out[k - 1] === kind ? [p] : []));
   const gone = paths("D").map((p) => p.toLowerCase());

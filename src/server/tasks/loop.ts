@@ -309,9 +309,11 @@ import {
   resolveSnapshot,
   startUpdate,
   UpdateAbort,
+  unmergedPaths,
 } from "./update";
 import {
   adminOf,
+  backNote,
   branchName,
   cardPath,
   contentHash,
@@ -327,6 +329,7 @@ import {
   keepLocked,
   keepSub,
   lockedAt,
+  madeNote,
   matchEol,
   mergeBase,
   noneDirty,
@@ -341,6 +344,7 @@ import {
   removeWorktree,
   resetTrees,
   resetWorktree,
+  type StatusEntry,
   savePatch,
   saveWork,
   setupHash,
@@ -350,6 +354,7 @@ import {
   taskDir,
   treePatch,
   type Worktree,
+  withCopies,
   workEntries,
   writeMadeMark,
   writeSetupMark,
@@ -2288,6 +2293,34 @@ export function createLoop(opts: LoopOptions) {
     const { at, changed } = readMadeMark(c.wt);
     return [...(await seen(c.trees))].filter(([p, v]) => changed.includes(p) || (at[p] !== undefined && at[p] !== v.h)).map(([p]) => p);
   }
+  // The copy of the work that an update, its end, or its Undo drops. The app files that can hold an edit of the user get their own patch,
+  // and moved is empty, because aside names those folders. aside: the sentences of the Task view. cut: the worktrees whose patch also holds
+  // files that a merge or a rebase staged, so the page names no command for it.
+  async function saveForUpdate(
+    db: Database,
+    part: number,
+    trees: RepoTree[],
+    file: string,
+    entries: (wt: Worktree) => Promise<StatusEntry[]> = status,
+    cut: ReadonlySet<Worktree> = new Set(),
+  ) {
+    const app = appFileSet(db, part, trees[0]?.wt as Worktree);
+    const same = await asMade(db, part, trees);
+    const c = await saveWork(trees, file, app, entries, true);
+    const made = await saveWork(trees, file, { has: (p) => !app.has(p) || same.has(p) }, entries, true).catch((e) => {
+      throw withCopies(e, c.moved);
+    });
+    const own = made.files.map((f) => madeNote(f.patch));
+    const aside = [...c.files.filter((f) => !cut.has(f.wt)).map((f) => backNote(f.wt, f.patch)), ...own, ...c.moved];
+    return { patch: c.patch, work: c.work, moved: [] as string[], aside, notes: [...copyNotes(c), ...own] };
+  }
+  // The app files that hold what a command wrote. The made mark proves it. An app file that is not in this set can hold an edit of the user.
+  async function asMade(db: Database, part: number, trees: readonly RepoTree[]): Promise<Set<string>> {
+    const main = trees[0]?.wt as Worktree;
+    const { at, changed } = readMadeMark(main);
+    const now = await seen(trees);
+    return new Set([...appFileSet(db, part, main)].filter((p) => at[p] !== undefined && at[p] === now.get(p)?.h && !changed.includes(p)));
+  }
   // The end of the commands. changed: rewrittenFiles from before them.
   async function markMade(c: Ctx, changed: readonly string[]) {
     const own = appFiles(c);
@@ -3150,14 +3183,18 @@ export function createLoop(opts: LoopOptions) {
   // it keeps a mark that names a saved patch, because continue.md reads the work of the step from it. fix-setup-checks.md section 4.2: the
   // patch leaves out the app files (appFileSet), so no later step gets those paths back as work. When only those paths changed, the reset
   // still runs, because an update and a plan change need the last commit, but the step gets no mark. A patch that fails throws, and
-  // nothing changes (spec.md section 6.8, Copy). PATCH_LOST then marks only a reset with no file to save, such as a link.
-  async function undo(trees: RepoTree[], db: Database, id: number, step: number): Promise<string | null> {
+  // nothing changes (spec.md section 6.8, Copy). PATCH_LOST then marks only a reset with no file to save, such as a link. update: the step
+  // of the update that starts. It gets the notes, and the patch also holds each app file that can hold an edit of the user.
+  async function undo(trees: RepoTree[], db: Database, id: number, step: number, update: number | null = null): Promise<string | null> {
     const main = trees[0]?.wt as Worktree;
     if (!(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
     const part = (db.query(Q.stepPart).get({ id: step }) as { part: number | null } | null)?.part ?? null;
+    const file = patchFile(dataDir, db, id, step);
     const made = part === null ? new Set<string>() : appFileSet(db, part, main);
-    const { patch: saved, moved, work } = await saveWork(trees, patchFile(dataDir, db, id, step), made);
+    const a = update !== null && part !== null ? await saveForUpdate(db, part, trees, file) : null;
+    const { patch: saved, moved, work } = a ?? (await saveWork(trees, file, made));
     if (work && !saved) log(`Task ${id}: the reset of step ${step} saved no patch.`);
+    if (a && update !== null) patchStep(db, update, { notes: [...stepDetailOf(db, update).notes, ...a.aside], aside: a.aside });
     moved.push(...(await keepLocked(trees, await headOf(main))));
     if (moved.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...moved] });
     if (trees.length === 1) await resetWorktree(main, await headOf(main));
@@ -4626,7 +4663,8 @@ export function createLoop(opts: LoopOptions) {
 
   // spec.md section 6.18.4, Copy: before an update goes back to its preHeads, the uncommitted work goes to a patch of its step, and each
   // head that the reset drops gets a ref. The notes of the step name them. It throws when a copy fails, and the caller then resets nothing.
-  // whole false: a paused merge or rebase staged files itself, so only the other changes count.
+  // whole false: a paused merge or rebase staged files itself, so only the other changes count. Its unmerged files get their own patch:
+  // git-apply(1) applies all of a patch or nothing, and an unmerged file does not fit the old head.
   async function keepWork(
     db: Database,
     id: number,
@@ -4636,11 +4674,29 @@ export function createLoop(opts: LoopOptions) {
     pre: UpdateDetail["preHeads"],
     whole: boolean,
   ) {
-    const entries = async (wt: Worktree) => {
-      const all = await workEntries(wt);
-      return !whole && ((await inRebase(wt)) || (await inMerge(wt))) ? all.filter((e) => e.xy[1] !== " ") : all;
-    };
-    const c = await saveWork(trees, patchFile(dataDir, db, id, step), appFileSet(db, part, trees[0]?.wt as Worktree), entries);
+    const paused = new Map<Worktree, Set<string>>();
+    for (const { wt } of trees) if (wt && ((await inRebase(wt)) || (await inMerge(wt)))) paused.set(wt, new Set(await unmergedPaths(wt)));
+    const file = patchFile(dataDir, db, id, step);
+    const pick = (want: (e: StatusEntry, open: Set<string> | undefined) => boolean) => async (wt: Worktree) =>
+      (await workEntries(wt)).filter((e) => want(e, paused.get(wt)));
+    const c = await saveForUpdate(
+      db,
+      part,
+      trees,
+      file,
+      pick((e, open) => whole || !open || (e.xy[1] !== " " && !open.has(e.path))),
+      new Set(whole ? paused.keys() : []),
+    );
+    const none = new Set<string>();
+    const conflicts = whole
+      ? null
+      : await saveWork(
+          trees,
+          file,
+          none,
+          pick((e, open) => open?.has(e.path) === true),
+          true,
+        );
     const refs: string[] = [];
     for (const { wt, row } of trees) {
       const h = wt && pre.find((x) => x.taskRepo === row.id);
@@ -4651,8 +4707,9 @@ export function createLoop(opts: LoopOptions) {
           })),
         );
     }
-    const notes = copyNotes(c, refs);
-    if (notes.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...notes] });
+    const notes = [...c.notes, ...copyNotes({ patch: conflicts?.patch ?? null, moved: [] }, refs)];
+    const d = stepDetailOf(db, step);
+    if (notes.length) patchStep(db, step, { notes: [...d.notes, ...notes], aside: [...d.aside, ...c.aside] });
   }
 
   // spec.md section 6.18.4, Restart: an update that ran at the last stop (recoverTasks marked it), or whose abort failed (endUpdate). In
@@ -4820,7 +4877,7 @@ export function createLoop(opts: LoopOptions) {
       // AC-PRG62: the pointer commit of the update would take a pointer by hand back.
       const behind = await pointerBack(db, part.id, c.trees);
       if (behind) throw new UpdateAbort(behind.message);
-      await undo(c.trees, db, id, lastBefore(db, part.id, row));
+      await undo(c.trees, db, id, lastBefore(db, part.id, row), row);
       refreshPlan(c);
       if (!c.who) throw new UpdateAbort("set user.name and user.email in your git config");
       const who = c.who;
@@ -4830,6 +4887,8 @@ export function createLoop(opts: LoopOptions) {
       // A merged submodule takes no update, but it keeps its commit and its pointer until the pointer move.
       const merged = db.query(Q.mergedSubs).all({ part: part.id }) as { task_repo: number; pin: number }[];
       const pins = merged.filter((x) => x.pin);
+      // Point answers 409 while the reason of the stopped update waits.
+      const then = `Click "Leave it" in More, then "Point ${t.project}/${t.repo} at the merged commit". Then update again`;
       const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
       const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
@@ -4847,7 +4906,9 @@ export function createLoop(opts: LoopOptions) {
       // followGitlinks resets a submodule that the rows do not list as changed, so a commit that no row holds stops the update.
       const lost = (await unrecorded(db, part.id, c.trees)).find((x) => x.row.role !== "main" && !changedIds.has(x.row.id));
       if (lost)
-        throw new UpdateAbort(`${lost.full} has a commit that the task does not have yet. Click Continue to check it, then update again`);
+        throw new UpdateAbort(
+          `${lost.full} has a commit that the task does not have yet. Click "Leave it" in More, then "Run the checks again" in More. Then update again`,
+        );
       // part-session.md section 2.13: the resolve runs fork the part session only when its guard holds now. A conflict stop moves HEAD.
       let joined = review.sessionGates.resolve && (await sessionOf(c, "resolve", false)).why === null;
       // Step 2: the fetched head of each base. A PR that Bitbucket reports with conflicts takes the update too.
@@ -4940,6 +5001,7 @@ export function createLoop(opts: LoopOptions) {
                   cache: kid.wt.cache,
                   head: await target(kid),
                   merged: mergedKids.includes(kid),
+                  next: pins.some((x) => x.task_repo === kid.row.id) ? then : "",
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
               }
@@ -4964,7 +5026,7 @@ export function createLoop(opts: LoopOptions) {
           if (!now || !pins.some((x) => x.task_repo === kid.row.id)) continue;
           const [old, theirs, mine, head] = [await gitlinkAt(wt, at, path), await theirsOf(kid), await target(kid), await headOf(kwt)];
           const to = (await holds(kwt, mine, now)) ? now : mine;
-          const apart = () => new UpdateAbort(pointerText(repoName(r), r.base, path, repoName(kid.row)));
+          const apart = () => new UpdateAbort(pointerText(repoName(r), r.base, path, repoName(kid.row), then));
           // git took the pointer of the base, and the submodule holds another line of commits.
           if (to !== now && now !== old && !(await holds(kwt, now, to))) throw apart();
           await commitPointer(wt, path, to, `${ctx.label}: point ${path} at the merged commit`, who);
@@ -5018,7 +5080,12 @@ export function createLoop(opts: LoopOptions) {
             db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: p?.newBaseHead ?? r.baseCommit, head });
           }
         }
-        for (const f of followed) db.query(Q.repoPin).run({ id: f.row.id, pinned: f.commit, base: f.commit });
+        for (const f of followed) {
+          db.query(Q.repoPin).run({ id: f.row.id, pinned: f.commit, base: f.commit });
+          // undoTarget compares this row with the head after the update.
+          if (merged.some((m) => m.task_repo === f.row.id))
+            db.query(Q.pinMoved).run({ part: part.id, repo: f.row.id, commit: f.commit, onBase: 0 });
+        }
         for (const m of pinMoves) {
           db.query(Q.repoPin).run({ id: m.repo, pinned: m.commit, base: m.commit });
           db.query(Q.pinMoved).run({ part: part.id, repo: m.repo, commit: m.commit, onBase: m.onBase ? 1 : 0 });
@@ -5126,7 +5193,7 @@ export function createLoop(opts: LoopOptions) {
       // git-deny.md fix F: the app restored the git state. The abort resets every repository.
       if (out.moved.length) throw new UpdateAbort(`${movedReason(out.moved)}.${keptLine(out.backups)}`);
       const bad = out.problems[0];
-      if (bad) throw new UpdateAbort(`Claude changed ${bad.path}, which has no conflict`);
+      if (bad) throw new UpdateAbort(`${bad.path} changed while Claude resolved the conflicts, and it has no conflict`);
       throw new StepFailed(out.text ?? "The resolve step failed.");
     }
     const q = asksOf(out.result).blocking[0];

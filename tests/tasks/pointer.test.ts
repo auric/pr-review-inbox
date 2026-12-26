@@ -1115,7 +1115,7 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
   );
 });
 
-const STOP = "points lib at a commit that the PROJ/lib task branch does not contain. The branch is as it was.";
+const STOP = `points lib at a commit that the PROJ/lib task branch does not contain. Click "Leave it" in More, then "${POINT}". Then update again. The branch is as it was.`;
 
 describe("Update from the base after the submodule PR merged (spec.md section 6.18.3)", () => {
   // The lib PR merged, and develop of app points at a commit of lib main. later: a commit after the merge commit. mode rebase: app was
@@ -1207,6 +1207,21 @@ describe("Update from the base after the submodule PR merged (spec.md section 6.
       },
       SLOW,
     );
+
+  test(
+    "after the pointer move, an update that takes a newer pointer has Undo, and Undo gives the pointer and the submodule back",
+    async () => {
+      const { s, merge, to, update, heads } = await moved({ mode: "merge", later: true, clicked: true });
+      const rowNow = () => ({ ...rowOf(dto(s), "lib"), lines: null, files: null });
+      const [part, row, repo] = [s.part().head, rowNow(), s.db.query("SELECT * FROM task_repo ORDER BY id").all()];
+      expect((await update())?.result).toBe("green");
+      expect([rowNow().head, dto(s).canUndoUpdate]).toEqual([to, true]);
+      expect((await s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      expect([s.part().head, ...(await heads())]).toEqual([part, merge, merge]);
+      expect([rowNow(), s.db.query("SELECT * FROM task_repo ORDER BY id").all()]).toEqual([row, repo]);
+    },
+    SLOW,
+  );
 
   test(
     "Undo the update gives the pointer, the submodule, and the button back",

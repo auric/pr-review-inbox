@@ -20,6 +20,7 @@ import {
   setupHash,
   status,
   type Worktree,
+  writeMadeMark,
   writeSetupMark,
   wtGit,
 } from "../../src/server/tasks/worktree";
@@ -357,7 +358,7 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
         expect([s.part().head, s.t().base_commit]).toEqual([head, base]);
       }
       expect(reasons).toEqual([
-        "The update from main stopped: Claude changed README.md, which has no conflict. The branch is as it was.",
+        "The update from main stopped: README.md changed while Claude resolved the conflicts, and it has no conflict. The branch is as it was.",
         "The update from main stopped: conflict markers remain in src/feature.ts. The branch is as it was.",
         "The update from main stopped: Claude could not resolve src/feature.ts: Which side wins? The branch is as it was.",
       ]);
@@ -491,7 +492,7 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
       await remoteCommit(s.m.app, "main", { "README.md": "new readme\n" });
       expect((await update(s)).status).toBe(202);
       expect(s.blocked()?.text).toContain(
-        "other has a commit that the task does not have yet. Click Continue to check it, then update again",
+        'other has a commit that the task does not have yet. Click "Leave it" in More, then "Run the checks again" in More. Then update again',
       );
       expect(await headOf(other)).toBe(head);
     },
@@ -756,7 +757,11 @@ describe("Resets of an update keep the work (spec.md section 6.18.4, Copy)", () 
       writeSetupMark(after, { hash: "h", files: [".venv/site.py"] });
       const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "base", state: "ok" });
       endStep(s.db, check, "ok", { madeNew: ["out/stamp.txt"] });
-      await write(after, { ".venv/site.py": "# venv\n", "out/stamp.txt": "1\n" });
+      const own = { ".venv/site.py": "# venv\n", "out/stamp.txt": "1\n" };
+      await write(after, own);
+      // The made mark of the commands (loop.ts markMade) proves that nothing changed the files after them.
+      const at = Object.entries(own).map(([p, x]) => [p, Bun.hash(Buffer.from(x)).toString(36)]);
+      writeMadeMark(after, { at: Object.fromEntries(at), changed: [] });
       const second = cutUpdate(s, head);
       recoverTasks(s.db, Date.now());
       await recover();

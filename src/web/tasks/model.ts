@@ -1901,13 +1901,24 @@ export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null; 
 export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
-  const view = withClose(t, withPosts(part, withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)), o.picks));
+  const base = withAside(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o));
+  const view = withClose(t, withPosts(part, withSetup(t, part, base), o.picks));
   // A row with a finding stays below each other wait of the PR.
   if (part && !view.red && view.screen === "pr" && !view.running) {
     const others = redBuilds(t, part).list.flatMap((b) => (b.ci ? redRow(b, part.id, o.runner) : []));
     if (others.length) return { focused, part, view: { ...view, red: { shown: null, others } } };
   }
   return { focused, part, view };
+}
+
+// spec.md section 6.18.4, Copy: the files that an update or its Undo moved into patches, until the part gets new work. t.steps: newest first.
+const AFTER_UPDATE: ReadonlySet<string> = new Set(["update", "resolve", "check", "review"]);
+function withAside(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView {
+  if (v.running || !part) return v;
+  const mine = t.steps.filter((s) => s.part === part.id);
+  const end = mine.findIndex((s) => !AFTER_UPDATE.has(s.kind));
+  const aside = mine.slice(0, end < 0 ? mine.length : end).flatMap((s) => (s.kind === "update" ? s.detail.aside : []));
+  return aside.length ? { ...v, detail: [v.detail, ...aside].filter(Boolean).join(" ") } : v;
 }
 
 // spec.md section 6.35: a task that builds nothing now always has a way to end it. machine.ts takes no CLOSE in implementing, so data.ts
@@ -2108,13 +2119,22 @@ const openLate = (late: TaskPrDto[]): Action => ({
   label: late.length === 1 ? `Push and open the PR for ${listText(late.map(prName))}…` : `Push and open ${late.length} PRs…`,
 });
 
-// repos: the repositories with work that no commit holds. null: none. A push sends commits only, and Close keeps the folders.
-export const uncommittedText = (repos: readonly string[], close = false) =>
+// repos: the repositories with work that no commit holds. null: none. next: what the user can click. A push sends commits only, an update
+// moves that work, and Close keeps the folders.
+const LOOSE = {
+  push: "They stay out of the PR.",
+  update: "The update moves these files into a patch.",
+  close: "They stay on this computer.",
+};
+export const uncommittedText = (repos: readonly string[], next: readonly (keyof typeof LOOSE)[] = ["push"]) =>
   repos.length
-    ? `${listText([...repos])} ${repos.length === 1 ? "has" : "have"} changes that are not committed. They stay ${close ? "on this computer" : "out of the PR"}.`
+    ? [`${listText([...repos])} ${repos.length === 1 ? "has" : "have"} changes that are not committed.`, ...next.map((n) => LOOSE[n])].join(
+        " ",
+      )
     : null;
 const PUSHES: ReadonlySet<ActionKind> = new Set(["open-pr", "push", "push-post", "push-move"]);
 export const offersPush = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a && PUSHES.has(a.kind));
+export const offersUpdate = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a?.kind === "update");
 
 export { childPushes, latePrs, openGroups, pointerRow, unsorted };
 

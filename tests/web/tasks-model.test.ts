@@ -1486,8 +1486,14 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
 
   test("the line before a push names the repositories with changes that are not committed", () => {
     expect(uncommittedText([])).toBeNull();
-    expect(uncommittedText(["PROJ/lib"], true)).toBe("PROJ/lib has changes that are not committed. They stay on this computer.");
+    expect(uncommittedText(["PROJ/lib"], ["close"])).toBe("PROJ/lib has changes that are not committed. They stay on this computer.");
     expect(uncommittedText(["PROJ/lib"])).toBe("PROJ/lib has changes that are not committed. They stay out of the PR.");
+    expect(uncommittedText(["PROJ/lib"], ["update"])).toBe(
+      "PROJ/lib has changes that are not committed. The update moves these files into a patch.",
+    );
+    expect(uncommittedText(["PROJ/lib"], ["push", "update"])).toBe(
+      "PROJ/lib has changes that are not committed. They stay out of the PR. The update moves these files into a patch.",
+    );
     expect(uncommittedText(["PROJ/lib", "PROJ/app"])).toBe(
       "PROJ/lib and PROJ/app have changes that are not committed. They stay out of the PR.",
     );

@@ -1145,6 +1145,8 @@ export const stepDetail = z.object({
   // spec.md section 6.18.6.
   instruct: instructDetail.nullable().default(null),
   update: updateDetail.nullable().default(null),
+  // An update row: the sentences of the files that the update or its Undo moved into patches. The Task view shows them.
+  aside: z.array(z.string()).default([]),
   // jenkins-logs.md section 4: a row of kind question with item ci.
   look: ciLook.nullable().default(null),
   resolve: z

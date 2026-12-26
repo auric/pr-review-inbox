@@ -81,6 +81,7 @@ import {
   noteEditable,
   offersPost,
   offersPush,
+  offersUpdate,
   openQuestions,
   overLimit,
   parentHint,
@@ -244,6 +245,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   useEffect(() => saveTaskPicks(t.id, groupPicks), [t.id, groupPicks]);
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
   const { focused, part, view } = shownView(t, focusId, opts);
+  const noteFor = [...(offersPush(view) ? ["push" as const] : []), ...(offersUpdate(view) ? ["update" as const] : [])];
   // The PR comments of each PR of the part.
   const comments = part?.comments ?? [];
   const waiting = commentsLine(t, part, view, at && (!focused || focused.id === at.part) ? at.pr : null);
@@ -615,7 +617,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       const c = closeConfirm(t, { runner, forge: meta.forge.name });
       const go = () => send(direct, closed);
       const folders = t.parts.filter((p) => !p.adopted && p.state !== "planned" && p.state !== "abandoned").map((p) => p.id);
-      return c ? setConfirm({ ...c, run: go, note: <UncommittedNote task={t.id} parts={folders} close /> }) : go();
+      return c ? setConfirm({ ...c, run: go, note: <UncommittedNote task={t.id} parts={folders} next={["close"]} /> }) : go();
     }
     if (direct) return send(direct);
     switch (kind) {
@@ -1187,7 +1189,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             )}
           </div>
         )}
-        {part && offersPush(view) && <UncommittedNote task={t.id} parts={[part.id]} />}
+        {part && noteFor.length > 0 && <UncommittedNote task={t.id} parts={[part.id]} next={noteFor} />}
         {view.red && view.red.others.length > 0 && (
           <RedList
             rows={view.red.others}

@@ -709,6 +709,8 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
     const index = join(tmp, "index");
     copyIndex(wt, index);
     const extra = { GIT_INDEX_FILE: index };
+    // The staged paths go, and also the unmerged ones.
+    if (only) await wtGit(wt, ["read-tree", "HEAD"], { extra });
     const [add, gone] = onDisk(wt, list);
     // -f: the undo of a step also saves an ignored file.
     if (add.length)
@@ -717,11 +719,7 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
         extra,
       });
     if (gone.length) await wtGit(wt, ["update-index", "--remove", "-z", "--stdin"], { stdin: `${gone.join("\0")}\0`, extra });
-    const diff = await wtGit(
-      wt,
-      ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", ...(only ? ["--", ...list] : [])],
-      { extra },
-    );
+    const diff = await wtGit(wt, ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"], { extra });
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, diff);
     return file;
@@ -784,6 +782,14 @@ export const copyNotes = (c: Copy, refs: readonly string[] = []) => [
   ...refs.map((r) => `The old head is at ${r}.`),
 ];
 
+// The sentence of the Task view for one patch. The app runs git with core.autocrlf false, so the patch holds the bytes of the files. The git
+// of the user can have true, and then the files come back with other line ends.
+export const backNote = (wt: Worktree, patch: string) =>
+  `The app moved the uncommitted files into a patch, and git -C "${wt.repo}" -c core.autocrlf=false apply --whitespace=nowarn "${patch}" brings them back.`;
+// The commands write these files again, so git-apply(1) refuses their patch.
+export const madeNote = (patch: string) =>
+  `The app saved the files of the setup or the checks that can hold your changes in the patch "${patch}".`;
+
 // Saves these paths of one worktree before a reset drops them. It throws CopyError when a part of the copy fails. A link has no copy: it
 // holds no file.
 export async function saveTree(wt: Worktree, file: string, paths: string[], only = false): Promise<Copy> {
@@ -818,15 +824,17 @@ export async function saveNone(trees: readonly RepoTree[], t: RepoTree, file: st
 
 // Saves the work of every repository of a part before a reset (spec.md section 6.16.6): a patch per changed worktree under one free name.
 // The files in the folder of a repository with access none move too. skip: the paths that need no copy, from the main repository root.
-// work: something other than skip changed. patch: the first saved patch.
+// work: something other than skip changed. patch: the first saved patch. files: each saved patch. only: as in savePatch.
 export async function saveWork(
   trees: readonly RepoTree[],
   first: string,
-  skip: ReadonlySet<string>,
+  skip: Pick<ReadonlySet<string>, "has">,
   entries: (wt: Worktree) => Promise<StatusEntry[]> = status,
-): Promise<Copy & { work: boolean }> {
+  only = false,
+): Promise<Copy & { work: boolean; files: { wt: Worktree; patch: string }[] }> {
   const file = freePatch(first, trees);
-  const out: Copy & { work: boolean } = { patch: null, moved: [], work: false };
+  const out: { moved: string[]; work: boolean } = { moved: [], work: false };
+  const saved: RepoTree[] = [];
   const fail = (e: unknown): never => {
     throw withCopies(e, out.moved);
   };
@@ -841,13 +849,13 @@ export async function saveWork(
     const paths = (await entries(t.wt)).map((e) => e.path).filter((p) => !skip.has(at(t, p)) && !own.has(at(t, p)));
     if (!paths.length) continue;
     out.work = true;
-    const c = await saveTree(t.wt, treePatch(file, t), paths).catch(fail);
-    out.patch ??= c.patch;
+    const c = await saveTree(t.wt, treePatch(file, t), paths, only).catch(fail);
+    if (c.patch) saved.push(t);
     out.moved.push(...c.moved);
   }
-  const from = trees.find((t) => treePatch(file, t) === out.patch);
-  if (from) out.patch = treePatch(oneCopy(first, file, trees), from);
-  return out;
+  const last = saved.length ? oneCopy(first, file, trees) : file;
+  const files = saved.map((t) => ({ wt: t.wt as Worktree, patch: treePatch(last, t) }));
+  return { ...out, patch: files[0]?.patch ?? null, files };
 }
 const at = (t: RepoTree, p: string) => (t.full ? `${t.full}/${p}` : p);
 

@@ -12,7 +12,8 @@ import type { UpdateDetail } from "../../shared/task";
 import { deniedPath } from "../review/edits";
 import { git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
-import { outsideRepo, type PathProblem, sparseHidden } from "./implement";
+import { listOf, outsideRepo, type PathProblem, sparseHidden } from "./implement";
+import { inTheWay } from "./pointer";
 import { sourceOf, type TaskRepoRow, type UpdateRepo } from "./repos";
 import {
   addedFolders,
@@ -145,6 +146,24 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
   return out;
 }
 
+// Stops the update before git replaces files that no commit holds. git-merge(1) and git-reset(1) --hard replace an ignored file without a
+// word, and git deletes the ignored files in a folder that commit makes a file. merge: git writes no file that only the task branch
+// deleted, so that file is not in the way.
+// shortcut: a file that git puts into a renamed folder has another name than in commit; read `git merge-tree` when that happens.
+async function refuseWay(wt: Worktree, commit: string, full: string, merge = false) {
+  const names = async (args: string[]) => (await wtGit(wt, args)).split("\0").filter(Boolean);
+  const diff = ["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
+  const way = await inTheWay(wt, "HEAD", commit);
+  if (!way.length) return;
+  const from = merge && (await wtGit(wt, ["merge-base", "HEAD", commit]).catch(() => "")).trim();
+  const theirs = from ? await names([...diff, from, commit]) : null;
+  const real = theirs ? way.filter((w) => theirs.some((p) => p === w || p.startsWith(`${w}/`) || w.startsWith(`${p}/`))) : way;
+  if (real.length)
+    throw new UpdateAbort(
+      `${full || "The main repository"} has files that no commit holds, and the update would replace them: ${listOf(real)}. Move them out of the folder ${wt.repo}, then try again`,
+    );
+}
+
 // spec.md section 6.18.3 step 3: `git rebase --onto <new base head> <base_commit> <branch>` before the first push, else
 // `git merge --no-ff -m "<KEY>: merge <base> into <branch>" <new base head>`. Returns the first stop, or null when it ended clean.
 export async function startUpdate(
@@ -153,6 +172,7 @@ export async function startUpdate(
   who: { name: string; email: string },
 ): Promise<Stop | null> {
   for (const h of [o.newBaseHead, o.baseCommit]) if (!HASH.test(h)) throw new UpdateAbort(`Invalid commit hash: ${h}`);
+  await refuseWay(wt, o.newBaseHead, o.full, o.mode === "merge");
   const args =
     o.mode === "rebase"
       ? ["rebase", "--no-verify", "--onto", o.newBaseHead, o.baseCommit, wt.branch]
@@ -168,6 +188,7 @@ export async function mergeInto(
   who: { name: string; email: string },
 ): Promise<Stop | null> {
   if (!HASH.test(o.head)) throw new UpdateAbort(`Invalid commit hash: ${o.head}`);
+  if (!o.ours) await refuseWay(wt, o.head, o.full, true);
   const args = ["merge", "--no-ff", "--no-verify", ...(o.ours ? ["-s", "ours"] : []), "-m", o.message, o.head];
   return run(wt, "merge", o.full, args, who);
 }
@@ -247,8 +268,9 @@ export async function setGitlink(wt: Worktree, path: string, commit: string) {
   await wtGit(wt, ["update-index", "--cacheinfo", `160000,${commit},${path}`]);
 }
 
-export const pointerText = (parent: string, base: string, path: string, sub: string) =>
-  `The new ${base} of ${parent} points ${path} at a commit that the ${sub} task branch does not contain.`;
+// next: what the user can do, or nothing.
+export const pointerText = (parent: string, base: string, path: string, sub: string, next = "") =>
+  `The new ${base} of ${parent} points ${path} at a commit that the ${sub} task branch does not contain.${next && ` ${next}`}`;
 
 // spec.md section 6.18.3, Pointer: a gitlink conflict resolves to the new submodule head when the gitlink of the parent's new base head
 // is an ancestor of it (`git merge-base --is-ancestor` in the submodule cache). merged: the submodule PR merged, so the gitlink of the base
@@ -256,12 +278,12 @@ export const pointerText = (parent: string, base: string, path: string, sub: str
 export async function pointerFor(
   dataDir: string,
   parent: { wt: Worktree; name: string; base: string; newBaseHead: string },
-  sub: { path: string; name: string; cache: string; head: string; merged: boolean },
+  sub: { path: string; name: string; cache: string; head: string; merged: boolean; next: string },
 ): Promise<string> {
   const at = await gitlinkAt(parent.wt, parent.newBaseHead, sub.path);
   if (at && (await isAncestor(dataDir, sub.cache, at, sub.head))) return sub.head;
   if (at && sub.merged && (await isAncestor(dataDir, sub.cache, sub.head, at))) return at;
-  throw new UpdateAbort(pointerText(parent.name, parent.base, sub.path, sub.name));
+  throw new UpdateAbort(pointerText(parent.name, parent.base, sub.path, sub.name, sub.next));
 }
 
 // Commits the gitlink of path at commit in the parent worktree, unless it is already there (spec.md section 6.18.3, Pointer). Both
@@ -479,6 +501,7 @@ export async function followGitlinks(
     if (!want || want === (await headOf(t.wt))) continue;
     if (!(await fetchSub(dataDir, task, trees, t, want, remote)))
       throw new UpdateAbort(`The new base of the repository points ${t.full} at a commit that is on no branch of its server.`);
+    await refuseWay(t.wt, want, t.full);
     await keep(t, want);
     await resetWorktree(t.wt, want);
     moved.push({ row: t.row, commit: want });

@@ -103,7 +103,8 @@ export async function remoteCommit(
   const parent = await g(["rev-parse", `refs/heads/${branch}`]);
   await g(["read-tree", parent]);
   for (const [p, text] of Object.entries(files)) {
-    if (text === null) await g(["update-index", "--force-remove", "--", p]);
+    // git-update-index(1): mode 0 removes the path, and it needs no work tree.
+    if (text === null) await g(["update-index", "--index-info"], `0 ${"0".repeat(40)}\t${p}\n`);
     else if (typeof text === "object") await g(["update-index", "--add", "--cacheinfo", `160000,${text.gitlink},${p}`]);
     else await g(["update-index", "--add", "--cacheinfo", `100644,${await g(["hash-object", "-w", "--stdin"], text)},${p}`]);
   }

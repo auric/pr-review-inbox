@@ -194,9 +194,17 @@ function PrTextFields({
   );
 }
 
-// The changes that the next push does not send, or that stay in the folders after Close, or nothing.
-export function UncommittedNote({ task, parts, close }: { task: number; parts: readonly number[]; close?: boolean }) {
-  const text = uncommittedText(useUncommitted(task, parts), close);
+// The changes that no commit holds, with what the next click does with them, or nothing.
+export function UncommittedNote({
+  task,
+  parts,
+  next,
+}: {
+  task: number;
+  parts: readonly number[];
+  next?: Parameters<typeof uncommittedText>[1];
+}) {
+  const text = uncommittedText(useUncommitted(task, parts), next);
   return (
     <p role="status" data-uncommitted className={cn("m-0 text-sm text-warn [overflow-wrap:anywhere]", !text && "sr-only")}>
       {text}
