@@ -395,6 +395,41 @@ describe("changes in a lower part before its merge (spec.md section 6.20.10)", (
   );
 });
 
+describe("the commits of a colleague on the branches of a stack (get-commits.md, WP-GC1)", () => {
+  test(
+    "AC-PRG97, AC-PRG98: each part shows only the commits of its own branch, never those of the part below; one ls-remote serves all parts",
+    async () => {
+      const s = await setup();
+      const theirs = async () => {
+        await s.loop.checkBases(s.db, s.task);
+        const parts = taskDto(s.db, s.t()).parts;
+        return [s.pA, s.pB].map((id) => parts.find((p) => p.id === id)?.bases[0]?.theirs?.newest.map((c) => c.title) ?? null);
+      };
+      const a2 = await newCommit(s, s.pA, 1, A, { "src/only-a.txt": "a2\n" });
+      expect((await s.prs.pushNow(s.db, s.task, s.pA, version(s))).status).toBe(202);
+      const spy = spyGit();
+      expect(await theirs()).toEqual([null, null]);
+      expect(spy.calls.filter((a) => a.includes("ls-remote"))).toHaveLength(1);
+      // A colleague merges the newer lower branch into the branch of B.
+      const tree = await s.r.g(["rev-parse", `${s.bHead}^{tree}`]);
+      const merge = await s.r.g(["commit-tree", tree, "-p", s.bHead, "-p", a2, "-m", "Merge A"]);
+      await s.r.g(["update-ref", `refs/heads/${B}`, merge]);
+      expect(await theirs()).toEqual([null, ["Merge A"]]);
+      const onA = await remoteCommit(s.r, A, { "src/only-a.txt": "a3\n" }, "Theirs on A");
+      expect(await theirs()).toEqual([["Theirs on A"], ["Merge A"]]);
+      // B takes the lower branch with that commit and goes to the server. A still does not have the commit.
+      const b2 = await s.r.g(["commit-tree", tree, "-p", merge, "-p", onA, "-m", "Update B"]);
+      await s.r.g(["update-ref", `refs/heads/${B}`, b2]);
+      s.db.query("UPDATE task_part SET head = $c, pushed = $c WHERE id = $id").run({ id: s.pB, c: b2 });
+      expect(await theirs()).toEqual([["Theirs on A"], null]);
+      // A PR that the app only tracks gets no offer.
+      s.db.query("UPDATE task_part SET adopted = 1 WHERE id = $id").run({ id: s.pA });
+      expect(await theirs()).toEqual([null, null]);
+    },
+    SLOW,
+  );
+});
+
 describe("the move after the lower part merged (spec.md section 6.20.10)", () => {
   test(
     "AC-B80: A merged with a merge commit gives one PUT to main and no git merge; the base commit of B becomes the merge base",

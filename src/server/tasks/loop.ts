@@ -198,6 +198,7 @@ import {
   inTask,
   joinRepo,
   liveState,
+  ownCommits,
   pinsAt,
   refusedRepo,
   repoAskCount,
@@ -2528,7 +2529,16 @@ export function createLoop(opts: LoopOptions) {
   async function headOnBase(id: number, tree: RepoTree, commit: string, first = false): Promise<boolean> {
     const { row } = tree;
     if (!row.project || !row.repo || !row.base_branch) return false;
-    const at = { row, project: row.project, repo: row.repo, base: row.base_branch, baseCommit: commit, head: commit, published: false };
+    const at = {
+      row,
+      project: row.project,
+      repo: row.repo,
+      base: row.base_branch,
+      baseCommit: commit,
+      head: commit,
+      published: false,
+      theirs: null,
+    };
     try {
       const base = await fetchBase(dataDir, id, at, await review.taskRemote(row.project, row.repo));
       if (first && !(await wtGit(tree.wt as Worktree, ["rev-list", "--first-parent", base, "--not", `${commit}^@`])).includes(commit))
@@ -4658,18 +4668,29 @@ export function createLoop(opts: LoopOptions) {
     const out: (BaseMove & { part: number })[] = [];
     const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id });
     try {
-      for (const part of list) {
+      const all = list.flatMap((part) => {
         const lower = lowerOf(db, t, part);
-        for (const r of updateRepos(db, t, updateBase(db, t, part))) {
-          const m = await checkBase(dataDir, id, r, await review.taskRemote(r.project, r.repo));
-          out.push({ part: part.id, ...m });
-          if (!lower || r.row.role !== "main" || !m.fetched || lowerHowOf(db, part.id)) continue;
-          const merged = await lowerMerge(dataDir, cache, lower.aFinal, m.fetched, mergeCommitOf(t, lower)).catch((e) => {
-            log(`Task ${id}: cannot read the merge of ${lower.name}: ${noUrl((e as Error).message)}`);
-            return null;
-          });
-          if (merged) setLowerHow(db, part.id, merged.how);
+        return updateRepos(db, t, updateBase(db, t, part)).map((r) => ({ part, lower, r }));
+      });
+      // One `git ls-remote` per repository names the branches of all parts.
+      const servers = new Map<string, { remote: BranchRemote; heads: Map<string, string> }>();
+      for (const { part, lower, r } of all) {
+        const name = repoName(r);
+        let server = servers.get(name);
+        if (!server) {
+          const remote = await review.taskRemote(r.project, r.repo);
+          const names = all.flatMap((x) => (repoName(x.r) === name ? [x.r.base, ...(x.r.theirs ? [x.r.theirs.branch] : [])] : []));
+          server = { remote, heads: await remoteBranches(dataDir, remote, [...new Set(names)]) };
+          servers.set(name, server);
         }
+        const m = await checkBase(dataDir, id, r, server.remote, server.heads, () => ownCommits(db, part.id));
+        out.push({ part: part.id, ...m });
+        if (!lower || r.row.role !== "main" || !m.fetched || lowerHowOf(db, part.id)) continue;
+        const merged = await lowerMerge(dataDir, cache, lower.aFinal, m.fetched, mergeCommitOf(t, lower)).catch((e) => {
+          log(`Task ${id}: cannot read the merge of ${lower.name}: ${noUrl((e as Error).message)}`);
+          return null;
+        });
+        if (merged) setLowerHow(db, part.id, merged.how);
       }
     } catch (e) {
       log(`Task ${id}: the base check failed: ${noUrl((e as Error).message)}`);
@@ -4678,7 +4699,7 @@ export function createLoop(opts: LoopOptions) {
     setBaseMoves(
       db,
       id,
-      out.map((m) => ({ part: m.part, taskRepo: m.taskRepo, newCommits: m.newCommits })),
+      out.map((m) => ({ part: m.part, taskRepo: m.taskRepo, newCommits: m.newCommits, theirs: m.theirs })),
       now(),
     );
     return out;

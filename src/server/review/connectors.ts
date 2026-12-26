@@ -108,7 +108,7 @@ const responseSchema = z.object({
 });
 
 // Unicode control, format, and line or paragraph separator characters. The label goes into gap lines, logs, and DTOs.
-const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+export const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 // D1 and D2: only rows with scope claudeai. taken: the IDs of the user, plugin, and app servers, which win a clash. The first connector
 // wins a duplicate ID. Tools come only from a connected row, so the sign-in tools of a connector that needs a sign-in never show. A run

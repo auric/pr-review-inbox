@@ -43,6 +43,7 @@ import {
   type TaskQuestionDto,
   type TaskRowDto,
   type TaskStepDto,
+  type TheirCommitsDto,
   type taskDocInput,
   type taskSizeInput,
 } from "../../shared/dto";
@@ -224,6 +225,7 @@ import {
   saveMainRepo,
   type TaskRepoRow,
   taskRepos,
+  type UpdateRepo,
   updateRepos,
 } from "./repos";
 import { nextPart, type Schedule } from "./schedule";
@@ -1719,7 +1721,7 @@ export const blockedOf = (t: TaskRow): TaskBlocked | null => parseBlocked(t.bloc
 
 // spec.md section 6.18.5: the newest base check of each task, by database. The loop writes it, and the Task view reads it. part: the
 // task_part of the check (spec.md section 6.20.10, the base check of each part).
-export type BaseMoves = { part: number; taskRepo: number; newCommits: number }[];
+export type BaseMoves = { part: number; taskRepo: number; newCommits: number; theirs?: TheirCommitsDto | null }[];
 const baseChecks = new WeakMap<Database, Map<number, { at: number; moves: BaseMoves }>>();
 export function setBaseMoves(db: Database, task: number, moves: BaseMoves, at: number) {
   const m = baseChecks.get(db) ?? new Map();
@@ -2125,10 +2127,11 @@ export function partBases(db: Database, t: TaskRow, part: PartRow): TaskDto["bas
     const m = JSON.parse(r.merge_result) as { outcome?: unknown; current?: unknown };
     return m.outcome === MERGE_CONFLICTED && m.current === true;
   };
+  const moveOf = (r: UpdateRepo) => check?.moves.find((m) => m.part === part.id && m.taskRepo === r.row.id);
   return updateRepos(db, t, updateBase(db, t, part)).map((r) => ({
     taskRepo: r.row.id,
     branch: r.base,
-    newCommits: check?.moves.find((m) => m.part === part.id && m.taskRepo === r.row.id)?.newCommits ?? 0,
+    newCommits: moveOf(r)?.newCommits ?? 0,
     changed: r.row.base_changed === 1,
     conflicted: conflicted(
       r.row.role === "main"
@@ -2139,6 +2142,7 @@ export function partBases(db: Database, t: TaskRow, part: PartRow): TaskDto["bas
             } | null
           )?.pr ?? null),
     ),
+    ...(moveOf(r)?.theirs && { theirs: moveOf(r)?.theirs as TheirCommitsDto }),
   }));
 }
 

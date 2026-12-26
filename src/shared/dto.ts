@@ -2936,8 +2936,19 @@ export const taskPlanChangeInput = z.object({
 export type TaskPlanChangeInput = z.infer<typeof taskPlanChangeInput>;
 
 // taskRepo: task_repo.id. branch: the base branch that the user picked for the repository. changed: "Pick a base branch" set the branch
-// after commits on the old base, so the update must run before the PR (spec.md section 6.16.7).
-export type TaskBaseDto = { taskRepo: number; branch: string; newCommits: number; conflicted: boolean; changed: boolean };
+// after commits on the old base, so the update must run before the PR (spec.md section 6.16.7). theirs: absent when the task branch on the
+// server has no commit that the task can get.
+export type TaskBaseDto = {
+  taskRepo: number;
+  branch: string;
+  newCommits: number;
+  conflicted: boolean;
+  changed: boolean;
+  theirs?: TheirCommitsDto;
+};
+// spec.md AC-PRG97: the commits on the task branch of the server that the task does not have. newest: at most five, the newest first. hash:
+// the first 12 characters. author and title: free text of other people, as one short line without control characters.
+export type TheirCommitsDto = { count: number; newest: { hash: string; author: string; title: string }[] };
 
 // 409 of a task mutation: the version is old, or the state takes no such change. task: the current task.
 // field "branch": a server branch blocks a planned branch name, so the form moves the focus to the branch type.

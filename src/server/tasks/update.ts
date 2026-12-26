@@ -9,8 +9,10 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import type { TheirCommitsDto } from "../../shared/dto";
 import type { UpdateDetail } from "../../shared/task";
 import { removePath } from "../remove";
+import { CONTROL } from "../review/connectors";
 import { deniedPath } from "../review/edits";
 import { git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
@@ -32,7 +34,6 @@ import {
   noneChanges,
   type RepoTree,
   refusePaused,
-  remoteBranches,
   resetWorktree,
   type Say,
   statOf,
@@ -47,8 +48,8 @@ const MARKER_SIZE = 7;
 
 export class UpdateAbort extends Error {}
 
-// A moved base (spec.md section 6.18.5, Base check). newHead: the fetched base head; null when the base did not move.
-export type BaseMove = { taskRepo: number; branch: string; newCommits: number; newHead: string | null };
+// A moved base (spec.md section 6.18.5, Base check). newHead: the fetched base head; null when the base did not move. theirs: AC-PRG97.
+export type BaseMove = { taskRepo: number; branch: string; newCommits: number; newHead: string | null; theirs: TheirCommitsDto | null };
 
 const cacheGit = (dataDir: string, cache: string, args: string[]) =>
   git([`--git-dir=${cache}`, ...args], { env: gitSetup(longPath(dataDir)).env });
@@ -62,22 +63,94 @@ const isAncestor = (dataDir: string, cache: string, a: string, b: string) =>
 const repoCache = (dataDir: string, r: Pick<UpdateRepo, "project" | "repo">) =>
   cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id: 0 });
 
-// spec.md section 6.18.5, Base check: `git ls-remote --heads` of the picked base. A head that differs from base_commit is fetched into
-// refs/rl/task/<task>/update/<task_repo>-<base>. The base moved when that head is no ancestor of the task head. A base that is gone gives no
-// move: the pre-flight blocks it (spec.md section 6.18.7).
+// The base is in the name, because two parts can have two bases of one repository. Encoded: no "/", so "a" and "a/b" can both exist.
+const baseRef = (task: number, r: UpdateRepo) => `refs/rl/task/${task}/update/${r.row.id}-${encodeURIComponent(r.base)}`;
+// Not under update/: keepHead (worktree.ts) saves no commit that a ref there holds, and a rewritten branch moves this ref.
+const theirRef = (task: number, r: UpdateRepo, branch: string) => `refs/rl/task/${task}/theirs/${r.row.id}-${encodeURIComponent(branch)}`;
+
+const NEWEST = 5;
+const AUTHOR_MAX = 100;
+const TITLE_MAX = 200;
+const oneLine = (text: string, max: number) => {
+  const all = Array.from(text.replace(CONTROL, " ").replace(/\s+/g, " ").trim());
+  return all.length > max ? `${all.slice(0, max - 1).join("")}…` : all.join("");
+};
+
+// spec.md section 6.18.5, Base check. heads: the branches of the server (`git ls-remote --heads`), with the picked base and the task branch.
+// A base head that differs from base_commit is fetched into its ref (baseRef). The base moved when that head is no ancestor of the task
+// head. A base that is gone gives no move: the pre-flight blocks it (spec.md section 6.18.7). AC-PRG97 and AC-PRG98: a head of the task
+// branch that the task does not hold is fetched too. own: the commits that the app sent, read after the fetch, because a push can end
+// meanwhile. One fetch gets both heads, and a head that its ref holds already needs none.
 export async function checkBase(
   dataDir: string,
   task: number,
   r: UpdateRepo,
   remote: BranchRemote,
+  heads: ReadonlyMap<string, string>,
+  own: () => string[],
 ): Promise<BaseMove & { fetched: string | null }> {
-  const none = { taskRepo: r.row.id, branch: r.base, newCommits: 0, newHead: null };
-  const head = (await remoteBranches(dataDir, remote, r.base)).get(r.base);
-  if (!head || head === r.baseCommit) return { ...none, fetched: head ?? null };
-  const fetched = await fetchBase(dataDir, task, r, remote);
+  const cache = repoCache(dataDir, r);
+  const at = (ref: string) =>
+    cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(
+      (x) => x.trim(),
+      () => "",
+    );
+  const base = heads.get(r.base);
+  const theirs = r.theirs && heads.get(r.theirs.branch);
+  const want: { branch: string; ref: string; head: string }[] = [];
+  const baseAt = base && base !== r.baseCommit ? baseRef(task, r) : null;
+  if (base && baseAt) want.push({ branch: r.base, ref: baseAt, head: base });
+  const theirsAt =
+    r.theirs &&
+    theirs &&
+    theirs !== r.theirs.pushed &&
+    (await isAncestor(dataDir, cache, r.theirs.pushed, r.head)) &&
+    !(await isAncestor(dataDir, cache, theirs, r.head))
+      ? theirRef(task, r, r.theirs.branch)
+      : null;
+  if (r.theirs && theirs && theirsAt) want.push({ branch: r.theirs.branch, ref: theirsAt, head: theirs });
+  const old: string[] = [];
+  for (const w of want) if ((await at(w.ref)) !== w.head) old.push(`+refs/heads/${w.branch}:${w.ref}`);
+  if (old.length) await fetchInto(dataDir, r.project, r.repo, remote, old);
+
+  const none = {
+    taskRepo: r.row.id,
+    branch: r.base,
+    newCommits: 0,
+    newHead: null,
+    theirs: r.theirs && theirsAt ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, await at(theirsAt), own()) : null,
+  };
+  if (!baseAt) return { ...none, fetched: base ?? null };
+  const fetched = await at(baseAt);
   if (await baseIn(dataDir, r, fetched)) return { ...none, fetched };
-  const n = Number((await cacheGit(dataDir, repoCache(dataDir, r), ["rev-list", "--count", `${r.baseCommit}..${fetched}`])).trim()) || 0;
-  return { taskRepo: r.row.id, branch: r.base, newCommits: n, newHead: fetched, fetched };
+  const n = Number((await cacheGit(dataDir, cache, ["rev-list", "--count", `${r.baseCommit}..${fetched}`])).trim()) || 0;
+  return { ...none, newCommits: n, newHead: fetched, fetched };
+}
+
+// AC-PRG97: the commits of theirs that neither head nor a commit of own holds. null: none, or theirs does not hold the pushed commit,
+// because somebody rewrote the branch.
+async function theirCommits(
+  dataDir: string,
+  cache: string,
+  head: string,
+  pushed: string,
+  theirs: string,
+  own: string[],
+): Promise<TheirCommitsDto | null> {
+  if (!(await isAncestor(dataDir, cache, pushed, theirs))) return null;
+  // git-rev-list(1), --ignore-missing: a sent commit of another repository, or one that git pruned, is not in this cache.
+  const range = ["--ignore-missing", theirs, "--not", head, ...own.filter((c) => HASH.test(c))];
+  const count = Number((await cacheGit(dataDir, cache, ["rev-list", "--count", ...range])).trim());
+  if (!count) return null;
+  const f = (await cacheGit(dataDir, cache, ["log", "-z", `--max-count=${NEWEST}`, "--format=%H%x00%an%x00%s", ...range])).split("\0");
+  const newest: TheirCommitsDto["newest"] = [];
+  for (let i = 0; i + 2 < f.length; i += 3)
+    newest.push({
+      hash: (f[i] as string).slice(0, 12),
+      author: oneLine(f[i + 1] as string, AUTHOR_MAX),
+      title: oneLine(f[i + 2] as string, TITLE_MAX),
+    });
+  return { count, newest };
 }
 
 // true: the task head holds the base head, so the base did not move (`git merge-base --is-ancestor`).
@@ -85,8 +158,7 @@ export const baseIn = (dataDir: string, r: UpdateRepo, head: string) => isAncest
 
 // Fetches the picked base branch of a repository into its cache (spec.md section 6.18.3 step 2). Returns the fetched head.
 export async function fetchBase(dataDir: string, task: number, r: UpdateRepo, remote: BranchRemote): Promise<string> {
-  // The base is in the name, because two parts can have two bases of one repository. Encoded: no "/", so "a" and "a/b" can both exist.
-  const ref = `refs/rl/task/${task}/update/${r.row.id}-${encodeURIComponent(r.base)}`;
+  const ref = baseRef(task, r);
   const cache = await fetchInto(dataDir, r.project, r.repo, remote, [`+refs/heads/${r.base}:${ref}`]);
   const head = (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).trim();
   if (!HASH.test(head)) throw new UpdateAbort(`The server has no branch ${r.base}.`);

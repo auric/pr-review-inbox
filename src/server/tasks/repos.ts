@@ -551,7 +551,8 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
 // One repository that "Update from <base>" can change (spec.md section 6.18.3, Repositories): the main repository, or a submodule or an
 // added repository with access edit and commits of the part. baseCommit: task.base_commit or task_pr.base_commit. head: the task
 // branch head. published: the task branch exists on the server (task_part.pushed or task_pr.pushed; Continue sets it at the start,
-// spec.md section 6.16.4).
+// spec.md section 6.16.4). theirs: the task branch of the repository and its last pushed commit, when the task can take new commits of
+// that branch (AC-PRG97). null: nothing was pushed, or its PR ended and the task has nothing to push.
 export type UpdateRepo = {
   row: TaskRepoRow;
   project: string;
@@ -560,6 +561,7 @@ export type UpdateRepo = {
   baseCommit: string;
   head: string;
   published: boolean;
+  theirs: { branch: string; pushed: string } | null;
 };
 
 // AC-PRG118: a push of the repository got no answer, so its commits can be on the server.
@@ -571,21 +573,46 @@ const lostPush = (db: Database, part: number, r: { project: string | null; repo:
     )
     .get({ part, name: `${r.project}/${r.repo}`, main });
 
+// The commits that the pushes of a part and of the parts below it sent, also a push whose answer the app did not get (AC-PRG83). A part
+// above can hold commits of a colleague that this part does not have, so it is not in the list. Of all repositories of the parts.
+export const ownCommits = (db: Database, part: number): string[] =>
+  (
+    db
+      .query(
+        `WITH RECURSIVE below (id) AS (SELECT $part UNION SELECT p.after_part FROM task_part p JOIN below b ON p.id = b.id)
+        SELECT pushed AS c FROM task_part WHERE id IN below AND pushed IS NOT NULL
+        UNION SELECT pushed FROM task_pr WHERE part IN below AND pushed IS NOT NULL
+        UNION SELECT json_extract(detail_json, '$.sent') FROM task_step WHERE part IN below AND kind = 'push'
+          AND json_extract(detail_json, '$.sent') IS NOT NULL`,
+      )
+      .all({ part }) as { c: string }[]
+  ).map((x) => x.c);
+
 // The repositories of a part that the update can change, deepest first and the main repository last. A part with its own base commit
 // (spec.md section 6.20.6) takes its base branch and commit in the main repository, else the task base. A repository whose PR merged is
 // not in the list: a merge commit on its branch is in no PR.
 export function updateRepos(
   db: Database,
   t: TaskRef & { target_branch: string },
-  part: { id: number; head: string | null; pushed: string | null; base_branch?: string; base_commit?: string | null },
+  part: {
+    id: number;
+    branch: string;
+    state: string;
+    head: string | null;
+    pushed: string | null;
+    base_branch?: string;
+    base_commit?: string | null;
+  },
 ): UpdateRepo[] {
   const rows = taskRepos(db, t);
+  const theirs = (branch: string, pushed: string | null, ended: boolean) => (pushed === null || ended ? null : { branch, pushed });
   const out: UpdateRepo[] = [];
   for (const row of [...rows].sort((a, b) => b.depth - a.depth)) {
     if (row.role === "main" || row.access !== "edit" || !row.project || !row.repo || !row.base_branch) continue;
     const pr = db
-      .query("SELECT base_commit, head, pushed, state FROM task_pr WHERE part = $part AND task_repo = $repo")
+      .query("SELECT branch, base_commit, head, pushed, state FROM task_pr WHERE part = $part AND task_repo = $repo")
       .get({ part: part.id, repo: row.id }) as {
+      branch: string;
       base_commit: string;
       head: string | null;
       pushed: string | null;
@@ -600,6 +627,7 @@ export function updateRepos(
       baseCommit: pr.base_commit,
       head: pr.head,
       published: pr.pushed !== null || lostPush(db, part.id, row),
+      theirs: theirs(pr.branch, pr.pushed, pr.state === "declined" && pr.pushed === pr.head),
     });
   }
   const main = rows.find((r) => r.role === "main") as TaskRepoRow;
@@ -614,6 +642,7 @@ export function updateRepos(
       baseCommit,
       head: part.head,
       published: part.pushed !== null || lostPush(db, part.id, t, true),
+      theirs: theirs(part.branch, part.pushed, PART_PR[part.state] !== undefined),
     });
   return out;
 }
