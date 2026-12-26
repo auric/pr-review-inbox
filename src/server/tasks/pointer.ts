@@ -16,6 +16,7 @@ import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer, fetchSub } from "./update";
 import {
   copyNotes,
+  dropLinks,
   freePatch,
   gitlinkAt,
   headOf,
@@ -254,6 +255,11 @@ export async function commitGitlink(i: {
   for (const m of new Set([first, ...moving])) {
     const { full, wt } = m.t;
     const isMade = (p: string) => made.has(`${full}/${p}`);
+    if (m.from !== m.to)
+      await dropLinks(wt, (n) => {
+        i.notes.push(n);
+        patchStep(i.db, i.step, { aside: [...stepDetailOf(i.db, i.step).aside, n] });
+      });
     const held = m.to ? await heldBy(wt, m.from, m.to) : (p: string) => !existsSync(join(wt.repo, ...p.split("/")));
     const tracked = (await trackedStatus(wt)).filter((e) => !links.has(`${full}/${e.path}`)).map((e) => e.path);
     const lost = tracked.filter((p) => !isMade(p) && !held(p));

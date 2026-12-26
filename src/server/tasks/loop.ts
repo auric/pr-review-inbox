@@ -323,6 +323,7 @@ import {
   copyFailed,
   copyNotes,
   deepestFirst,
+  dropLinks,
   dropSetupMark,
   firstFree,
   freeBranch,
@@ -3209,18 +3210,28 @@ export function createLoop(opts: LoopOptions) {
   // of the update that starts. It gets the notes, and the patch also holds each app file that can hold an edit of the user.
   async function undo(trees: RepoTree[], db: Database, id: number, step: number, update: number | null = null): Promise<string | null> {
     const main = trees[0]?.wt as Worktree;
-    for (const t of trees) if (t.wt) await showEdits(t.wt);
-    if (!(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
+    const say = sayOn(db, update ?? step);
+    let links = false;
+    for (const t of trees) {
+      if (!t.wt) continue;
+      await showEdits(t.wt);
+      links = (await dropLinks(t.wt, say)) || links;
+    }
+    if (!links && !(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
     const part = (db.query(Q.stepPart).get({ id: step }) as { part: number | null } | null)?.part ?? null;
     const file = patchFile(dataDir, db, id, step);
     const made = part === null ? new Set<string>() : appFileSet(db, part, main);
     const a = update !== null && part !== null ? await saveForUpdate(db, part, trees, file) : null;
     const { patch: saved, moved, work } = a ?? (await saveWork(trees, file, made));
     if (work && !saved) log(`Task ${id}: the reset of step ${step} saved no patch.`);
-    if (a && update !== null) patchStep(db, update, { notes: [...stepDetailOf(db, update).notes, ...a.aside], aside: a.aside });
-    moved.push(...(await keepLocked(trees, await headOf(main))));
-    if (moved.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...moved] });
-    const say = sayOn(db, update ?? step);
+    if (a && update !== null)
+      patchStep(db, update, {
+        notes: [...stepDetailOf(db, update).notes, ...a.aside],
+        aside: [...stepDetailOf(db, update).aside, ...a.aside],
+      });
+    for (const n of moved) sayOn(db, step)(n);
+    const refs = await keepLocked(trees, await headOf(main));
+    if (refs.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...refs] });
     if (trees.length === 1) await resetWorktree(main, await headOf(main), [], say);
     else await resetTrees(trees, await headOf(main), undefined, say);
     if (!work) return null;

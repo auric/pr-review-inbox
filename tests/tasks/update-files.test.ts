@@ -4,13 +4,14 @@
 // docs/plans/review-v2/spec.md section 6.18.4, Copy: the files of the user that "Update from <base>" and its Undo move or would replace.
 // Temp bare remotes, the fake CLI, and a bun script as the test command. The update pushes nothing.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { insertStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { commitStep, gitlinkAt, resetWorktree, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
-import { sendOf, shownView } from "../../src/web/tasks/model";
+import { patchText, sendOf, shownView } from "../../src/web/tasks/model";
+import { readRecords } from "../support/fake-claude";
 import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/update", "tasks/worktree"])
@@ -389,6 +390,55 @@ test(
     expect(`${read(w, "gen.cfg")}${all}`).toContain("my line");
     expect(all).toContain("not edited");
     expect(detail(s)).toContain("The app saved the files that changed while the setup or the checks ran in the patch");
+  },
+  SLOW,
+);
+
+test(
+  "Stop with only a large file: the page names its folder, and the Log does not say that the copy failed",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    s.scenario({ "implement:instruct": [{ hang: true }] });
+    expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add a file." }).status).toBe(202);
+    await until(() => readRecords<{ childPid?: number }>(join(s.root, "calls.jsonl")).some((x) => x.childPid));
+    writeFileSync(join(w.repo, "capture.bin"), Buffer.alloc(51 * 2 ** 20));
+    expect(s.loop.stop(s.db, s.task, { version: s.t().version }).status).toBe(200);
+    await s.loop.idle(s.task);
+    const [files] = readdirSync(join(w.dir, "..", "patches"));
+    expect(files).toEndWith(".files");
+    expect(detail(s)).toContain(`The app moved capture.bin to the folder "${join(w.dir, "..", "patches", files as string)}"`);
+    const patch = s.steps().find((x) => x.detail.patch)?.detail.patch as string;
+    expect(patchText(patch, false).lead).toBe("No patch holds the changes of this step.");
+  },
+  SLOW,
+);
+
+test(
+  "Update and Undo with a link in the place of a tracked folder change no file in its target, also with equal files",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    const own = join(w.dir, "..", "own");
+    const files = Object.fromEntries(readdirSync(join(w.repo, "src")).map((f) => [f, read(w, `src/${f}`) as string]));
+    const link = () => {
+      rmSync(join(w.repo, "src"), { recursive: true });
+      symlinkSync(own, join(w.repo, "src"), "junction");
+    };
+    const same = () => expect(Object.fromEntries(readdirSync(own).map((f) => [f, readFileSync(join(own, f), "utf8")]))).toEqual(files);
+    mkdirSync(own);
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(own, f), text);
+    link();
+    await remoteCommit(s.r, "main", { "src/app.ts": "// base\n", "src/base.ts": "export {};\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    same();
+    expect(read(w, "src/base.ts")).toBe("export {};\n");
+    expect(detail(s)).toContain(`The app removed the link src from the folder "${w.repo}"`);
+    link();
+    expect(await undo(s)).toBe(200);
+    same();
+    expect(read(w, "src/base.ts")).toBe(null);
+    expect(read(w, "src/app.ts")).toBe(files["app.ts"] as string);
   },
   SLOW,
 );

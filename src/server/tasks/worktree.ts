@@ -19,6 +19,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -297,8 +298,11 @@ export function gitFileOk(wt: Pick<Worktree, "repo" | "admin">) {
   }
 }
 
-// Writes repo/.git again as the link to the git folder. What is in its place goes first.
-export async function restoreGitLink(wt: Pick<Worktree, "repo" | "admin">) {
+// Writes repo/.git again as the link to the git folder. What is in its place goes first. A link in the place of the worktree folder goes
+// before that, and the files of the index come back: the .git in its target is the one of another repository.
+export async function restoreGitLink(wt: Worktree, say: Say = log) {
+  const links = linksOn(wt.dir, relative(wt.dir, wt.repo).replaceAll("\\", "/"));
+  for (const l of links) if (statOf(join(wt.dir, l))) dropLink(wt.dir, l, say);
   const p = join(wt.repo, ".git");
   const st = lstatSync(p, { throwIfNoEntry: false });
   // A link goes without a walk, so its target stays.
@@ -308,6 +312,9 @@ export async function restoreGitLink(wt: Pick<Worktree, "repo" | "admin">) {
   mkdirSync(wt.repo, { recursive: true });
   // Node fs.symlink: the type applies on Windows only. A junction needs no privilege and holds an absolute target.
   symlinkSync(wt.admin, p, "junction");
+  if (!links.length) return;
+  await wtGit(wt, ["checkout-index", "-q", "-a"]);
+  await wtGit(wt, ["sparse-checkout", "reapply"]);
 }
 
 // The hooks folder of a part (fix-setup-checks.md section 3.3). A project hook that a build writes to repo/.git/hooks lands here.
@@ -460,7 +467,11 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
   const patch = join(taskDir(dataDir, i.db, i.task), "patches", `part-${i.ord}.patch`);
   return locked(cache, async () => {
-    const found = existsSync(repo) ? adminOf(cache, repo) : null;
+    // The .git in the target can be the one of another repository, so the worktree gets a new folder.
+    for (const l of linksOn(dir, relative(dir, repo).replaceAll("\\", "/")))
+      if (statOf(join(dir, l))) dropLink(dir, l, (n) => noteCopy(i, [n], [n]));
+    // An empty folder is a worktree that is gone: a checkout of its parent makes the folder of a submodule again.
+    const found = dirsIn(repo).length ? adminOf(cache, repo) : null;
     let off: Worktree | null = null;
     if (found) {
       const wt: Worktree = { dir, repo, context, admin: found, cache, branch, env };
@@ -549,7 +560,7 @@ const NOTE_SQL = `UPDATE task_step SET detail_json = json_set(detail_json, $list
   WHERE id = COALESCE($step, (SELECT MAX(s.id) FROM task_step s JOIN task_part p ON p.id = s.part
     WHERE p.task = $task AND p.ord = $ord AND s.state NOT IN ('waiting', 'running')))`;
 // aside: the sentences for the Task view (StepDetail.aside).
-function noteCopy(i: WorktreeInput, notes: string[], aside: string[]) {
+function noteCopy(i: Pick<WorktreeInput, "db" | "task" | "ord" | "step">, notes: string[], aside: string[]) {
   for (const note of notes) log(`Task ${i.task}: ${note}`);
   for (const [list, note] of [...notes.map((n) => ["$.notes", n] as const), ...aside.map((n) => ["$.aside", n] as const)]) {
     try {
@@ -734,6 +745,7 @@ const keep = (wt: Worktree, hashes: readonly (readonly [string, string])[]) => {
 const diffTo = (file: string) => [
   "diff",
   "--cached",
+  "--ita-invisible-in-index",
   "--binary",
   "--no-color",
   "--no-ext-diff",
@@ -746,9 +758,9 @@ type GitStep = { args: string[]; index: string; stdin?: string };
 
 // The patch of an index against HEAD, with its proof. git diff --output can end with exit 0 on a full disk and leave a short file, so the
 // patch must give the same index again, from HEAD. Returns false when the index has no change; then no file stays. An unmerged path has
-// no content in a patch.
+// no content in a patch. git diff-index shows a file of `git add -N` as empty, and git diff leaves it out, so both leave it out here.
 function* patchOf(index: string, file: string, tmp: string): Generator<GitStep, boolean, string> {
-  const args = ["diff-index", "--cached", "--no-renames", "-z", "HEAD"];
+  const args = ["diff-index", "--cached", "--ita-invisible-in-index", "--no-renames", "-z", "HEAD"];
   const want = (yield { args, index }).replace(/:\d+ \d+ \w+ \w+ U\0[^\0]*\0/g, "");
   mkdirSync(dirname(file), { recursive: true });
   yield { args: diffTo(file), index };
@@ -815,7 +827,7 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
 export class CopyError extends WorkspaceError {}
 // Names the copies that a failed call already made, because the files are no longer in the worktree.
 export function withCopies(e: unknown, copies: readonly string[]): unknown {
-  return e instanceof CopyError && copies.length ? new CopyError([e.message, ...copies].join(" ")) : e;
+  return e instanceof CopyError && copies.length ? new CopyError([e.message.replace(/\.?$/, "."), ...copies].join(" ")) : e;
 }
 export function copyFailed(e: unknown, repo: string): CopyError {
   if (e instanceof CopyError) return e;
@@ -875,53 +887,77 @@ export const listOf = (names: readonly string[]) =>
   `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 
 // git apply.c, MAX_APPLY_SIZE: git refuses a patch over 1023 MiB, and then no file of it comes back. Returns the largest files, until the
-// others have this size together.
+// others have this size together. A binary patch holds the old content and the new one.
 const PATCH_BYTES = 50 * 2 ** 20;
-function tooLarge(wt: Worktree, paths: string[]): string[] {
+async function tooLarge(wt: Worktree, paths: string[], limit: number): Promise<string[]> {
+  if (!paths.length) return [];
+  // git-cat-file(1), -Z: NUL ends each input and output record. A path that HEAD does not have gives "<name> missing".
+  const old = (
+    await wtGit(wt, ["cat-file", "-Z", "--batch-check=%(objectsize)"], { stdin: paths.map((p) => `HEAD:${p}\0`).join("") })
+  ).split("\0");
   let sum = 0;
-  return patchList(wt, paths)
-    .flatMap((p) => {
-      const st = statOf(join(wt.repo, ...p.split("/")));
-      return st?.isFile() ? [[p, st.size] as const] : [];
-    })
+  return paths
+    .map((p, k) => [p, (/^\d+$/.test(old[k] ?? "") ? Number(old[k]) : 0) + (sizeOf(wt, p) ?? 0)] as const)
     .sort((a, b) => a[1] - b[1])
     .filter(([, size]) => {
       sum += size;
-      return sum > PATCH_BYTES;
+      return sum > limit;
     })
     .map(([p]) => p);
 }
+// null: no regular file is there.
+const sizeOf = (wt: Worktree, p: string) => {
+  const st = statOf(join(wt.repo, ...p.split("/")));
+  return st?.isFile() ? st.size : null;
+};
 
-// The files that are too large for a patch go to the folder to. A file that git tracks stays on the disk, because the caller can fail before
-// its reset, and a file that is gone looks like a delete of the user.
-async function saveLarge(wt: Worktree, to: string, paths: string[]): Promise<string[]> {
+// compat/mingw.c of Git for Windows, is_valid_win32_path: git reads no path with such a name.
+const RESERVED = /(?:^|\/)(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3]) *(?:[./]|$)/i;
+const isReserved = (p: string) => process.platform === "win32" && RESERVED.test(p);
+
+const tooLargeText = (list: readonly string[]) => `because ${list.length > 1 ? "the files are" : "the file is"} too large for a patch`;
+
+// The files that no patch can hold go to the folder to. A file that git tracks stays on the disk, because the caller can fail before
+// its reset, and a file that is gone looks like a delete of the user. moved gets the sentences, also when a later file fails.
+async function saveFiles(wt: Worktree, to: string, paths: string[], why: (list: readonly string[]) => string, moved: string[]) {
+  if (!paths.length) return;
   const index = new Set((await wtGit(wt, ["ls-files", "-z"])).split("\0"));
-  const tracked = paths.filter((p) => index.has(p));
-  const loose = paths.filter((p) => !index.has(p));
-  for (const p of tracked) {
-    const from = join(wt.repo, ...p.split("/"));
-    const hash = contentHash(from);
-    mkdirSync(dirname(join(to, p)), { recursive: true });
-    await copyFile(from, join(to, p));
-    keep(wt, [[p, hash]]);
+  const did = { moved: [] as string[], copied: [] as string[] };
+  try {
+    for (const p of paths) {
+      const from = join(wt.repo, ...p.split("/"));
+      if (!index.has(p)) {
+        await moveAside(from, join(to, p));
+        did.moved.push(p);
+        continue;
+      }
+      const hash = contentHash(from);
+      mkdirSync(dirname(join(to, p)), { recursive: true });
+      await copyFile(from, join(to, p));
+      keep(wt, [[p, hash]]);
+      did.copied.push(p);
+    }
+  } finally {
+    for (const [how, list] of Object.entries(did))
+      if (list.length) moved.push(`The app ${how} ${listOf(list)} to the folder "${to}", ${why(list)}.`);
   }
-  for (const p of loose) await moveAside(join(wt.repo, ...p.split("/")), join(to, p));
-  const say = (did: string, list: string[]) =>
-    list.length
-      ? [
-          `The app ${did} ${listOf(list)} to the folder "${to}", because ${list.length > 1 ? "the files are" : "the file is"} too large for a patch.`,
-        ]
-      : [];
-  return [...say("moved", loose), ...say("copied", tracked)];
 }
 
 // Saves these paths of one worktree before a reset drops them. It throws CopyError when a part of the copy fails. A link has no copy: it
 // holds no file.
-export async function saveTree(wt: Worktree, file: string, paths: string[], only = false): Promise<Copy> {
+export async function saveTree(wt: Worktree, file: string, paths: string[], only = false, limit = PATCH_BYTES): Promise<Copy> {
   const moved: string[] = [];
   try {
-    const large = tooLarge(wt, paths);
-    const out = new Set(large);
+    // The files of another repository are no work of the task.
+    if (!gitLinkOk(wt)) await restoreGitLink(wt, (n) => moved.push(n));
+    const list = patchList(wt, paths);
+    const odd = list.filter((p) => isReserved(p) && sizeOf(wt, p) !== null);
+    const large = await tooLarge(
+      wt,
+      list.filter((p) => !isReserved(p)),
+      limit,
+    );
+    const out = new Set([...large, ...odd]);
     // only: the copy of the index can hold a staged large file.
     const patch = await savePatch(
       wt,
@@ -929,7 +965,16 @@ export async function saveTree(wt: Worktree, file: string, paths: string[], only
       paths.filter((p) => !out.has(p)),
       only || large.length > 0,
     );
-    if (large.length) moved.push(...(await saveLarge(wt, filesOf(file), large)));
+    await saveFiles(wt, filesOf(file), odd, () => "because git cannot read a file with a reserved Windows name", moved);
+    const gone = large.filter((p) => sizeOf(wt, p) === null);
+    await saveFiles(
+      wt,
+      filesOf(file),
+      large.filter((p) => !gone.includes(p)),
+      tooLargeText,
+      moved,
+    );
+    if (gone.length) moved.push(`No patch holds the delete of ${listOf(gone)}, ${tooLargeText(gone)}.`);
     for (const p of paths.filter((x) => x.endsWith("/") && !linksOn(wt.repo, x).length)) {
       await moveAside(join(wt.repo, p), join(filesOf(file), p));
       moved.push(`The app moved ${p} to ${basename(filesOf(file))} in the patches folder, because it is a git repository of its own.`);
@@ -941,8 +986,17 @@ export async function saveTree(wt: Worktree, file: string, paths: string[], only
 }
 
 // The status entries that hold work. A gitlink folder is out: its worktree has its own entries, and its commits have a ref.
-export const workEntries = async (wt: Worktree) =>
-  (await status(wt)).filter((e) => e.path.endsWith("/") || !statOf(join(wt.repo, e.path))?.isDirectory());
+// "!!": an ignored file in a folder that took the place of a tracked file. A reset puts the file back, and then the folder goes.
+export async function workEntries(wt: Worktree): Promise<StatusEntry[]> {
+  const all = await status(wt);
+  const isFolder = (e: StatusEntry) => !e.path.endsWith("/") && !!statOf(join(wt.repo, e.path))?.isDirectory();
+  const out = all.filter((e) => !isFolder(e));
+  const folders = all.filter((e) => e.xy.includes("D") && isFolder(e)).map((e) => `${e.path}/`);
+  if (!folders.length) return out;
+  const listed = new Set(out.map((e) => e.path));
+  const more = (await others(wt)).filter((p) => !listed.has(p) && folders.some((d) => p.startsWith(d)));
+  return [...out, ...more.map((path) => ({ xy: "!!", path }))];
+}
 
 // Moves the files in the folder of a repository with access none, which no git call lists. clearNone makes the folder again.
 export async function saveNone(trees: readonly RepoTree[], t: RepoTree, file: string): Promise<string[]> {
@@ -1042,6 +1096,57 @@ export async function showEdits(wt: Worktree) {
 // true: the folder p is a worktree of the app. The .git of another repository is a folder or a file.
 const isTree = (wt: Worktree, p: string) => statOf(join(wt.repo, p, ".git"))?.isSymbolicLink() === true;
 
+// Removes a link of root, and never a file in its target: unlink does not walk into a folder.
+function dropLink(root: string, link: string, say: Say) {
+  const p = join(root, ...link.split("/"));
+  const to = readlinkSync(p);
+  unlinkSync(p);
+  say(
+    `The app removed the link ${link} from the folder "${root}", because git tracks files at its place. It points to "${to}", and the files there stay.`,
+  );
+}
+
+type IndexRow = { tag: string; mode: string; path: string };
+// git-ls-files(1) -t -s -z: "<tag> <mode> <oid> <stage>" TAB "<path>" NUL.
+const indexRows = async (wt: Worktree): Promise<IndexRow[]> =>
+  (await wtGit(wt, ["ls-files", "-t", "-s", "-z"]))
+    .split("\0")
+    .filter(Boolean)
+    .map((r) => ({ tag: r.slice(0, 1), mode: r.slice(2, 8), path: r.slice(r.indexOf("\t") + 1) }));
+
+// The links in the place of a file that git tracks or of a folder with such files. Git for Windows takes a junction for a folder, so a
+// reset, a merge, and a rebase write and delete in its target. more: paths that git writes too. A submodule folder can be a link: git
+// writes nothing there. The files stay unread, because each lstat costs time.
+export async function linksInPlace(wt: Worktree, more: Iterable<string> = [], rows?: IndexRow[]): Promise<string[]> {
+  const all = rows ?? (await indexRows(wt));
+  const subs = new Set(all.filter((r) => r.mode === "160000").map((r) => r.path));
+  const at = new Set<string>();
+  const parents = (p: string) => {
+    for (let d = posix.dirname(p); d !== "." && !at.has(d); d = posix.dirname(d)) at.add(d);
+  };
+  for (const r of all) if (!subs.has(r.path)) parents(r.path);
+  for (const p of [...(await trackedStatus(wt)).map((e) => e.path), ...more]) {
+    if (subs.has(p)) continue;
+    parents(p);
+    at.add(p);
+  }
+  const found: string[] = [];
+  for (const p of [...at].sort())
+    if (!found.some((l) => p.startsWith(`${l}/`)) && statOf(join(wt.repo, ...p.split("/")))?.isSymbolicLink()) found.push(p);
+  return found;
+}
+
+// Removes the links of linksInPlace, and the files of the index come back there. Returns true when a link went.
+export async function dropLinks(wt: Worktree, say: Say, more: Iterable<string> = []): Promise<boolean> {
+  const rows = await indexRows(wt);
+  const links = await linksInPlace(wt, more, rows);
+  for (const l of links) dropLink(wt.repo, l, say);
+  // H: git tracks the file, and it is not hidden or in a conflict.
+  const back = rows.filter((r) => r.tag === "H" && r.mode !== "160000" && links.some((l) => r.path === l || r.path.startsWith(`${l}/`)));
+  if (back.length) await wtGit(wt, ["checkout-index", "-q", "-z", "--stdin"], { stdin: back.map((r) => `${r.path}\0`).join("") });
+  return links.length > 0;
+}
+
 // Saves what a reset of wt to last deletes or replaces, when no patch of savePatch holds that content. It names the ignored files that
 // last replaces, the changes that the caller did not list, and staged content that is not on the disk. A file of the made mark gets its
 // own patch (madeNote). It moves only an untracked file that saveTree moves, and it throws CopyError when a copy fails. Returns the
@@ -1049,7 +1154,9 @@ const isTree = (wt: Worktree, p: string) => statOf(join(wt.repo, p, ".git"))?.is
 export async function guardReset(wt: Worktree, last: string, say: Say): Promise<string[]> {
   try {
     if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
+    if (!gitLinkOk(wt)) await restoreGitLink(wt, say);
     await showEdits(wt);
+    await dropLinks(wt, say, (await changedPaths(wt, "HEAD", last)).keys());
     const list = await workEntries(wt);
     // git diff AUTO_MERGE: the changes after the stop of a merge or a rebase. git staged the others itself.
     const paused = SEQUENCER.some((f) => statOf(join(wt.admin, f)));
@@ -1057,7 +1164,7 @@ export async function guardReset(wt: Worktree, last: string, say: Say): Promise<
       ? await wtGit(wt, ["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "AUTO_MERGE"]).catch(() => null)
       : null;
     const own = auto === null ? null : new Set(auto.split("\0"));
-    const mine = (e: StatusEntry) => !paused || (own ? e.xy === "??" || own.has(e.path) : e.xy[1] !== " ");
+    const mine = (e: StatusEntry) => !paused || (own ? /^[?!]/.test(e.xy) || own.has(e.path) : e.xy[1] !== " ");
     const mark = readMadeMark({ admin: join(wt.dir, "repo", ".git") });
     const main = join(wt.dir, "repo");
     const isMade = (p: string) => {
@@ -1140,8 +1247,8 @@ async function dropLoose(wt: Worktree, p: string) {
     }
 }
 
-// Returns the worktree to commit last (spec.md section 6.8): links go first, so no later step follows them out of repo/. Then the guard
-// saves what nobody saved, the untracked files go, and `git reset --hard` runs. git clean after the reset would use the ignore rules of
+// Returns the worktree to commit last (spec.md section 6.8). The guard removes each link in the place of tracked files, and it saves what
+// nobody saved. Then the links of the caller and the untracked files go, and `git reset --hard` runs. git clean after the reset would use the ignore rules of
 // last, and delete files that nobody listed. move: the git command in place of the reset. Ignored files stay. The setup mark goes when a
 // path that setup made is gone, or when setup changed a tracked path, because the reset restores it. A mark without files, and an empty list
 // that is not complete, go when any path went.
@@ -1155,12 +1262,11 @@ export async function resetWorktree(
   move: string[] = ["reset", "-q", "--hard", last],
 ) {
   if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
+  const loose = await guardReset(wt, last, say);
   for (const l of links) {
     const p = join(wt.repo, l);
-    if (inside(wt.repo, p) && lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) await rm(p, { force: true });
+    if (inside(wt.repo, p) && statOf(p)?.isSymbolicLink()) await rm(p, { force: true });
   }
-  if (!gitLinkOk(wt)) await restoreGitLink(wt);
-  const loose = await guardReset(wt, last, say);
   const subs = [...(await changedPaths(wt, "HEAD", last))].filter(([, d]) => d.from?.mode === "160000" && d.to?.mode !== "160000");
   for (const p of loose) await (isTree(wt, p) ? dropSub(wt, p, say) : dropLoose(wt, p));
   for (const [p] of subs) await dropSub(wt, p, say);
@@ -1298,6 +1404,8 @@ export async function openRepoTrees(i: {
     if (!parent || out.some((x) => x.full === full)) continue;
     const src = sourceOf(i.rows, row);
     const at = join(i.main.repo, ...full.split("/"));
+    if (!i.look && parent.wt && linksOn(parent.wt.repo, posix.dirname(row.path as string)).length)
+      await dropLinks(parent.wt, (n) => noteCopy(i, [n], [n]));
     const cache = src.project && src.repo && cachePath(longPath(i.dataDir), { project: src.project, repo: src.repo, id: i.task });
     const link = parent.wt && (await gitlinkAt(parent.wt, "HEAD", row.path as string));
     if (parent.wt && !(cache && existsSync(at) && adminOf(cache, at)) && (replaced(i.rows, row) || !link)) continue;

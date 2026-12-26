@@ -137,7 +137,7 @@ Status: PS5-C (C1, C2a, and C2b) is built in 171c5c3 and f6a1c5f. Deviations of 
 
 4.7 PATCH_LOST text (PS5-S1 constant, PS5-C text)
 - S1 moves `PATCH_LOST` to `src/shared/task.ts` with the value unchanged; implement.ts re-exports it.
-- `patchText(patch)` in model.ts. LogTab with PATCH_LOST: "The app could not save the changes of this step as a patch." TaskView denied_path with PATCH_LOST: "The worktree went back to the last commit. The app could not save the changes as a patch. Continue starts a new run." Otherwise: "The worktree went back to the last commit. The changes are saved in <patch>. Continue starts a new run."
+- `patchText(patch)` in model.ts. LogTab with PATCH_LOST: "No patch holds the changes of this step." TaskView denied_path with PATCH_LOST: "The worktree went back to the last commit. No patch holds the changes. Continue starts a new run." Otherwise: "The worktree went back to the last commit. The changes are saved in <patch>. Continue starts a new run."
 - Test: both texts; control mutation: compare with the old literal.
 
 4.8 Log session groups (PS5-C)

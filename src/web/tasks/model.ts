@@ -1078,14 +1078,15 @@ export function overLimit(t: Pick<TaskDto, "settings" | "plan">, part: Pick<Task
   return !t.settings.keepOnePr && budget !== null && part?.lines != null && part.lines > budget;
 }
 
-// ps5-plan.md section 4.7 (AC-B378): the line of a saved patch. PATCH_LOST marks a reset that saved no file, so no text names it as one.
+// ps5-plan.md section 4.7 (AC-B378): the line of a saved patch. PATCH_LOST marks a reset without a patch, so no text names it as a file. The notes of the step
+// name the files that went to a folder.
 // reason: the line under a denied_path reason, else the line of the Log tab. file: the patch path, shown as code between lead and tail.
 export function patchText(patch: string, reason: boolean): { lead: string; file: string | null; tail: string } {
   const back = "The worktree went back to the last commit.";
   if (patch === PATCH_LOST)
     return reason
-      ? { lead: `${back} The app could not save the changes as a patch. Continue starts a new run.`, file: null, tail: "" }
-      : { lead: "The app could not save the changes of this step as a patch.", file: null, tail: "" };
+      ? { lead: `${back} No patch holds the changes. Continue starts a new run.`, file: null, tail: "" }
+      : { lead: "No patch holds the changes of this step.", file: null, tail: "" };
   return reason
     ? { lead: `${back} The changes are saved in `, file: patch, tail: ". Continue starts a new run." }
     : { lead: "The changes of this step are saved in ", file: patch, tail: "." };

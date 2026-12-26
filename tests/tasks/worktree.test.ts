@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -24,14 +25,14 @@ import {
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, toNamespacedPath } from "node:path";
 import { git, gitEnv } from "../../src/server/review/git";
 import { checkEnv } from "../../src/server/tasks/checks";
 import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
-import { inTheReplay } from "../../src/server/tasks/move";
+import { inTheReplay, moveFiles } from "../../src/server/tasks/move";
 import { shellEnv } from "../../src/server/tasks/shell";
-import { commitPointer, continueUpdate, mergeInto } from "../../src/server/tasks/update";
+import { commitPointer, continueUpdate, mergeInto, startUpdate } from "../../src/server/tasks/update";
 import {
   backNote,
   branchName,
@@ -59,6 +60,7 @@ import {
   SPARSE,
   savePatch,
   savePatchSync,
+  saveTree,
   setupHash,
   setupMark,
   slug,
@@ -1277,6 +1279,218 @@ describe("the guard of a reset (spec.md section 6.8, Guard)", () => {
       writeFileSync(join(resolve(wt.dir, ".."), "patches"), "a file in the way");
       await expect(resetWorktree(wt, s.base)).rejects.toThrow("could not save a copy");
       expect(String(bytes(wt, "README.md"))).toBe("mine\n");
+    },
+    SLOW,
+  );
+
+  // A folder outside the worktree with the names of tracked files, and a link to it. A junction on Windows.
+  function outside(root: string, files: Record<string, string>, at: string) {
+    const dir = join(root, "outside");
+    mkdirSync(dir);
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+    rmSync(at, { recursive: true });
+    symlinkSync(dir, at, "junction");
+    return {
+      dir,
+      same: () => expect(Object.fromEntries(readdirSync(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")]))).toEqual(files),
+    };
+  }
+
+  test.each([
+    ["src", { "app.ts": "mine\n", "own.txt": "own\n" }],
+    ["src", { "app.ts": "src/app.ts\n" }],
+    ["README.md", { "own.txt": "own\n" }],
+  ])(
+    "a reset removes the link in the place of %s, and no file in its target changes",
+    async (at, files) => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "src", "app.ts"), "two\n");
+      writeFileSync(join(wt.repo, "README.md"), "two\n");
+      const next = await commit(wt, "two");
+      await resetWorktree(wt, s.base);
+      const out = outside(s.root, files as Record<string, string>, join(wt.repo, at));
+      const said: string[] = [];
+      await resetWorktree(wt, next, [], (n) => said.push(n));
+      out.same();
+      expect(said).toEqual([
+        `The app removed the link ${at} from the folder "${wt.repo}", because git tracks files at its place. It points to "${out.dir}", and the files there stay.`,
+      ]);
+      expect(linksOn(wt.repo, "src/app.ts")).toEqual([]);
+      expect(String(bytes(wt, "src/app.ts")) + bytes(wt, "README.md")).toBe("two\ntwo\n");
+      expect(patches(wt)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a merge, a rebase, and a move of the files stop at a link in the place of a tracked folder",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "src", "app.ts"), "two\n");
+      const next = await commit(wt, "two");
+      await resetWorktree(wt, s.base);
+      const files = { "app.ts": "src/app.ts\n" };
+      const out = outside(s.root, files, join(wt.repo, "src"));
+      const o = { newBaseHead: next, baseCommit: s.base, key: "K-1", base: "main", full: "" };
+      await expect(startUpdate(wt, { ...o, mode: "merge" }, WHO)).rejects.toThrow("in its target: src");
+      await expect(startUpdate(wt, { ...o, mode: "rebase" }, WHO)).rejects.toThrow("in its target: src");
+      await expect(moveFiles(wt, s.base, next)).rejects.toThrow("src");
+      out.same();
+      expect(await headOf(wt)).toBe(s.base);
+    },
+    SLOW,
+  );
+
+  test(
+    "a link in the place of the worktree folder goes, and the git folder of its target stays",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const own = join(s.root, "own");
+      await git(["clone", "-q", s.clone, own], { env: s.r.env });
+      const files = await cloneState(own, s.r.env);
+      for (const open of [true, false]) {
+        rmSync(wt.repo, { recursive: true });
+        symlinkSync(own, wt.repo, "junction");
+        if (open) await s.open();
+        else await resetWorktree(wt, s.base);
+        expect(patches(wt)).toEqual([]);
+        expect(await cloneState(own, s.r.env)).toBe(files);
+        expect(linksOn(wt.dir, "repo")).toEqual([]);
+        expect(gitLinkOk(await s.open())).toBe(true);
+        expect(await status(wt)).toEqual([]);
+        expect(String(bytes(wt, "src/app.ts"))).toBe("src/app.ts\n");
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "an open fills a worktree folder that is empty, as after a checkout of its parent",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      rmSync(wt.repo, { recursive: true });
+      mkdirSync(wt.repo);
+      expect(await status(await s.open())).toEqual([]);
+      expect(String(bytes(wt, "src/app.ts"))).toBe("src/app.ts\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a reset saves an ignored file in a folder that took the place of a tracked file",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, ".gitignore"), "*.log\n");
+      const head = await commit(wt, "ignore", [".gitignore"]);
+      rmSync(join(wt.repo, "README.md"));
+      mkdirSync(join(wt.repo, "README.md"));
+      writeFileSync(join(wt.repo, "README.md", "run.log"), CP1251);
+      await resetWorktree(wt, head);
+      expect(statSync(join(wt.repo, "README.md")).isFile()).toBe(true);
+      expect(patches(wt)).toHaveLength(1);
+      await apply(wt, patches(wt)[0] as string);
+      expect(bytes(wt, "README.md/run.log").equals(CP1251)).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "a large file that cannot move names the file that moved before it",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      for (const [f, n] of [
+        ["a.bin", 200],
+        ["b.bin", 300],
+      ] as const)
+        writeFileSync(join(wt.repo, f), "x".repeat(n));
+      const file = join(wt.dir, "..", "patches", "1.patch");
+      const files = file.replace(".patch", ".files");
+      mkdirSync(join(files, "b.bin", "full"), { recursive: true });
+      const e = await saveTree(wt, file, ["a.bin", "b.bin"], false, 100).catch((x) => x.message);
+      expect(e).toContain(`The app moved a.bin to the folder "${files}", because the file is too large for a patch.`);
+      expect(e).toStartWith("The app could not save a copy");
+      expect(existsSync(join(files, "a.bin"))).toBe(true);
+      expect(existsSync(join(wt.repo, "b.bin"))).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "a patch leaves out the delete of a large file, and it counts the old size of a changed file",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      for (const f of ["gone.bin", "small.bin"]) writeFileSync(join(wt.repo, f), "x".repeat(500));
+      const head = await commit(wt, "bin", ["gone.bin", "small.bin"]);
+      rmSync(join(wt.repo, "gone.bin"));
+      writeFileSync(join(wt.repo, "small.bin"), "y\n");
+      writeFileSync(join(wt.repo, "README.md"), "mine\n");
+      const file = join(wt.dir, "..", "patches", "1.patch");
+      const files = file.replace(".patch", ".files");
+      const c = await saveTree(wt, file, ["gone.bin", "small.bin", "README.md"], false, 400);
+      expect(c.moved).toEqual([
+        `The app copied small.bin to the folder "${files}", because the file is too large for a patch.`,
+        "No patch holds the delete of gone.bin, because the file is too large for a patch.",
+      ]);
+      expect(readdirSync(files)).toEqual(["small.bin"]);
+      expect(readFileSync(file, "utf8").match(/^diff --git.*/gm)).toEqual(["diff --git a/README.md b/README.md"]);
+      await resetWorktree(wt, head);
+      expect(bytes(wt, "gone.bin").length).toBe(500);
+    },
+    SLOW,
+  );
+
+  test(
+    "a reset saves a file with the intent to add beside a file that is staged in part",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "new.ts"), CP1251);
+      await wtGit(wt, ["add", "-N", "new.ts"]);
+      writeFileSync(join(wt.repo, "src", "app.ts"), "staged\n");
+      await wtGit(wt, ["add", "src/app.ts"]);
+      writeFileSync(join(wt.repo, "src", "app.ts"), "staged\nmore\n");
+      const said: string[] = [];
+      await resetWorktree(wt, s.base, [], (n) => said.push(n));
+      expect(existsSync(join(wt.repo, "new.ts"))).toBe(false);
+      expect(said).toHaveLength(2);
+      const [work, staged] = said.map((n) => /"([^"]+\.patch)"/.exec(n)?.[1] as string) as [string, string];
+      await apply(wt, work);
+      expect(bytes(wt, "new.ts").equals(CP1251)).toBe(true);
+      expect(String(bytes(wt, "src/app.ts"))).toBe("staged\nmore\n");
+      await resetWorktree(wt, s.base);
+      await apply(wt, staged);
+      expect(String(bytes(wt, "src/app.ts"))).toBe("staged\n");
+    },
+    SLOW,
+  );
+
+  test.skipIf(process.platform !== "win32")(
+    "a file with a reserved Windows name moves to the .files folder",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      // fs.writeFile opens the device for a bare name, so the names come through a rename.
+      for (const f of ["nul", "Aux.txt", "src/COM1.txt", "console.txt"]) {
+        writeFileSync(join(wt.repo, "tmp"), `${f}\n`);
+        renameSync(join(wt.repo, "tmp"), toNamespacedPath(join(wt.repo, f)));
+      }
+      const said: string[] = [];
+      await resetWorktree(wt, s.base, [], (n) => said.push(n));
+      const [files, patch] = patches(wt).sort() as [string, string];
+      expect(said).toEqual([
+        backNote(wt, patch),
+        `The app moved Aux.txt, nul, src/COM1.txt to the folder "${files}", because git cannot read a file with a reserved Windows name.`,
+      ]);
+      for (const f of ["nul", "Aux.txt", "src/COM1.txt"]) expect(readFileSync(toNamespacedPath(join(files, f)), "utf8")).toBe(`${f}\n`);
+      expect(readFileSync(patch, "utf8")).toContain("console.txt");
+      expect(await status(wt)).toEqual([]);
     },
     SLOW,
   );

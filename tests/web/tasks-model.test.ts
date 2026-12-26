@@ -3897,12 +3897,12 @@ describe("ps5-plan.md section 4.7 (AC-B378): a patch that the app could not save
 
   test("the Log and the denied path row say that no patch was saved, and never 'saved in no file'", () => {
     expect(patchText(PATCH_LOST, false)).toEqual({
-      lead: "The app could not save the changes of this step as a patch.",
+      lead: "No patch holds the changes of this step.",
       file: null,
       tail: "",
     });
     expect(patchText(PATCH_LOST, true)).toEqual({
-      lead: "The worktree went back to the last commit. The app could not save the changes as a patch. Continue starts a new run.",
+      lead: "The worktree went back to the last commit. No patch holds the changes. Continue starts a new run.",
       file: null,
       tail: "",
     });
@@ -3911,7 +3911,7 @@ describe("ps5-plan.md section 4.7 (AC-B378): a patch that the app could not save
       file: "p/4.patch",
       tail: ". Continue starts a new run.",
     });
-    expect(log(PATCH_LOST)).toContain("The app could not save the changes of this step as a patch.");
+    expect(log(PATCH_LOST)).toContain("No patch holds the changes of this step.");
     expect(log(PATCH_LOST)).not.toContain("saved in");
     expect(log("p/4.patch")).toMatch(/The changes of this step are saved in <code translate="no"[^>]*>p\/4\.patch<\/code>\./);
   });

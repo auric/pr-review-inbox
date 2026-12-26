@@ -131,7 +131,6 @@ import {
   removeUnder,
   resetTrees,
   resetWorktree,
-  restoreGitLink,
   restorePaths,
   type StatusEntry,
   saveNone,
@@ -616,7 +615,6 @@ async function resetStep(wt: Worktree, last: string, check: PathCheck, patch: st
     saved.moved.push(await moveWorktree(wt, [wt], patch));
     return saved;
   }
-  if (!gitLinkOk(wt)) await restoreGitLink(wt);
   await resetWorktree(wt, last, check.links, (n) => saved.moved.push(n));
   return saved;
 }

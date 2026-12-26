@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../review/git";
 import { locked, WorkspaceError } from "../review/workspace";
-import { gitLinkOk, gitlinkAt, headOf, type RepoTree, statOf, type Worktree, wtGit } from "./worktree";
+import { gitLinkOk, gitlinkAt, headOf, linksInPlace, type RepoTree, statOf, type Worktree, wtGit } from "./worktree";
 
 const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const SHOWN = 3;
@@ -134,7 +134,7 @@ export async function moveFiles(wt: Worktree, from: string, to: string) {
     // inTheWay below knows the paths that only the new commit has.
     else if (now || d.from) lost.push(p);
   }
-  const way = [...new Set([...lost, ...(await inTheWay(wt, from, to))])];
+  const way = [...new Set([...(await linksInPlace(wt, diff.keys())), ...lost, ...(await inTheWay(wt, from, to))])];
   if (way.length) throw new InTheWay(way);
   if (fix.length) await wtGit(wt, ["update-index", "-z", "--index-info"], { stdin: `${fix.join("\0")}\0` });
   // read-tree compares only the stat data, so a file with a new time needs the refresh. It exits 1 for a changed file.

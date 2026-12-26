@@ -543,7 +543,8 @@ How the update works:
 - It moves your files that are not committed into a patch first. A line under the buttons names the repositories with such files before you click.
 - After the update, the view shows the path of the patch and the command that brings the files back. When git refuses the patch, add `--3way` after `apply`. Solve each conflict that git marks, then run `git restore --staged .` in that folder.
 - The files that changed while a setup or check command ran go into a patch of their own. An edit of yours can be among them.
-- A file that is too large for a patch goes to a folder beside the patches. The view names the folder.
+- A file that is too large for a patch goes to a folder beside the patches. The view names the folder. On Windows, a file with a reserved name, such as `nul`, goes there too.
+- A link that you put in the place of a tracked folder or file goes, and the tracked files come back. The files behind the link stay as they are. The view names the link and its target.
 - The update, its Undo, and Stop delete no work of yours without a copy. This includes files that git ignores and staged changes. The view names each patch.
 - A git repository of its own in the folder moves to the patches folder. The view names its new place.
 - When the new commits add a file with the name of a file that git ignores, the update stops. The text names the files and the folder.

@@ -29,6 +29,7 @@ import {
   type IgnoredSnapshot,
   ignoredChanges,
   ignoredSnapshot,
+  linksInPlace,
   linksOn,
   matchEol,
   noneChanges,
@@ -318,6 +319,12 @@ export async function lowerMerge(
 }
 
 async function run(wt: Worktree, mode: "rebase" | "merge", full: string, args: string[], who: { name: string; email: string }) {
+  // The abort of the update removes the link (guardReset).
+  const links = await linksInPlace(wt);
+  if (links.length)
+    throw new UpdateAbort(
+      `${full || "The main repository"} has a link in the place of files that git tracks, and the update would change the files in its target: ${listOf(links)}`,
+    );
   try {
     await wtGit(wt, args, { extra: ids(who) });
     return null;

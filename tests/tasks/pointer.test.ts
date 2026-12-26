@@ -5,7 +5,7 @@
 // merged. The merge commit comes from the MERGED activity (Gate G17), else from properties.mergeCommit, else the user confirms the newest
 // base commit. Temp bare remotes and the fake Bitbucket. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
@@ -416,6 +416,24 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
         true,
       ]);
       expect(pointerNotes(s)[1]).toBe(`The work that was not committed is in the patch ${patch?.f}.`);
+    },
+    SLOW,
+  );
+
+  test(
+    "a link in the place of a file that git tracks goes before the move, and its target stays",
+    async () => {
+      const { s, wt, click, done, text } = await clicked();
+      const own = join(s.root, "own");
+      mkdirSync(own);
+      writeFileSync(join(own, "lib.c"), "mine\n");
+      rmSync(join(wt.repo, "lib", "lib.c"));
+      symlinkSync(own, join(wt.repo, "lib", "lib.c"), "junction");
+      await click();
+      await done();
+      expect(text("lib/lib.c")).toBe("int lib = 2;\n");
+      expect(readFileSync(join(own, "lib.c"), "utf8")).toBe("mine\n");
+      expect(pointerNotes(s).join()).toContain("The app removed the link lib.c from the folder");
     },
     SLOW,
   );
