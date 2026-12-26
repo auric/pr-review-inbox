@@ -1504,7 +1504,9 @@ describe("a repository that changes for the first time after the main PR opened 
       const put = (to: string) => git(["--git-dir", s.m.lib.remote, "update-ref", `refs/heads/${BRANCH}`, to], { env: s.m.lib.env });
       await put(theirs);
       const refused = await push();
-      expect([refused.status, refusal(refused)]).toEqual([409, STALE("lib")]);
+      expect(refused.status).toBe(409);
+      // AC-PRG181.
+      expect(refusal(refused)).toContain("PROJ/lib. The main PR merged, so the app cannot merge these commits. Open the folder ");
       expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(theirs);
       await put(old as string);
 
