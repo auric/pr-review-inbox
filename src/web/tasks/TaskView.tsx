@@ -1022,14 +1022,16 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           </div>
           {view.red?.shown?.ci && <RedProof ci={view.red.shown.ci} name={view.red.shown.name} />}
           {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
-          {/* spec.md AC-PRG69: each PR that opened at another commit than the pushed one. */}
-          {(subs ? rows : t.prs).map(
-            (r) =>
-              r.otherHead && (
-                <p key={`${r.part}:${r.taskRepo}`} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
-                  {r.otherHead}
-                </p>
-              ),
+          {/* spec.md AC-PRG69 and AC-PRG84: a PR at another commit than the pushed one, and a branch that got its commits again. */}
+          {(subs ? rows : t.prs).flatMap((r) =>
+            [r.otherHead, r.movedBack].map(
+              (line) =>
+                line && (
+                  <p key={line} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                    {line}
+                  </p>
+                ),
+            ),
           )}
           {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
           {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}

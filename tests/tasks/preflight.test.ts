@@ -11,9 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
 import { baseGoneText, existsText, noWriteText, type PreflightDeps, preflight, ruleText } from "../../src/server/tasks/preflight";
-import { staleText } from "../../src/server/tasks/push";
 import { repoDtos, resolveTaskRepos, setAccess, type TaskRepoRow, taskRepos } from "../../src/server/tasks/repos";
-import { REPO_REASON } from "../../src/shared/task";
+import { REPO_REASON, staleText } from "../../src/shared/task";
 import { type FakeBitbucket, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { bareRepo, depsOf, mainCache, multiRepo } from "./repos-fixture";
 

@@ -12,7 +12,7 @@ import type { Database } from "bun:sqlite";
 import type { PointerLeave, TaskDiffDto } from "../../shared/dto";
 import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
 import { MAX_PR_TITLE } from "../../shared/review";
-import { BUILT_PARTS, type PartKind, type PartState, TASK_STATE_TEXT } from "../../shared/task";
+import { BUILT_PARTS, type PartKind, type PartState, type StepDetail, staleText, TASK_STATE_TEXT } from "../../shared/task";
 import { childPushes, takesPr } from "../../shared/task-status";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
@@ -31,7 +31,7 @@ import { titleFormatOf } from "../review/instructions";
 import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
-import { endStep, insertStep } from "./implement";
+import { endStep, insertStep, patchStep } from "./implement";
 import { moveText } from "./move";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
 import { commitGitlink, keepLeft, leaveOf, noMergeText, notBehind, onServer, pointerTarget } from "./pointer";
@@ -118,9 +118,12 @@ const Q = {
   // spec.md section 6.20.2: never the branch of a PR that the app did not create.
   branches: "SELECT branch FROM task_part WHERE task = $task AND adopted = 0",
   // A PR that the app tracks on this branch and that no part of a task created.
-  foreignPr: `SELECT 1 FROM pull_request p WHERE p.project = $project COLLATE NOCASE AND p.repo = $repo COLLATE NOCASE
+  foreignPr: `SELECT p.pr_id, p.state FROM pull_request p WHERE p.project = $project COLLATE NOCASE AND p.repo = $repo COLLATE NOCASE
     AND p.source_branch = $branch AND NOT EXISTS (SELECT 1 FROM task_part x WHERE x.pr = p.id AND x.adopted = 0)
-    AND NOT EXISTS (SELECT 1 FROM task_pr x WHERE x.pr = p.id)`,
+    AND NOT EXISTS (SELECT 1 FROM task_pr x WHERE x.pr = p.id) ORDER BY p.pr_id DESC`,
+  // The commits that the push steps of a repository sent, the newest first.
+  sent: `SELECT json_extract(detail_json, '$.sent') AS sent FROM task_step WHERE part = $part AND kind = 'push' AND item IN ($name, $branch)
+    AND json_extract(detail_json, '$.sent') IS NOT NULL ORDER BY id DESC`,
   found: "SELECT found_json FROM task_subtask WHERE task = $task AND key = $key",
   retargeted: "UPDATE task_part SET base_branch = $branch, base_commit = $base, updated_at = $now WHERE id = $id",
   // The code parts that wait for their PR after this one opens. None left: LAST_PR_OPEN.
@@ -369,9 +372,9 @@ function splitRelated(description: string): { body: string; related: string } {
 }
 
 // The sentence of a push that did not happen, or null after the push.
-function pushSentence(r: PushResult, branch: string): string | null {
+function pushSentence(r: Exclude<PushResult, { status: "stale" }>, branch: string): string | null {
   if (r.status === "refused") return r.reason;
-  if (r.status === "stale" || r.status === "failed") return r.sentence;
+  if (r.status === "failed") return r.sentence;
   if (r.status === "needs_force") return `${branch} on the server has commits that this part does not have. Get them first.`;
   return null;
 }
@@ -391,6 +394,21 @@ const noTargetText = (branch: string, repo: string) =>
   `The PR goes into the branch ${branch} of ${repo}, but the server does not have that branch. Bring the branch back, then try again.`;
 const offTargetText = (branch: string, repo: string) =>
   `The change in ${repo} starts from a commit that the branch ${branch} on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.`;
+
+const notPushedText = (branch: string, repo: string) =>
+  `The branch ${branch} of ${repo} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+// Why the click does not make a branch again that is gone from the server (AC-PRG82), or cannot push to it (AC-PRG87).
+const endedText = (pr: { id: number; state: string | null }, branch: string, repo: string) =>
+  pr.state === "MERGED"
+    ? `PR #${pr.id} from the branch ${branch} of ${repo} is merged, and the server does not have that branch any more. If the change is complete, close the task. If not, bring the branch back, then try again.`
+    : `PR #${pr.id} uses the branch ${branch} of ${repo}, but the server does not have that branch any more. Bring the branch back, then try again.`;
+const unreadPrsText = (branch: string, repo: string) =>
+  `The server does not have the branch ${branch} of ${repo} any more, and the app could not read its PRs. Try again, or bring the branch back.`;
+const goneText = (branch: string, repo: string, commit: string) =>
+  `The server does not have the branch ${branch} of ${repo} any more. Bring it back at commit ${commit}, then try again.`;
+// The line of a click that sent commits again which somebody can have taken back on purpose (AC-PRG84).
+const movedBackText = (branch: string, repo: string, commit: string) =>
+  `The branch ${branch} of ${repo} was at the older commit ${commit.slice(0, 12)} on the server. Your click sent the newer commits again. If a colleague took them back, ask them before you merge the PR.`;
 
 const createSentence = (e: unknown, at: { project: string; repo: string }) =>
   e instanceof ForgeError ? writeProblem(e, "create", at).sentence : `The PR create failed: ${noUrl((e as Error).message)}`;
@@ -571,6 +589,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     let r: PushResult = { status: "pushed" };
     try {
       const dataDir = longPath(deps.review.dataDir);
+      if (sends) patchStep(db, step, { sent: head });
       if (sends)
         r = await pushTaskBranch({
           cache: cachePath(dataDir, { project: t.project, repo: t.repo, id }),
@@ -586,7 +605,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const x = thrown(part.branch, e);
       return fail(502, x.error, step, x.notes);
     }
-    const refused = pushSentence(r, part.branch);
+    const refused = r.status === "stale" ? await staleSentence(db, t, main[0] as PrRow, lease, remote) : pushSentence(r, part.branch);
     if (refused) return fail(r.status === "failed" ? 502 : 409, refused, step, pushNotes(r, refused));
     db.transaction(() => {
       db.query(Q.pushed).run({ id: part.id, commit: head, now: now() });
@@ -704,6 +723,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         part,
         rows,
         rows.some((r) => r.pushed !== r.head),
+        !!grant,
       );
     } catch (e) {
       pf = { kind: "preflight", step: null, text: `Needs you: the pre-flight failed. ${noUrl((e as Error).message)}` };
@@ -827,42 +847,94 @@ export function createPrOpener(deps: OpenPrDeps) {
     else db.query(Q.subPushed).run({ part: r.part, repo: r.taskRepo, commit: r.head });
   }
 
+  // Why a refused lease stopped the push of a row. A failed read keeps the sentence of a branch that moved.
+  async function staleSentence(db: Database, t: TaskRow, r: PrRow, lease: string | null, remote: BranchRemote): Promise<string> {
+    const there = await remoteBranches(deps.review.dataDir, remote, r.branch).then(
+      (h) => h.has(r.branch),
+      () => true,
+    );
+    const several = taskRepos(db, t).filter((x) => x.access === "edit").length > 1;
+    return there || lease === null ? staleText(r.branch, several ? nameOf(r) : null) : goneText(r.branch, nameOf(r), lease);
+  }
+
+  // AC-PRG82: why the app does not make the branch of a row again: a PR of somebody else came from it. The app asks the server only when it
+  // tracks no such PR. null: no PR.
+  async function endedPr(db: Database, r: PrRow): Promise<string | null> {
+    const row = db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch }) as {
+      pr_id: number;
+      state: string | null;
+    } | null;
+    if (row) return endedText({ id: row.pr_id, state: row.state }, r.branch, nameOf(r));
+    try {
+      const pr = await ((await deps.settings.provider()) as ForgeProvider).newestPullRequestFrom(r.project, r.repo, r.branch);
+      return pr && endedText({ id: pr.ref.id, state: pr.state }, r.branch, nameOf(r));
+    } catch (e) {
+      log(`Cannot read the PRs from ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
+      return unreadPrsText(r.branch, nameOf(r));
+    }
+  }
+
+  // Which push the app can do on a branch at head, another commit than the one of the row. "new": the row holds head, and head is the
+  // last commit that the app sent, or newer (AC-PRG76, AC-PRG83). "older": the app sent a later commit than head, so somebody can have taken
+  // that one back (AC-PRG84). null: none.
+  async function leaseOf(db: Database, t: TaskRow, r: PrRow, head: string): Promise<"new" | "older" | null> {
+    const { dataDir } = deps.review;
+    const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id: t.id });
+    const holds = async (a: string, b: string) => (await mergeBase(dataDir, cache, a, b)) === a;
+    // An ended PR takes its commits only when the row has new ones.
+    if (r.pushed === r.head && (r.state === "merged" || (r.state === "declined" && r.role !== "main"))) return null;
+    if (!(await holds(head, r.head as string))) return null;
+    if (r.pushed !== null) return (await holds(r.pushed, head)) ? "new" : "older";
+    const name = nameOf(r);
+    const sent = db.query(Q.sent).all({ part: r.part, name, branch: r.role === "main" ? r.branch : name }) as { sent: string }[];
+    return sent[0]?.sent === head ? "new" : sent.some((x) => x.sent === head) ? "older" : null;
+  }
+
   // The pre-flight before the pushes of rows (spec.md section 6.16.7), with the lease of each row. The app can stop after the server took a
   // push and before the app stored it. The branch is then exactly at the commit of the row, and the app stores that push here. The rules of
   // push.ts still hold, and a branch with a PR that the app did not create is never such a push. sends: false when the click only creates
   // PRs. A branch that somebody else moved after the push of the app then stops nothing (AC-PRG68), because no lease is used.
-  // AC-PRG76: a new commit that holds the commit on the server is a fast-forward, so the push leases that commit.
-  // AC-PRG77: a branch that somebody deleted before its PR opened is new again.
-  function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[], sends = true) {
-    const landed = async (taskRepo: number, head: string | null) => {
+  // leaseOf says which other commits of the server take a push. Each one is a fast-forward, and its lease is the commit that the
+  // pre-flight read. AC-PRG77: a branch that somebody deleted before its PR opened is new again. grant: the PR grant sends nothing again that
+  // somebody can have taken back. A refused pre-flight stores nothing.
+  async function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[], sends = true, grant = false) {
+    const found: (() => void)[] = [];
+    const landed = async (taskRepo: number, head: string | null): Promise<boolean | string> => {
       const r = rows.find((x) => x.taskRepo === taskRepo);
       if (!r?.head) return false;
       if (head === null) {
-        if (r.remotePr === null) storeLease(db, r, null);
-        return true;
+        if (r.remotePr !== null) return true;
+        const why = grant ? notPushedText(r.branch, nameOf(r)) : await endedPr(db, r);
+        if (!why) found.push(() => storeLease(db, r, null));
+        return why ?? true;
       }
-      if (!sends && r.pushed === r.head) return true;
-      if (r.head !== head) {
-        if (r.pushed === null || r.pushed === r.head) return false;
-        const { dataDir } = deps.review;
-        const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id: t.id });
-        if ((await mergeBase(dataDir, cache, head, r.head)) !== head) return false;
-      }
-      if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return false;
-      if (db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch })) return false;
-      if (r.head !== head) {
-        storeLease(db, r, head);
-        return true;
-      }
-      db.transaction(() => {
-        storePush(db, r);
+      // The click sends no commit of this row.
+      const idle = !sends && r.pushed === r.head;
+      const lease = r.head === head ? "new" : await leaseOf(db, t, r, head);
+      if (!lease || (grant && lease === "older")) return idle || (grant && r.pushed !== null && notPushedText(r.branch, nameOf(r)));
+      if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return idle;
+      if (db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch })) return idle;
+      found.push(() => {
         // The step of the push ended as failed at the restart, so a new one takes its place on the row.
-        const step = insertStep(db, { task: t.id, part: r.part, kind: "push", item: nameOf(r) }, now());
-        endStep(db, step, "ok", { notes: [`${r.branch} of ${nameOf(r)} is on the server at ${head} already.`] }, now());
-      })();
+        const note = (detail: Partial<StepDetail>) =>
+          endStep(db, insertStep(db, { task: t.id, part: r.part, kind: "push", item: nameOf(r) }, now()), "ok", detail, now());
+        if (r.head === head) {
+          storePush(db, r);
+          note({ notes: [`${r.branch} of ${nameOf(r)} is on the server at ${head} already.`] });
+          return;
+        }
+        storeLease(db, r, head);
+        const movedBack = movedBackText(r.branch, nameOf(r), head);
+        if (lease === "older") note({ notes: [movedBack], movedBack });
+      });
       return true;
     };
-    return preflight(db, preflightDeps, t, part.branch, new Map(rows.map((r) => [r.taskRepo, r.pushed])), landed);
+    const pf = await preflight(db, preflightDeps, t, part.branch, new Map(rows.map((r) => [r.taskRepo, r.pushed])), landed);
+    if (!pf)
+      db.transaction(() => {
+        for (const store of found) store();
+      })();
+    return pf;
   }
 
   // The pushes of the changed rows of a part in the list, deepest first, each with its step. Returns the first failure. git: the push
@@ -888,7 +960,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push.
       let out: { error: string | null; failed: boolean; notes?: string[] };
       try {
-        out = r.waits ? { error: waitsText(r, rows), failed: false } : await pushOne(db, t, part, r);
+        out = r.waits ? { error: waitsText(r, rows), failed: false } : await pushOne(db, t, part, r, step);
       } catch (e) {
         out = { ...thrown(r.branch, e), failed: true };
       }
@@ -915,9 +987,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (!takesCreate(r)) return null;
     try {
       const heads = await remoteBranches(deps.review.dataDir, await deps.review.taskRemote(r.project, r.repo), r.branch);
-      return heads.get(r.branch) === r.head
-        ? null
-        : `The branch ${r.branch} of ${nameOf(r)} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+      return heads.get(r.branch) === r.head ? null : notPushedText(r.branch, nameOf(r));
     } catch (e) {
       log(`Task ${id}: cannot read ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
       return unreadText(r.branch, nameOf(r));
@@ -1029,6 +1099,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     t: TaskRow,
     part: PartRow,
     r: PrRow,
+    step: number,
   ): Promise<{ error: string | null; failed: boolean; notes?: string[] }> {
     if (r.access !== "edit") return { error: `The token cannot push to ${nameOf(r)}.`, failed: false };
     if (!r.head) return { error: `${nameOf(r)} has no commit to push.`, failed: false };
@@ -1040,6 +1111,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
     if (stopped(db, t.id)) return { error: stoppedPush(nameOf(r)), failed: false };
     const dataDir = longPath(deps.review.dataDir);
+    patchStep(db, step, { sent: r.head });
     const res = await pushTaskBranch({
       cache: cachePath(dataDir, { project: r.project, repo: r.repo, id: t.id }),
       emptyGlobal: gitSetup(dataDir).empty,
@@ -1050,7 +1122,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       lease: r.pushed,
       task: pushTask(db, t, part, targetBranch(t, r)),
     });
-    const error = pushSentence(res, r.branch);
+    const error = res.status === "stale" ? await staleSentence(db, t, r, r.pushed, remote) : pushSentence(res, r.branch);
     return { error, failed: res.status === "failed", ...(error && { notes: pushNotes(res, error) }) };
   }
 
@@ -1305,7 +1377,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     let notes: string[] | undefined;
     try {
       const late = await ended();
-      const out = late || main.pushed === main.head ? null : await pushOne(db, f.t, f.part, main);
+      const out = late || main.pushed === main.head ? null : await pushOne(db, f.t, f.part, main, push);
       error = late ?? out?.error ?? null;
       notes = out?.notes;
     } catch (e) {
@@ -1331,17 +1403,21 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // After the pointer move, the head of a merged submodule is the merge commit, which is on the server already.
   const unsent = (r: PrRow) => !!r.head && r.pushed !== r.head && !(r.state === "merged" && r.same);
+  // A declined PR takes no push. Only the main row can be declined here: "Push and move" opens its PR again after the push.
+  const goes = (r: PrRow) => unsent(r) && (r.role === "main" || r.state !== "declined");
 
   // The pushes of every row of the part with commits that are not on the server, after the pre-flight.
   async function pushChanged(db: Database, t: TaskRow, before: PartRow): Promise<TaskResult | null> {
     await matchBase(db, t.id, before.id);
     const part = db.query(Q.part).get({ part: before.id, task: t.id }) as PartRow;
     const rows = prRows(db, t, part);
-    // A declined PR takes no push. Only the main row can be declined here: "Push and move" opens its PR again after the push.
-    const want = rows.filter((r) => unsent(r) && (r.role === "main" || r.state !== "declined")).map((r) => r.taskRepo);
-    if (!want.length) return null;
+    if (!rows.some(goes)) return null;
     const pf = await beforePush(db, t, part, rows);
     if (pf) return conflict(db, t.id, pf.text);
+    // AC-PRG85: the pre-flight can find that a row has to go out again.
+    const want = prRows(db, t, fresh(db, t.id, part.id).part)
+      .filter(goes)
+      .map((r) => r.taskRepo);
     const stray = await strayPointer(db, t.id, part.id, want);
     if (stray) return conflict(db, t.id, stray.text);
     const failed = await pushRows(db, t.id, part.id, want);
@@ -1373,9 +1449,14 @@ export function createPrOpener(deps: OpenPrDeps) {
     if ("status" in part) return part;
     const moved = movedFirst(db, t, part);
     if (moved) return conflict(db, id, moved);
-    if (!prRows(db, t, part).some(unsent)) return conflict(db, id, `${part.branch} has no new commits.`);
     opening.add(id);
     try {
+      // AC-PRG84: without a new commit, the server can still be behind the last push.
+      if (!prRows(db, t, part).some(unsent)) {
+        const pf = await beforePush(db, t, part, prRows(db, t, part), false);
+        if (pf) return conflict(db, id, pf.text);
+        if (!fresh(db, id, partId).rows.some(unsent)) return conflict(db, id, `${part.branch} has no new commits.`);
+      }
       const failed = await pushChanged(db, t, part);
       if (failed) return failed;
       // ps6-ps7-plan.md section 1 item 7: "Push and post" confirms its replies after this answer, so the PR commits of the push must be

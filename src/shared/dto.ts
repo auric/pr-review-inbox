@@ -2593,6 +2593,9 @@ export type TaskPrDto = {
   noReview?: true;
   // spec.md AC-PRG69: one line for the user: the PR opened at another commit than the pushed one. Absent after the next push of the app.
   otherHead?: string;
+  // spec.md AC-PRG84: the branch was at an older commit than the pushed one, and the click of the user sent the newer commits again. The
+  // next push ends the line.
+  movedBack?: string;
   id: number | null;
   part: number;
   taskRepo: number;

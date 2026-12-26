@@ -5,13 +5,12 @@
 // branch, branch rules, and the branch check, per repository with access edit. It sends GET requests and `git ls-remote` only, so no
 // Claude step runs before it passes.
 import type { Database } from "bun:sqlite";
-import { REPO_REASON, type TaskBlocked } from "../../shared/task";
+import { REPO_REASON, staleText, type TaskBlocked } from "../../shared/task";
 import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { log } from "../log";
 import { git, gitEnv } from "../review/git";
 import { type BranchRemote, gitSetup, longPath, noUrl } from "../review/workspace";
-import { staleText } from "./push";
 import { canWrite, editRows, setAccess, type TaskRepoRow, taskRepos } from "./repos";
 
 // Data Center 9.6 REST, branch permissions: the restriction types that stop a push of the task branch.
@@ -77,15 +76,15 @@ export async function ruledName(
 
 // Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: gets each head
-// that is not the lease, null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A first-level
-// submodule without write gets access read with its reason.
+// that is not the lease, null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A text: the reason
+// that it cannot. A first-level submodule without write gets access read with its reason.
 export async function preflight(
   db: Database,
   deps: PreflightDeps,
   t: TaskRef,
   branch: string,
   leases: ReadonlyMap<number, string | null> | null = null,
-  landed: (taskRepo: number, head: string | null) => boolean | Promise<boolean> = () => false,
+  landed: (taskRepo: number, head: string | null) => Promise<boolean | string> = async () => false,
 ): Promise<TaskBlocked | null> {
   const now = deps.now ?? Date.now;
   const p = await deps.provider();
@@ -132,7 +131,9 @@ export async function preflight(
     // Step 4 (section 6.16.4): a branch that exists needs the lease of Continue; a lease needs the remote at that commit.
     const head = found.get(branch) ?? null;
     const lease = leases?.get(r.id) ?? null;
-    if (head !== lease && (await landed(r.id, head))) continue;
+    const on = head !== lease && (await landed(r.id, head));
+    if (typeof on === "string") return blocked(on);
+    if (on) continue;
     if (head && lease === null && leases?.has(r.id)) return blocked(existsText(branch));
     if (head && lease !== null && head !== lease) return blocked(staleText(branch, rows.length > 1 ? name : null));
   }

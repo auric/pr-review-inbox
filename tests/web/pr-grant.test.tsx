@@ -380,6 +380,10 @@ test("a PR at another commit than the pushed one: one line under the status, for
   for (const prs of [[main], [lib, main]]) expect(above(html(prs)).split(line)).toHaveLength(2);
   expect(html([main])).toContain("did not add these reviewers");
   expect(above(html([{ ...main, otherHead: undefined }]))).not.toContain(line);
+  // AC-PRG84: a click that sent commits again.
+  const sent = "The branch feature/x of PROJ/lib was at the older commit 0123456789ab on the server.";
+  const both = above(html([{ ...lib, movedBack: sent }, main]));
+  expect([both.split(line).length, both.split(sent).length]).toEqual([2, 2]);
 });
 
 describe("the tick of the plan page", () => {

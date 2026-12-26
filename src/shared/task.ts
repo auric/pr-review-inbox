@@ -1147,6 +1147,10 @@ export const stepDetail = z.object({
   ownCommits: z.array(z.string()).default([]),
   // spec.md AC-PRG69: a pr or retarget row. The line of TaskPrDto.otherHead. It is in notes too.
   otherHead: z.string().optional(),
+  // spec.md AC-PRG83: a push row. The commit that the app sent, also when the push looked failed.
+  sent: z.string().optional(),
+  // spec.md AC-PRG84: a push row. The line of TaskPrDto.movedBack. It is in notes too.
+  movedBack: z.string().optional(),
   // task-builder-v2.md section 7.6: the files that the run left in ./out and the app kept. null: none, or a row from before.
   out: outDetail.nullable().default(null),
   // spec.md section 6.18.6.

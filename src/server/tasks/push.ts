@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The push of a task branch from the bare cache (spec.md section 6.8, design.md section 10 Q3). The app pushes nothing else.
-import { blockedPush, staleText } from "../../shared/task";
+import { blockedPush } from "../../shared/task";
 import { log } from "../log";
 import { GitError, git, gitEnv } from "../review/git";
 
@@ -15,7 +15,7 @@ const SUFFIX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SAFE = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 const PUSH_MS = 120_000;
 
-export { blockedPush, staleText };
+export { blockedPush };
 
 // git refs.c refs_verify_refname_available: "'%s' exists; cannot create '%s'". git refs are paths, so "a" and "a/b" cannot both exist.
 const TAKEN = /'refs\/heads\/([^'\s]+)' exists; cannot create 'refs\/heads\//;
@@ -50,12 +50,12 @@ export type PushInput = {
 };
 
 // needs_force: the commit does not contain the lease, so the push would rewrite published commits. The app never force-pushes.
-// stale: the remote branch is not at the lease. The push changed nothing.
+// stale: the remote branch is not at the lease, or it is gone. The push changed nothing.
 export type PushResult =
   | { status: "pushed" }
   | { status: "refused"; reason: string }
   | { status: "needs_force" }
-  | { status: "stale"; sentence: string }
+  | { status: "stale" }
   | { status: "failed"; message: string; sentence: string };
 
 // The reason to refuse a push before git runs, or null.
@@ -119,7 +119,7 @@ export async function pushTaskBranch(input: PushInput): Promise<PushResult> {
     // Gate G6: a stale lease exits 1 with the markers "[rejected]" and "(stale info)".
     if (e instanceof GitError && !e.stopped && /\[rejected\][^\n]*\(stale info\)/.test(message)) {
       log(`The push of ${branch} was refused: the remote branch moved.`);
-      return { status: "stale", sentence: staleText(branch) };
+      return { status: "stale" };
     }
     log(`The push of ${branch} failed: ${message}`);
     return { status: "failed", message, sentence: failedText(branch, message) };

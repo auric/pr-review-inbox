@@ -127,12 +127,13 @@ type WriteBody = Record<string, unknown> & {
 
 type ListedPr = { state?: unknown; fromRef: { id: string }; toRef: { id: string } };
 
-// The PR list of a repository: state (default OPEN), and at with direction (OUTGOING matches the source ref, else the target ref).
+// The PR list of a repository: state (default OPEN, ALL for each one), and at with direction (OUTGOING matches the source ref, else the target ref).
 function prPage(req: Request, prs: ListedPr[]): Reply {
   const q = new URL(req.url).searchParams;
   const at = q.get("at");
+  const state = q.get("state") ?? "OPEN";
   const values = prs.filter(
-    (p) => p.state === (q.get("state") ?? "OPEN") && (!at || (q.get("direction") === "OUTGOING" ? p.fromRef.id : p.toRef.id) === at),
+    (p) => (state === "ALL" || p.state === state) && (!at || (q.get("direction") === "OUTGOING" ? p.fromRef.id : p.toRef.id) === at),
   );
   return { status: 200, body: { size: values.length, limit: Number(q.get("limit") ?? 25), start: 0, isLastPage: true, values } };
 }

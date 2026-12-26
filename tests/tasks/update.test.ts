@@ -12,7 +12,7 @@ import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { pushTaskBranch } from "../../src/server/tasks/push";
 import { recoverTasks, taskDto, UPDATE_RESTART } from "../../src/server/tasks/tasks";
-import { inMerge, inRebase, markerLeft } from "../../src/server/tasks/update";
+import { fetchBase, inMerge, inRebase, markerLeft } from "../../src/server/tasks/update";
 import {
   commitStep,
   gitlinkAt,
@@ -1135,3 +1135,35 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
     SLOW,
   );
 });
+
+test(
+  "AC-PRG86: the fetch of another base branch of the same repository does not change the head that a base check reads",
+  async () => {
+    const s = await builtTask();
+    await git(["--git-dir", s.r.remote, "update-ref", "refs/heads/other", s.base], { env: s.r.env });
+    const main = await remoteCommit(s.r, "main", { "m.txt": "m\n" });
+    const other = await remoteCommit(s.r, "other", { "o.txt": "o\n" });
+    const fetch = (base: string) =>
+      fetchBase(s.dataDir, s.task, { row: { id: 1 }, project: "PROJ", repo: "repo", base } as Parameters<typeof fetchBase>[2], {
+        url: s.r.remote,
+        config: [],
+      });
+    const spawn = Bun.spawn;
+    let second: [string[], { env?: Record<string, string> }] | null = null;
+    let between = false;
+    (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: { env?: Record<string, string> }) => {
+      if (cmd.includes("fetch") && cmd.some((a) => a.startsWith("+refs/heads/other:"))) second = [cmd, o];
+      // The other fetch ends between the fetch of main and the read of its ref.
+      if (between && second && cmd.includes("rev-parse")) Bun.spawnSync(second[0], { env: second[1].env, timeout: 30_000 });
+      return (spawn as (a: unknown, b: unknown) => unknown)(cmd, o);
+    }) as unknown;
+    try {
+      expect(await fetch("other")).toBe(other);
+      between = true;
+      expect(await fetch("main")).toBe(main);
+    } finally {
+      (Bun as { spawn: unknown }).spawn = spawn;
+    }
+  },
+  SLOW,
+);

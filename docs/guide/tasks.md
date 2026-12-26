@@ -502,14 +502,18 @@ The replies to these comments have one place, the task. On the pull request, the
 
 ### Somebody else changed the task branch
 
-A colleague can push to the branch of your task. The next push then stops with "Someone else pushed to <branch>. Get their commits first." The app never overwrites their commits, and it has no button that takes them in.
+A colleague can push to the branch of your task. The next push then stops with "Someone else pushed to <branch>. Get their commits first." For a task with several repositories, the message also names the repository. The app never overwrites their commits, and it has no button that takes them in.
 
 1. Open the folder of the repository from "Folders on this computer".
 2. Fetch the branch from the server and merge it with git.
 3. In More, click "Run the checks again".
 4. Push again.
 
-When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again.
+When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. The message then names the pull request and says what to do.
+
+When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
+
+When somebody moved the branch back to an older commit, your next push sends the newer commits again. A line under the status then tells you. If a colleague took the commits back on purpose, ask them before you merge the pull request.
 
 ### Update from the base branch
 

@@ -28,7 +28,7 @@ import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import { cutJson, madeSet, mainPath, type StepOutcome, startStep } from "../../src/server/tasks/implement";
 import { changedLines, createLoop, dropFiles, LOCK_GLOBS, REVIEW_FIX_TRIES, TEST_FIX_TRIES, tickTask } from "../../src/server/tasks/loop";
-import { pushTaskBranch, staleText } from "../../src/server/tasks/push";
+import { pushTaskBranch } from "../../src/server/tasks/push";
 import { PAUSED, recoverTasks, taskDto } from "../../src/server/tasks/tasks";
 import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, setupMark, status } from "../../src/server/tasks/worktree";
 import type { ProfileInput, RunConflict, RunSummary, TaskAllowInput, TaskDto } from "../../src/shared/dto";
@@ -1756,7 +1756,7 @@ describe("an existing branch on the server (spec.md section 6.16.4)", () => {
         });
       // A colleague pushed after the fetch: the lease fails, and the remote keeps the colleague commit.
       const moved = await colleague(s, remoteHead, "colleague again");
-      expect(await push()).toEqual({ status: "stale", sentence: staleText(NAME) });
+      expect(await push()).toEqual({ status: "stale" });
       expect(await s.r.g(["rev-parse", `refs/heads/${NAME}`])).toBe(moved);
       // Back at the fetched head, the push goes through with the fetched head as its lease. Never a "+" refspec.
       await s.r.g(["update-ref", `refs/heads/${NAME}`, remoteHead]);

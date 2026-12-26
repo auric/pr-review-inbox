@@ -446,6 +446,15 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       state === "pr_open" && (!source || source !== pushed) && ended.find((s) => s.item !== null && items.includes(s.item))?.other;
     return text ? { otherHead: text } : null;
   };
+  // AC-PRG84: a row with movedBack comes just before or after the row of its push. No line before that push, and a later push ends it.
+  const movedBack = (state: TaskPrDto["state"], items: string[], sent: boolean) => {
+    const pushes = steps.filter((s) => s.kind === "push" && s.state === "ok" && s.item !== null && items.includes(s.item));
+    const line = pushes
+      .slice(0, 2)
+      .map((s) => (JSON.parse(s.detail_json) as { movedBack?: string }).movedBack)
+      .find((x) => x);
+    return line && sent && state !== "merged" && state !== "declined" ? { movedBack: line } : null;
+  };
   const newest = (items: string[]) => steps.find((s) => s.item !== null && items.includes(s.item));
   const running = (items: string[]) => {
     const s = newest(items);
@@ -484,6 +493,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
         same: true as const,
       }),
       ...otherHead(p.state, [`${r.project}/${r.repo}`], p.pushed, p.source_head),
+      ...movedBack(p.state, [`${r.project}/${r.repo}`], p.pushed === p.head),
       parent: r.parent,
       depth: r.depth,
       access: r.access,
@@ -525,6 +535,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     pointer: null,
     waits: null,
     ...otherHead(state, items, part.pushed, own?.source_head ?? null),
+    ...movedBack(state, items, part.pushed === part.head),
     parent: null,
     depth: 0,
     access: main.access,

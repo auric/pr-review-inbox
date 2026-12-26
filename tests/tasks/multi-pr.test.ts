@@ -10,13 +10,13 @@ import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { syncParts } from "../../src/server/tasks/gates";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
-import { createPrOpener, withRelated } from "../../src/server/tasks/pr";
+import { createPrOpener, type GrantedOpen, withRelated } from "../../src/server/tasks/pr";
 import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
 import { taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
-import { key } from "../support/fake-bitbucket";
+import { key, type Reply } from "../support/fake-bitbucket";
 import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/repos", "tasks/preflight", "tasks/push", "bitbucket/provider"])
@@ -50,6 +50,8 @@ const remoteHead = (remote: string, env: Record<string, string>, branch = BRANCH
     () => null,
   );
 const creates = (s: S) => s.fake.requests.filter((r) => /^POST \/rest\/api\/1\.0\/projects\/PROJ\/repos\/\w+\/pull-requests$/.test(r));
+
+const STALE = (repo: string) => `Someone else pushed to ${BRANCH} of PROJ/${repo}. Get their commits first.`;
 
 // Records the argv of each git child process.
 const spyGit = () => {
@@ -326,7 +328,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
       const push = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
       const before = rowOf(dto(s), "app").pushed;
-      expect(await push()).toMatchObject({ status: 409, error: `Someone else pushed to ${BRANCH} of PROJ/app. Get their commits first.` });
+      expect(await push()).toMatchObject({ status: 409, error: STALE("app") });
       expect([rowOf(dto(s), "app").pushed, await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([before, theirs]);
 
       const w = await s.wt();
@@ -374,6 +376,234 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       ]);
       expect(await click("app")).toMatchObject({ status: 409, error: existsText(BRANCH) });
       expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(theirs);
+    },
+    SLOW,
+  );
+
+  const g = async (r: { remote: string; env: Record<string, string> }, ...args: string[]) =>
+    (await git(["--git-dir", r.remote, ...args], { env: r.env })).trim();
+  const REF = `refs/heads/${BRANCH}`;
+  // The PR create of a repository answers 403 until the returned function runs.
+  const block = (s: S, repo: string) => {
+    const url = key("POST", `/rest/api/1.0/projects/PROJ/repos/${repo}/pull-requests`);
+    const real = s.fake.routes[url] as NonNullable<(typeof s.fake.routes)[string]>;
+    s.fake.routes[url] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+    return () => {
+      s.fake.routes[url] = real;
+    };
+  };
+  const clicks = (s: S, op: ReturnType<typeof opener>["op"]) => ({
+    click: async (repos: string[], grant?: GrantedOpen) => {
+      const t = dto(s);
+      const rows = allRows(t).filter((r) => repos.some((x) => rowOf(t, x).taskRepo === r.taskRepo));
+      const r = await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows }, grant);
+      await op.idle(s.task);
+      return r;
+    },
+    push: () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version }),
+  });
+  // The PR grant as grant.ts calls it: each row at its commit of now.
+  const grantOf = (s: S): GrantedOpen => ({
+    heads: new Map(dto(s).prs.map((r) => [r.taskRepo, r.head as string])),
+    holds: () => true,
+    stopped: () => false,
+  });
+  // Each git push of the app fails. lost: the server takes it first, as with a connection that ends too early.
+  const failPush = (lost: boolean) => {
+    const spawn = Bun.spawn;
+    (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: { env?: Record<string, string> }) => {
+      const real = spawn as (a: unknown, b: unknown) => unknown;
+      if (cmd[0] !== "git" || !cmd.includes("push")) return real(cmd, o);
+      if (lost) Bun.spawnSync(cmd, { env: o.env, timeout: 30_000 });
+      return real(["git", "--git-dir=no-such-folder", "push"], o);
+    }) as unknown;
+    return () => {
+      (Bun as { spawn: unknown }).spawn = spawn;
+    };
+  };
+  const OLDER = (repo: string, commit: string | null) =>
+    `The branch ${BRANCH} of PROJ/${repo} was at the older commit ${commit?.slice(0, 12)} on the server. Your click sent the newer commits again. If a colleague took them back, ask them before you merge the PR.`;
+
+  test(
+    "AC-PRG82: the branch of an ended PR of somebody else does not come back, and the click says what to do",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = block(s, "app");
+      await click(["lib", "app"]);
+      free();
+      // A colleague opens the PR by hand, merges it as a squash, and deletes the branch.
+      const path = "/rest/api/1.0/projects/PROJ/repos/app/pull-requests";
+      const post = s.fake.routes[key("POST", path)] as (req: Request) => Promise<Reply>;
+      const body = JSON.stringify({ title: "By hand", fromRef: { id: REF }, toRef: { id: "refs/heads/main" } });
+      await post(new Request(`${s.fake.url}${path}`, { method: "POST", body }));
+      const pr = [...(s.m.forges.app?.prs.values() ?? [])][0] as { id: number; state: string };
+      const tip = await g(s.m.app, "rev-parse", REF);
+      const squash = await g(s.m.app, "commit-tree", `${tip}^{tree}`, "-p", "refs/heads/main", "-m", "Squash");
+      await g(s.m.app, "update-ref", "refs/heads/main", squash);
+      await g(s.m.app, "update-ref", "-d", REF);
+      pr.state = "MERGED";
+      const lists = () => s.fake.requests.filter((r) => r.startsWith(`GET ${path}`)).length;
+      const refused = async (error: string, asked: number) => {
+        const [before, sent] = [lists(), creates(s).length];
+        expect(await click(["app"])).toMatchObject({ status: 409, error });
+        expect([lists() - before, creates(s).length - sent, await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([asked, 0, null]);
+        expect(rowOf(dto(s), "app").pushed).toBe(tip);
+      };
+      const merged = `PR #${pr.id} from the branch ${BRANCH} of PROJ/app is merged, and the server does not have that branch any more. If the change is complete, close the task. If not, bring the branch back, then try again.`;
+      const other = `PR #${pr.id} uses the branch ${BRANCH} of PROJ/app, but the server does not have that branch any more. Bring the branch back, then try again.`;
+      await refused(merged, 1);
+      pr.state = "OPEN";
+      await refused(other, 1);
+      // The app cannot read the PRs.
+      const list = s.fake.routes[key("GET", path)] as NonNullable<(typeof s.fake.routes)[string]>;
+      s.fake.routes[key("GET", path)] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      await refused(
+        `The server does not have the branch ${BRANCH} of PROJ/app any more, and the app could not read its PRs. Try again, or bring the branch back.`,
+        1,
+      );
+      s.fake.routes[key("GET", path)] = list;
+      // A PR that the app tracks needs no request.
+      const { id } = s.db
+        .query(`INSERT INTO pull_request (project, repo, pr_id, source_branch, target_branch, state)
+          VALUES ('PROJ', 'app', $pr, $branch, 'main', 'MERGED') RETURNING id`)
+        .get({ pr: pr.id, branch: BRANCH }) as { id: number };
+      await refused(merged, 0);
+      s.db.query("DELETE FROM pull_request WHERE id = $id").run({ id });
+      // The way on: the branch is back, and the app takes the open PR.
+      await g(s.m.app, "update-ref", REF, tip);
+      expect((await click(["app"])).status).toBe(202);
+      expect(rowOf(dto(s), "app")).toMatchObject({ state: "pr_open", remotePr: pr.id });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG83: the app takes its own earlier push for its own, also after the push looked failed or its lease was lost",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      // The server took the push, and the app saw an error. A new commit follows.
+      const back = failPush(true);
+      await click(["lib"]).finally(back);
+      const first = await remoteHead(s.m.lib.remote, s.m.lib.env);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "failed", pushed: null, head: first });
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      const free = block(s, "lib");
+      expect((await click(["lib"])).status).toBe(202);
+      const second = rowOf(dto(s), "lib").head;
+      expect([await remoteHead(s.m.lib.remote, s.m.lib.env), rowOf(dto(s), "lib").pushed]).toEqual([second, second]);
+      expect(rowOf(dto(s), "lib").movedBack).toBeUndefined();
+
+      // The branch is gone, the next push fails, and a colleague brings the branch back at an earlier push of the app.
+      await g(s.m.lib, "update-ref", "-d", REF);
+      const cut = failPush(false);
+      await click(["lib"]).finally(cut);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "failed", pushed: null });
+      // A commit of our own line that no push sent stays refused: the start commit of the branch.
+      await g(s.m.lib, "update-ref", REF, s.m.lib.base);
+      expect(await click(["lib"])).toMatchObject({ status: 409, error: existsText(BRANCH) });
+      await g(s.m.lib, "update-ref", REF, first as string);
+      free();
+      // The newest push is not on the server, so somebody can have taken it back: not for the grant.
+      expect(await click(["lib"], grantOf(s))).toMatchObject({ status: 409 });
+      expect((await click(["lib"])).status).toBe(202);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "pr_open", pushed: second, movedBack: OLDER("lib", first) });
+      expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(second);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG84: a branch that somebody moved back gets the commits again on a click, which the row then says, and never by the PR grant",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      const free = [block(s, "app"), block(s, "lib")];
+      await click(["lib", "app"]);
+      for (const f of free) f();
+      const back = () => g(s.m.app, "update-ref", REF, `${REF}~1`);
+      const server = () => remoteHead(s.m.app.remote, s.m.app.env);
+      const app = () => rowOf(dto(s), "app");
+      const NOT_PUSHED = `The branch ${BRANCH} of PROJ/app is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+      await back();
+      const old = await server();
+      // The grant: with no new commit, then with one.
+      await click(["app"], grantOf(s));
+      expect([app().error, await server(), creates(s).length]).toEqual([NOT_PUSHED, old, 2]);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect(await click(["app"], grantOf(s))).toMatchObject({ status: 409, error: NOT_PUSHED });
+      expect([await server(), creates(s).length, app().movedBack]).toEqual([old, 2, undefined]);
+      // The click pushes the commits, and the PR opens at the newest one.
+      expect((await click(["lib", "app"])).status).toBe(202);
+      const { head } = s.part();
+      expect([await server(), s.part().pushed, app().otherHead, app().movedBack]).toEqual([head, head, undefined, OLDER("app", old)]);
+
+      // The PR is open, and the app has no new commit.
+      expect(await push()).toMatchObject({ status: 409, error: `${BRANCH} has no new commits.` });
+      await back();
+      const again = await server();
+      const spy = spyGit();
+      expect((await push().finally(spy.restore)).status).toBe(202);
+      expect([await server(), app().movedBack]).toEqual([head, OLDER("app", again)]);
+      const lease = spy.calls.find((a) => a.includes("push"))?.find((a) => a.startsWith("--force-with-lease"));
+      expect(lease).toBe(`--force-with-lease=${REF}:${again}`);
+      // The next push ends the line.
+      await s.commitMore({ "src/more.ts": "export const more = 2;\n" });
+      expect((await push()).status).toBe(202);
+      expect(app().movedBack).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG85: the first Push sends a submodule without a PR whose branch is gone, before its parent",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      block(s, "lib");
+      await click(["lib", "app"]);
+      await g(s.m.lib, "update-ref", "-d", REF);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect((await push()).status).toBe(202);
+      expect(dto(s).prs.map((r) => [r.repo, r.pushed === r.head])).toEqual([
+        ["lib", true],
+        ["app", true],
+      ]);
+      expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(rowOf(dto(s), "lib").head);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG87: the push of a deleted branch with an open PR says that the branch is gone, and a push that a colleague overtakes names the repository",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      await click(["lib", "app"]);
+      const { pushed } = s.part();
+      await g(s.m.app, "update-ref", "-d", REF);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect(await push()).toMatchObject({
+        status: 409,
+        error: `The server does not have the branch ${BRANCH} of PROJ/app any more. Bring it back at commit ${pushed}, then try again.`,
+      });
+      await g(s.m.app, "update-ref", REF, pushed as string);
+      // A colleague pushes between the pre-flight and the push of the app.
+      const theirs = await g(s.m.app, "commit-tree", `${pushed}^{tree}`, "-p", pushed as string, "-m", "Theirs");
+      const spawn = Bun.spawn;
+      (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: unknown) => {
+        if (cmd.includes("push"))
+          Bun.spawnSync(["git", "--git-dir", s.m.app.remote, "update-ref", REF, theirs], { env: s.m.app.env, timeout: 30_000 });
+        return (spawn as (a: unknown, b: unknown) => unknown)(cmd, o);
+      }) as unknown;
+      const late = await push().finally(() => {
+        (Bun as { spawn: unknown }).spawn = spawn;
+      });
+      expect(late).toMatchObject({ status: 409, error: STALE("app") });
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(theirs);
+      await g(s.m.app, "update-ref", REF, pushed as string);
+      expect((await push()).status).toBe(202);
     },
     SLOW,
   );

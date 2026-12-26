@@ -60,7 +60,7 @@ const repoCache = (dataDir: string, r: Pick<UpdateRepo, "project" | "repo">) =>
   cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id: 0 });
 
 // spec.md section 6.18.5, Base check: `git ls-remote --heads` of the picked base. A head that differs from base_commit is fetched into
-// refs/rl/task/<task>/update/<task_repo>. The base moved when that head is no ancestor of the task head. A base that is gone gives no
+// refs/rl/task/<task>/update/<task_repo>-<base>. The base moved when that head is no ancestor of the task head. A base that is gone gives no
 // move: the pre-flight blocks it (spec.md section 6.18.7).
 export async function checkBase(
   dataDir: string,
@@ -82,7 +82,8 @@ export const baseIn = (dataDir: string, r: UpdateRepo, head: string) => isAncest
 
 // Fetches the picked base branch of a repository into its cache (spec.md section 6.18.3 step 2). Returns the fetched head.
 export async function fetchBase(dataDir: string, task: number, r: UpdateRepo, remote: BranchRemote): Promise<string> {
-  const ref = `refs/rl/task/${task}/update/${r.row.id}`;
+  // The base is in the name, because two parts can have two bases of one repository. Encoded: no "/", so "a" and "a/b" can both exist.
+  const ref = `refs/rl/task/${task}/update/${r.row.id}-${encodeURIComponent(r.base)}`;
   const cache = await fetchInto(dataDir, r.project, r.repo, remote, [`+refs/heads/${r.base}:${ref}`]);
   const head = (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).trim();
   if (!HASH.test(head)) throw new UpdateAbort(`The server has no branch ${r.base}.`);

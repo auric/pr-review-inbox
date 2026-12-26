@@ -7,8 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitError, git, gitEnv } from "../../src/server/review/git";
-import { type PushInput, pushRefusal, pushTaskBranch, staleText } from "../../src/server/tasks/push";
-import { behindText, blockedPush, pushNeedsYou } from "../../src/shared/task";
+import { type PushInput, pushRefusal, pushTaskBranch } from "../../src/server/tasks/push";
+import { behindText, blockedPush, pushNeedsYou, staleText } from "../../src/shared/task";
 import { reviewRemote } from "../support/review-fixture";
 
 const TOKEN = "rl-wpb1-token-7c41d9e2";
@@ -87,8 +87,7 @@ describe("pushTaskBranch against a bare remote", () => {
   test("an empty lease to a branch that exists is stale and changes nothing", async () => {
     await pushTaskBranch(input({ branch: B("again") }));
     const r = await pushTaskBranch(input({ branch: B("again"), commit: c.next }));
-    expect(r).toEqual({ status: "stale", sentence: staleText(B("again")) });
-    expect(staleText(B("again"))).toBe(`Someone else pushed to ${B("again")}. Get their commits first.`);
+    expect(r).toEqual({ status: "stale" });
     expect(await at(B("again"))).toBe(c.source);
   });
 
@@ -125,7 +124,7 @@ describe("pushTaskBranch against a bare remote", () => {
     // Someone else moves the branch.
     await git(["--git-dir", remote, "update-ref", `refs/heads/${B("stale")}`, c.native], { env });
     const r = await pushTaskBranch(input({ branch: B("stale"), commit: c.next, lease: c.source }));
-    expect(r).toEqual({ status: "stale", sentence: staleText(B("stale")) });
+    expect(r).toEqual({ status: "stale" });
     expect(await at(B("stale"))).toBe(c.native);
   });
 
@@ -250,7 +249,13 @@ describe("the token (AC-B22)", () => {
 
 test("pushNeedsYou: the sentences of the push that need the user first, and only for their own branch", () => {
   const branch = B("new");
-  for (const text of [staleText(branch), behindText(branch), blockedPush(branch, "task"), blockedPush(branch, "task", "PROJ/lib")])
+  for (const text of [
+    staleText(branch),
+    staleText(branch, "PROJ/lib"),
+    behindText(branch),
+    blockedPush(branch, "task"),
+    blockedPush(branch, "task", "PROJ/lib"),
+  ])
     expect([text, pushNeedsYou(text, branch), pushNeedsYou(text, B("ff"))]).toEqual([text, true, false]);
   expect(pushNeedsYou("The PR create failed: timeout", branch)).toBe(false);
   // pr.ts holds its own copy of behindText.

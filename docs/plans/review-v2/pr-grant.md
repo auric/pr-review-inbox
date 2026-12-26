@@ -110,6 +110,8 @@ Two points of the old row are out of date:
 - After each create, also with your click, compare the source commit of the answer with the pushed commit. A push can still come between the read and the create. The part then shows one line, and the PR stays as it is (AC-PRG69).
 - Your click opens a PR also on a branch that somebody else moved, when it sends no commit. The pre-flight then checks no lease.
 - Your click takes the lease from the server in two cases: the new commit holds the commit on the server, or somebody deleted the branch before its PR opened (AC-PRG76, AC-PRG77). Both pushes overwrite nothing. A click checks only its own repositories (AC-PRG79).
+- Your click makes a deleted branch new again only when no PR of somebody else came from it (AC-PRG82).
+- When the server is at an earlier push of the app, your click pushes again and the Task view says so (AC-PRG83, AC-PRG84). The grant never does this, because somebody can have taken the commit back.
 
 **Pointers.** Two rules keep each submodule pointer on the server. Both also hold for your own click.
 - The rows follow git. A commit in an editable repository can exist without its row: a lock stopped the main commit, or you committed by hand. GO then has work. The next checks record that commit, and the own review reads it, like a commit of a run.

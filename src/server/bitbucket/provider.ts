@@ -414,6 +414,15 @@ export function createBitbucketProvider(opts: ClientOptions) {
       };
     },
 
+    // spec.md AC-PRG82: the newest PR from a branch, in any state, also when the branch is gone. null: none. Not checked on a real server:
+    // the filter at for a branch that is gone (Gates G9 and G20 cover only open PRs).
+    async newestPullRequestFrom(project: string, repo: string, branch: string): Promise<PullRequest | null> {
+      const at = encodeURIComponent(`refs/heads/${branch}`);
+      const path = `${repoPath(project, repo)}/pull-requests?state=ALL&order=NEWEST&at=${at}&direction=OUTGOING&limit=${OPEN_PR_LIMIT}`;
+      const { data } = await client.get(path, page(pullRequest));
+      return data.values.map(toPr).find((p) => p.sourceBranch === branch) ?? null;
+    },
+
     // spec.md section 6.20.4: one page of the newest merged PRs of a repository, for the review times of context/pr-history.md.
     async mergedPullRequests(project: string, repo: string): Promise<MergedPr[]> {
       const path = `${repoPath(project, repo)}/pull-requests?state=MERGED&order=NEWEST&limit=${MERGED_LIMIT}`;
