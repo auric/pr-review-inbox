@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/review-v2/spec.md section 6.38, the PR grant: submodule pointers, and changes of the branches and PRs on the server.
+// Temp bare remotes, the fake Bitbucket, and the fake CLI. The loop writes the check and review rows.
+// No test reaches a forge or starts the real CLI. The route tests are in pr-text.test.ts.
+import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { git } from "../../src/server/review/git";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { taskDto } from "../../src/server/tasks/tasks";
+import { gitSync } from "../../src/server/tasks/worktree";
+import { key, type Reply } from "../support/fake-bitbucket";
+import {
+  allRows,
+  checksAgain,
+  click,
+  creates,
+  FOREIGN,
+  held,
+  inTree,
+  type M,
+  multiTask,
+  opening,
+  pointer,
+  poke,
+  remoteHead,
+  reviewed,
+  type S,
+  setGrant,
+  spyPush,
+  subRow,
+  texts,
+  version,
+  type W,
+  wire,
+} from "./grant-fixture";
+import { BRANCH, cleanup, remoteCommit, SLOW } from "./update-fixture";
+
+for (const m of ["tasks/grant", "tasks/pr", "tasks/notify", "tasks/loop", "live"])
+  console.log(`grant-remote.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
+
+process.env.REVIEW_LOOP_SECRETS = "memory";
+afterEach(cleanup);
+
+describe("the PR grant (spec.md section 6.38)", () => {
+  for (const how of ["bump", "drop"] as const)
+    test(
+      `a submodule ${how === "bump" ? "at a newer commit of its base branch" : "back at its base commit"} gets no push and no PR, and the click opens the main PR (AC-PRG55)`,
+      async () => {
+        const s = await reviewed(await multiTask({ forge: true, other: "late" }));
+        const other = s.other as NonNullable<M["other"]>;
+        const [name, r] = how === "bump" ? (["other", other] as const) : (["lib", s.m.lib] as const);
+        const tree = (await s.tree(name)).wt as W;
+        const next = how === "bump" ? await remoteCommit(r, "main", { "other.c": "int other = 9;\n" }) : r.base;
+        if (how === "bump") await git([`--git-dir=${tree.cache}`, "fetch", "-q", r.remote, next], { env: tree.env });
+        await inTree(tree, "reset", "-q", "--hard", next);
+        await checksAgain(s);
+        expect([subRow(s, name), await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([null, null]);
+        expect(s.steps().flatMap((x) => x.detail.notes)).toContain(
+          `Commit ${next} in ${name}. Its base branch holds it, so it gets no PR.`,
+        );
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined);
+        expect([opening(s), held(s)]).toEqual([[], FOREIGN(`PROJ/${name}`)]);
+        expect((await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) })).status).toBe(202);
+        await w.prs.idle(s.task);
+        expect([s.part().state, await pointer(s, name), await remoteHead(r)]).toEqual(["pr_open", next, null]);
+        expect(creates(s)).toHaveLength(how === "bump" ? 2 : 1);
+      },
+      SLOW,
+    );
+
+  // The row of the submodule as it was before its commit: the write of the row was lost.
+  const lostRow = async (s: M, text: string) => {
+    const old = subRow(s, "lib") as { id: number; head: string };
+    await s.commitMore({ "lib/lib.c": text });
+    const { head } = subRow(s, "lib") as { head: string };
+    s.db.query("UPDATE task_pr SET head = $head WHERE id = $id").run(old && { head: old.head, id: old.id });
+    return { old: old.head, head };
+  };
+  const NOWHERE = (head: string) =>
+    `Nothing was pushed. PROJ/app points at commit ${head.slice(0, 12)} of PROJ/lib, which is not on the server. Click Run the checks again in More, then try again. If this comes back, push that commit to a branch of PROJ/lib.`;
+
+  test(
+    "the user's click and a later push send nothing while a submodule pointer names a commit that is on no server (AC-PRG46)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = wire(s);
+      const first = await lostRow(s, "int lib = 3;\n");
+      const go = async () => {
+        const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+        await w.prs.idle(s.task);
+        return r.status;
+      };
+      const spy = spyPush();
+      expect(await go()).toBe(202);
+      spy.restore();
+      expect([spy.calls, creates(s), await remoteHead(s.m.app), await remoteHead(s.m.lib)]).toEqual([[], [], null, null]);
+      expect(s.steps().at(-1)).toMatchObject({ kind: "push", state: "failed", item: "PROJ/app", detail: { notes: [NOWHERE(first.head)] } });
+      // The advice of the sentence repairs it.
+      await checksAgain(s);
+      expect(subRow(s, "lib")?.head).toBe(first.head);
+      await click(s, w);
+      expect([await pointer(s, "lib"), await remoteHead(s.m.lib)]).toEqual([first.head, first.head]);
+
+      const { head: app } = s.part();
+      const next = await lostRow(s, "int lib = 4;\n");
+      const late = await w.prs.pushNow(s.db, s.task, s.part().id, version(s));
+      expect([late.status, (late as { error?: string }).error]).toEqual([409, NOWHERE(next.head)]);
+      expect([await remoteHead(s.m.app), await remoteHead(s.m.lib)]).toEqual([app, next.old]);
+      // The commit on a branch of the server is the other way out.
+      const lib = (await s.tree("lib")).wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>;
+      await git([`--git-dir=${lib.cache}`, "push", "-q", s.m.lib.remote, `${next.head}:refs/heads/by-hand`], { env: lib.env });
+      expect((await w.prs.pushNow(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      expect(await pointer(s, "lib")).toBe(next.head);
+    },
+    SLOW,
+  );
+
+  test(
+    "the route of one PR does not push the main repository before its changed submodule (AC-PRG46)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const r = await wire(s).prs.open(s.db, s.task, s.part().id, { ...version(s), reviewers: [] });
+      expect([r.status, (r as { error?: string }).error]).toEqual([409, "PROJ/app waits, because PROJ/lib is not on the server yet."]);
+      expect(await remoteHead(s.m.app)).toBeNull();
+    },
+    SLOW,
+  );
+
+  test(
+    "an update of the base that brings a new pointer does not stop the click (AC-PRG46)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true, other: "late" }));
+      const next = await remoteCommit(s.other as NonNullable<M["other"]>, "main", { "other.c": "int other = 2;\n" });
+      await remoteCommit(s.m.app, "main", { other: { gitlink: next } });
+      expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      await s.loop.idle(s.task);
+      await click(s, wire(s));
+      expect(await pointer(s, "other")).toBe(next);
+    },
+    SLOW,
+  );
+
+  for (const known of [true, false])
+    test(
+      `a pointer of a read-only nested submodule ${known ? "to a commit on its server opens" : "to a commit on no server stops the click"} (AC-PRG46)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        const deep = (await s.tree("lib/deep")).wt as NonNullable<Awaited<ReturnType<M["tree"]>>["wt"]>;
+        const lib = (await s.tree("lib")).wt as typeof deep;
+        const at = known ? await remoteCommit({ remote: s.m.deep.remote, env: s.m.app.env }, "main", { "deep.txt": "deep 2\n" }) : "";
+        if (known) await git([`--git-dir=${deep.cache}`, "fetch", "-q", s.m.deep.remote, at], { env: deep.env });
+        else {
+          writeFileSync(join(deep.repo, "deep.txt"), "deep by hand\n");
+          await inTree(deep, "commit", "-q", "-am", "by hand");
+        }
+        if (known) await inTree(deep, "checkout", "-q", "--detach", at);
+        const head = await inTree(deep, "rev-parse", "HEAD");
+        // The user moves only the pointer, in both parents.
+        await inTree(lib, "update-index", "--cacheinfo", `160000,${head},deep`);
+        await inTree(lib, "commit", "-q", "-m", "by hand");
+        await reviewed(s);
+        const w = wire(s);
+        if (known) return click(s, w);
+        await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+        await w.prs.idle(s.task);
+        expect([await remoteHead(s.m.app), await remoteHead(s.m.lib), creates(s)]).toEqual([null, null, []]);
+        expect(s.steps().at(-1)?.detail.notes?.[0]).toStartWith(
+          `Nothing was pushed. PROJ/lib points at commit ${head.slice(0, 12)} of PROJ/deep,`,
+        );
+      },
+      SLOW,
+    );
+
+  test(
+    "Run the checks again repairs a lost row of the main repository (AC-PRG45)",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const old = s.part().head;
+      await s.commitMore({ "src/feature.ts": "export const feature = 'works better';\n" });
+      const { head } = s.part();
+      await reviewed(s);
+      s.db.query("UPDATE task_part SET head = $old").run({ old });
+      expect(await s.loop.dueWork(s.db, s.task, s.part().id)).toBe("checks");
+      await checksAgain(s);
+      expect([s.part().head, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([head, null]);
+    },
+    SLOW,
+  );
+
+  // A commit of a colleague on the task branch of a remote. It blocks, so no step of the app runs in between.
+  const colleague = (r: { remote: string; env: Record<string, string> }) => {
+    const g = (...args: string[]) => gitSync(["--git-dir", r.remote, ...args], r.env).trim();
+    const ref = `refs/heads/${BRANCH}`;
+    const commit = g("commit-tree", `${ref}^{tree}`, "-p", ref, "-m", "A colleague");
+    g("update-ref", ref, commit);
+    return commit;
+  };
+  const rowOf = (s: S, repo: string) => taskDto(s.db, s.t()).prs.find((r) => r.repo === repo);
+  // Runs f once, when the create of a repository comes to the server, before the server makes the PR.
+  const atCreate = (s: S, repo: string, f: () => void) => {
+    const url = key("POST", `/rest/api/1.0/projects/PROJ/repos/${repo}/pull-requests`);
+    const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+    s.fake.routes[url] = async (req) => {
+      s.fake.routes[url] = post;
+      f();
+      return post(req);
+    };
+  };
+  const HOLDS = (repo: string) =>
+    `The branch ${BRANCH} of PROJ/${repo} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+  const OTHER = (repo: string) =>
+    `PR #101 of PROJ/${repo} is not at the commit that the app pushed. Look at its commits before you merge it.`;
+
+  for (const at of ["lib", "app"] as const)
+    test(
+      `a push of a colleague to ${at} before its create: no PR of it, and the row says why; the click opens it (AC-PRG68, AC-PRG69)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        setGrant(s, true);
+        await reviewed(s);
+        let foreign = "";
+        // The opener reads the provider after the last push, before the first create.
+        const lookup = () => {
+          if (at === "lib" && !foreign && opening(s).includes("push:PROJ/app:ok")) foreign = colleague(s.m.lib);
+        };
+        if (at === "app")
+          atCreate(s, "lib", () => {
+            foreign = colleague(s.m.app);
+          });
+        const w = wire(s, { lookup });
+        poke(s);
+        await w.rest(() => opening(s).includes(`push:PROJ/${at}:failed`) || s.part().state === "pr_open");
+        const pushes = ["push:PROJ/lib:ok", "push:PROJ/app:ok"];
+        expect(opening(s)).toEqual([...pushes, ...(at === "app" ? ["pr:PROJ/lib:ok"] : []), `push:PROJ/${at}:failed`]);
+        expect([foreign.length, s.part().state, rowOf(s, at)?.error]).toEqual([40, "self_reviewed", HOLDS(at)]);
+        expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
+        // One try, also after a restart.
+        const sent = creates(s).length;
+        const next = w.make();
+        next.recover(s.db);
+        await w.rest(undefined, next);
+        expect(creates(s)).toHaveLength(sent);
+
+        await click(s, w);
+        expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual(
+          at === "lib" ? [OTHER("lib"), undefined] : [undefined, OTHER("app")],
+        );
+        expect(await remoteHead(s.m[at])).toBe(foreign);
+        // AC-PRG78: the sync stores the commit of the open PR. The line ends at the pushed commit and comes back with another one.
+        const line = (commit: string | null) => {
+          s.db.query("UPDATE pull_request SET source_head = $commit WHERE repo = $repo").run({ commit, repo: at });
+          return rowOf(s, at)?.otherHead;
+        };
+        expect([line(foreign), line(rowOf(s, at)?.pushed ?? null), line(foreign)]).toEqual([OTHER(at), undefined, OTHER(at)]);
+      },
+      SLOW,
+    );
+
+  test(
+    "a push of a colleague during the create: the PR stays, and the part says it until the app pushes again (AC-PRG69)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      let foreign = "";
+      atCreate(s, "lib", () => {
+        foreign = colleague(s.m.lib);
+      });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open");
+      expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual([OTHER("lib"), undefined]);
+      expect(s.steps().find((x) => x.kind === "pr" && x.item === "PROJ/lib")?.detail.notes).toContain(OTHER("lib"));
+      expect([creates(s).length, await remoteHead(s.m.lib)]).toEqual([2, foreign]);
+      expect([...(s.m.forges.lib?.prs.values() ?? [])].map((p) => p.state)).toEqual(["OPEN"]);
+      const push = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" }, Date.now());
+      endStep(s.db, push, "failed", { notes: ["No."] }, Date.now());
+      expect(rowOf(s, "lib")?.otherHead).toBe(OTHER("lib"));
+      endStep(s.db, push, "ok", {}, Date.now());
+      expect(rowOf(s, "lib")?.otherHead).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "Continue on a branch: the grant waits, and the click tells about a commit of a colleague (AC-PRG11, AC-PRG69)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const { app } = s.m;
+      await git(["--git-dir", app.remote, "update-ref", `refs/heads/${BRANCH}`, app.base], { env: app.env });
+      s.db.query("UPDATE task_part SET pushed = $c").run({ c: app.base });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect([opening(s), held(s)]).toEqual([[], "A branch of this part is on the server already. Look at the change, then open the PR."]);
+      atCreate(s, "app", () => colleague(app));
+      await click(s, w);
+      expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual([undefined, OTHER("app")]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the app cannot read the branch before a create: it waits for the click, and the click needs no such read (AC-PRG68)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const real = s.jobs.taskRemote;
+      let down = 0;
+      const w = wire(s);
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (opening(s).at(-1) !== "push:PROJ/app:ok") return real(p, r);
+        down++;
+        throw new Error("The server is down.");
+      }) as typeof real;
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/lib:failed") || s.part().state === "pr_open");
+      expect(opening(s)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:ok", "push:PROJ/lib:failed"]);
+      expect([creates(s).length, down, rowOf(s, "lib")?.error]).toEqual([
+        0,
+        1,
+        `The app could not read the branch ${BRANCH} of PROJ/lib on the server. Open the PR to go on.`,
+      ]);
+      // The pre-flight of the click reads both branches. Each later read fails.
+      let reads = 0;
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (++reads > 2) throw new Error("The server is down.");
+        return real(p, r);
+      }) as typeof real;
+      await click(s, w);
+      expect(reads).toBe(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "an app end after the server took a push: the reason does not say that the branch is not there (AC-PRG42)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      // tasks.ts recoverTasks ends a cut step as failed, without a note.
+      const cut = (kind: "push" | "pr") =>
+        endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind, item: "PROJ/lib" }, Date.now()), "failed", {}, Date.now());
+      cut("push");
+      const w = wire(s);
+      setGrant(s, true);
+      w.grant.recover(s.db);
+      await w.rest(() => held(s) !== undefined);
+      const start = "The opening stopped before the end.";
+      const end = "Not pushed: PROJ/app. Open the PR to go on.";
+      expect(held(s)).toBe(`${start} Push not confirmed: PROJ/lib. ${end}`);
+      s.db.query("UPDATE task_pr SET pushed = head, state = 'pushed'").run();
+      cut("pr");
+      w.grant.recover(s.db);
+      await w.rest();
+      expect(held(s)).toBe(`${start} Branch pushed, PR not confirmed: PROJ/lib. ${end}`);
+    },
+    SLOW,
+  );
+
+  // The server moves main to a commit without history, so no commit of the task is on it.
+  const resetMain = (r: { remote: string; env: Record<string, string> }) => {
+    const g = (...args: string[]) => gitSync(["--git-dir", r.remote, ...args], r.env).trim();
+    g("update-ref", "refs/heads/main", g("commit-tree", "refs/heads/main^{tree}", "-m", "Another history"));
+  };
+  const OFF = (repo: string) =>
+    `The change in PROJ/${repo} starts from a commit that the branch main on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.`;
+
+  for (const at of ["lib", "app"] as const)
+    test(
+      `the start commit of ${at} is not on its target branch: nothing goes out, and the click opens the PRs (AC-PRG74)`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        setGrant(s, true);
+        await reviewed(s);
+        resetMain(s.m[at]);
+        const w = wire(s);
+        poke(s);
+        await w.rest(() => opening(s).length > 0);
+        expect([opening(s), rowOf(s, at)?.error, creates(s)]).toEqual([[`push:PROJ/${at}:failed`], OFF(at), []]);
+        expect([await remoteHead(s.m.lib), await remoteHead(s.m.app), s.part().state]).toEqual([null, null, "self_reviewed"]);
+        expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
+        await click(s, w);
+      },
+      SLOW,
+    );
+
+  test(
+    "a target branch that only has new commits stops no opening, and a target that changes before the create does (AC-PRG74)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      await remoteCommit(s.m.lib, "main", { "new.c": "int more;\n" });
+      await remoteCommit(s.m.app, "main", { "new.txt": "more\n" });
+      atCreate(s, "lib", () => resetMain(s.m.app));
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/app:failed") || s.part().state === "pr_open");
+      expect(opening(s)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:ok", "pr:PROJ/lib:ok", "push:PROJ/app:failed"]);
+      expect(rowOf(s, "app")?.error).toBe(OFF("app"));
+    },
+    SLOW,
+  );
+
+  test(
+    "the app cannot read the target branch: nothing goes out (AC-PRG74)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const real = s.jobs.taskRemote;
+      // The pre-flight reads the provider, and then each repository once.
+      let reads = 0;
+      const w = wire(s, {
+        lookup: () => {
+          reads = 0;
+        },
+      });
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (++reads > 2 && !opening(s).length) throw new Error("The server is down.");
+        return real(p, r);
+      }) as typeof real;
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 0);
+      expect([opening(s), await remoteHead(s.m.lib), rowOf(s, "lib")?.error]).toEqual([
+        ["push:PROJ/lib:failed"],
+        null,
+        "The app could not read the branch main of PROJ/lib on the server. Open the PR to go on.",
+      ]);
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "a PR that somebody else opened on the branch: the grant changes nothing in it (AC-PRG75)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const url = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
+      const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+      s.fake.routes[url] = async (req) => {
+        s.fake.routes[url] = post;
+        const body = { ...(await req.clone().json()), title: "Mine", description: "Written by a person." };
+        await post(new Request(req.url, { method: "POST", body: JSON.stringify(body) }));
+        return post(req);
+      };
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open");
+      const { lib, app } = s.m.forges;
+      expect(lib?.writes.filter((x) => x.method === "PUT")).toEqual([]);
+      expect([...(lib?.prs.values() ?? [])].map((x) => [x.title, x.description])).toEqual([["Mine", "Written by a person."]]);
+      expect(app?.prs.get(101)?.description).toContain("Related PRs:\n- [PROJ/lib #101]");
+    },
+    SLOW,
+  );
+
+  test(
+    "somebody deleted the pushed branch: the grant waits, and the click pushes it again as a new branch (AC-PRG77)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      let gone = false;
+      const lookup = () => {
+        if (gone || !opening(s).includes("push:PROJ/app:ok")) return;
+        gone = true;
+        gitSync(["--git-dir", s.m.lib.remote, "update-ref", "-d", `refs/heads/${BRANCH}`], s.m.lib.env);
+      };
+      const w = wire(s, { lookup });
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/lib:failed") || s.part().state === "pr_open");
+      expect([creates(s), rowOf(s, "lib")?.error, await remoteHead(s.m.lib)]).toEqual([[], HOLDS("lib"), null]);
+      const spy = spyPush();
+      await click(s, w).finally(spy.restore);
+      const row = rowOf(s, "lib");
+      expect([row?.state, row?.pushed, await remoteHead(s.m.lib)]).toEqual(["pr_open", row?.head, row?.head]);
+      expect(spy.calls).toHaveLength(1);
+      expect(spy.calls[0]).toContain(`--force-with-lease=refs/heads/${BRANCH}:`);
+    },
+    SLOW,
+  );
+});

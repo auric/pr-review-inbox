@@ -3,7 +3,7 @@
 
 // The PR grant in the browser (docs/plans/review-v2/spec.md section 6.38, pr-grant.md). The tick at the plan approval opens the PR without
 // a click. A commit of another person on the branch hands the PR back to the user. The stop works while the app writes the PR text. Runs against serve.ts only:
-// the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote. tests/tasks/grant.test.ts covers the server.
+// the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote. tests/tasks/grant-*.test.ts cover the server.
 import { execFileSync } from "node:child_process";
 import { test as base, expect, type Page } from "@playwright/test";
 import {
@@ -189,7 +189,7 @@ test("the stop works while the app writes the PR text, and the button comes back
   await expect(primary(page)).toBeFocused();
   expect((await taskRemote()).creates).toEqual([]);
 
-  // What the page shows for a part that the own review holds (AC-PRG41, AC-PRG43, and AC-PRG44). grant.test.ts covers the server.
+  // What the page shows for a part that the own review holds (AC-PRG41, AC-PRG43, and AC-PRG44). grant-stops.test.ts covers the server.
   const text = "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.";
   await page.route(/\/api\/tasks\/\d+(\/[a-z-]+)?$/, async (route) => {
     const res = await route.fetch();

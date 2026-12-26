@@ -66,13 +66,13 @@ jobs:
       - run: bun run notices --check
 
   # Windows runs only the tests that depend on the OS (scripts/ci-tests.ts). Typecheck, lint, and notices do not depend on the OS.
-  # The Windows tests take about 165 min in one process, and a slow runner takes 1.5 times as long. Seven shards stay below the time limit.
+  # The Windows tests take about 165 min in one process, and a slow runner takes 1.5 times as long. Ten shards take about as long as the other jobs.
   windows:
-    name: windows tests (${{ matrix.shard }}/7)
+    name: windows tests (${{ matrix.shard }}/10)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -87,7 +87,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
-      - run: bun scripts/ci-tests.ts --shard=${{ matrix.shard }}/7
+      - run: bun scripts/ci-tests.ts --shard=${{ matrix.shard }}/10
 
   # The required check of the branch rule. A skipped job counts as passed, so this job always runs and checks the shard results.
   check-windows:

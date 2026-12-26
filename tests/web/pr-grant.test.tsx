@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The PR grant on the plan page and in the Task view (docs/plans/review-v2/spec.md section 6.38): the tick with its reviewers, the view
-// while the app opens the PR by itself, and the reason when the part waits for the click. tests/tasks/grant.test.ts covers the guards.
+// while the app opens the PR by itself, and the reason when the part waits for the click. tests/tasks/grant-guards.test.ts covers the guards.
 import { afterEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -28,7 +28,7 @@ for (const m of ["model", "plan-form", "data", "TaskView"])
 const R = "Claude";
 const HEAD = "a".repeat(40);
 const OPTS = { runner: R, forge: "Forge", tracker: "Tracker", now: NOW };
-// The server sends auto while the app opens the PR by itself (tests/tasks/grant.test.ts, AC-PRG38).
+// The server sends auto while the app opens the PR by itself (tests/tasks/grant-guards.test.ts, AC-PRG38).
 const WAIT = { part: 7, kind: "open-pr" as const, n: null, head: null };
 const waits = (...list: TaskDto["progress"]["waits"]) => ({ progress: { ...task().progress, part: 1, parts: 1, waits: list } });
 const YOURS = waits(WAIT);
@@ -348,7 +348,7 @@ describe("no complete own review", () => {
   });
 });
 
-// spec.md AC-PRG69. tests/tasks/grant.test.ts covers when the server sends the line.
+// spec.md AC-PRG69. tests/tasks/grant-remote.test.ts covers when the server sends the line.
 test("a PR at another commit than the pushed one: one line under the status, for one and for several repositories", () => {
   const line = "PR #5 of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.";
   const main = prRow({ taskRepo: 1, repo: "repo", state: "pr_open", remotePr: 5, otherHead: line });
