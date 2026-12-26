@@ -191,7 +191,7 @@ The task view always says in one sentence who must act, with one main button.
 The loop fixes only the blocker and major points that its check confirms. The other points of the own review show under "Your change" when the part is ready. A possible blocker or major problem that the check could not confirm shows as minor there.
 
 - Each part lists its own points. With several repositories, the list holds the points of each repository, with the folder in the path.
-- "Fix all (N)" sends all listed points of the part to Claude in one fix run.
+- "Fix all (N)" sends all listed points of the part to Claude in one fix run. With 1 point, the button says "Fix the point".
 - With 2 or more points, each point has a check box. Clear the box of a point to leave it out. The button then says "Fix selected (N)".
 - Claude fixes each point, or pushes back with a reason. A push-back waits as a question.
 - The app runs your commands, commits the fix, and runs its own review again.
@@ -202,7 +202,7 @@ The loop fixes only the blocker and major points that its check confirms. The ot
 | Button | Effect |
 |---|---|
 | Hold | Stops a part while Claude builds or fixes it, and keeps its work. Continue on the part row goes on. |
-| Stop | Works at any step. |
+| Stop | Works at any step, also while the app pushes or opens pull requests. The app then starts no further push and opens no further pull request. What is already on the server stays there. |
 | Continue | Goes on from where the build stopped and keeps the work. The next Claude run reads the earlier work in context/continue.md. A task that Claude ticked is not built again. |
 
 These runs wait on their part with Continue, and the task does not stop:
@@ -506,7 +506,7 @@ A colleague can push to the branch of your task. The next push then stops with "
 
 1. Open the folder of the repository from "Folders on this computer".
 2. Fetch the branch from the server and merge it with git.
-3. In More, click "Run the checks again".
+3. In More, click "Run the checks again". A task without a check command does not have this item. Click "Run setup again" instead. Without a setup command too, first add a check command with "Commands of this task".
 4. Push again.
 
 When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. The message then names the pull request and says what to do.
@@ -560,7 +560,7 @@ The update moves only your commits onto the new branch, also when it is behind t
 
 ## Close a task
 
-- "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works.
+- "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works. After a Stop, a push that already started still ends. Until then, Close asks you to wait and try again.
 - The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. With several repositories, it also names the repositories with that work. A line names each repository with changes that are not committed. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
 - Close deletes no branch, pull request, or worktree. Work that is not on the server stays on this computer.
 - A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.

@@ -100,7 +100,7 @@ When one sub-task needs you:
 
 ### The task view
 
-The task view lists every sub-task with one sentence, who acts, and its Jira status, such as "Ready. Open its PR.", "In review by Anna.", or "Waits for ABC-12 to merge.".
+The task view lists every sub-task with one sentence, who acts, and its Jira status, such as "Ready. Push it and open its PR.", "In review by Anna.", or "Waits for ABC-12 to merge.".
 
 - The status, the main button, and the Tell Claude box belong to the sub-task that the view shows. A click on a row shows that sub-task.
 - A part that waits for a review of the part below has "Start now", after one confirm.
@@ -197,9 +197,9 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 - The app adds the merge order to the end of the main text: "Merge order: Merge the <submodule> PR first. This PR then moves the pin to its merged commit." You can edit it like the rest of the text.
 - Line counts do not count a submodule pin. A row whose only change is a pin shows "Moves the <path> pin (<old>..<new>)". A row with files and a pin shows "3 files, 42 lines, and the <path> pin".
 - "Push and open 2 PRs" pushes every branch first. Then it opens the pull requests, the submodules first.
-- The app pushes nothing while the main repository points at a submodule commit that is not on the server. The message names the commit and says what to do. A commit that you made by hand in a submodule goes in with "Run the checks again" in More.
+- The app pushes nothing while the main repository points at a submodule commit that is not on the server. The message names the commit and says what to do. A commit that you made by hand in a submodule goes in with "Run the checks again" in More. For a task without a check command, see [Somebody else changed the task branch](tasks.md#somebody-else-changed-the-task-branch).
 - Each description links the other pull requests.
-- Before the send, each row shows "Not pushed" or "Pushed, no PR yet". "Push not confirmed" means that the app ended during the push, so the branch can be on the server. After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
+- Before the send, each row shows "Not pushed" or "Pushed, no PR yet". "Push not confirmed" means that the app ended during the push, so the branch can be on the server. "PR not confirmed" means that the app ended while it opened the pull request. After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
 - When a repository changes for the first time after the main pull request opened, the button says "Push and open the PR for PROJ/lib…". The dialog then shows only that repository. Open its pull request first, then push the main repository. When a submodule with a declined pull request has new commits, the main repository waits. Open that pull request again first.
 - The button also shows after the main pull request merged, for another repository that you added to the task. The task ends after you open that pull request. A submodule gets no button then, because the merged pull request cannot take its new pin. Its commits stay on this computer.
 - A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request. When a new try cannot help yet, the row has no "Try again" and says what you must do first.
