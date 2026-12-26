@@ -9,6 +9,8 @@
 - Build a Jira task: the app opens no second pull request beside an open one from the same branch into another branch. The message says how to go on.
 - Build a Jira task: the app opens no empty pull request after a colleague added a commit and merged the branch. A merge into another branch no longer stops the pull request.
 - Build a Jira task: after a lost answer of the server, "Push and move" takes the pull request that it opened and leaves no second one.
+- Build a Jira task: when a pull request from the branch already merged the pushed commits, your click uses it, and the next part can start.
+- Build a Jira task: "Push and move" no longer opens or moves a pull request when another one already merged the same commits.
 - Build a Jira task: a push that arrives late no longer looks like a push of somebody else.
 - Esc closes the run log also right after it opens. Before, Esc could close the talk behind the log, and the log stayed open.
 - Build a Jira task: Claude can now ask for another repository while the pull request is open. This works from your message, from a run on the comments, and from a build fix. After "Add the repository", the run starts again, and the new repository gets its own pull request button.

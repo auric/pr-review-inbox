@@ -423,9 +423,11 @@ const endedAtText = (pr: PullRequest, repo: string) =>
 // Why the app opens no PR beside an open one that goes into another branch (AC-PRG126).
 const otherTargetText = (pr: PullRequest, to: string, repo: string) =>
   `PR #${pr.ref.id} of ${repo} is open from the same branch into ${pr.targetBranch}, so the app opened no PR into ${to}. Change its target to ${to} on Bitbucket, or open a PR into ${to} there. Then try again.`;
-// The server has a commit that the app sent and that the row does not hold (AC-PRG127).
-const ownCommitText = (branch: string, repo: string) =>
-  `The app pushed a commit to ${branch} of ${repo} that the task does not have now. "Undo the update" can be the cause. Get that commit first.`;
+// The server has a commit that the app sent and that the row does not hold (AC-PRG127). An open PR needs its branch.
+const ownCommitText = (r: PrRow) =>
+  `The app pushed a commit to ${r.branch} of ${nameOf(r)} that the task does not have now. "Undo the update" can be the cause. Get that commit first.${r.remotePr === null ? " If nobody needs it, delete that branch on the server, then try again." : ""}`;
+// done: the PR merged exactly the pushed commit, so the row takes it instead of a new one. pr: null when the app cannot read the PRs.
+type Twin = { text: string; pr: PullRequest | null; done: boolean };
 const unreadPrsText = (branch: string, repo: string) =>
   `The server does not have the branch ${branch} of ${repo} any more, and the app could not read its PRs. Try again, or bring the branch back.`;
 const goneText = (branch: string, repo: string, commit: string) =>
@@ -634,10 +636,13 @@ export function createPrOpener(deps: OpenPrDeps) {
       const provider = await deps.settings.provider();
       if (!provider) return fail(409, "Configure the Bitbucket URL and token first.", prStep);
       const twin = await twinOf(fresh(db, id, part.id).rows.find((x) => x.role === "main") as PrRow);
-      if (twin) return fail(409, twin, prStep);
+      const done = twin?.done ? twin.pr : null;
+      if (twin && !done) return fail(409, twin.text, prStep);
       if (stopped(db, id))
         return fail(409, `You stopped the task. ${part.branch} is on the server, but the app did not open its PR.`, prStep);
-      const res = await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to: targetOf(t, part), reviewers });
+      const res: CreateResult = done
+        ? { status: "exists", pr: done }
+        : await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to: targetOf(t, part), reviewers });
       created = createdOf(res, head, t);
       claim(db, main[0] as PrRow, prStep, res);
     } catch (e) {
@@ -646,7 +651,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       return fail(502, await createFailed(e, main[0] as PrRow), prStep);
     }
     linkMain(db, t, part, created, prStep);
-    void deps.syncNow();
+    void deps.syncNow(fresh(db, id, part.id).part.pr as number);
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
@@ -927,6 +932,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (head === null) {
         // Without a lease and an earlier push, the branch is new.
         if (r.remotePr !== null || (r.pushed === null && sentOf(db, r).every((x) => x.away))) return true;
+        // AC-PRG119: the merge can delete the branch. The click then links that PR.
+        if (!grant && (await twinOf(r))?.done) return true;
         const why = grant ? notPushedText(r.branch, nameOf(r)) : await endedPr(db, r);
         if (!why)
           found.push(() => {
@@ -941,7 +948,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (!lease || (grant && lease === "older")) {
         if (idle) return true;
         if (grant && r.pushed !== null) return notPushedText(r.branch, nameOf(r));
-        return !lease && sentOf(db, r).some((x) => x.sent === head) && ownCommitText(r.branch, nameOf(r));
+        return !lease && sentOf(db, r).some((x) => x.sent === head) && ownCommitText(r);
       }
       if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return idle;
       if (db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch })) return idle;
@@ -1013,24 +1020,30 @@ export function createPrOpener(deps: OpenPrDeps) {
     return first;
   }
 
-  // Why a create would open a second PR. AC-PRG119: the newest PR into the target ended at the pushed commit, or it merged the commit that
-  // the branch has now. AC-PRG126: an open PR of the branch goes into another target. null: it would not, the row takes no create, or the
-  // app cannot read the PRs. strict: the last case gives a sentence. The create itself links an open PR into the target.
-  async function twinOf(r: PrRow, strict = false): Promise<string | null> {
+  // Why a create would open a second PR. null: it would not, the row takes no create, or the app cannot read the PRs. strict: the last case
+  // gives a sentence.
+  async function twinOf(r: PrRow, strict = false): Promise<Twin | null> {
     if (!takesCreate(r)) return null;
     try {
-      const prs = await ((await deps.settings.provider()) as ForgeProvider).pullRequestsFrom(r.project, r.repo, r.branch);
-      const into = prs.filter((p) => p.targetBranch === r.baseBranch);
-      if (into.some((p) => p.state === "OPEN")) return null;
-      const last = into[0];
-      if (last && (last.sourceHead === r.pushed || (last.state === "MERGED" && last.sourceHead === (await headOf(r)))))
-        return endedAtText(last, nameOf(r));
-      const open = prs.find((p) => p.state === "OPEN");
-      return open ? otherTargetText(open, r.baseBranch, nameOf(r)) : null;
+      const provider = (await deps.settings.provider()) as ForgeProvider;
+      return await twinIn(r, r.baseBranch, await provider.pullRequestsFrom(r.project, r.repo, r.branch));
     } catch (e) {
       log(`Cannot read the PRs from ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
-      return strict ? unreadText(r.branch, nameOf(r)) : null;
+      return strict ? { text: unreadText(r.branch, nameOf(r)), pr: null, done: false } : null;
     }
+  }
+
+  // AC-PRG119: the newest PR into the target ended at the pushed commit, or it merged the commit that the branch has now. AC-PRG126: an open
+  // PR of the branch goes into another target. null for an open PR into the target, because the callers link it. prs: the newest first.
+  async function twinIn(r: PrRow, to: string, prs: readonly PullRequest[]): Promise<Twin | null> {
+    const into = prs.filter((p) => p.targetBranch === to);
+    if (into.some((p) => p.state === "OPEN")) return null;
+    const last = into[0];
+    const merged = last?.state === "MERGED";
+    if (last && (last.sourceHead === r.pushed || (merged && last.sourceHead === (await headOf(r)))))
+      return { text: endedAtText(last, nameOf(r)), pr: last, done: merged && last.sourceHead === r.pushed };
+    const open = prs.find((p) => p.state === "OPEN");
+    return open ? { text: otherTargetText(open, to, nameOf(r)), pr: open, done: false } : null;
   }
 
   const headOf = async (r: PrRow) =>
@@ -1087,7 +1100,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       // The last read before the create, because somebody can end the PR of the branch during the slower ones. No other await may come
       // between it and the create, so the check for a Stop comes after it.
       const twin = off ? null : await twinOf(fresh(db, id, partId).rows.find((x) => x.taskRepo === taskRepo) as PrRow, !!grant);
-      const other = grant ? (off ?? twin) : null;
+      const done = twin?.done ? twin.pr : null;
+      const other = grant ? (off ?? (done ? null : (twin?.text ?? null))) : null;
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
       const why = halted() ? STOPPED_OPENING : other;
@@ -1098,13 +1112,13 @@ export function createPrOpener(deps: OpenPrDeps) {
         return;
       }
       if (!takesCreate(r)) continue;
-      if (twin) {
-        refuse(db, id, partId, twin, r);
+      if (twin && !done) {
+        refuse(db, id, partId, twin.text, r);
         continue;
       }
       const step = insertStep(db, { task: id, part: partId, kind: "pr", item: nameOf(r) }, now());
       // Before the create, so an app end or a lost answer keeps it.
-      if (grant) patchStep(db, step, { byApp: true });
+      if (grant && !done) patchStep(db, step, { byApp: true });
       changed(id);
       try {
         if (!provider) throw new Error("Configure the Bitbucket URL and token first.");
@@ -1114,13 +1128,15 @@ export function createPrOpener(deps: OpenPrDeps) {
         const others = rows
           .filter((o) => o !== r && o.remotePr !== null)
           .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: urls.get(o.taskRepo) }));
-        const res = await provider.createPullRequest(r.project, r.repo, {
-          title: text.title,
-          description: withRelated(text.description, others),
-          from: r.branch,
-          to: r.baseBranch,
-          reviewers: own?.reviewers ?? [],
-        });
+        const res: CreateResult = done
+          ? { status: "exists", pr: done }
+          : await provider.createPullRequest(r.project, r.repo, {
+              title: text.title,
+              description: withRelated(text.description, others),
+              from: r.branch,
+              to: r.baseBranch,
+              reviewers: own?.reviewers ?? [],
+            });
         if (res.pr.webUrl) urls.set(r.taskRepo, res.pr.webUrl);
         const created = createdOf(res, r.head as string, r);
         claim(db, r, step, res);
@@ -1128,6 +1144,8 @@ export function createPrOpener(deps: OpenPrDeps) {
         opened++;
         if (r.role === "main") linkMain(db, t, part, created, step);
         else linkSub(db, id, r, created, step);
+        // The sync reads a PR that it knows as merged only when it gets the ID.
+        if (done) void deps.syncNow(fresh(db, id, partId).rows.find((x) => x.taskRepo === taskRepo)?.pr as number);
       } catch (e) {
         log(`Task ${id}: the PR create of ${r.branch} in ${nameOf(r)} failed: ${noUrl((e as Error).message)}`);
         const error = provider ? await createFailed(e, r) : (e as Error).message;
@@ -1240,7 +1258,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       }
     for (const r of listed) {
       const pr = read.get(r.taskRepo);
-      if (r.state !== "pr_open" || !pr || theirs.has(r.taskRepo)) continue;
+      if (r.state !== "pr_open" || pr?.state !== "OPEN" || theirs.has(r.taskRepo)) continue;
       const others = listed
         .filter((o) => o !== r)
         .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: read.get(o.taskRepo)?.webUrl ?? urls.get(o.taskRepo) }));
@@ -1671,11 +1689,14 @@ export function createPrOpener(deps: OpenPrDeps) {
         void deps.syncNow();
         return fail(409, `PR #${ref.id} is declined on Bitbucket now. Click again to open it again and move it.`);
       }
+      const prs = (await provider.pullRequestsFrom(t.project, t.repo, part.branch)).filter((p) => p.ref.id !== ref.id);
+      const row = fresh(db, t.id, part.id).rows.find((x) => x.role === "main") as PrRow;
+      // AC-PRG130: the rules of a create also hold here.
+      const twin = pr.state === "MERGED" ? null : await twinIn(row, to, prs);
+      if (twin?.pr?.state === "MERGED") return fail(409, twin.text);
       if (pr.state === "DECLINED") {
         // AC-PRG128: an earlier click can have opened a PR and lost the answer.
-        const open = (await provider.pullRequestsFrom(t.project, t.repo, part.branch)).find(
-          (p) => p.state === "OPEN" && p.targetBranch === to,
-        );
+        const open = prs.find((p) => p.state === "OPEN" && p.targetBranch === to);
         const stop = halted();
         if (stop) return stop;
         if (open) return link({ status: "exists", pr: open });
@@ -1692,6 +1713,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         return fail(409, mergedText(pr, to));
       }
       if (pr.state === "DECLINED") {
+        if (twin) return fail(409, twin.text);
         const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
         const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
         const reviewers = pr.reviewers.map((r) => r.login);

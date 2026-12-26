@@ -19,6 +19,8 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
+import { createSyncEngine } from "../../src/server/sync/engine";
+import { startable, syncParts } from "../../src/server/tasks/gates";
 import { createLoop } from "../../src/server/tasks/loop";
 import { partStepFile, renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
@@ -141,7 +143,8 @@ function noForce(pushes: string[][], before: Map<string, string> = new Map()) {
 
 // A task ABC-10 with built parts A (ord 1, open into main) and B (ord 2, on top of A). openB: B has its PR into A's branch. C (ord 3)
 // waits for B.
-async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {}) {
+// openA: false: part A waits for its PR, and part B is planned.
+async function setup(o: { openA?: boolean; openB?: boolean; seq?: Record<string, unknown[]> } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-st4-")));
   dirs.push(root);
   const r = await taskRemote(root);
@@ -256,13 +259,13 @@ async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {
   await write(wa, { "src/a.txt": lines("a3"), "src/only-a.txt": "a\n" });
   const aHead = (await commitStep(wa, "ABC-11: Add a", WHO, ["src/a.txt", "src/only-a.txt"])) as string;
   built(pA, aHead, base);
-  await open(pA);
+  if (o.openA !== false) await open(pA);
   // Part B starts from the pushed head of A, changes line 3 of src/a.txt, and adds src/b.txt.
   const wb = await wt(2, B, aHead);
   await write(wb, { "src/a.txt": lines("b3"), "src/b.txt": "b\n" });
   const bHead = (await commitStep(wb, "ABC-12: Add b", WHO, ["src/a.txt", "src/b.txt"])) as string;
-  built(pB, bHead, aHead);
-  if (o.openB !== false) await open(pB);
+  if (o.openA !== false) built(pB, bHead, aHead);
+  if (o.openA !== false && o.openB !== false) await open(pB);
 
   const cache = cachePath(longPath(dataDir), { project: "PROJ", repo: "repo", id: task });
   const cacheGit = async (args: string[]) => (await git([`--git-dir=${cache}`, ...args], { env: gitSetup(longPath(dataDir)).env })).trim();
@@ -723,6 +726,115 @@ describe("Push and move when the PR on the server is not as the app shows it", (
     },
     SLOW,
   );
+
+  // A colleague opens a PR from the branch of a part by hand.
+  const byHand = async (s: S, from: string, to: string) => {
+    const url = `${s.w.path}/pull-requests`;
+    const body = JSON.stringify({ title: "By hand", fromRef: { id: `refs/heads/${from}` }, toRef: { id: `refs/heads/${to}` } });
+    await (s.fake.routes[key("POST", url)] as (r: Request) => Promise<Reply>)(new Request(`${s.fake.url}${url}`, { method: "POST", body }));
+    return [...s.w.prs.values()].at(-1) as Pr;
+  };
+
+  for (const own of ["open", "declined"])
+    test(
+      `AC-PRG130: a colleague merged another PR of the branch into the target, and the PR of the app is ${own}: nothing moves, and a new commit goes on`,
+      async () => {
+        const { s, pr } = await declined();
+        if (own === "open") {
+          pr.state = "OPEN";
+          s.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: s.pB });
+        }
+        const hand = await byHand(s, B, "main");
+        await forgeMerge(s.r, { target: "main", source: B, squash: own === "open" });
+        hand.state = "MERGED";
+        const before = ofB(s);
+        const writes = s.w.writes.length;
+        expect(await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).toMatchObject({
+          status: 409,
+          error: `PR #${hand.id} of PROJ/repo merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`,
+        });
+        expect([ofB(s), s.w.writes.length]).toEqual([before, writes]);
+        await newCommit(s, s.pB, 2, B, { "src/b.txt": "b2\n" });
+        expect((await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).status).toBe(202);
+        expect([pr.state, pr.toRef.id]).toEqual(["OPEN", "refs/heads/main"]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-PRG130: Bitbucket refuses to open the declined PR, and the branch has an open PR into another branch: no new PR opens",
+    async () => {
+      const { s, pr } = await declined();
+      const hand = await byHand(s, B, "release");
+      s.fake.routes[key("POST", `${s.w.path}/pull-requests/${pr.id}/reopen`)] = { status: 409, body: { errors: [{ message: "No." }] } };
+      const before = ofB(s);
+      expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({
+        status: 409,
+        error: `PR #${hand.id} of PROJ/repo is open from the same branch into release, so the app opened no PR into main. Change its target to main on Bitbucket, or open a PR into main there. Then try again.`,
+      });
+      expect(ofB(s)).toEqual(before);
+    },
+    SLOW,
+  );
+
+  for (const who of ["the app", "a person", "a person, who deleted the branch,"])
+    test(
+      `AC-PRG119: the PR that ${who} opened merged the pushed commit before the click: the click links it, the sync ends the part, and part 2 starts`,
+      async () => {
+        const s = await setup({ openA: false });
+        const url = key("POST", `${s.w.path}/pull-requests`);
+        const list = key("GET", `${s.w.path}/pull-requests`);
+        const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+        const get = s.fake.routes[list] as NonNullable<(typeof s.fake.routes)[string]>;
+        const row = () => taskDto(s.db, s.t()).prs.find((r) => r.part === s.pA) as TaskPrDto;
+        const grant = { heads: new Map([[row().taskRepo, row().head as string]]), holds: () => true, stopped: () => false };
+        const rows = [{ taskRepo: row().taskRepo, reviewers: [] as string[] }];
+        // The answer of the create of the PR grant gets lost, or the server refuses the create of a click.
+        s.fake.routes[url] = async (req) => {
+          if (who !== "the app") return { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+          await post(req);
+          s.fake.routes[list] = { status: 503, body: { errors: [{ message: "Busy" }] } };
+          return { status: 503, body: { errors: [{ message: "Busy" }] } };
+        };
+        await s.prs.openRows(s.db, s.task, s.pA, { ...version(s), rows }, who === "the app" ? grant : undefined);
+        await s.prs.idle(s.task);
+        expect(row()).toMatchObject({ state: "failed", pushed: s.aHead, remotePr: null });
+        s.fake.routes[url] = post;
+        s.fake.routes[list] = get;
+        const pr = who === "the app" ? ([...s.w.prs.values()].at(-1) as Pr) : await byHand(s, A, "main");
+        const m = await forgeMerge(s.r, { target: "main", source: A, squash: false });
+        s.w.merge(pr.id, { activity: m.commit, parents: m.parents });
+        if (who.includes("deleted")) await s.r.g(["update-ref", "-d", `refs/heads/${A}`]);
+        expect(startable(s.db, s.task)).toBe(false);
+
+        const writes = s.w.writes.length;
+        // For the PR of a person, the PR grant clicks. It does not claim that PR.
+        // The last case clicks on the route of one PR.
+        if (who.includes("deleted")) expect((await s.prs.open(s.db, s.task, s.pA, { ...version(s), reviewers: [] })).status).toBe(200);
+        else await s.prs.openRows(s.db, s.task, s.pA, { ...version(s), rows }, who === "a person" ? grant : undefined);
+        await s.prs.idle(s.task);
+        expect([row().remotePr, s.w.writes.length]).toEqual([pr.id, writes]);
+        expect(
+          s
+            .steps()
+            .filter((x) => x.kind === "pr")
+            .at(-1),
+        ).toMatchObject({ state: "ok", detail: who === "the app" ? { byApp: true } : {} });
+        if (who !== "the app") expect(s.steps().some((x) => x.kind === "pr" && x.detail.byApp)).toBe(false);
+        // The sync reads this PR also when it knows it as merged.
+        expect(s.syncs).toContain(s.part(s.pA).pr as number);
+
+        s.fake.routes[key("GET", "/rest/api/1.0/dashboard/pull-requests")] = {
+          status: 200,
+          body: { values: [], size: 0, limit: 50, start: 0, isLastPage: true },
+        };
+        const sync = createSyncEngine({ settings: s.settings, live: s.live });
+        sync.onTaskPrs((prs) => void syncParts(s.db, prs));
+        await sync.syncNow(s.part(s.pA).pr as number);
+        expect([s.part(s.pA).state, startable(s.db, s.task)]).toEqual(["merged", true]);
+      },
+      SLOW,
+    );
 
   for (const how of ["open", "declined"])
     test(

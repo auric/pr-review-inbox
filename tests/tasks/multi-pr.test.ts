@@ -443,7 +443,9 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const post = s.fake.routes[key("POST", path)] as (req: Request) => Promise<Reply>;
       const body = JSON.stringify({ title: "By hand", fromRef: { id: REF }, toRef: { id: "refs/heads/main" } });
       await post(new Request(`${s.fake.url}${path}`, { method: "POST", body }));
-      const pr = [...(s.m.forges.app?.prs.values() ?? [])][0] as { id: number; state: string };
+      const pr = [...(s.m.forges.app?.prs.values() ?? [])][0] as { id: number; state: string; fromRef: { latestCommit: string } };
+      // The PR ends at a commit that the app does not have. The click takes a PR that merged the pushed commit (AC-PRG119).
+      pr.fromRef.latestCommit = "e".repeat(40);
       const tip = await g(s.m.app, "rev-parse", REF);
       const squash = await g(s.m.app, "commit-tree", `${tip}^{tree}`, "-p", "refs/heads/main", "-m", "Squash");
       await g(s.m.app, "update-ref", "refs/heads/main", squash);
@@ -458,23 +460,23 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       };
       const merged = `PR #${pr.id} from the branch ${BRANCH} of PROJ/app is merged, and the server does not have that branch any more. If the change is complete, close the task. If not, bring the branch back, then try again.`;
       const other = `PR #${pr.id} uses the branch ${BRANCH} of PROJ/app, but the server does not have that branch any more. Bring the branch back, then try again.`;
-      await refused(merged, 1);
+      await refused(merged, 2);
       pr.state = "OPEN";
-      await refused(other, 1);
+      await refused(other, 2);
       // The app cannot read the PRs.
       const list = s.fake.routes[key("GET", path)] as NonNullable<(typeof s.fake.routes)[string]>;
       s.fake.routes[key("GET", path)] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
       await refused(
         `The server does not have the branch ${BRANCH} of PROJ/app any more, and the app could not read its PRs. Try again, or bring the branch back.`,
-        1,
+        2,
       );
       s.fake.routes[key("GET", path)] = list;
-      // A PR that the app tracks needs no request.
+      // A PR that the app tracks needs no second request.
       const { id } = s.db
         .query(`INSERT INTO pull_request (project, repo, pr_id, source_branch, target_branch, state)
           VALUES ('PROJ', 'app', $pr, $branch, 'main', 'MERGED') RETURNING id`)
         .get({ pr: pr.id, branch: BRANCH }) as { id: number };
-      await refused(merged, 0);
+      await refused(merged, 1);
       s.db.query("DELETE FROM pull_request WHERE id = $id").run({ id });
       // The way on: the branch is back, and the app takes the open PR.
       await g(s.m.app, "update-ref", REF, tip);
@@ -706,12 +708,13 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       lib.state = "MERGED";
       await squash(s.m.lib);
       const DECLINED = `PR #${app.id} of PROJ/app has this commit and is declined. Open it again on Bitbucket, then try again.`;
-      const MERGED = `PR #${lib.id} of PROJ/lib merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`;
       expect((await click(["lib", "app"])).status).toBe(202);
+      // The merged PR holds the pushed commit, so the row takes it, and nobody edits its text.
       expect(dto(s).prs.map((r) => [r.error, r.remotePr])).toEqual([
-        [MERGED, null],
+        [null, lib.id],
         [DECLINED, null],
       ]);
+      expect(s.m.forges.lib?.writes.filter((x) => x.method === "PUT")).toEqual([]);
       // The PR grant waits too.
       await click(["app"], grantOf(s));
       expect([rowOf(dto(s), "app").error, openPrs(s, "app"), openPrs(s, "lib")]).toEqual([DECLINED, 0, 0]);
@@ -727,10 +730,6 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       app.state = "OPEN";
       expect((await click(["app"])).status).toBe(202);
       expect(rowOf(dto(s), "app")).toMatchObject({ state: "pr_open", remotePr: app.id });
-      // A new commit gets a new PR.
-      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
-      expect((await click(["lib"])).status).toBe(202);
-      expect([rowOf(dto(s), "lib").state, openPrs(s, "lib")]).toEqual(["pr_open", 1]);
     },
     SLOW,
   );
@@ -795,6 +794,45 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         status: 409,
         error: `The app pushed a commit to ${BRANCH} of PROJ/lib that the task does not have now. "Undo the update" can be the cause. Get that commit first.`,
       });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG127: an update after a push that arrived late merges, so the next click goes on",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const late = holdPush();
+      await click(["lib"]).finally(late);
+      // The push of app did not start.
+      expect(await update(s)).toEqual(["merge", "rebase"]);
+      expect((await click(["lib", "app"])).status).toBe(202);
+      expect(dto(s).prs.map((r) => r.state)).toEqual(["pr_open", "pr_open"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG127: a commit of the app that the task does not have, on a branch without a PR: the click works after the user deleted the branch",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = block(s, "lib");
+      await click(["lib"]);
+      free();
+      await update(s);
+      const late = holdPush();
+      await click(["lib"]).finally(late);
+      expect((await undo(s)).status).toBe(200);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      expect(await click(["lib"])).toMatchObject({
+        status: 409,
+        error: `The app pushed a commit to ${BRANCH} of PROJ/lib that the task does not have now. "Undo the update" can be the cause. Get that commit first. If nobody needs it, delete that branch on the server, then try again.`,
+      });
+      await g(s.m.lib, "update-ref", "-d", REF);
+      expect((await click(["lib"])).status).toBe(202);
+      expect(rowOf(dto(s), "lib").state).toBe("pr_open");
     },
     SLOW,
   );

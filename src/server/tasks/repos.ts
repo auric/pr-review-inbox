@@ -564,11 +564,12 @@ export type UpdateRepo = {
   theirs: { branch: string; pushed: string } | null;
 };
 
-// AC-PRG118: a push of the repository got no answer, so its commits can be on the server.
-const lostPush = (db: Database, part: number, r: { project: string | null; repo: string | null }, main = false): boolean =>
+// AC-PRG118, AC-PRG127: a push of the repository got no answer, or it failed and can still arrive. So its commits can be on the server.
+const sentPush = (db: Database, part: number, r: { project: string | null; repo: string | null }, main = false): boolean =>
   !!db
     .query(
-      `SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND json_extract(detail_json, '$.lost') = 1
+      `SELECT 1 FROM task_step WHERE part = $part AND kind = 'push'
+      AND (json_extract(detail_json, '$.lost') = 1 OR (state = 'failed' AND json_extract(detail_json, '$.sent') IS NOT NULL))
       AND (item = $name OR ($main AND item = (SELECT branch FROM task_part WHERE id = $part))) LIMIT 1`,
     )
     .get({ part, name: `${r.project}/${r.repo}`, main });
@@ -626,7 +627,7 @@ export function updateRepos(
       base: row.base_branch,
       baseCommit: pr.base_commit,
       head: pr.head,
-      published: pr.pushed !== null || lostPush(db, part.id, row),
+      published: pr.pushed !== null || sentPush(db, part.id, row),
       theirs: theirs(pr.branch, pr.pushed, pr.state === "declined" && pr.pushed === pr.head),
     });
   }
@@ -641,7 +642,7 @@ export function updateRepos(
       base: own?.base ?? t.target_branch,
       baseCommit,
       head: part.head,
-      published: part.pushed !== null || lostPush(db, part.id, t, true),
+      published: part.pushed !== null || sentPush(db, part.id, t, true),
       theirs: theirs(part.branch, part.pushed, PART_PR[part.state] !== undefined),
     });
   return out;

@@ -509,17 +509,17 @@ A colleague can push to the branch of your task. The next push then stops with "
 3. In More, click "Run the checks again". A task without a check command does not have this item. Click "Run setup again" instead. Without a setup command too, first add a check command with "Commands of this task".
 4. Push again.
 
-When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. The message then names the pull request and says what to do.
+When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. When that pull request merged the same commits, the app uses it. Otherwise, the message names the pull request and says what to do.
 
 When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
 
 When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again.
 
-When a pull request with the same commits merged or was declined, the app opens no second one. Open a declined pull request again on the server, then click again. The app then uses it.
+When a pull request with the same commits merged or was declined, the app opens no second one. It uses the merged pull request, and the part counts as merged. Open a declined pull request again on the server, then click again. The app then uses it.
 
 When a pull request from the same branch is open into another branch, the app opens no second one. Change its target on the server, then click again. If you want both, open the second one on the server, then click again. The app then uses the one into its target.
 
-When the message says that the app pushed a commit that the task does not have now, take that commit in with the steps above.
+When the message says that the app pushed a commit that the task does not have now, take that commit in with the steps above. If nobody needs it and no pull request is open from that branch, delete the branch on the server, then push again.
 
 When somebody moved the branch back to an older commit, your next push sends the newer commits again. A line under the status then tells you. If a colleague took the commits back on purpose, ask them before you merge the pull request.
 
