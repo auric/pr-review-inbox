@@ -1056,6 +1056,9 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       await until(() => existsSync(notes2));
       // Hold, then Skip: the patch keeps the work, and the worktree entry of part 2 goes from the cache.
       expect(loop.hold(s.db, s.task, s.p2, v()).status).toBe(200);
+      // spec.md AC-PRG141: the Skip moves a file of the user beside repo/. The end of the run also moves one, so it must be over.
+      await until(() => !open(s.p2));
+      writeFileSync(join(dirname((await s.wt(s.p1)).dir), "part-2", "mine.txt"), "mine\n");
       expect((await once(() => loop.skip(s.db, s.task, s.p2, v()))).status).toBe(200);
       expect([s.part(s.p2).state, existsSync(join(dirname((await s.wt(s.p1)).dir), "part-2"))]).toEqual(["abandoned", false]);
       const last = s.db.query("SELECT id, detail_json FROM task_step WHERE part = $part ORDER BY id DESC LIMIT 1").get({ part: s.p2 }) as {
@@ -1064,6 +1067,11 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       };
       const patch = JSON.parse(last.detail_json).patch as string;
       expect(patch).toBe(`${last.id}.patch`);
+      const files = join(dirname(patchFile(join(s.root, "data"), s.db, s.task, last.id)), `${last.id}.files`);
+      expect([readFileSync(join(files, "mine.txt"), "utf8"), last.detail_json.includes("The app moved mine.txt from ")]).toEqual([
+        "mine\n",
+        true,
+      ]);
       expect(readFileSync(join(dirname(patchFile(join(s.root, "data"), s.db, s.task, last.id)), patch), "utf8")).toContain("kept");
       // Part 1 ran one step the whole time. Its Hold ends it, and its check of fix F finds no change of Claude.
       expect(runsOf(1)).toBe(1);

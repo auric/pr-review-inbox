@@ -215,6 +215,8 @@ After an app restart, each part that worked waits with "Needs you: the app resta
 
 After a step changed a path that Claude may not change, the app undoes only that file and keeps the other work. Continue goes on from there.
 
+Keep your own files out of the task folder beside `repo`. After the next step of Claude, the app moves them to the patches folder of the task and waits. The view names the new place.
+
 ### Files from Claude
 
 - A long command output can go to the ./scratch folder of the part.
@@ -557,7 +559,7 @@ How the update works:
 - A file that is too large for a patch goes to a folder beside the patches. The view names the folder. On Windows, a file with a reserved name, such as `nul`, goes there too.
 - A link that you put in the place of a tracked folder or file goes, and the tracked files come back. The files behind the link stay as they are. The view names the link and its target.
 - The update, its Undo, and Stop delete no work of yours without a copy. This includes files that git ignores and staged changes. The view names each patch.
-- A git repository of its own in the folder moves to the patches folder. The view names its new place.
+- A git repository of its own in the folder moves to the patches folder. The view names its new place. This includes a `.git` folder that you made in the task folder itself.
 - When the new commits add a file with the name of a file that git ignores, the update stops. The text names the files and the folder.
 - When a conflict marker stays, or Claude cannot resolve a file, the update stops and says "The branch is as it was." with "Try again".
 - To go on without the update, click "Leave it" in More. While the task still builds, click "Stop" in More, then "Continue".

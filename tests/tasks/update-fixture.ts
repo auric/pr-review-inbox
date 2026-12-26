@@ -317,13 +317,21 @@ export async function builtTask(o: Setup = {}) {
 // appBase; lib takes its default branch main. One commit changes src/feature.ts in app and lib.c in lib, with the parent gitlink.
 // forge: the fake Bitbucket is the configured server. other: a second editable submodule PROJ/other at other/, which the commit also
 // changes. "late": the commit leaves it as it is, and a later commitMore can change it.
-export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string; forge?: boolean; other?: boolean | "late" } = {}) {
+export async function multiTask(
+  o: {
+    seq?: FakeScenario["seq"];
+    appBase?: string;
+    forge?: boolean;
+    other?: boolean | "late";
+    multi?: Parameters<typeof multiRepo>[2];
+  } = {},
+) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-tu1m-")));
   dirs.push(root);
   const fake = startFakeBitbucket();
   cleanups.push(() => fake.stop());
   const other = o.other ? await bareRepo(root, "other", { "other.c": "int other;\n" }) : null;
-  const m = await multiRepo(root, fake, other ? { extraLinks: { other: other.base }, extraModules: { other: "../other.git" } } : {});
+  const m = await multiRepo(root, fake, other ? { extraLinks: { other: other.base }, extraModules: { other: "../other.git" } } : o.multi);
   if (other) {
     m.remotes.other = other.remote;
     m.forges.other = repoWrites(fake, "PROJ", "other", { remote: other });

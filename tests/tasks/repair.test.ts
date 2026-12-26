@@ -5,7 +5,7 @@
 // or check. The run has no Edit and no Write tool, and the app puts back each tracked file that it changed. The outcomes follow the
 // order of section 5.2. The fake CLI writes the files, and bun scripts stand in for the approved commands.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
@@ -25,7 +25,7 @@ import { ignoredSnapshot, patchFile } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import type { TaskBlocked, TaskCommand } from "../../src/shared/task";
 import { echoImplement } from "../support/fake-claude";
-import { type Call, cleanupAll, MAX_TURNS, SLOW, type Step, setup, TEST_FILE, TICK, TODO, WORKS } from "./loop-fixture";
+import { type Call, cleanupAll, MAX_TURNS, SLOW, type Step, setup, TEST_FILE, TICK, TODO, until, WORKS } from "./loop-fixture";
 
 for (const m of ["loop", "implement", "tasks", "proposals"])
   console.log(`repair.test.ts imported from ${Bun.resolveSync(`../../src/server/tasks/${m}`, import.meta.dir)}`);
@@ -938,3 +938,38 @@ describe("command changes of a repair run (fix-setup-checks.md part C2)", () => 
     SLOW,
   );
 });
+
+// spec.md AC-PRG142. during: the user makes the link while the run works, so the copies from before the run come back to the worktree.
+for (const when of ["before", "during"])
+  test(
+    `AC-PRG142: a repair run writes nothing in the target of a link that the user made ${when} the run`,
+    async () => {
+      const s = await setup({
+        mode: "red",
+        main: { "docs/a.md": "a\n", "docs/b.md": "b\n" },
+        seq: { "implement:repair": [{ implement: result(), delayMs: 4000 }] },
+      });
+      await s.build();
+      const { repo } = await s.wt();
+      const own = join(s.root, "own-docs");
+      const link = () => {
+        renameSync(join(repo, "docs"), own);
+        symlinkSync(own, join(repo, "docs"), "junction");
+      };
+      if (when === "before") link();
+      else writeFileSync(join(repo, "docs", "b.md"), "work of the part\n");
+      const n = s.runCalls().length;
+      expect(ask(s)).toMatchObject({ status: 202 });
+      await until(() => s.runCalls().length > n);
+      if (when === "during") link();
+      writeFileSync(join(own, "a.md"), "my edit\n");
+      await s.loop.idle(s.task);
+      const mine = when === "before" ? "b\n" : "work of the part\n";
+      expect([readFileSync(join(own, "a.md"), "utf8"), readFileSync(join(own, "b.md"), "utf8")]).toEqual(["my edit\n", mine]);
+      // The folder is a real one again, with every file.
+      expect([lstatSync(join(repo, "docs")).isSymbolicLink(), readdirSync(join(repo, "docs"))]).toEqual([false, ["a.md", "b.md"]]);
+      expect([readFileSync(join(repo, "docs", "a.md"), "utf8"), readFileSync(join(repo, "docs", "b.md"), "utf8")]).toEqual(["a\n", mine]);
+      expect(detail(repairs(s)[0] as Step).notes.join(" ")).toContain(`It points to "${own}", and the files there stay.`);
+    },
+    SLOW,
+  );

@@ -229,17 +229,17 @@ The checks stay as they are. The undo touches only the problem paths. The app fi
 |---|---|---|
 | A tracked file at a denied, hidden, or unlisted CI path | The whole worktree goes back to the step start | `git checkout HEAD -- <path>` for that path only |
 | A new file at such a path | git clean of everything | Delete that file only |
-| A link | Remove the links, then reset | Remove that link only |
+| A link | Remove the links, then reset | Remove that link only, and bring back the tracked files at its place |
 | A nested repository | Reset, then `clean -ffd` | Remove that folder only |
-| A file outside repo/ | Remove it, then reset | Remove it only. ./scratch and the small card are skipped. |
+| A file or a folder outside repo/ | Move it to the patches folder, then reset | Move it to the patches folder only (spec.md AC-PRG141). ./scratch, ./out, and the small card are skipped. |
 | A changed file that git ignores | Remove the whole worktree | Delete those files only, and delete the setup mark, so setup runs before the next run |
 | A change in a repository with access read or none | Reset every tree | Reset that repository only |
-| The git link | Restore it, then reset | Restore it only |
+| The git link | Restore it, then reset | Restore it only. A .git folder in its place moves to the patches folder. |
 | Git state (refs, cache config) | Restore it, then reset the worktree | Restore it, and keep the files (needs approval, section 3 item 3) |
 
 - After the undo, the app runs the path check again. A problem that is still there takes the old full reset, with the patch.
 - When the second check is clean, the run sets checked, and the other work stays.
-- The part waits with "Needs you: Claude changed <path>, which a task may not change. The app undid that file and kept the other work." The primary button is Continue. The next run starts a fresh session (guard rule 4).
+- The part waits with "Needs you: Claude changed <path>, which a task may not change. The app undid that file and kept the other work." For a path outside repo/, the text is "Needs you: Claude or you changed <path>, outside the folder repo. The app moved it to the patches folder and kept the other work." The primary button is Continue. The next run starts a fresh session (guard rule 4).
 
 **Git snapshot of a run (build-redesign.md WP-R6)**
 
@@ -481,7 +481,7 @@ Each item gives the line now and the new wording.
 1. **BRIEF.md:237, principle 1.** Now: "Human gate: nothing goes to the code host without an explicit user action." Add: "One tick in the push confirm of a task part allows up to N pushes of red-build fixes for that part only (spec.md section 6.28)."
 2. **BRIEF.md:241, principle 5.** Now: "No automatic retry after a usage limit. A task loop takes a run slot for each Claude step and frees it between steps." New: "No automatic retry after a usage limit, except the setting 'Resume by itself after a usage limit', which is off by default. With it, a part session of a task resumes once at the reset time that the CLI reports. A task loop takes a run slot for each run of a part session and frees it between runs."
 3. **BRIEF.md:156, git state.** Now: "On a change, it restores them, saves the patch, resets the worktree to the step start, and waits". New: "On a change, it restores them, saves the patch, keeps the files that pass the path check, and waits with 'Needs you: the git state changed during the run, by Claude or by you. The app restored it.' The next run starts a new session." (Recommended; question Q4.)
-4. **BRIEF.md:155.** Now: "After each Claude step, the app runs git status. A denied path (Denied paths, section 7), a link, or a path outside repo/ fails the step. The app saves the changes as a patch, then resets the worktree to the last commit." New: "After each run of a part session, the app runs git status. A denied path, a link, or a path outside repo/ fails the run. The app saves a patch of those paths and undoes only them. The other work stays. A problem that the undo cannot clear resets the worktree to the last commit."
+4. **BRIEF.md:155.** Now: "After each Claude step, the app runs git status. A denied path (Denied paths, section 7), a link, or a path outside repo/ fails the step. The app saves the changes as a patch, then resets the worktree to the last commit." New: "After each run of a part session, the app runs git status. A denied path, a link, or a path outside repo/ fails the run. The app saves a patch of those paths and undoes only them. No patch can hold a path outside repo/, so that path moves to the patches folder. The other work stays. A problem that the undo cannot clear resets the worktree to the last commit."
 5. **BRIEF.md:157.** Now: "The tests, implement, fix, and instruct steps also get the Bash tool when". New: "The build, fix, and message runs of a part session also get the Bash tool when". Then: "The interview, spec, resolve, critic, and own review runs never get it."
 6. **BRIEF.md:162.** After "the user's look at each PR before the push", add: ", except the red-build fixes that the user ticked for a part".
 7. **BRIEF.md:175.** After "go to Bitbucket only on a click", add: "One exception: the red-build fixes that the user ticked in the push confirm of a part. They push at most N fast-forward fix commits to that part branch. Each push follows green app checks and keeps the lease rules."

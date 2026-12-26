@@ -298,16 +298,13 @@ export function gitFileOk(wt: Pick<Worktree, "repo" | "admin">) {
   }
 }
 
-// Writes repo/.git again as the link to the git folder. What is in its place goes first. A link in the place of the worktree folder goes
-// before that, and the files of the index come back: the .git in its target is the one of another repository.
+// Writes repo/.git again as the link to the git folder. What is in its place goes first (dropGit). A link in the place of the worktree
+// folder goes before that, and the files of the index come back: the .git in its target is the one of another repository.
 export async function restoreGitLink(wt: Worktree, say: Say = log) {
   const links = linksOn(wt.dir, relative(wt.dir, wt.repo).replaceAll("\\", "/"));
   for (const l of links) if (statOf(join(wt.dir, l))) dropLink(wt.dir, l, say);
   const p = join(wt.repo, ".git");
-  const st = lstatSync(p, { throwIfNoEntry: false });
-  // A link goes without a walk, so its target stays.
-  if (st?.isDirectory() && !st.isSymbolicLink()) await removePath(p);
-  else if (st) await rm(p, { force: true });
+  await dropGit(wt, say);
   // A step can delete the folder of a submodule worktree.
   mkdirSync(wt.repo, { recursive: true });
   // Node fs.symlink: the type applies on Windows only. A junction needs no privilege and holds an absolute target.
@@ -315,6 +312,20 @@ export async function restoreGitLink(wt: Worktree, say: Say = log) {
   if (!links.length) return;
   await wtGit(wt, ["checkout-index", "-q", "-a"]);
   await wtGit(wt, ["sparse-checkout", "reapply"]);
+}
+
+// spec.md AC-PRG144: takes away what is in the place of the git link. A link goes without its target. gitrepository-layout(5): a .git
+// file holds only the path of a repository. A .git folder can hold commits of the user, so it moves to the patches folder.
+export async function dropGit(wt: Worktree, say: Say) {
+  const p = join(wt.repo, ".git");
+  const st = statOf(p);
+  if (!st) return;
+  if (!st.isDirectory()) return rm(p, { force: true });
+  const to = join(filesOf(freePatch(join(dirname(wt.dir), "patches", `${basename(wt.dir)}.patch`))), ".git");
+  await moveAside(p, to).catch((e) => {
+    throw copyFailed(e, wt.repo);
+  });
+  say(`The app moved the .git folder of "${wt.repo}" to "${to}", because the app needs its own .git there. No commit in it is lost.`);
 }
 
 // The hooks folder of a part (fix-setup-checks.md section 3.3). A project hook that a build writes to repo/.git/hooks lands here.
@@ -371,7 +382,7 @@ export function clearHooks(dataDir: string, dir: string): string[] {
 // fix-setup-checks.md section 3.2: an absolute commondir, the hooks folder, the worktree config, then the link. Through the link, the
 // relative commondir that git writes names a folder of the part (gate G-FS1). Each write runs only when its value differs, because a
 // git call in the worktree can read the file at the same time.
-async function linkGitFolder(wt: Worktree) {
+async function linkGitFolder(wt: Worktree, say: Say) {
   const commondir = join(wt.admin, "commondir");
   const common = `${wt.cache.replaceAll("\\", "/")}\n`;
   if (!existsSync(commondir) || readFileSync(commondir, "utf8") !== common) writeFileSync(commondir, common);
@@ -387,7 +398,7 @@ async function linkGitFolder(wt: Worktree) {
   const now = new Set(list.split("\0"));
   for (const [k, v] of worktreeConfig(hooksDir(wt)))
     if (!now.has(`${k.toLowerCase()}\n${v}`)) await wtGit(wt, ["config", "--worktree", k, v]);
-  if (!gitLinkOk(wt)) await restoreGitLink(wt);
+  if (!gitLinkOk(wt)) await restoreGitLink(wt, say);
 }
 
 // fix-setup-checks.md section 3.3: the hooks folder that older versions shared between all parts goes. An empty file takes its path,
@@ -460,26 +471,30 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     const admin = existsSync(repo) ? adminOf(cache, repo) : null;
     const wt = admin && { dir, repo, context, admin, cache, branch, env };
     const head = wt ? (await wtGit(wt, ["symbolic-ref", "-q", "HEAD"]).catch(() => "")).trim() : "";
-    if (!wt || head !== (i.detach ? "" : `refs/heads/${branch}`)) throw new OffBranch(i);
+    if (!wt || !existsSync(join(wt.admin, "index")) || head !== (i.detach ? "" : `refs/heads/${branch}`)) throw new OffBranch(i);
     return wt;
   }
   mkdirSync(context, { recursive: true });
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
   const patch = join(taskDir(dataDir, i.db, i.task), "patches", `part-${i.ord}.patch`);
+  const note = (n: string) => noteCopy(i, [n], [n]);
   return locked(cache, async () => {
     // The .git in the target can be the one of another repository, so the worktree gets a new folder.
-    for (const l of linksOn(dir, relative(dir, repo).replaceAll("\\", "/")))
-      if (statOf(join(dir, l))) dropLink(dir, l, (n) => noteCopy(i, [n], [n]));
+    for (const l of linksOn(dir, relative(dir, repo).replaceAll("\\", "/"))) if (statOf(join(dir, l))) dropLink(dir, l, note);
     // An empty folder is a worktree that is gone: a checkout of its parent makes the folder of a submodule again.
     const found = dirsIn(repo).length ? adminOf(cache, repo) : null;
     let off: Worktree | null = null;
+    // git writes the index at the end of a checkout, so a cut first checkout leaves none (spec.md AC-PRG146).
+    const cut = !!found && !existsSync(join(found, "index"));
     if (found) {
       const wt: Worktree = { dir, repo, context, admin: found, cache, branch, env };
       // A part of an older version has a gitdir file and the shared hooks folder. It moves to the link here, with no checkout.
-      await linkGitFolder(wt);
+      await linkGitFolder(wt, note);
       const head = await wtGit(wt, ["symbolic-ref", "-q", "HEAD"]).catch(() => "");
-      if (i.detach ? !head.trim() : head.trim() === `refs/heads/${branch}`) return wt;
-      off = wt;
+      if (cut) {
+        if (!(await holdsMore(wt).catch(() => true))) await removePath(repo);
+      } else if (i.detach ? !head.trim() : head.trim() === `refs/heads/${branch}`) return wt;
+      else off = wt;
     }
     const has = i.detach ? "" : await c(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]).catch(() => "");
     if (!has.trim()) {
@@ -504,15 +519,15 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
         noteCopy(i, notes, aside);
       }
     }
-    if (dirsIn(repo).some((n) => n !== ".git")) {
+    // A .git that is a real folder is a repository of the user.
+    if (dirsIn(repo).some((n) => n !== ".git" || !!statOf(join(repo, n))?.isDirectory())) {
       const to = filesOf(freePatch(patch));
       await moveAside(repo, to).catch((e) => {
         throw copyFailed(e, repo);
       });
       // The link would show the git data of the next worktree with this name.
       if (linksOn(to, ".git").length) await rm(join(to, ".git"), { force: true });
-      const note = `The app could not use the git data of the folder ${repo}. It moved the files to ${basename(to)} in the patches folder.`;
-      noteCopy(i, [note], [note]);
+      note(`The app could not use the git data of the folder ${repo}. It moved the files to ${basename(to)} in the patches folder.`);
     }
     await removePath(repo);
     await c(["worktree", "prune"]);
@@ -522,10 +537,25 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     const wt: Worktree = { dir, repo, context, admin, cache, branch, env };
     // sparse-checkout enables extensions.worktreeConfig, so the --worktree values stay in the git folder of this worktree.
     await wtGit(wt, ["sparse-checkout", "set", "--no-cone", ...SPARSE]);
-    await linkGitFolder(wt);
+    await linkGitFolder(wt, note);
     await wtGit(wt, ["checkout", "-q"]);
     return wt;
   });
+}
+
+// true: a worktree with no index holds a file that HEAD does not have, or something in the folder of a submodule. A file that the cut
+// checkout wrote in part counts too. The temp index leaves the git folder as it is, because a killed git can leave index.lock.
+async function holdsMore(wt: Worktree): Promise<boolean> {
+  const tmp = mkdtempSync(join(tmpdir(), "rl-index-"));
+  try {
+    const w = { ...wt, env: { ...wt.env, GIT_INDEX_FILE: join(tmp, "index") } };
+    await wtGit(w, ["read-tree", "HEAD"]);
+    const onDisk = (p: string) => join(wt.repo, ...p.split("/"));
+    if ((await others(w)).length || (await workEntries(w)).some((e) => statOf(onDisk(e.path)))) return true;
+    return (await indexRows(w)).some((r) => r.mode === "160000" && dirsIn(onDisk(r.path)).length > 0);
+  } finally {
+    await removePath(tmp);
+  }
 }
 
 // The copy of a worktree that is not on its branch. target: the commit that it gets. Returns the sentences for the notes and for the Task
@@ -554,11 +584,12 @@ async function backOnBranch(wt: Worktree, i: WorktreeInput, target: string, say:
   await resetWorktree(wt, target, [], say, ["checkout", "-q", "-f", ...(i.detach ? ["--detach", i.base] : [i.branch]), "--"]);
 }
 
-// The notes of an open go to i.step, or to the newest ended step of the part: a step that runs writes its notes again at its end.
+// The notes of an open go to i.step, or to the newest ended step of the part: a step that runs writes its notes again at its end. With no
+// ended step they go to the newest one, which keeps its aside.
 const NOTE_SQL = `UPDATE task_step SET detail_json = json_set(detail_json, $list, json(COALESCE(json_extract(detail_json, $list), '[]')),
     $list || '[#]', $note)
-  WHERE id = COALESCE($step, (SELECT MAX(s.id) FROM task_step s JOIN task_part p ON p.id = s.part
-    WHERE p.task = $task AND p.ord = $ord AND s.state NOT IN ('waiting', 'running')))`;
+  WHERE id = COALESCE($step, (SELECT s.id FROM task_step s JOIN task_part p ON p.id = s.part
+    WHERE p.task = $task AND p.ord = $ord ORDER BY s.state IN ('waiting', 'running'), s.id DESC LIMIT 1))`;
 // aside: the sentences for the Task view (StepDetail.aside).
 function noteCopy(i: Pick<WorktreeInput, "db" | "task" | "ord" | "step">, notes: string[], aside: string[]) {
   for (const note of notes) log(`Task ${i.task}: ${note}`);
@@ -867,6 +898,30 @@ async function moveAside(from: string, to: string) {
   await removePath(from, {}, (p) => rename(p, to));
 }
 
+// spec.md AC-PRG141: moves these paths of the part folder outside repo/ to the folder of the copy patch. The app cannot tell who made
+// them. A rename keeps a large folder fast. A path that does not move stops the call, and nothing is deleted.
+export async function saveOutside(wt: Worktree, patch: string, paths: readonly string[], say: Say) {
+  const to = filesOf(existsSync(filesOf(patch)) ? freePatch(patch) : patch);
+  const did: string[] = [];
+  try {
+    for (const p of paths) {
+      const from = join(wt.dir, ...p.split("/").filter(Boolean));
+      if (!statOf(from)) continue;
+      await moveAside(from, join(to, relative(wt.dir, from))).catch((e) => {
+        throw new CopyError(
+          `The app could not move "${from}" to the patches folder, so it did not delete it. Close each program that uses it, or move it to another place, then try again. ${noUrl((e as Error).message)}`,
+        );
+      });
+      did.push(p);
+    }
+  } finally {
+    if (did.length)
+      say(
+        `The app moved ${listOf(did)} from the folder "${wt.dir}" to the folder "${to}". Only files of the app may stay beside the folder repo.`,
+      );
+  }
+}
+
 // patch: the patch file. moved: the folders and the large files that no patch can hold, with their new place.
 export type Copy = { patch: string | null; moved: string[] };
 export const copyNotes = (c: Copy, refs: readonly string[] = []) => [
@@ -999,15 +1054,18 @@ export async function workEntries(wt: Worktree): Promise<StatusEntry[]> {
 }
 
 // Moves the files in the folder of a repository with access none, which no git call lists. clearNone makes the folder again.
+// A link in the place of a parent folder goes first: the files in its target are not of the part.
 export async function saveNone(trees: readonly RepoTree[], t: RepoTree, file: string): Promise<string[]> {
   const p = folderOf(trees, t);
-  const st = lstatSync(p, { throwIfNoEntry: false });
-  if (!st || st.isSymbolicLink()) return [];
+  const notes: string[] = [];
+  const up = trees.find((x) => x.row.id === t.row.parent)?.wt;
+  if (up && linksOn(up.repo, posix.dirname(t.row.path ?? "")).length) await dropLinks(up, (n) => notes.push(n));
+  if (!statOf(p) || linkTo(trees, t)) return notes;
   const to = filesOf(treePatch(file, t));
   await moveAside(p, to).catch((e) => {
     throw copyFailed(e, p);
   });
-  return [`The app moved the files of ${t.full} to ${basename(to)} in the patches folder.`];
+  return [...notes, `The app moved the files of ${t.full} to ${basename(to)} in the patches folder.`];
 }
 
 // Saves the work of every repository of a part before a reset (spec.md section 6.16.6): a patch per changed worktree under one free name.
@@ -1108,15 +1166,26 @@ function dropLink(root: string, link: string, say: Say) {
 
 type IndexRow = { tag: string; mode: string; path: string };
 // git-ls-files(1) -t -s -z: "<tag> <mode> <oid> <stage>" TAB "<path>" NUL.
-const indexRows = async (wt: Worktree): Promise<IndexRow[]> =>
-  (await wtGit(wt, ["ls-files", "-t", "-s", "-z"]))
+const ROWS = ["ls-files", "-t", "-s", "-z"];
+const rowsOf = (text: string): IndexRow[] =>
+  text
     .split("\0")
     .filter(Boolean)
     .map((r) => ({ tag: r.slice(0, 1), mode: r.slice(2, 8), path: r.slice(r.indexOf("\t") + 1) }));
+const indexRows = async (wt: Worktree) => rowsOf(await wtGit(wt, ROWS));
+// Removes these links, and makes the empty folder of each submodule at their place, as a checkout does: git shows a folder that is gone as a
+// delete. Returns the files of the index there, as the stdin of FILES_BACK. H: git tracks the file, and it is not hidden or in a conflict.
+function unlinkAll(wt: Worktree, rows: readonly IndexRow[], links: readonly string[], say: Say): string {
+  for (const l of links) dropLink(wt.repo, l, say);
+  const at = rows.filter((r) => r.tag === "H" && links.some((l) => r.path === l || r.path.startsWith(`${l}/`)));
+  for (const r of at) if (r.mode === "160000") mkdirSync(join(wt.repo, ...r.path.split("/")), { recursive: true });
+  return at.flatMap((r) => (r.mode === "160000" ? [] : [`${r.path}\0`])).join("");
+}
+const FILES_BACK = ["checkout-index", "-q", "-z", "--stdin"];
 
 // The links in the place of a file that git tracks or of a folder with such files. Git for Windows takes a junction for a folder, so a
 // reset, a merge, and a rebase write and delete in its target. more: paths that git writes too. A submodule folder can be a link: git
-// writes nothing there. The files stay unread, because each lstat costs time.
+// writes nothing there. Its parent folder cannot: the app makes and moves the submodule folder in it. The files stay unread, because each lstat costs time.
 export async function linksInPlace(wt: Worktree, more: Iterable<string> = [], rows?: IndexRow[]): Promise<string[]> {
   const all = rows ?? (await indexRows(wt));
   const subs = new Set(all.filter((r) => r.mode === "160000").map((r) => r.path));
@@ -1124,7 +1193,7 @@ export async function linksInPlace(wt: Worktree, more: Iterable<string> = [], ro
   const parents = (p: string) => {
     for (let d = posix.dirname(p); d !== "." && !at.has(d); d = posix.dirname(d)) at.add(d);
   };
-  for (const r of all) if (!subs.has(r.path)) parents(r.path);
+  for (const r of all) parents(r.path);
   for (const p of [...(await trackedStatus(wt)).map((e) => e.path), ...more]) {
     if (subs.has(p)) continue;
     parents(p);
@@ -1140,11 +1209,16 @@ export async function linksInPlace(wt: Worktree, more: Iterable<string> = [], ro
 export async function dropLinks(wt: Worktree, say: Say, more: Iterable<string> = []): Promise<boolean> {
   const rows = await indexRows(wt);
   const links = await linksInPlace(wt, more, rows);
-  for (const l of links) dropLink(wt.repo, l, say);
-  // H: git tracks the file, and it is not hidden or in a conflict.
-  const back = rows.filter((r) => r.tag === "H" && r.mode !== "160000" && links.some((l) => r.path === l || r.path.startsWith(`${l}/`)));
-  if (back.length) await wtGit(wt, ["checkout-index", "-q", "-z", "--stdin"], { stdin: back.map((r) => `${r.path}\0`).join("") });
+  const back = unlinkAll(wt, rows, links, say);
+  if (back) await wtGit(wt, FILES_BACK, { stdin: back });
   return links.length > 0;
+}
+
+// dropLinks that blocks, for these links only.
+export function dropLinksSync(wt: Worktree, links: readonly string[], say: Say) {
+  if (!links.length) return;
+  const back = unlinkAll(wt, rowsOf(wtGitSync(wt, ROWS)), links, say);
+  if (back) wtGitSync(wt, FILES_BACK, { stdin: back });
 }
 
 // Saves what a reset of wt to last deletes or replaces, when no patch of savePatch holds that content. It names the ignored files that
@@ -1291,15 +1365,20 @@ export async function removeUnder(root: string, path: string) {
 }
 
 // docs/plans/review-v2/part-session.md section 2.5: these paths of repo/ go back to HEAD, and no other path changes. The git link is
-// written again. A path that the index holds gets `git checkout HEAD`. A new file, a new folder, a nested repository, and a link go.
+// written again. A path that the index holds gets `git checkout HEAD`. A new file, a new folder, a nested repository, and a link go. A link
+// in the place of tracked files goes first, and all files at its place come back: a delete that stays would go into the next commit.
 // `sparse-checkout reapply` then hides a restored hidden file again, as in resetWorktree.
-export async function restorePaths(wt: Worktree, paths: readonly string[]) {
+export async function restorePaths(wt: Worktree, paths: readonly string[], say: Say = log) {
+  const linked = new Set(paths.filter((p) => linksOn(wt.repo, p).length && p !== ".git"));
+  if (linked.size) await dropLinks(wt, say);
   const tracked = new Set((await status(wt)).filter((e) => e.xy !== "??").map((e) => e.path));
   const back: string[] = [];
   for (const p of paths) {
-    if (p === ".git") await restoreGitLink(wt);
-    else if (tracked.has(p) && !linksOn(wt.repo, p).length) back.push(p);
-    else await removeUnder(wt.repo, p);
+    if (p === ".git") await restoreGitLink(wt, say);
+    else if (linksOn(wt.repo, p).length) await removeUnder(wt.repo, p);
+    else if (tracked.has(p)) back.push(p);
+    // dropLinks removed the link of the others, and what is there now comes from the index.
+    else if (!linked.has(p)) await removeUnder(wt.repo, p);
   }
   if (!back.length) return;
   await wtGit(wt, ["checkout", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: `${back.join("\0")}\0` });
@@ -1440,10 +1519,10 @@ export const deepestFirst = (trees: readonly RepoTree[]) => [...trees].sort((a, 
 export const addedFolders = (trees: readonly RepoTree[]) =>
   trees.filter((t) => t.row.role === "added" && t.wt).map((t) => t.full.replace(/^\.\.\//, ""));
 
-const folderOf = (trees: readonly RepoTree[], t: RepoTree) => {
-  const main = trees.find((x) => x.row.role === "main")?.wt as Worktree;
-  return join(main.repo, ...t.full.split("/"));
-};
+const mainOf = (trees: readonly RepoTree[]) => trees.find((x) => x.row.role === "main")?.wt as Worktree;
+const folderOf = (trees: readonly RepoTree[], t: RepoTree) => join(mainOf(trees).repo, ...t.full.split("/"));
+// The first link on the way to the folder of a repository, from the main repository root. The files behind it are not of the part.
+const linkTo = (trees: readonly RepoTree[], t: RepoTree) => linksOn(mainOf(trees).repo, t.full)[0];
 
 // true: the folder of a repository with access none holds something.
 export const noneDirty = (trees: readonly RepoTree[], t: RepoTree) =>
@@ -1453,15 +1532,17 @@ export const noneDirty = (trees: readonly RepoTree[], t: RepoTree) =>
 export function noneChanges(trees: readonly RepoTree[], t: RepoTree): string[] {
   const p = folderOf(trees, t);
   const st = lstatSync(p, { throwIfNoEntry: false });
-  if (!st?.isDirectory() || st.isSymbolicLink()) return [t.full];
+  if (!st?.isDirectory() || linkTo(trees, t)) return [t.full];
   return readdirSync(p).map((n) => `${t.full}/${n}`);
 }
 
 // Empties the folder of a repository with access none. A link or a file in its place goes, and the folder comes back.
 export async function clearNone(trees: readonly RepoTree[], t: RepoTree) {
   const p = folderOf(trees, t);
-  const st = lstatSync(p, { throwIfNoEntry: false });
-  if (st && (!st.isDirectory() || st.isSymbolicLink())) await rm(p, { force: true });
+  const link = linkTo(trees, t);
+  if (link) await rm(join(mainOf(trees).repo, ...link.split("/")), { force: true });
+  const st = statOf(p);
+  if (st && !st.isDirectory()) await rm(p, { force: true });
   else if (st)
     for (const n of readdirSync(p))
       await (lstatSync(join(p, n)).isSymbolicLink() ? rm(join(p, n), { force: true }) : removePath(join(p, n)));

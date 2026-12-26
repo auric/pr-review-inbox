@@ -4,12 +4,13 @@
 // docs/plans/review-v2/spec.md section 6.18.4, Copy: the files of the user that "Update from <base>" and its Undo move or would replace.
 // Temp bare remotes, the fake CLI, and a bun script as the test command. The update pushes nothing.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
-import { insertStep } from "../../src/server/tasks/implement";
+import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
+import { insertStep, pathCheck, treeCheck, undoStep, undoTrees } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { commitStep, gitlinkAt, resetWorktree, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { commitStep, gitlinkAt, resetWorktree, saveOutside, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import { patchText, sendOf, shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
 import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
@@ -598,3 +599,170 @@ for (const [state, kind, next, clicks] of [
     },
     SLOW,
   );
+
+// The files of the user beside repo/, and links and a .git that the user made (AC-PRG141 to AC-PRG145).
+const gitAt = (dir: string, ...args: string[]) => {
+  const p = Bun.spawnSync(
+    ["git", "-C", dir, "-c", "core.autocrlf=false", "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...args],
+    { timeout: 30_000 },
+  );
+  expect([args[0], p.exitCode, p.stderr.toString()]).toEqual([args[0], 0, ""]);
+  return p.stdout.toString().trim();
+};
+const patchesOf = (w: Worktree) => join(w.dir, "..", "patches");
+
+test(
+  "AC-PRG141: files and a copy of the folder beside repo/ move to the patches folder in one piece, and the page names the place and not Claude as the one who made them",
+  async () => {
+    const s = await builtTask({ seq: { "implement:instruct": [{ writes: [{ path: "repo/new.ts", text: "export {};\n" }] }] } });
+    const w = await s.wt();
+    writeFileSync(join(w.dir, "notes.txt"), "my notes\n");
+    const copy = join(w.dir, "repo - Copy", "node_modules", "pkg");
+    mkdirSync(copy, { recursive: true });
+    for (const n of ["a", "b", "c"]) writeFileSync(join(copy, `${n}.js`), `${n}\n`);
+    // An empty folder is no file of anyone.
+    mkdirSync(join(w.dir, "empty", "sub"), { recursive: true });
+    s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add a file." });
+    await s.loop.idle(s.task);
+    const step = s.steps().at(-1);
+    const files = join(patchesOf(w), `${step?.id}.files`);
+    expect(s.blocked()).toMatchObject({
+      kind: "denied_path",
+      cause: "path",
+      text: "Needs you: Claude or you changed ../notes.txt, ../repo - Copy/, outside the folder repo. The app moved them to the patches folder and kept the other work.",
+    });
+    // A copy of a large repository gives one problem.
+    expect(step?.detail.deniedPaths).toEqual(["../notes.txt", "../repo - Copy/"]);
+    expect(detail(s)).toContain(`The app moved notes.txt, repo - Copy/ from the folder "${w.dir}" to the folder "${files}".`);
+    expect(readFileSync(join(files, "notes.txt"), "utf8")).toBe("my notes\n");
+    expect(readdirSync(join(files, "repo - Copy", "node_modules", "pkg"))).toEqual(["a.js", "b.js", "c.js"]);
+    expect([existsSync(join(w.dir, "notes.txt")), existsSync(join(w.dir, "repo - Copy")), existsSync(join(w.dir, "empty"))]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(read(w, "new.ts")).toBe("export {};\n");
+
+    // The full reset: a problem that the first check did not list, and a second file of the user with the same name.
+    const o = { allow: [], context: new Map<string, string>(), skip: ["context"] };
+    writeFileSync(join(w.dir, "notes.txt"), "more notes\n");
+    const check = await pathCheck(w, o);
+    expect(check.outside).toEqual(["notes.txt"]);
+    writeFileSync(join(w.dir, "other.txt"), "other\n");
+    const u = await undoStep(w, await headOf(w), check, join(patchesOf(w), "90.patch"), o);
+    expect([u.full, existsSync(join(w.dir, "other.txt")), await status(w)]).toEqual([true, false, []]);
+    expect(readFileSync(join(patchesOf(w), "90.files", "notes.txt"), "utf8")).toBe("more notes\n");
+    expect(readFileSync(join(patchesOf(w), "90.1.files", "other.txt"), "utf8")).toBe("other\n");
+    expect(u.moved?.filter((n) => n.startsWith("The app moved "))).toHaveLength(2);
+
+    // A move that fails deletes nothing, beside repo/ and in it.
+    writeFileSync(join(w.dir, "notes.txt"), "kept\n");
+    await write(w, { "src/mine.ts": "mine\n", "AGENTS.md": "late\n" });
+    const bad = await pathCheck(w, o);
+    writeFileSync(join(w.dir, "blocked"), "");
+    await expect(saveOutside(w, join(w.dir, "blocked", "91.patch"), ["notes.txt"], () => {})).rejects.toThrow("The app could not move ");
+    const err = (await undoStep(w, await headOf(w), bad, join(w.dir, "blocked", "91.patch"), o).catch((e) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect([readFileSync(join(w.dir, "notes.txt"), "utf8"), read(w, "src/mine.ts"), read(w, "AGENTS.md")]).toEqual([
+      "kept\n",
+      "mine\n",
+      "late\n",
+    ]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG143: a link in the place of the parent folder of a submodule without access goes, and the clone in its target stays as it is",
+  async () => {
+    const multi = { extraLinks: { "ext/foo": "2".repeat(40) }, extraModules: { "ext/foo": "https://git.example.invalid/ext/foo.git" } };
+    const s = await multiTask({ multi });
+    const w = await s.wt();
+    const own = join(s.root, "own-clone", "ext");
+    mkdirSync(join(own, "foo"), { recursive: true });
+    gitAt(join(own, "foo"), "init", "-q");
+    writeFileSync(join(own, "foo", "foo.c"), "committed\n");
+    gitAt(join(own, "foo"), "add", "-A");
+    gitAt(join(own, "foo"), "commit", "-qm", "not pushed");
+    writeFileSync(join(own, "foo", "foo.c"), "my work\n");
+    const link = () => {
+      rmSync(join(w.repo, "ext"), { recursive: true });
+      symlinkSync(own, join(w.repo, "ext"), "junction");
+    };
+    const stays = async (text: string) => {
+      expect([readFileSync(join(own, "foo", "foo.c"), "utf8"), existsSync(join(own, "foo", ".git", "HEAD"))]).toEqual(["my work\n", true]);
+      expect(text).toContain("The app removed the link ext from the folder ");
+      expect(text).toContain(`It points to "${own}`);
+      expect([readdirSync(join(w.repo, "ext", "foo")), await status(w)]).toEqual([[], []]);
+    };
+    await remoteCommit({ remote: s.m.app.remote, env: s.m.app.env }, "main", { "src/other.ts": "export const other = 1;\n" });
+    link();
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    await stays(detail(s));
+    // The link came during a run of Claude.
+    const trees = await s.trees();
+    link();
+    const tc = await treeCheck(trees, { allow: [] });
+    const u = await undoTrees(trees, tc, await headOf(w), join(patchesOf(w), "92.patch"), { allow: [] });
+    expect(tc.locked?.path).toBe("ext/foo");
+    await stays(u.moved?.join(" ") ?? "");
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG144: a .git folder of the user in the place of the git link moves to the patches folder with its commits, before an update and after a run",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    const link = join(w.repo, ".git");
+    const own = () => {
+      rmSync(link);
+      gitAt(w.repo, "init", "-q");
+      writeFileSync(join(w.repo, "README.md"), "mine 1\n");
+      gitAt(w.repo, "add", "README.md");
+      gitAt(w.repo, "commit", "-qm", "mine 1");
+      return gitAt(w.repo, "rev-parse", "HEAD");
+    };
+    const has = (text: string, commit: string) => {
+      const at = /The app moved the \.git folder of "[^"]+" to "([^"]+)"/.exec(text)?.[1] as string;
+      expect(gitAt(at, "cat-file", "-t", commit)).toBe("commit");
+      return at;
+    };
+    const one = own();
+    await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    const first = has(detail(s), one);
+    const snap = await snapGit([w]);
+    const two = own();
+    const said: string[] = [];
+    expect(await checkGit(snap, undefined, (n) => said.push(n))).toEqual(["repo/.git"]);
+    expect(has(said.join(" "), two)).not.toBe(first);
+    expect(read(w, "README.md")).toBe("mine 1\n");
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG145: the undo of a link in the place of a tracked folder brings back all files of that folder, so no commit deletes them",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    const own = join(s.root, "own-src");
+    const names = readdirSync(join(w.repo, "src"));
+    expect(names.length).toBeGreaterThan(1);
+    renameSync(join(w.repo, "src"), own);
+    symlinkSync(own, join(w.repo, "src"), "junction");
+    writeFileSync(join(own, "app.ts"), "my edit\n");
+    await write(w, { "kept.ts": "export {};\n" });
+    const check = await pathCheck(w, { allow: [] });
+    expect(check.problems.map((p) => p.path)).toEqual(["src"]);
+    const u = await undoStep(w, await headOf(w), check, join(patchesOf(w), "93.patch"), { allow: [] });
+    expect(u.full).toBe(false);
+    expect(await status(w)).toEqual([{ xy: "??", path: "kept.ts" }]);
+    expect(readdirSync(join(w.repo, "src"))).toEqual(names);
+    expect(readFileSync(join(own, "app.ts"), "utf8")).toBe("my edit\n");
+    expect(u.moved?.join(" ")).toContain("The app removed the link src from the folder ");
+  },
+  SLOW,
+);

@@ -1009,6 +1009,75 @@ describe("gate G-FS1: the repo/.git link (fix-setup-checks.md section 3.6)", () 
   );
 });
 
+// spec.md AC-PRG146. git writes the index at the end of a checkout, so a git that ends early leaves a part of the files and no index.
+describe("a first checkout that ended early (AC-PRG146)", () => {
+  async function cutOpen() {
+    const s = await setup();
+    const spawn = Bun.spawn;
+    let cut = 0;
+    (Bun as { spawn: unknown }).spawn = (cmd: string[], opts: unknown) =>
+      (spawn as (a: unknown, b: unknown) => unknown)(
+        cmd.at(-2) === "checkout" && cmd.at(-1) === "-q" && ++cut === 1 ? ["git", "no-such-command"] : cmd,
+        opts,
+      );
+    await s
+      .open()
+      .then(
+        () => expect("no error").toBe(""),
+        () => {},
+      )
+      .finally(() => ((Bun as { spawn: unknown }).spawn = spawn));
+    expect(cut).toBe(1);
+    const dir = partDir(s.dataDir, s.db, 1, 1);
+    const admin = join(s.cache, "worktrees", "repo");
+    // What the killed git leaves.
+    writeFileSync(join(admin, "index.lock"), "");
+    writeFileSync(join(dir, "repo", "README.md"), await git([`--git-dir=${s.cache}`, "show", `${s.base}:README.md`], { env: s.r.env }));
+    expect(existsSync(join(admin, "index"))).toBe(false);
+    return { ...s, repo: join(dir, "repo"), patches: join(dir, "..", "patches") };
+  }
+  const whole = async (s: Awaited<ReturnType<typeof cutOpen>>) => {
+    const wt = await s.open();
+    expect(await status(wt)).toEqual([]);
+    for (const p of SHOWN) expect([p, existsSync(join(wt.repo, p))]).toEqual([p, true]);
+  };
+
+  test(
+    "the next open makes the folder again, with no copy when it holds only files of the branch",
+    async () => {
+      const s = await cutOpen();
+      const look = {
+        dataDir: s.dataDir,
+        db: s.db,
+        project: "PROJ",
+        repo: "repo",
+        task: 1,
+        ord: 1,
+        branch: "feature/K-1-thing",
+        base: s.base,
+      };
+      await expect(openWorktree({ ...look, look: true })).rejects.toThrow("is not on the branch");
+      await whole(s);
+      expect(existsSync(s.patches)).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "a file that the branch does not have moves to the patches folder first, also one that git ignores",
+    async () => {
+      for (const p of ["mine.txt", "ignored/mine.txt", "README.md"]) {
+        const s = await cutOpen();
+        mkdirSync(join(s.repo, p, ".."), { recursive: true });
+        writeFileSync(join(s.repo, p), "mine\n");
+        await whole(s);
+        expect([p, readFileSync(join(s.patches, "part-1.files", p), "utf8")]).toEqual([p, "mine\n"]);
+      }
+    },
+    SLOW,
+  );
+});
+
 describe("the guard of a reset (spec.md section 6.8, Guard)", () => {
   const CP1251 = Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x0a]);
   const bytes = (wt: Worktree, p: string) => readFileSync(join(wt.repo, p));

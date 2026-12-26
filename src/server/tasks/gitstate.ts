@@ -8,9 +8,10 @@ import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { z } from "zod";
+import { log } from "../log";
 import { removePathSync } from "../remove";
 import { CACHE_FILES, cacheState, exclusive, gitRaw, otherWatches, record, watchCache, worktreeNames } from "../review/git";
-import { gitSync, headOf, hooksDir, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
+import { dropGit, gitSync, headOf, hooksDir, type Say, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
 
 // The files of the git folder of a worktree that git reads, besides the index and SEQUENCER.
 const ADMIN_FILES = ["HEAD", "commondir", "gitdir", "config.worktree", "info/sparse-checkout"];
@@ -76,13 +77,14 @@ function putTree(path: string, bytes: Buffer | null) {
 }
 
 // fix-setup-checks.md section 3.2: the git link as "link <target>". A file keeps its raw bytes, so the restart snapshot of an older
-// version, with the gitdir file, still compares. A folder is its tree. The read never follows the link.
+// version, with the gitdir file, still compares. A folder is one value: no snapshot holds one, and the .git of a user can be large. The
+// read never follows the link.
 const LINK = "link ";
 function readLink(path: string): Buffer | null {
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (!st) return null;
   if (st.isSymbolicLink()) return Buffer.from(`${LINK}${readlinkSync(path)}`);
-  return st.isDirectory() ? readTree(path) : read(path);
+  return st.isDirectory() ? Buffer.from("folder") : read(path);
 }
 
 // openWorktree leaves the link or, in an older version, the file.
@@ -161,9 +163,11 @@ export async function snapGit(wts: readonly Worktree[]): Promise<GitSnap> {
 // expected value of a key is the last one that an app git call gave it during the step, else the one of the snapshot. Throws when the
 // state does not come back, for example when the step deleted an object that a ref needs. keep: a commit that the restore takes away gets
 // a backup ref of the task first, and refs gets its name (spec.md AC-PRG56). The commit can be of the user. Without its backup ref, the
-// ref stays as it is, and the check throws.
-export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[] }): Promise<string[]> {
+// ref stays as it is, and the check throws. say gets the new place of a .git folder that took the place of the git link.
+export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[] }, say: Say = log): Promise<string[]> {
   const moved: string[] = [];
+  // A .git that did not move. The other files go back first, because git reads them.
+  let stuck: unknown = null;
   // The commits of a HEAD that named no branch, by cache.
   const loose = new Map<string, string[]>();
   const wants = new Map<string, Map<string, string>>();
@@ -174,6 +178,14 @@ export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[]
       const at = s.heads.find((h) => join(h.wt.admin, "HEAD") === f.path);
       const hash = at && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.exec(read(f.path)?.toString().trim() ?? "")?.[0];
       if (at && hash) loose.set(at.wt.cache, [...(loose.get(at.wt.cache) ?? []), hash]);
+      const own = f.link && s.heads.find((h) => join(h.wt.repo, ".git") === f.path);
+      if (own)
+        try {
+          await dropGit(own.wt, say);
+        } catch (e) {
+          stuck = e;
+          continue;
+        }
       putOf(f)(f.path, f.bytes);
     }
     for (const c of s.caches)
@@ -253,6 +265,7 @@ export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[]
   } finally {
     stopGit(s);
   }
+  if (stuck) throw stuck;
   // HEAD is at the step start, or where an app git call moved the branch that HEAD names.
   for (const h of s.heads) {
     const ref = /^ref: (\S+)/.exec(read(join(h.wt.admin, "HEAD"))?.toString() ?? "")?.[1];

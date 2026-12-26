@@ -128,6 +128,7 @@ import {
   madeSet,
   mainPath,
   ORDER_KEPT,
+  outsideRepo,
   ownCommit,
   PATCH_LOST,
   type PathProblem,
@@ -317,6 +318,7 @@ import {
   unmergedPaths,
 } from "./update";
 import {
+  addedFolders,
   adminOf,
   backNote,
   branchName,
@@ -352,6 +354,7 @@ import {
   resetWorktree,
   type Say,
   type StatusEntry,
+  saveOutside,
   savePatch,
   saveWork,
   setupHash,
@@ -6000,11 +6003,16 @@ export function createLoop(opts: LoopOptions) {
           })();
           if (refused || !c) return refused;
           // The part is abandoned, so a folder that does not go only stays on disk.
-          for (const x of deepestFirst(c.trees))
-            if (x.wt)
-              await removeWorktree(x.wt).catch((e) =>
-                log(`Task ${id}: could not remove the worktree of part ${part.ord}: ${noUrl((e as Error).message)}`),
-              );
+          const stays = (e: unknown) =>
+            log(`Task ${id}: could not remove the worktree of part ${part.ord}: ${noUrl((e as Error).message)}`);
+          try {
+            const own = outsideRepo(c.wt, new Map(), ["context", ...addedFolders(c.trees)]);
+            await saveOutside(c.wt, patchFile(dataDir, db, id, last), own, sayOn(db, last));
+          } catch (e) {
+            stays(e);
+            return null;
+          }
+          for (const x of deepestFirst(c.trees)) if (x.wt) await removeWorktree(x.wt).catch(stays);
           return null;
         });
       } catch (e) {

@@ -229,7 +229,7 @@ describe("collectOut: lstat on each level, no link, and the caps", () => {
     rmSync(card);
     mkdirSync(card);
     writeFileSync(join(card, "x.md"), "x");
-    expect(outsideRepo(wt, new Map())).toEqual([`${CARD}/x.md`]);
+    expect(outsideRepo(wt, new Map())).toEqual([`${CARD}/`]);
     rmSync(card, { recursive: true });
     mkdirSync(join(c.d, "elsewhere"));
     symlinkSync(join(c.d, "elsewhere"), card, "junction");
