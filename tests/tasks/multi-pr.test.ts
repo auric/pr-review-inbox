@@ -326,7 +326,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
       const push = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
       const before = rowOf(dto(s), "app").pushed;
-      expect(await push()).toMatchObject({ status: 409, error: `Someone else pushed to ${BRANCH}. Get their commits first.` });
+      expect(await push()).toMatchObject({ status: 409, error: `Someone else pushed to ${BRANCH} of PROJ/app. Get their commits first.` });
       expect([rowOf(dto(s), "app").pushed, await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([before, theirs]);
 
       const w = await s.wt();

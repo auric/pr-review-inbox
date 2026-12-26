@@ -39,7 +39,15 @@ async function changedPaths(wt: Worktree, from: string, to: string): Promise<Map
   return map;
 }
 
-const stat = (wt: Worktree, p: string) => lstatSync(join(wt.repo, ...p.split("/")), { throwIfNoEntry: false });
+// POSIX gives ENOTDIR for a path below a file, and throwIfNoEntry covers ENOENT only.
+const stat = (wt: Worktree, p: string) => {
+  try {
+    return lstatSync(join(wt.repo, ...p.split("/")), { throwIfNoEntry: false });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw e;
+  }
+};
 
 // true: the regular file on disk is the blob of entry. The app caches turn off the line end conversion ("* -text"). A path with another
 // conversion never matches, which only refuses more.
