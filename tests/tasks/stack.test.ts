@@ -170,7 +170,8 @@ async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {
   const db = jobs.open() as Database;
   const loop = createLoop({ review: jobs, settings, live });
   jobs.onStop(() => loop.shutdown());
-  const prs = createPrOpener({ review: jobs, settings, live, working: loop.running, syncNow: () => {} });
+  const syncs: (number | undefined)[] = [];
+  const prs = createPrOpener({ review: jobs, settings, live, working: loop.running, syncNow: (pr) => syncs.push(pr) });
   cleanup.push(async () => {
     await prs.shutdown();
     await jobs.stop();
@@ -316,6 +317,7 @@ async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {
     dataDir,
     loop,
     prs,
+    syncs,
     base,
     task,
     pA,
@@ -578,6 +580,112 @@ describe("the move after the lower part merged (spec.md section 6.20.10)", () =>
     },
     SLOW,
   );
+});
+
+// spec.md AC-PRG115 and AC-PRG117. The app says that the PR of B is declined.
+describe("Push and move when the PR on the server is not as the app shows it", () => {
+  type Pr = NonNullable<ReturnType<S["prOf"]>>;
+  const declined = async () => {
+    const s = await setup();
+    await s.mergeA({ squash: false });
+    s.merged("pr");
+    const pr = s.prOf(s.pB) as Pr;
+    pr.state = "DECLINED";
+    s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: s.pB });
+    return { s, pr };
+  };
+  const ofB = (s: S) => [...s.w.prs.values()].filter((p) => p.fromRef.id === `refs/heads/${B}`).map((p) => [p.id, p.state, p.toRef.id]);
+
+  for (const how of ["the answer of the reopen gets lost", "a colleague opened it again"])
+    test(
+      `AC-PRG115: ${how}: the app moves that PR and opens no second one`,
+      async () => {
+        const { s, pr } = await declined();
+        if (how.startsWith("a colleague")) {
+          pr.state = "OPEN";
+          pr.version++;
+        } else {
+          const url = key("POST", `${s.w.path}/pull-requests/${pr.id}/reopen`);
+          const real = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+          s.fake.routes[url] = async (req) => {
+            await real(req);
+            return { status: 502, body: { errors: [{ message: "Bad gateway" }] } };
+          };
+        }
+        expect((await s.prs.move(s.db, s.task, s.pB, version(s))).status).toBe(202);
+        expect(ofB(s)).toEqual([[pr.id, "OPEN", "refs/heads/main"]]);
+        expect([s.part(s.pB).remote_pr, s.part(s.pB).state]).toEqual([pr.id, "pr_open"]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-PRG115: a colleague opened it again and merged it: the app pushes and opens nothing, and says where the change is",
+    async () => {
+      const { s, pr } = await declined();
+      pr.state = "MERGED";
+      pr.version++;
+      await newCommit(s, s.pB, 2, B, { "src/b.txt": "b2\n" });
+      const writes = s.w.writes.length;
+      const spy = spyGit();
+      expect(await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).toMatchObject({
+        status: 409,
+        error: `PR #${pr.id} is merged into ${A} already, so the app moved nothing. If main does not have the change, open a PR from ${A} to main on Bitbucket.`,
+      });
+      expect([spy.pushes().length, s.w.writes.length - writes, ofB(s).length]).toEqual([0, 0, 1]);
+      Object.assign(pr.toRef, { id: "refs/heads/main", displayId: "main" });
+      expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({
+        status: 409,
+        error: `PR #${pr.id} is merged into main already, so the app moved nothing.`,
+      });
+      // The app reads this PR at once, also when it read the closed PR some minutes ago.
+      const id = s.part(s.pB).pr as number;
+      expect(s.syncs.slice(-2)).toEqual([id, id]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG115: a colleague declined the PR that the app shows as open: the click says it, and the next one opens the PR again",
+    async () => {
+      const { s, pr } = await declined();
+      const show = (state: string) => s.db.query("UPDATE task_part SET state = $state WHERE id = $id").run({ id: s.pB, state });
+      show("pr_open");
+      expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({
+        status: 409,
+        error: `PR #${pr.id} is declined on Bitbucket now. Click again to open it again and move it.`,
+      });
+      expect(pr.state).toBe("DECLINED");
+      show("declined");
+      expect((await s.prs.move(s.db, s.task, s.pB, version(s))).status).toBe(202);
+      expect(ofB(s)).toEqual([[pr.id, "OPEN", "refs/heads/main"]]);
+    },
+    SLOW,
+  );
+
+  for (const how of ["open", "declined"])
+    test(
+      `AC-PRG117: a Stop while the app reads the ${how} PR writes nothing`,
+      async () => {
+        const { s, pr } = await declined();
+        if (how === "open") {
+          pr.state = "OPEN";
+          s.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: s.pB });
+        }
+        const url = key("GET", `${s.w.path}/pull-requests/${pr.id}`);
+        const get = s.fake.routes[url] as (req: Request) => Promise<Reply>;
+        let stop: number | undefined;
+        s.fake.routes[url] = async (req) => {
+          stop ??= s.loop.stop(s.db, s.task, version(s)).status;
+          return get(req);
+        };
+        const writes = s.w.writes.length;
+        const r = await s.prs.move(s.db, s.task, s.pB, version(s));
+        expect([stop, s.w.writes.length - writes]).toEqual([200, 0]);
+        expect(r).toMatchObject({ status: 409, error: `You stopped the task. The app did not move PR #${pr.id}.` });
+      },
+      SLOW,
+    );
 });
 
 test(

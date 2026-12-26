@@ -991,7 +991,8 @@ PartContext gains `unpushed`: task_part.pushed is NULL. It is NULL for a new bra
 | changes_requested | GATE_FAILED | none | pr_open | sync | none | new edge, fixes G3 |
 | approved | CHANGES_REQUESTED | none | changes_requested | sync | none | none |
 | approved | GATE_FAILED | none | pr_open | sync | an upper stacked part waits again | none |
-| declined | REOPENED | none | pr_open | pr (retarget) | follow the PR | none |
+| declined | REOPENED | none | pr_open | pr (retarget), sync | follow the PR | none |
+| declined | MERGED | none | merged | sync | none | none |
 | declined | ABANDON | none | abandoned | route drop | as planned ABANDON | none |
 | merged, abandoned | none | none | final | none | none | none |
 
@@ -1252,6 +1253,7 @@ stateDiagram-v2
   approved --> declined: DECLINED
   merged --> [*]
   declined --> pr_open: REOPENED
+  declined --> merged: MERGED
   declined --> abandoned: ABANDON
   abandoned --> [*]
 ```

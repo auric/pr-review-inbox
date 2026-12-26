@@ -35,7 +35,8 @@ export const noWriteText = (repo: string) =>
 export const baseGoneText = (base: string, repo: string) => `Needs you: ${base} no longer exists in ${repo}. Pick another base branch.`;
 export const ruleText = (repo: string, branch: string) =>
   `Needs you: a branch rule in ${repo} forbids pushes to ${branch}. Pick another prefix.`;
-export const existsText = (branch: string) => `Needs you: ${branch} already exists on the server.`;
+export const existsText = (branch: string) =>
+  `Needs you: ${branch} already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
 
 const blocked = (text: string): TaskBlocked => ({ kind: "preflight", step: null, text });
 
@@ -76,7 +77,7 @@ export async function ruledName(
 
 // Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: gets each head
-// that is not the lease, null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A text: the reason
+// that is not the lease, and null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A text: the reason
 // that it cannot. A first-level submodule without write gets access read with its reason.
 export async function preflight(
   db: Database,
@@ -131,7 +132,7 @@ export async function preflight(
     // Step 4 (section 6.16.4): a branch that exists needs the lease of Continue; a lease needs the remote at that commit.
     const head = found.get(branch) ?? null;
     const lease = leases?.get(r.id) ?? null;
-    const on = head !== lease && (await landed(r.id, head));
+    const on = (head !== lease || (head === null && leases?.has(r.id))) && (await landed(r.id, head));
     if (typeof on === "string") return blocked(on);
     if (on) continue;
     if (head && lease === null && leases?.has(r.id)) return blocked(existsText(branch));

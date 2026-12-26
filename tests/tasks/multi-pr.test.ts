@@ -408,12 +408,16 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     holds: () => true,
     stopped: () => false,
   });
-  // Each git push of the app fails. lost: the server takes it first, as with a connection that ends too early.
-  const failPush = (lost: boolean) => {
+  // Each git push of the app fails. lost: the server takes it first, as with a connection that ends too early. blind: the app cannot read
+  // the branch after the push either.
+  const failPush = (lost: boolean, blind = false) => {
     const spawn = Bun.spawn;
+    let sent = false;
     (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: { env?: Record<string, string> }) => {
       const real = spawn as (a: unknown, b: unknown) => unknown;
+      if (blind && sent && cmd.includes("ls-remote")) return real(["git", "--git-dir=no-such-folder", "ls-remote"], o);
       if (cmd[0] !== "git" || !cmd.includes("push")) return real(cmd, o);
+      sent = true;
       if (lost) Bun.spawnSync(cmd, { env: o.env, timeout: 30_000 });
       return real(["git", "--git-dir=no-such-folder", "push"], o);
     }) as unknown;
@@ -422,7 +426,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     };
   };
   const OLDER = (repo: string, commit: string | null) =>
-    `The branch ${BRANCH} of PROJ/${repo} was at the older commit ${commit?.slice(0, 12)} on the server. Your click sent the newer commits again. If a colleague took them back, ask them before you merge the PR.`;
+    `The branch ${BRANCH} of PROJ/${repo} was at commit ${commit?.slice(0, 12)} on the server, without the last push of the app. Your click sent those commits again. If a colleague took them back, ask them before you merge the PR.`;
 
   test(
     "AC-PRG82: the branch of an ended PR of somebody else does not come back, and the click says what to do",
@@ -484,7 +488,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const s = await multiTask({ forge: true });
       const { click } = clicks(s, opener(s).op);
       // The server took the push, and the app saw an error. A new commit follows.
-      const back = failPush(true);
+      const back = failPush(true, true);
       await click(["lib"]).finally(back);
       const first = await remoteHead(s.m.lib.remote, s.m.lib.env);
       expect(rowOf(dto(s), "lib")).toMatchObject({ state: "failed", pushed: null, head: first });
@@ -604,6 +608,206 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(theirs);
       await g(s.m.app, "update-ref", REF, pushed as string);
       expect((await push()).status).toBe(202);
+    },
+    SLOW,
+  );
+
+  const PRS = (repo: string) => `/rest/api/1.0/projects/PROJ/repos/${repo}/pull-requests`;
+  // A colleague opens a PR of the task branch by hand.
+  const byHand = async (s: S, repo: string) => {
+    const post = s.fake.routes[key("POST", PRS(repo))] as (req: Request) => Promise<Reply>;
+    const body = JSON.stringify({ title: "By hand", fromRef: { id: REF }, toRef: { id: "refs/heads/main" } });
+    await post(new Request(`${s.fake.url}${PRS(repo)}`, { method: "POST", body }));
+    return [...(s.m.forges[repo]?.prs.values() ?? [])].at(-1) as { id: number; state: string };
+  };
+  const squash = async (r: { remote: string; env: Record<string, string> }) => {
+    const c = await g(r, "commit-tree", `${REF}^{tree}`, "-p", "refs/heads/main", "-m", "Squash");
+    await g(r, "update-ref", "refs/heads/main", c);
+  };
+  const openPrs = (s: S, repo: string) => [...(s.m.forges[repo]?.prs.values() ?? [])].filter((p) => p.state === "OPEN").length;
+  // "Update from main" after a new commit on main of each repository. Returns the mode of each repository.
+  const update = async (s: S) => {
+    await remoteCommit(s.m.lib, "main", { "zz.c": "int z;\n" });
+    await remoteCommit(s.m.app, "main", { "src/zz.ts": "export const zz = 1;\n" });
+    expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+    await s.loop.idle(s.task);
+    const u = s
+      .steps()
+      .filter((x) => x.kind === "update")
+      .at(-1);
+    return u?.detail.update?.repos.map((r) => r.mode);
+  };
+  const undo = (s: S) => s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version });
+
+  test(
+    "AC-PRG118: a push whose answer got lost counts as done when the server has its commit",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      const back = failPush(true);
+      expect((await click(["lib", "app"]).finally(back)).status).toBe(202);
+      expect(dto(s).prs.map((r) => [r.state, r.pushed === r.head])).toEqual([
+        ["pr_open", true],
+        ["pr_open", true],
+      ]);
+      await update(s);
+      const again = failPush(true);
+      expect((await push().finally(again)).status).toBe(202);
+      expect(await undo(s)).toMatchObject({ status: 409, error: "The update is on the server now. Undo works only before the next push." });
+      // The server did not take this push, so Undo works.
+      await update(s);
+      const cut = failPush(false);
+      expect((await push().finally(cut)).status).toBe(502);
+      expect((await undo(s)).status).toBe(200);
+    },
+    SLOW,
+  );
+
+  for (const lost of [true, false])
+    test(
+      `AC-PRG118: the app cannot tell if a push arrived (${lost ? "it did" : "it did not"}): an update rewrites no commit, Undo says why not, and the next click goes on`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        const { click, push } = clicks(s, opener(s).op);
+        const back = failPush(lost, true);
+        await click(["lib", "app"]).finally(back);
+        expect(rowOf(dto(s), "lib").pushed).toBeNull();
+        // The push of lib failed, so app was not sent.
+        expect(await update(s)).toEqual(["merge", "rebase"]);
+        expect((await click(["lib", "app"])).status).toBe(202);
+        expect(dto(s).prs.map((r) => r.state)).toEqual(["pr_open", "pr_open"]);
+
+        await update(s);
+        const cut = failPush(lost, true);
+        expect((await push().finally(cut)).status).toBe(502);
+        expect(await undo(s)).toMatchObject({
+          status: 409,
+          error: "The app got no answer to its last push, so the update can be on the server. Push again and go on from there.",
+        });
+        expect((await push()).status).toBe(202);
+        expect(dto(s).prs.map((r) => r.pushed === r.head)).toEqual([true, true]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-PRG119: no second PR for a commit whose PR ended while the branch stays, and the way on of each sentence works",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = [block(s, "app"), block(s, "lib")];
+      await click(["lib", "app"]);
+      for (const f of free) f();
+      const app = await byHand(s, "app");
+      const lib = await byHand(s, "lib");
+      app.state = "DECLINED";
+      lib.state = "MERGED";
+      await squash(s.m.lib);
+      const DECLINED = `PR #${app.id} of PROJ/app has this commit and is declined. Open it again on Bitbucket, then try again.`;
+      const MERGED = `PR #${lib.id} of PROJ/lib merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`;
+      expect((await click(["lib", "app"])).status).toBe(202);
+      expect(dto(s).prs.map((r) => [r.error, r.remotePr])).toEqual([
+        [MERGED, null],
+        [DECLINED, null],
+      ]);
+      // The PR grant waits too.
+      await click(["app"], grantOf(s));
+      expect([rowOf(dto(s), "app").error, openPrs(s, "app"), openPrs(s, "lib")]).toEqual([DECLINED, 0, 0]);
+      const list = s.fake.routes[key("GET", PRS("app"))] as NonNullable<(typeof s.fake.routes)[string]>;
+      s.fake.routes[key("GET", PRS("app"))] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      await click(["app"], grantOf(s));
+      expect([rowOf(dto(s), "app").error, openPrs(s, "app")]).toEqual([
+        `The app could not read the branch ${BRANCH} of PROJ/app on the server. Open the PR to go on.`,
+        0,
+      ]);
+      s.fake.routes[key("GET", PRS("app"))] = list;
+      // The declined PR is open again, so the app takes it.
+      app.state = "OPEN";
+      expect((await click(["app"])).status).toBe(202);
+      expect(rowOf(dto(s), "app")).toMatchObject({ state: "pr_open", remotePr: app.id });
+      // A new commit gets a new PR.
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      expect((await click(["lib"])).status).toBe(202);
+      expect([rowOf(dto(s), "lib").state, openPrs(s, "lib")]).toEqual(["pr_open", 1]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG120: the branch of a merged submodule PR that somebody moved does not stop the push of the parent",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      await click(["lib", "app"]);
+      const theirs = await remoteCommit(s.m.lib, BRANCH, { "review.c": "int r;\n" });
+      s.db.query("UPDATE task_pr SET state = 'merged'").run();
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect((await push()).status).toBe(202);
+      expect(s.part().pushed).toBe(s.part().head);
+      expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(theirs);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG121: the branch does not come back when a push without an answer reached the server and a colleague merged and deleted it",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      await click(["lib"]);
+      const back = failPush(true, true);
+      await click(["app"]).finally(back);
+      expect(rowOf(dto(s), "app").pushed).toBeNull();
+      const pr = await byHand(s, "app");
+      pr.state = "MERGED";
+      await squash(s.m.app);
+      await g(s.m.app, "update-ref", "-d", REF);
+      const r = await click(["app"]);
+      expect(r).toMatchObject({ status: 409 });
+      expect("error" in r && r.error).toStartWith(`PR #${pr.id} from the branch ${BRANCH} of PROJ/app is merged, and`);
+      expect([await remoteHead(s.m.app.remote, s.m.app.env), openPrs(s, "app")]).toEqual([null, 0]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG121: a branch that the app did not push stops the click, and the click works after the user deleted that branch",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      await g(s.m.lib, "update-ref", REF, "refs/heads/main");
+      expect(await click(["lib"])).toMatchObject({
+        status: 409,
+        error: `Needs you: ${BRANCH} already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`,
+      });
+      await g(s.m.lib, "update-ref", "-d", REF);
+      expect((await click(["lib"])).status).toBe(202);
+      expect(rowOf(dto(s), "lib").state).toBe("pr_open");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG117: a Stop during the fast-forward check of a push sends nothing",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      await click(["lib", "app"]);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      const before = await remoteHead(s.m.app.remote, s.m.app.env);
+      const spawn = Bun.spawn;
+      let stop: number | undefined;
+      (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: unknown) => {
+        if (cmd.includes("rev-list") && cmd.includes("--count") && s.steps().some((x) => x.kind === "push" && x.state === "running"))
+          stop ??= s.loop.stop(s.db, s.task, { version: s.t().version }).status;
+        return (spawn as (a: unknown, b: unknown) => unknown)(cmd, o);
+      }) as unknown;
+      const r = await push().finally(() => {
+        (Bun as { spawn: unknown }).spawn = spawn;
+      });
+      expect(stop).toBe(200);
+      expect(r).toMatchObject({ status: 409, error: "You stopped the task. The app did not push PROJ/app." });
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(before);
     },
     SLOW,
   );

@@ -26,7 +26,7 @@ export type PartGate = { pass: boolean; why: string };
 const SQL = {
   pr: "SELECT state, reviewers_json FROM pull_request WHERE id = $id",
   // The parts of open tasks that follow one of the changed PRs.
-  linked: `SELECT p.id, p.task, p.pr, p.kind, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
+  linked: `SELECT p.id, p.task, p.pr, p.kind, p.state, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
     WHERE p.pr IN (SELECT value FROM json_each($prs)) AND t.state NOT IN ('done', 'failed') ORDER BY p.task, p.ord`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   states: "SELECT state FROM task_part WHERE task = $id",
@@ -85,11 +85,18 @@ export function syncParts(db: Database, prIds: readonly number[], now = Date.now
     task: number;
     pr: number;
     kind: PartKind;
+    state: PartState;
     pr_state: string | null;
   }[];
   const changed = new Set<number>();
   for (const r of rows)
     db.transaction(() => {
+      // AC-PRG116: somebody opened the declined PR again. The event of its gate comes after that.
+      const was = taskRow(db, r.task);
+      if (was && r.state === "declined" && r.pr_state === "OPEN") {
+        const a = advancePart(db, { task: was.id, version: was.version, part: r.id }, { type: "REOPENED" }, {}, now);
+        if (a.status === 200) changed.add(was.id);
+      }
       const t = taskRow(db, r.task);
       const event = t && eventOf(db, r, approvalsOf(db, t));
       if (!t || !event) return;

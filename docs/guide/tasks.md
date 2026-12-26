@@ -513,6 +513,10 @@ When somebody deleted the branch before the pull request opened, click "Push and
 
 When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
 
+When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again.
+
+When a pull request with the same commits merged or was declined, the app opens no second one. Open a declined pull request again on the server, then click again. The app then uses it.
+
 When somebody moved the branch back to an older commit, your next push sends the newer commits again. A line under the status then tells you. If a colleague took the commits back on purpose, ask them before you merge the pull request.
 
 ### Update from the base branch
@@ -540,7 +544,7 @@ How the update works:
 - When the new commits add a file with the name of a file that git ignores, the update stops. The text names the files and the folder.
 - When a conflict marker stays, or Claude cannot resolve a file, the update stops and says "The branch is as it was." with "Try again".
 - To go on without the update, click "Leave it" in More. While the task still builds, click "Stop" in More, then "Continue".
-- When your tests fail after the update, "Undo the update" in More puts the branch back.
+- When your tests fail after the update, "Undo the update" in More puts the branch back. This works only before the next push.
 - A failed update puts every repository of the task back at its commit before the update.
 - When an update moves a submodule that has a commit of you, the app keeps that commit. The Log tab names where.
 - When you committed another submodule commit by hand in the main repository, and the submodule folder does not hold it, the update stops first. The text says what to do.

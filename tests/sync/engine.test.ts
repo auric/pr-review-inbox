@@ -645,6 +645,10 @@ describe("follow state (A15)", () => {
     await h.cycle();
     expect(requests(from, "/activities")).toHaveLength(2);
     expect(fake.requests.slice(from).filter((r) => r === `GET ${REVIEW_PR_PATH}`)).toHaveLength(1);
+    // docs/plans/review-v2/spec.md AC-PRG115: a caller that saw another state of this PR gets a read at once.
+    from = fake.requests.length;
+    await h.engine.syncNow(h.pr(1001).id as number);
+    expect(fake.requests.slice(from).filter((r) => r === `GET ${REVIEW_PR_PATH}`)).toHaveLength(1);
   });
 
   test("a 404 on the single-PR GET moves that PR to the archive with its data", async () => {

@@ -20,6 +20,12 @@
 - Build a Jira task: "Push" works on the first click when the branch of a submodule without a pull request was deleted.
 - Build a Jira task: when the branch of an open pull request was deleted, the push says so. Before, it said that someone else pushed.
 - Build a Jira task: two parts of one repository with different base branches no longer mix up the state of their base branches.
+- Build a Jira task: "Push and move" opens no second pull request when somebody opened the declined one again or merged it. The page now also follows such a pull request.
+- Build a Jira task: a Stop during "Push and move" or during the check before a push now stops the next step.
+- Build a Jira task: when the connection ends during a push, the app looks if the server has the commits, and goes on. Before, the page said that the push failed, and a later update could block the branch.
+- Build a Jira task: the app opens no second pull request for commits whose pull request merged or was declined. The message says what to do.
+- Build a Jira task: a merged submodule no longer stops the push of its parent.
+- Build a Jira task: "already exists on the server" now says how to go on.
 - Build a Jira task: "Push and open PRs" for one repository no longer fails because of the branch of another repository.
 - Build a Jira task: the line about a pull request with other commits goes away when the pull request is back at the commit that the app pushed.
 - Build a Jira task: when the app ends while it opens the last of several pull requests, the page says that the pull request is not confirmed. Before, it said that it failed, with no reason.

@@ -45,6 +45,8 @@ export type PushInput = {
   // 6.20.2). Its name has the key, but its suffix can break the name rule of the app.
   task: { key: string; prefix: string; branches: string[]; target: string; found?: string[] };
   signal?: AbortSignal;
+  // The reason not to push, read after the last check and before git starts. A push that git started always ends.
+  halted?: () => string | null;
   // The tests pass a spy.
   git?: typeof git;
 };
@@ -97,6 +99,8 @@ export async function pushTaskBranch(input: PushInput): Promise<PushResult> {
       });
       if (behind.trim() !== "0") return { status: "needs_force" };
     }
+    const halt = input.halted?.();
+    if (halt) return { status: "refused", reason: halt };
     // Never a "+" refspec: it defeats the lease (tests/tasks/push.test.ts, stale case). The lease alone allows a rewrite that matches it.
     const refspec = `${commit}:refs/heads/${branch}`;
     await run(

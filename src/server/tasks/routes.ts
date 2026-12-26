@@ -190,7 +190,7 @@ export function createTaskRoutes(opts: {
   review: ReviewJobs;
   settings: Settings;
   live: Live;
-  sync?: { syncNow: () => Promise<unknown>; onTaskPrs?: (fn: (prs: number[]) => Promise<void>) => void };
+  sync?: { syncNow: (pr?: number) => Promise<unknown>; onTaskPrs?: (fn: (prs: number[]) => Promise<void>) => void };
   openFolder?: (path: string) => Promise<boolean>;
 }) {
   const opener = opts.openFolder ?? openFolder;
@@ -211,7 +211,7 @@ export function createTaskRoutes(opts: {
     working: loop.running,
     matchBase: loop.matchBase,
     opened: tasks.statusDue,
-    syncNow: () => opts.sync?.syncNow().catch((e) => log(`The sync after a task PR failed: ${noUrl((e as Error).message)}`)),
+    syncNow: (pr) => opts.sync?.syncNow(pr).catch((e) => log(`The sync after a task PR failed: ${noUrl((e as Error).message)}`)),
   });
   review.onStop(() => prs.shutdown());
   const grant = createGrant({ review, settings: opts.settings, live: opts.live, open: () => openDb(), loop, prs });

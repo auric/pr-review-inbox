@@ -134,7 +134,8 @@ export const partMachine = setup({
     },
     approved: { on: { CHANGES_REQUESTED: "changes_requested", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" } },
     merged: { type: "final" },
-    declined: { on: { REOPENED: "pr_open", ABANDON: "abandoned" } },
+    // A user can open a declined PR again on Bitbucket, and merge it before the app looks.
+    declined: { on: { REOPENED: "pr_open", MERGED: "merged", ABANDON: "abandoned" } },
     abandoned: { type: "final" },
   },
 });

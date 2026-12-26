@@ -98,7 +98,7 @@ const PART_TABLE: Record<PartState, Partial<Record<PartEventType, PartState>>> =
   changes_requested: { GATE_PASSED: "approved", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" },
   approved: { CHANGES_REQUESTED: "changes_requested", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" },
   merged: {},
-  declined: { REOPENED: "pr_open", ABANDON: "abandoned" },
+  declined: { REOPENED: "pr_open", MERGED: "merged", ABANDON: "abandoned" },
   abandoned: {},
 };
 
@@ -1217,6 +1217,7 @@ describe("machineMermaid", () => {
   approved --> declined: DECLINED
   merged --> [*]
   declined --> pr_open: REOPENED
+  declined --> merged: MERGED
   declined --> abandoned: ABANDON
   abandoned --> [*]`);
   });

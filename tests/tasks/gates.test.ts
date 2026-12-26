@@ -288,6 +288,24 @@ describe("syncParts (spec.md sections 6.20.7 and 6.20.11)", () => {
     expect(taskRow(db, u.id)?.state).toBe("done");
   });
 
+  test("AC-PRG116: a declined PR that somebody opened again moves its part to pr_open, and a merge of it ends the part", () => {
+    const open = pr("OPEN");
+    const approved = pr("OPEN", [["Anna", "APPROVED"]]);
+    const t = task([
+      { state: "declined", pr: open },
+      { state: "declined", pr: approved },
+    ]);
+    db.query("UPDATE task SET state = 'ready' WHERE id = $id").run({ id: t.id });
+    expect(syncParts(db, [open, approved], 5)).toEqual([t.id]);
+    expect(t.parts.map((x) => stateOf(x as number))).toEqual(["pr_open", "approved"]);
+
+    const merged = pr("MERGED");
+    const u = task([{ state: "declined", pr: merged }]);
+    db.query("UPDATE task SET state = 'ready' WHERE id = $id").run({ id: u.id });
+    expect(syncParts(db, [merged], 6)).toEqual([u.id]);
+    expect([stateOf(u.parts[0] as number), taskRow(db, u.id)?.state]).toEqual(["merged", "done"]);
+  });
+
   test("LAST_PR_OPEN only when no part waits for its PR; a done task gets no event", () => {
     const a = pr("MERGED");
     const t = task([{ state: "pr_open", pr: a }, { state: "planned" }]);

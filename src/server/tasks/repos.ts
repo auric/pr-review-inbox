@@ -562,6 +562,15 @@ export type UpdateRepo = {
   published: boolean;
 };
 
+// AC-PRG118: a push of the repository got no answer, so its commits can be on the server.
+const lostPush = (db: Database, part: number, r: { project: string | null; repo: string | null }, main = false): boolean =>
+  !!db
+    .query(
+      `SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND json_extract(detail_json, '$.lost') = 1
+      AND (item = $name OR ($main AND item = (SELECT branch FROM task_part WHERE id = $part))) LIMIT 1`,
+    )
+    .get({ part, name: `${r.project}/${r.repo}`, main });
+
 // The repositories of a part that the update can change, deepest first and the main repository last. A part with its own base commit
 // (spec.md section 6.20.6) takes its base branch and commit in the main repository, else the task base. A repository whose PR merged is
 // not in the list: a merge commit on its branch is in no PR.
@@ -590,7 +599,7 @@ export function updateRepos(
       base: row.base_branch,
       baseCommit: pr.base_commit,
       head: pr.head,
-      published: pr.pushed !== null,
+      published: pr.pushed !== null || lostPush(db, part.id, row),
     });
   }
   const main = rows.find((r) => r.role === "main") as TaskRepoRow;
@@ -604,7 +613,7 @@ export function updateRepos(
       base: own?.base ?? t.target_branch,
       baseCommit,
       head: part.head,
-      published: part.pushed !== null,
+      published: part.pushed !== null || lostPush(db, part.id, t, true),
     });
   return out;
 }

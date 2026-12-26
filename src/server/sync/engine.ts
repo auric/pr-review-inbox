@@ -620,8 +620,10 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
     // The first cycle runs at once, then a setTimeout chain with no overlap.
     start,
     stop,
-    // Starts a cycle now, or one more cycle after the running one. Resolves when that cycle ends. Never rejects.
-    syncNow(): Promise<void> {
+    // Starts a cycle now, or one more cycle after the running one. Resolves when that cycle ends. Never rejects. pr: a closed PR that this
+    // cycle reads too, before its hour is over.
+    syncNow(pr?: number): Promise<void> {
+      if (pr !== undefined) closedPolledAt.delete(pr);
       if (rerun) return rerun;
       if (!running) return launch();
       const gen = generation;
