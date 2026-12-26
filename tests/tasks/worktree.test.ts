@@ -734,11 +734,11 @@ describe("the commit and the recovery git calls", () => {
         expect((await wtGit(wt, ["diff", "--cached", "--name-only"])).trim()).toBe("");
         rmSync(p, { recursive: true, force: true });
       }
-      expect(await commitPointer(wt, "lib", other, "K-1: point lib", WHO)).toBe(true);
-      const made = await headOf(wt);
+      const made = (await commitPointer(wt, "lib", other, "K-1: point lib", WHO)) as string;
+      expect(await headOf(wt)).toBe(made);
       expect((await wtGit(wt, ["show", "-s", "--format=%P", made])).trim()).toBe(before);
       expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(other);
-      expect(await commitPointer(wt, "lib", other, "K-1: point lib", WHO)).toBe(false);
+      expect(await commitPointer(wt, "lib", other, "K-1: point lib", WHO)).toBeNull();
     },
     SLOW,
   );

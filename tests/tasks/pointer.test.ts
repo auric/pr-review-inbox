@@ -16,9 +16,10 @@ import { createPrOpener, strayText } from "../../src/server/tasks/pr";
 import { OPENING, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep, gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
+import { pushNeedsYou } from "../../src/shared/task";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
-import { BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until, WHO } from "./update-fixture";
+import { BRANCH, cleanup, implement, KEY, multiTask, remoteCommit, SLOW, until, WHO } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "tasks/repos", "sync/engine", "bitbucket/provider"])
   console.log(`pointer.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -200,7 +201,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect(s.flow().slice(-1)).toEqual(["commit:pointer:failed"]);
       expect(rowOf(dto(s), "lib")).toMatchObject({
         pointer: "task_branch",
-        error: `The merge commit ${"f".repeat(12)} is not on main of PROJ/lib.`,
+        error: `The merge commit ${"f".repeat(12)} is not on main of PROJ/lib, for example because somebody rewrote main. Merge that commit into main, then try again.`,
       });
       expect((await appRemoteHead(s)).trim()).toBe(appHead);
     },
@@ -291,7 +292,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect(await heads()).toEqual([at, merge, at]);
       expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "merged_commit", error: null });
     };
-    return { s, wt, merge, inRepo, click, put, text, heads, done };
+    return { s, op, wt, merge, inRepo, click, put, text, heads, done };
   }
 
   test(
@@ -558,12 +559,12 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
   );
 
   test(
-    "an app stop between the move of the submodule branch and its files: the next click finishes the move, and a file of the user still stops it",
+    "AC-PRG92: a cut move of an older version, with the branch before the files: the next click finishes it, and a file of the user still stops it",
     async () => {
       const { s, merge, inRepo, click, put, text, done } = await clicked({ fresh: "colleague.c" });
       const sub = (await s.tree("lib")).wt as Worktree;
       const old = await headOf(sub);
-      // The state on disk after the stop (pointer.ts commitGitlink): the ref of the old head, and the branch at the new one.
+      // The older version kept the old head in the ref, and the branch is at the new one.
       await git([`--git-dir=${sub.cache}`, "fetch", "-q", s.m.lib.remote, "main"], { env: sub.env });
       const id = rowOf(dto(s), "lib").taskRepo;
       await git([`--git-dir=${sub.cache}`, "update-ref", `refs/rl/task/${s.task}/backup/moving-${id}`, old], { env: sub.env });
@@ -575,8 +576,250 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await done();
       expect(text("lib/colleague.c")).toBe("int colleague;\n");
       expect(await inRepo("-C", "lib", "status", "--porcelain")).toBe("");
-      expect(pointerNotes(s)[1]).toBe(`The app finished a move of lib that an app stop cut. The old head was ${old}.`);
       expect(await inRepo("-C", "lib", "for-each-ref", "refs/rl/task/*/backup/moving-*")).toBe("");
+    },
+    SLOW,
+  );
+
+  const IDS = { GIT_AUTHOR_NAME: "u", GIT_AUTHOR_EMAIL: "u@example.com", GIT_COMMITTER_NAME: "u", GIT_COMMITTER_EMAIL: "u@example.com" };
+  // Runs act right before the first git command that matches, as a program or an app stop between two steps of the move.
+  const beforeGit = (match: RegExp, act: () => void) => {
+    const { spawn } = Bun;
+    const g = Bun as unknown as { spawn: unknown };
+    let armed = true;
+    g.spawn = (cmd: string[], o: Parameters<typeof spawn>[1]) => {
+      if (armed && match.test(cmd.join(" "))) {
+        armed = false;
+        act();
+      }
+      return spawn(cmd, o);
+    };
+    return () => {
+      g.spawn = spawn;
+      expect(armed).toBe(false);
+    };
+  };
+  const FILES = /(reset -q --hard|read-tree -m -u)( --no-sparse-checkout)? [0-9a-f]{40}/;
+
+  test(
+    "AC-PRG90: a git repository that a check made in the submodule moves to the patches folder with its commits and files",
+    async () => {
+      const { s, wt, click, done } = await clicked();
+      const nested = join(wt.repo, "lib", "tool");
+      const g = (...a: string[]) => git(["-C", nested, ...a], { env: { ...wt.env, ...IDS } });
+      mkdirSync(nested);
+      await git(["init", "-q", nested], { env: wt.env });
+      writeFileSync(join(nested, "a.txt"), "one\n");
+      await g("add", "-A");
+      await g("commit", "-q", "-m", "mine");
+      const commit = (await g("rev-parse", "HEAD")).trim();
+      writeFileSync(join(nested, "a.txt"), "two\n");
+      writeFileSync(join(nested, "new.txt"), "new\n");
+      const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+      endStep(s.db, check, "ok", { made: [], madeNew: ["lib/tool/"] });
+      writeFileSync(join(wt.admin, "rl-made"), JSON.stringify({ at: { "lib/tool/": "other" }, changed: [] }));
+      await click();
+      await done();
+      const patches = join(dirname(wt.dir), "patches");
+      const folder = readdirSync(patches).find((f) => f.endsWith(".files")) as string;
+      const kept = join(patches, folder, "tool");
+      expect([readFileSync(join(kept, "a.txt"), "utf8"), readFileSync(join(kept, "new.txt"), "utf8")]).toEqual(["two\n", "new\n"]);
+      expect((await git(["-C", kept, "rev-parse", "HEAD"], { env: wt.env })).trim()).toBe(commit);
+      expect(pointerNotes(s)).toContain(
+        `The app moved tool/ to ${folder} in the patches folder, because it is a git repository of its own.`,
+      );
+    },
+    SLOW,
+  );
+
+  for (const by of ["add", "commit"])
+    test(
+      `AC-PRG91: a git ${by} in the main repository during the move does not get into the pointer commit or its push`,
+      async () => {
+        const { s, wt, inRepo, click, put } = await clicked();
+        const run = (...a: string[]) => {
+          const r = Bun.spawnSync(["git", "-C", wt.repo, ...a], { env: { ...wt.env, ...IDS } });
+          expect([r.exitCode, r.stderr.toString()]).toEqual([0, ""]);
+        };
+        const sent = await appRemoteHead(s);
+        const end = beforeGit(FILES, () => {
+          put("src/app.ts", "export const app = 9;\n");
+          put("mine.txt", "mine\n");
+          run("add", "--", "src/app.ts", "mine.txt");
+          if (by === "commit") run("commit", "-q", "-m", "by hand");
+        });
+        const row = await click();
+        end();
+        const branch = `refs/heads/${BRANCH}`;
+        const g = (args: string[]) => git(["--git-dir", s.m.app.remote, ...args], { env: s.m.app.env });
+        if (by === "commit") {
+          expect(row.error).toBe(
+            `The app could not move the pointer of lib: ${BRANCH} changed while the app moved the pointer of lib. Click Run the checks again in More, then try again.`,
+          );
+          expect(await appRemoteHead(s)).toBe(sent);
+          expect((await inRepo("log", "-1", "--format=%s")).trim()).toBe("by hand");
+          return;
+        }
+        expect(row).toMatchObject({ pointer: "merged_commit", error: null });
+        expect((await g(["diff", "--name-only", `${branch}~1`, branch])).trim()).toBe("lib");
+        expect((await inRepo("status", "--porcelain")).trimEnd().split("\n")).toEqual(["A  mine.txt", "M  src/app.ts"]);
+      },
+      SLOW,
+    );
+
+  for (const [when, match] of [
+    ["before its files", FILES],
+    ["in the middle of its files", FILES],
+    ["between its files and its branch", /update-ref refs\/heads\//],
+  ] as const)
+    test(
+      `AC-PRG92: after an app stop in the move of the submodule, ${when}, a message to Claude commits no part of the merged work`,
+      async () => {
+        const { s, merge, inRepo, click, put, done } = await clicked({ fresh: "colleague.c" });
+        const own = rowOf(dto(s), "lib").head as string;
+        const { spawn } = Bun;
+        const dead = () => {
+          if (when.includes("middle")) put("lib/colleague.c", "int colleague;\n");
+          (Bun as unknown as { spawn: unknown }).spawn = () => {
+            throw new Error("The app stopped.");
+          };
+          throw new Error("The app stopped.");
+        };
+        beforeGit(match, dead);
+        await click().catch(() => {});
+        (Bun as unknown as { spawn: unknown }).spawn = spawn;
+        s.scenario({
+          "implement:instruct": [{ writes: [{ path: "repo/src/app.ts", text: "export const app = 2;\n" }], implement: implement() }],
+        });
+        expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change the app." }).status).toBe(202);
+        await s.loop.idle(s.task);
+        // No commit of the app in lib, and its files are those of its head.
+        const head = (await inRepo("-C", "lib", "rev-parse", "HEAD")).trim();
+        expect([own, merge]).toContain(head);
+        expect(await inRepo("-C", "lib", "status", "--porcelain")).toBe("");
+        expect(s.blocked()).toBeNull();
+        await click();
+        await done();
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-PRG93: a file that somebody saves in the submodule right before the move stays, and the click names it",
+    async () => {
+      const { s, wt, merge, inRepo, click, put, text, heads } = await clicked({ fresh: "colleague.c" });
+      const before = await heads();
+      let end = beforeGit(FILES, () => put("lib/colleague.c", "mine\n"));
+      const refused = (file: string) =>
+        `The app could not move the pointer of lib: lib has files that no commit holds, and the move would replace them: ${file}. Move them out of the folder ${join(wt.repo, "lib")}, then try again.`;
+      const row = await click();
+      end();
+      expect(row.error).toBe(refused("colleague.c"));
+      expect([await heads(), text("lib/colleague.c")]).toEqual([before, "mine\n"]);
+      rmSync(join(wt.repo, "lib", "colleague.c"));
+      // The merged commit changes lib.c too.
+      const next = await remoteCommit(s.m.lib, "main", { "lib.c": "int lib = 7;\n" });
+      s.m.forges.lib?.merge(101, { activity: next });
+      end = beforeGit(FILES, () => put("lib/lib.c", "int mine;\n"));
+      expect((await click()).error).toBe(refused("lib.c"));
+      end();
+      expect([await heads(), text("lib/lib.c")]).toEqual([before, "int mine;\n"]);
+      expect(await inRepo("-C", "lib", "status", "--porcelain")).toBe(" M lib.c\n");
+      // A file that the merged commit holds loses nothing.
+      put("lib/lib.c", "int lib = 7;\n");
+      put("lib/colleague.c", "int colleague;\n");
+      await click();
+      expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(next);
+      expect(next).not.toBe(merge);
+      expect(await inRepo("status", "--porcelain")).toBe("");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG94: a submodule in the submodule that the merged commit makes a folder: the files take its place, and a file of the user stops the click",
+    async () => {
+      const { s, op } = await opened();
+      await mergeLib(s);
+      const g = (args: string[], stdin?: string) =>
+        git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env, stdin }).then((x) => x.trim());
+      const parent = await g(["rev-parse", "refs/heads/main"]);
+      await g(["read-tree", parent]);
+      const blob = await g(["hash-object", "-w", "--stdin"], "int deep;\n");
+      await g(["update-index", "--index-info"], `0 ${"0".repeat(40)}\tdeep\n100644 ${blob}\tdeep/deep.c\n`);
+      const activity = await g(["commit-tree", await g(["write-tree"]), "-p", parent, "-m", "deep is a folder"]);
+      await g(["update-ref", "refs/heads/main", activity]);
+      s.m.forges.lib?.merge(101, { activity });
+      const lib = rowOf(dto(s), "lib");
+      s.db.query("UPDATE task_pr SET state = 'merged' WHERE id = $id").run({ id: lib.id });
+      const wt = await s.wt();
+      const click = async () => {
+        expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+        return rowOf(dto(s), "lib");
+      };
+      const deep = join(wt.repo, "lib", "deep");
+      writeFileSync(join(deep, "mine.txt"), "draft\n");
+      expect((await click()).error).toStartWith(
+        "lib/deep has files that no commit holds, and the merged commit would replace them: mine.txt. ",
+      );
+      // One more appears right before the move.
+      rmSync(join(deep, "mine.txt"));
+      const end = beforeGit(/read-tree -m -u|reset -q --hard/, () => writeFileSync(join(deep, "deep.c"), "draft\n"));
+      const late = await click();
+      end();
+      expect(late.error).toContain("lib has files that no commit holds, and the move would replace them: deep/deep.c. ");
+      expect(readFileSync(join(deep, "deep.c"), "utf8")).toBe("draft\n");
+      rmSync(join(deep, "deep.c"));
+      expect(await click()).toMatchObject({ pointer: "merged_commit", error: null });
+      expect([readdirSync(deep), await git(["-C", join(wt.repo, "lib"), "status", "--porcelain"], { env: wt.env })]).toEqual([
+        ["deep.c"],
+        "",
+      ]);
+      s.scenario({
+        "implement:instruct": [{ writes: [{ path: "repo/src/app.ts", text: "export const app = 2;\n" }], implement: implement() }],
+      });
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change the app." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.steps().at(-1)?.state, s.blocked()]).toEqual(["ok", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG95: a lock file that a stopped git left: the sentence names the file to delete, and the click works after that",
+    async () => {
+      const { wt, click, heads, done } = await clicked();
+      const sub = (await git(["-C", join(wt.repo, "lib"), "rev-parse", "--absolute-git-dir"], { env: wt.env })).trim();
+      const before = await heads();
+      writeFileSync(join(sub, "index.lock"), "");
+      const { error } = await click();
+      const file = / left the lock file (.+index\.lock)\. When no git command runs in lib, delete that file, then try again\.$/.exec(
+        error ?? "",
+      )?.[1];
+      expect([error, existsSync(file ?? "")]).toEqual([error, true]);
+      expect(await heads()).toEqual(before);
+      rmSync(file as string);
+      await click();
+      await done();
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG96: a commit of somebody on the merged submodule branch does not stop the click; one on the main branch does, and the text names it",
+    async () => {
+      const { s, op, click, done } = await clicked();
+      await remoteCommit(s.m.lib, BRANCH, { "late.c": "int late;\n" });
+      const sent = (await appRemoteHead(s)).trim();
+      await remoteCommit(s.m.app, BRANCH, { "late.c": "int late;\n" });
+      const r = await op.pointer(s.db, s.task, rowOf(dto(s), "lib").id as number, { version: s.t().version });
+      const error = `Someone else pushed to ${BRANCH} of PROJ/app. Get their commits first.`;
+      expect(r).toMatchObject({ status: 409, error });
+      expect(pushNeedsYou(error, BRANCH)).toBe(true);
+      await git(["--git-dir", s.m.app.remote, "update-ref", `refs/heads/${BRANCH}`, sent], { env: s.m.app.env });
+      await click();
+      await done();
     },
     SLOW,
   );

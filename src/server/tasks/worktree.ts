@@ -31,6 +31,7 @@ import { log } from "../log";
 import { removePath, removePathSync } from "../remove";
 import { GitError, git, gitEnv, gitFailed, worktreeConfig } from "../review/git";
 import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
+import { settleMoves } from "./move";
 import { ADDED_ROOT, fullPath, replaced, sourceOf, type TaskRepoRow } from "./repos";
 
 // spec.md section 6.8: the sparse patterns of a task worktree, in this order. The matching paths are absent on disk, and a commit keeps
@@ -905,8 +906,8 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
 // a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone, or when setup changed a tracked path,
 // because the reset restores it. A mark without files, and an empty list that is not complete, go when the clean removed any path.
 // git status clears the skip-worktree bit of a hidden file that is present (git 2.37, sparse.expectFilesOutsideOfPatterns), so
-// `sparse-checkout reapply` hides those paths again. keep: true for an untracked path that stays. The caller checks that last has none of them.
-export async function resetWorktree(wt: Worktree, last: string, links: string[] = [], keep?: (path: string) => boolean) {
+// `sparse-checkout reapply` hides those paths again.
+export async function resetWorktree(wt: Worktree, last: string, links: string[] = []) {
   if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
   for (const l of links) {
     const p = join(wt.repo, l);
@@ -916,14 +917,7 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
   await wtGit(wt, ["reset", "-q", "--hard", last]);
   // The card can hold ticks after last. The loop writes it again from the commits of the part.
   if (wt.repo === join(wt.dir, "repo")) await rm(cardPath(wt), { force: true });
-  let removed = false;
-  if (keep)
-    for (const e of await status(wt)) {
-      if (e.xy !== "??" || keep(e.path)) continue;
-      await removeUnder(wt.repo, e.path);
-      removed = true;
-    }
-  else removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
+  const removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
   const mark = readSetupMark(wt);
   const named = mark && (mark.files?.length || mark.complete) ? (mark.files ?? []) : null;
   const lost = !!mark?.changed?.length || (named ? named.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed);
@@ -1063,6 +1057,7 @@ export async function openRepoTrees(i: {
     });
     out.push({ row, full, wt });
   }
+  await settleMoves(out, i.look);
   return out;
 }
 

@@ -134,7 +134,7 @@ export async function preflight(
     const lease = leases?.get(r.id) ?? null;
     if (head !== lease && (await landed(r.id, head))) continue;
     if (head && lease === null && leases?.has(r.id)) return blocked(existsText(branch));
-    if (head && lease !== null && head !== lease) return blocked(staleText(branch));
+    if (head && lease !== null && head !== lease) return blocked(staleText(branch, rows.length > 1 ? name : null));
   }
   return null;
 }

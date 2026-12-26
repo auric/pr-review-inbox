@@ -6,18 +6,19 @@
 // heads before the update, and the context file of a resolve step. After a squash merge of the lower part, the squash check and the
 // three merges of section 6.20.10. Every git call runs in the worktree env or the cache env: the isolated config and the empty
 // core.hooksPath. The update pushes nothing.
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { UpdateDetail } from "../../shared/task";
+import { removePath } from "../remove";
 import { deniedPath } from "../review/edits";
 import { git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
 import { listOf, outsideRepo, type PathProblem, sparseHidden } from "./implement";
-import { inTheWay } from "./pointer";
+import { inTheWay } from "./move";
 import { sourceOf, type TaskRepoRow, type UpdateRepo } from "./repos";
 import {
   addedFolders,
-  commitIndex,
   deepestFirst,
   gitLinkOk,
   gitlinkAt,
@@ -263,9 +264,9 @@ export async function continueUpdate(
   return run(wt, mode, full, mode === "rebase" ? ["rebase", "--continue"] : ["commit", "--no-edit", "--no-verify", "-q"], who);
 }
 
-export async function setGitlink(wt: Worktree, path: string, commit: string) {
+export async function setGitlink(wt: Worktree, path: string, commit: string, extra?: Record<string, string>) {
   if (!HASH.test(commit)) throw new UpdateAbort(`Invalid commit hash: ${commit}`);
-  await wtGit(wt, ["update-index", "--cacheinfo", `160000,${commit},${path}`]);
+  await wtGit(wt, ["update-index", "--cacheinfo", `160000,${commit},${path}`], { extra });
 }
 
 // next: what the user can do, or nothing.
@@ -287,13 +288,39 @@ export async function pointerFor(
 }
 
 // Commits the gitlink of path at commit in the parent worktree, unless it is already there (spec.md section 6.18.3, Pointer). Both
-// callers commit after the update of the parent ends, so the commit has one parent.
-export async function commitPointer(wt: Worktree, path: string, commit: string, message: string, who: { name: string; email: string }) {
-  if ((await gitlinkAt(wt, "HEAD", path)) === commit) return false;
+// callers commit after the update of the parent ends, so the commit has one parent. from: the head that the caller checked. The commit
+// holds the tree of from and the gitlink only, also when the user stages or commits a file at the same time (AC-PRG91). Returns the
+// commit, or null when from already has the gitlink.
+export async function commitPointer(
+  wt: Worktree,
+  path: string,
+  commit: string,
+  message: string,
+  who: { name: string; email: string },
+  from?: string,
+): Promise<string | null> {
+  const parent = from ?? (await headOf(wt));
+  if ((await gitlinkAt(wt, parent, path)) === commit) return null;
   refusePaused(wt);
+  const tmp = mkdtempSync(join(tmpdir(), "rl-pointer-"));
+  let made: string;
+  try {
+    const extra = { ...ids(who), GIT_INDEX_FILE: join(tmp, "index") };
+    await wtGit(wt, ["read-tree", parent], { extra });
+    await setGitlink(wt, path, commit, extra);
+    const tree = (await wtGit(wt, ["write-tree"], { extra })).trim();
+    made = (await wtGit(wt, ["commit-tree", tree, "-p", parent, "-F", "-"], { stdin: message, extra })).trim();
+  } finally {
+    await removePath(tmp);
+  }
+  // The index first: after a stop between the two, a commit by hand holds the new pointer and not the old one.
   await setGitlink(wt, path, commit);
-  await commitIndex(wt, message, who);
-  return true;
+  await wtGit(wt, ["update-ref", "-m", "rl: point a submodule", "HEAD", made, parent]).catch(() => {
+    throw new UpdateAbort(
+      `${wt.branch} changed while the app moved the pointer of ${path}. Click Run the checks again in More, then try again.`,
+    );
+  });
+  return made;
 }
 
 // spec.md section 6.18.4, Marker check: in each unmerged path that still exists, no line starts with <<<<<<<, |||||||, or >>>>>>> at the

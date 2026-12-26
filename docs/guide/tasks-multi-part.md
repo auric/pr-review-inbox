@@ -215,9 +215,11 @@ The view says that the main repository still points at the task branch commit. I
 - When Bitbucket does not name the merge commit, the view asks to point at the newest commit of the submodule base instead.
 - When the submodule has commits that are not in its merged pull request, the click moves nothing. A dialog lists these commits. "Point at the merged commit and leave these commits out" takes them out of the task branch. The app keeps them in its copy of the repository. The step in the Log tab names the old commit and its ref.
 - New files, and changes in the main repository that are not committed, do not stop the click. They stay on disk and out of the commit.
-- The click removes the files that your setup or check commands made in the submodule. When you changed such a file, the app first saves it to a patch. The step in the Log tab names the patch.
+- The click removes the files that your setup or check commands made in the submodule. When you changed such a file, the app first saves it to a patch. The step in the Log tab names the patch. A git repository that a command made there moves to the patches folder as a whole.
 - The click moves nothing in three cases: you staged changes in the main repository, a tracked file of the submodule has a change that is not committed, or the merged commit would replace a new file of the submodule. The text names the files and the folder.
 - When the main repository already points at a newer commit that holds the merged commit, the pointer stays. When that commit is not on the server of the submodule, the click moves nothing and names the commit. Push that commit first.
 - The submodules inside the submodule move with it.
+- You can stage or commit files in the main repository while the click works. They never get into the pointer commit. After a commit of yours, click "Run the checks again" in More, then click again.
+- When something stops the click in the middle, the app repairs the files of the submodule before its next action. When a file is in the way, the text names the file and what to do.
 - The click and "Update from <base>" do not run at the same time. Wait until the first one is done.
 - When the main repository has a commit that you made by hand and that the checks did not see, the click moves nothing. Click "Run the checks again" in More first.

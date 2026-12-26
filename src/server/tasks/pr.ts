@@ -32,6 +32,7 @@ import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { endStep, insertStep } from "./implement";
+import { moveText } from "./move";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
 import { commitGitlink, keepLeft, leaveOf, noMergeText, notBehind, onServer, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
@@ -1169,7 +1170,13 @@ export function createPrOpener(deps: OpenPrDeps) {
     let pf: Awaited<ReturnType<typeof preflight>>;
     let to: PointerMove | { error: string } = { error: "" };
     try {
-      pf = await beforePush(db, t, part, prRows(db, t, part));
+      // The click does not push the branch of a merged submodule, so its state on the server does not matter.
+      pf = await beforePush(
+        db,
+        t,
+        part,
+        rows.filter((r) => r.role === "main" || r.state !== "merged"),
+      );
       if (!pf) to = await pointerMove(db, t, row.base_branch, sub, part.branch, merge, source);
     } catch (e) {
       pf = { kind: "preflight", step: null, text: `Needs you: the pre-flight failed. ${noUrl((e as Error).message)}` };
@@ -1258,7 +1265,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         endStep(db, step, "ok", { notes: [said, ...kept, ...saved] }, now());
       })();
     } catch (e) {
-      const error = `The app could not move the pointer of ${path}: ${noUrl((e as Error).message)}`;
+      const error = `The app could not move the pointer of ${path}: ${noUrl(moveText(e, `${t.project}/${t.repo}`))}`;
       return fail(step, error, [error, ...kept, ...saved]);
     }
     changed(id);

@@ -26,7 +26,11 @@
 - "Point <repo> at the merged commit" and "Update from <base>" no longer run at the same time, and a double click starts the move only once.
 - Build a Jira task: while the app pushes, opens pull requests, or runs "Point <repo> at the merged commit", Tell Claude, Continue, and Undo wait. The page asks you to try again and keeps your text. Before, Claude could change the same folder at that time.
 - Build a Jira task: "Close the task" works after Stop also when a "Fix it anyway" did not start yet. When you continue the task, a part that still builds runs that fix.
-- When the app stopped during "Point <repo> at the merged commit", the next click finishes the move. Before, it asked you to commit or undo changes that you did not make.
+- When the app stopped or a program held a file open during "Point <repo> at the merged commit", the next action of the app first repairs the files of the submodule. Before, Claude's next commit could take the merged work of your colleagues away.
+- "Point <repo> at the merged commit" puts no file that you stage or commit at the same time into its commit, and it does not write over a file that you save in the submodule at that moment.
+- "Point <repo> at the merged commit" moves a git repository that a check made in the submodule to the patches folder. Before, it deleted that repository.
+- "Point <repo> at the merged commit" works when the merged commit replaces a submodule inside the submodule with a normal folder.
+- "Point <repo> at the merged commit" no longer stops because of a push to the branch of the merged pull request. Its messages say what to do about a git lock file, an open file, and a rewritten base branch.
 - Build a Jira task: the suggested reviewers come from your newest pull request in the repository. Before, an older pull request that the app stored later could win.
 - Build a Jira task: "Update from <base>" no longer points a repository at a commit that is only on your computer. This happened after your own commit in a submodule whose pull request merged.
 - Build a Jira task: "Update from <base>" now says that it moves your uncommitted files into a patch. A line says it before the click. After the update, also after a stopped one, the Task view shows the path of the patch and the command that brings the files back.

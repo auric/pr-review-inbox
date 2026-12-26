@@ -406,7 +406,9 @@ export function branchName(
 }
 
 // The sentences of a push that gives the same result again until the user acts on the server or on the branch.
-export const staleText = (branch: string) => `Someone else pushed to ${branch}. Get their commits first.`;
+// repo: "PROJ/lib" for a task with several repositories, else null.
+export const staleText = (branch: string, repo: string | null = null) =>
+  `Someone else pushed to ${branch}${repo ? ` of ${repo}` : ""}. Get their commits first.`;
 export const behindText = (branch: string) => `${branch} on the server has commits that this part does not have. Get them first.`;
 // repo: "PROJ/lib" for another repository than the main one, else null.
 export const blockedPush = (branch: string, taken: string, repo: string | null = null) =>
@@ -416,7 +418,8 @@ export const GRANT_BASE = "Claude asked for a newer base. Update from the base b
 export const GRANT_BASE_HERE = "Claude asked for a newer base, but the base has no new commits. Look at the change, then open the PR.";
 
 export function pushNeedsYou(error: string, branch: string): boolean {
-  if (error === staleText(branch) || error === behindText(branch)) return true;
+  const repo = / of (\S+)\. Get their commits first\.$/.exec(error)?.[1] ?? null;
+  if (error === staleText(branch, repo) || error === behindText(branch)) return true;
   const taken = / has the branch (\S+), so git cannot create /.exec(error);
   return !!taken && error === blockedPush(branch, taken[1] as string, error.slice(0, taken.index));
 }
