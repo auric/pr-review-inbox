@@ -195,7 +195,7 @@ export function createTaskRoutes(opts: {
 }) {
   const opener = opts.openFolder ?? openFolder;
   const { review } = opts;
-  const tasks = createTaskService({ review, settings: opts.settings, live: opts.live });
+  const tasks = createTaskService({ review, settings: opts.settings, live: opts.live, opening: (id) => prs.locks(id) });
   const loop = createLoop({
     review,
     settings: opts.settings,

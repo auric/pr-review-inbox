@@ -25,6 +25,8 @@
 - After "Point <repo> at the merged commit", "Update from <base>" no longer fails when the merged commit also moves a submodule inside the submodule.
 - "Point <repo> at the merged commit" and "Update from <base>" no longer run at the same time, and a double click starts the move only once.
 - Build a Jira task: while the app pushes, opens pull requests, or runs "Point <repo> at the merged commit", Tell Claude, Continue, and Undo wait. The page asks you to try again and keeps your text. Before, Claude could change the same folder at that time.
+- Build a Jira task: Stop also ends "Push and open PRs", "Open the PR", "Push", and "Point <repo> at the merged commit". Before, the app sent the remaining pushes and opened the remaining pull requests after your Stop.
+- Build a Jira task: "Close the task" waits while the app pushes, opens pull requests, or runs "Point <repo> at the merged commit". Before, a pull request could still open after you closed the task.
 - Build a Jira task: "Close the task" works after Stop also when a "Fix it anyway" did not start yet. When you continue the task, a part that still builds runs that fix.
 - When the app stopped or a program held a file open during "Point <repo> at the merged commit", the next action of the app first repairs the files of the submodule. Before, Claude's next commit could take the merged work of your colleagues away.
 - "Point <repo> at the merged commit" puts no file that you stage or commit at the same time into its commit, and it does not write over a file that you save in the submodule at that moment.

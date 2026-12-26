@@ -2508,6 +2508,8 @@ export type TaskServiceOptions = {
   settings: Settings;
   live: Live;
   now?: () => number;
+  // LoopOptions.opening.
+  opening?: (id: number) => boolean;
 };
 
 export function createTaskService(opts: TaskServiceOptions) {
@@ -4048,6 +4050,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
+    // AC-PRG72: a push or a create that started before a Stop still reaches the server, so Close waits for its end.
+    if (opts.opening?.(id)) return conflict(db, t, OPENING);
     if (db.query(Q.busy).get({ id })) return conflict(db, t, "Claude is still working on this task. Stop it first.");
     const error = db.transaction((): string | null => {
       const at = now();

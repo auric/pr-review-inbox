@@ -12,7 +12,7 @@ import { git } from "../../src/server/review/git";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
-import { createPrOpener, strayText } from "../../src/server/tasks/pr";
+import { createPrOpener, STOPPED_FIRST, STOPPED_OPENING, stoppedPush, strayText } from "../../src/server/tasks/pr";
 import { OPENING, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep, gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
@@ -97,7 +97,8 @@ const POINT = "Point PROJ/app at the merged commit";
 const appRemoteHead = (s: S) => git(["--git-dir", s.m.app.remote, "rev-parse", `refs/heads/${BRANCH}`], { env: s.m.app.env });
 
 // The real routes, so the loop and the PR part share the lock as in the app. The checks of the pointer click wait for the forge until go().
-function gated(s: S) {
+// first: the first read of the forge waits, which is in the pre-flight of an opening.
+function gated(s: S, first = false) {
   let asked = 0;
   let go = () => {};
   const gate = new Promise<void>((r) => {
@@ -106,6 +107,10 @@ function gated(s: S) {
   const provider = async () => {
     const p = await s.settings.provider();
     if (!p) return null;
+    if (first) {
+      asked++;
+      await gate;
+    }
     return {
       ...p,
       mergeCommit: async (...a: Parameters<typeof p.mergeCommit>) => {
@@ -870,6 +875,135 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       // The Stop during the checks ends the move before it starts.
       expect((await one)[0]).toBe(409);
       expect((await post("/resume"))[0]).toBe(200);
+    },
+    SLOW,
+  );
+
+  const writes = (s: S) => s.fake.requests.filter((r) => !r.startsWith("GET "));
+  const rowsIn = (s: S) => dto(s).prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] }));
+  const all = (s: S) => dto(s).prs.map((r) => r.state);
+  // Stops the task at the first change notice for which at holds.
+  const stopAt = (s: S, at: () => boolean) => {
+    const got: number[] = [];
+    let done = false;
+    s.live.onTasks(() => {
+      if (done || !at()) return;
+      // The Stop sends a change notice too.
+      done = true;
+      got.push(s.loop.stop(s.db, s.task, { version: s.t().version }).status);
+    });
+    return got;
+  };
+  const pushed = (s: S, repo: string) => () => s.steps().some((x) => x.kind === "push" && x.item === `PROJ/${repo}` && x.state === "ok");
+  // The lock ends after the last step, and the driver of a Continue ends after its answer, so a click can be early.
+  const free = async (f: () => Promise<unknown[]>) => {
+    let r = await f();
+    for (let i = 0; i < 400 && (r[1] === OPENING || `${r[1]}`.startsWith("Claude is still working")); i++) {
+      await Bun.sleep(25);
+      r = await f();
+    }
+    return r;
+  };
+
+  test(
+    "AC-PRG36, AC-PRG72: a Stop in the pre-flight of a clicked opening sends nothing; Continue and Close wait for its end",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { post, asked, go } = gated(s, true);
+      const before = [writes(s).length, s.steps().length];
+      const click = () => post(`/parts/${s.part().id}/prs`, { rows: rowsIn(s) });
+      const one = click();
+      await until(asked);
+      expect(await post("/close")).toEqual([409, OPENING]);
+      expect(await post("/stop")).toEqual([200, undefined]);
+      expect([await post("/resume"), await post("/close")]).toEqual([
+        [409, OPENING],
+        [409, OPENING],
+      ]);
+      go();
+      expect(await one).toEqual([409, STOPPED_FIRST]);
+      expect([writes(s).length, s.steps().length]).toEqual(before);
+      expect((await git(["--git-dir", s.m.app.remote, "branch", "--list", BRANCH], { env: s.m.app.env })).trim()).toBe("");
+      expect(await post("/close")).toEqual([200, undefined]);
+      expect(await post("/reopen")).toEqual([200, undefined]);
+      expect(await post("/resume")).toEqual([200, undefined]);
+      expect(await free(click)).toEqual([202, undefined]);
+      await until(() => all(s).every((x) => x === "pr_open"));
+      expect(await free(() => post("/close"))).toEqual([200, undefined]);
+      expect(s.t().state).toBe("done");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG36: a Stop between two pushes of a click sends no push and no PR more; the row says so, and the click works after Continue",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { post } = gated(s);
+      const got = stopAt(s, pushed(s, "lib"));
+      const click = () => post(`/parts/${s.part().id}/prs`, { rows: rowsIn(s) });
+      expect((await click())[0]).toBe(202);
+      await until(() => got.length > 0);
+      expect(await free(() => post("/resume"))).toEqual([200, undefined]);
+      expect([got, writes(s), pushed(s, "app")(), all(s).includes("pr_open")]).toEqual([[200], [], false, false]);
+      expect(JSON.stringify(dto(s).prs)).toContain(STOPPED_OPENING);
+      expect((await free(click))[0]).toBe(202);
+      await until(() => all(s).every((x) => x === "pr_open"));
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG36: a Stop ends Push before it sends, and Open the PR between its push and its create",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { post } = gated(s);
+      const part = `/parts/${s.part().id}`;
+      const lib = rowsIn(s).filter((r) => r.taskRepo === rowOf(dto(s), "lib").taskRepo);
+      expect((await post(`${part}/prs`, { rows: lib }))[0]).toBe(202);
+      await until(() => rowOf(dto(s), "lib").state === "pr_open");
+      const n = writes(s).length;
+      const got = stopAt(s, () => s.steps().some((x) => x.kind === "push" && x.item === BRANCH && x.state === "ok"));
+      const open = await free(() => post(`${part}/pr`, { reviewers: [] }));
+      expect([got, open]).toEqual([[200], [409, `You stopped the task. ${BRANCH} is on the server, but the app did not open its PR.`]]);
+      expect(writes(s).length).toBe(n);
+      expect(await free(() => post("/resume"))).toEqual([200, undefined]);
+      expect((await free(() => post(`${part}/pr`, { reviewers: [] })))[0]).toBe(200);
+      // Push: the Stop comes while its pre-flight reads the server.
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      const w = gated(s, true);
+      const one = w.post(`${part}/push`);
+      await until(w.asked);
+      expect(await w.post("/stop")).toEqual([200, undefined]);
+      w.go();
+      expect(await one).toEqual([409, stoppedPush("PROJ/app")]);
+      expect(s.part().pushed).not.toBe(s.part().head);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG36: a Stop before the push of Point sends nothing, and Point works after Continue",
+    async () => {
+      const { s, lib, appHead } = await merged();
+      const { post, go } = gated(s);
+      go();
+      const click = () => post(`/prs/${lib.id}/pointer`);
+      const n = s.steps().length;
+      const got = stopAt(s, () =>
+        s
+          .steps()
+          .slice(n)
+          .some((x) => x.kind === "push" && x.item === "PROJ/app" && x.state === "running"),
+      );
+      expect(await click()).toEqual([202, undefined]);
+      await until(() => got.length > 0);
+      expect(await free(() => post("/resume"))).toEqual([200, undefined]);
+      expect([got, s.part().pushed]).toEqual([[200], appHead]);
+      expect(JSON.stringify(dto(s).prs)).toContain(stoppedPush("PROJ/app"));
+      expect((await free(click))[0]).toBe(202);
+      await until(() => s.part().pushed === s.part().head);
+      expect(s.part().pushed).not.toBe(appHead);
     },
     SLOW,
   );

@@ -460,6 +460,8 @@ type PointerMove = { commit: string; leave: PointerLeave; kept: boolean };
 export type GrantedOpen = { heads: ReadonlyMap<number, string>; holds: () => boolean; stopped: () => boolean };
 export const EOL_AFTER_CHECKS = "The app changed line endings after the checks. Look at the change, then open the PR.";
 export const STOPPED_OPENING = "You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest.";
+export const STOPPED_FIRST = "You stopped the task, so the app pushed nothing and opened no PR.";
+export const stoppedPush = (name: string) => `You stopped the task. The app did not push ${name}.`;
 
 export function createPrOpener(deps: OpenPrDeps) {
   const now = deps.now ?? Date.now;
@@ -475,6 +477,12 @@ export function createPrOpener(deps: OpenPrDeps) {
     return t ? { status: 409, error, task: taskDto(db, t) } : { status: 404, error: "Task not found." };
   };
   const changed = (id: number) => deps.live.broadcast("changed", { tasks: [id] });
+  // AC-PRG36: checked after the last await before each push, create, and PR update. The lock refuses Continue until the work ends, so a
+  // Stop stays visible here. The pre-flight of the grant holds no such lock, so the grant keeps its own mark (GrantedOpen.stopped).
+  const stopped = (db: Database, id: number) => {
+    const t = taskRow(db, id);
+    return !t || t.closed_at !== null || t.state === "stopped";
+  };
   // A failed repair does not stop the push. The PR then shows the line end changes.
   const matchBase = async (db: Database, id: number, partId: number) => {
     try {
@@ -559,6 +567,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const want = main.map((r) => r.taskRepo);
     const stray = await strayPointer(db, id, part.id, want);
     if (stray) return fail(409, stray.text);
+    if (stopped(db, id)) return fail(409, sends ? stoppedPush(part.branch) : STOPPED_FIRST);
     let r: PushResult = { status: "pushed" };
     try {
       const dataDir = longPath(deps.review.dataDir);
@@ -593,6 +602,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     try {
       const provider = await deps.settings.provider();
       if (!provider) return fail(409, "Configure the Bitbucket URL and token first.", prStep);
+      if (stopped(db, id))
+        return fail(409, `You stopped the task. ${part.branch} is on the server, but the app did not open its PR.`, prStep);
       const res = await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to: targetOf(t, part), reviewers });
       created = createdOf(res, head, t);
     } catch (e) {
@@ -702,6 +713,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
     // AC-PRG15: a Stop, a revoke, or other work during the pre-flight pushes nothing and writes no step.
     if (grant && !grant.holds()) return conflict(db, id, TASK_CHANGED);
+    if (stopped(db, id)) return conflict(db, id, STOPPED_FIRST);
     if (pf) {
       if (grant) refuse(db, id, partId, pf.text.replace(/^Needs you: /, ""));
       return conflict(db, id, pf.text);
@@ -854,13 +866,13 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // The pushes of the changed rows of a part in the list, deepest first, each with its step. Returns the first failure. git: the push
-  // itself failed, not a refusal. halted: true before a push that must not start, and it ends the list.
+  // itself failed, not a refusal. halted: true before a push that must not start, and it ends the list with a failure.
   async function pushRows(
     db: Database,
     id: number,
     partId: number,
     want: number[],
-    halted: () => boolean = () => false,
+    halted: () => boolean = () => stopped(db, id),
   ): Promise<{ error: string; git: boolean } | null> {
     let first: { error: string; git: boolean } | null = null;
     const order = fresh(db, id, partId)
@@ -870,7 +882,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
       if (r.head && r.pushed === r.head) continue;
-      if (halted()) break;
+      if (halted()) return first ?? { error: stoppedPush(nameOf(r)), git: false };
       const step = insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now());
       changed(id);
       // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push.
@@ -936,8 +948,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     // AC-PRG32: no push of a commit that the checks and the own review did not see. No await may come between here and the first push.
     if (grant && rows.some((r) => r.head !== grant.heads.get(r.taskRepo))) return refuse(db, id, partId, EOL_AFTER_CHECKS);
     if (grant && !grant.holds()) return;
-    // AC-PRG36: under the grant, no push and no create follows a Stop, and none sends another commit than the checked one.
-    const halted = () => !!grant && (grant.stopped() || fresh(db, id, partId).rows.some((r) => r.head !== grant.heads.get(r.taskRepo)));
+    // AC-PRG36: no push and no create follows a Stop, and under the grant none sends another commit than the checked one.
+    const halted = () =>
+      stopped(db, id) || (!!grant && (grant.stopped() || fresh(db, id, partId).rows.some((r) => r.head !== grant.heads.get(r.taskRepo))));
     await pushRows(db, id, partId, list, halted);
     const provider = await deps.settings.provider().catch(() => null);
     const urls = new Map<number, string>();
@@ -953,7 +966,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
       const stop = halted() ? STOPPED_OPENING : other;
       if (stop) {
-        refuse(db, id, partId, stop, stop === other ? r : undefined);
+        // The main PR of a click can be open or merged already.
+        refuse(db, id, partId, stop, stop === other || !grant ? r : undefined);
         if (opened) void deps.syncNow();
         return;
       }
@@ -1024,6 +1038,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     } catch (e) {
       return { error: writeProblem(e, "create", { project: r.project, repo: r.repo }).sentence, failed: false };
     }
+    if (stopped(db, t.id)) return { error: stoppedPush(nameOf(r)), failed: false };
     const dataDir = longPath(deps.review.dataDir);
     const res = await pushTaskBranch({
       cache: cachePath(dataDir, { project: r.project, repo: r.repo, id: t.id }),
@@ -1067,6 +1082,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const before = (pr.description ?? "").replaceAll("\r\n", "\n");
       const description = withRelated(before, others);
       if (description === before) continue;
+      if (stopped(db, id)) return;
       try {
         await provider.updatePullRequest(pr.ref, {
           version: pr.version,
@@ -1409,6 +1425,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         return conflict(db, id, `The update of ${name} is not on the server yet. Push it and move it in one step.`);
       const base = await mergeBase(dataDir, cache, cur.head as string, head);
       if (!base) return conflict(db, id, `${name} shares no commit with ${t.target_branch}.`);
+      if (stopped(db, id)) return conflict(db, id, `You stopped the task. The app did not move ${name}.`);
       if (cur.remote_pr !== null) {
         const error = await retarget(db, t, cur, lower.branch, t.target_branch);
         if (error) return { status: 502, error };
