@@ -1,0 +1,193 @@
+# Get their commits (WP-GC): design
+
+Status: designed on 2026-12-26, not built. The three questions of section 7 wait for the user. GC1 starts after the guard of Update, Undo, and Stop is on main.
+
+Base: `c616c519`. I ran no test and no build. P is the last pushed commit (`pushed`), L is the local head, and S is the head of the task branch on the server.
+
+## Decision
+
+"Get their commits" is an update whose source is the task branch on the server. It uses the row kind `update`, `driveUpdate`, and the present machine states. It needs no migration and no new state. It pushes nothing.
+
+Ordered steps:
+
+| Step | Files and symbols | Behavior change | Main risk |
+|---|---|---|---|
+| 1 | `spec.md`, guide | The documents say "merge", not "rebase" | Two rules stay in conflict |
+| 2 | `update.ts` `checkBase`; `loop.ts` `refreshBases`; `repos.ts` `UpdateRepo`; `tasks.ts` `BaseMoves`; `dto.ts` | The base check also finds foreign commits | The app's own commits show as foreign |
+| 3 | `shared/task.ts`; `update.ts` `mergeInto`; `loop.ts` `driveUpdate`, `restoreUpdate`, `endUpdate`, `beginUpdate`, `update`; `tasks.ts`; `grant.ts` | The driver merges S | An abort loses `pushed` or a pointer |
+| 4 | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts` | The page offers the action | It hides another main button |
+| 5 | `update.ts` `conflictsFile`; `loop.ts` | Claude resolves conflicts (later) | Wrong side names in the prompt |
+
+The acceptance criteria in section 6 name the tests of each step.
+
+## 1. Git in each case
+
+The offer needs three facts: P exists, L holds P, and S is not P. Without them, the sentences of today stay.
+
+| Case | Test | Action |
+|---|---|---|
+| Nothing to get | L holds S. This includes a branch that moved back to a commit before P | No offer. AC-PRG84 handles the push |
+| Server is ahead | S holds L | Fast-forward to S. No merge commit |
+| Both have commits | S holds P, and neither head holds the other | One merge commit with the app's message |
+| Conflict | The merge stops on files | First version: abort all repositories. The reason names the files and the way by hand |
+| Rewritten branch | S does not hold P, and P does not hold S | Refuse before the first git change. Name the repository |
+| Submodule branch | The same tests per repository | Deepest first, all or nothing |
+| Parent must point at the new submodule commit | The submodule head changed | The present `commitPointer` step makes the pointer commit. It does nothing when the colleague already moved the pointer |
+| Colleague's pointer names a commit that the submodule branch does not hold | `pointerBack` finds it | Abort. Without this check, the app would take the colleague's pointer back |
+| Stacked parts | One part per click | The upper part then uses "Update from `<lower branch>`", which reads the server already |
+
+- **Merge, not rebase.** Section 6.18.7 says merge, because a rebase drops the merge commits of earlier updates. Lines 1690 and 1892 of `spec.md` say rebase and must change.
+- **One command.** `git merge --ff --no-verify -m <text> S` covers the first two actions. `mergeInto` has a fixed `--no-ff`, so it needs one flag.
+- **Lease.** After the merge, `pushed` becomes S. The next push is a fast-forward with S as its lease, so no force is necessary. "Continue on `<branch>`" already sets `pushed` this way.
+- **Base commit.** A colleague can merge the base into the branch. The base commit then moves to the merge base of the new head and the fetched base head. It moves only when that commit holds the old base commit. Otherwise the line count and the own review would include base commits.
+- **Rewritten branch.** A merge brings back commits that the colleague removed. A rebase breaks on update merges. The app cannot know which result the user wants, so it refuses.
+
+## 2. Reuse, first version, and later
+
+Reused without change: the saved patches and `keepWork`, `resetToPre`, `recoverUpdates`, `commitPointer`, `followGitlinks`, setup, checks, own review, Undo, and the OPENING lock. The guard of the other agent sits in these functions, so this design adds no second guard.
+
+New in the driver:
+
+1. A step field `updateFrom: "base" | "branch"`, default "base". `beginUpdate` writes it at the top level of the step detail, because line 4908 of `loop.ts` replaces the `update` object.
+2. Step 2 of the driver plans S instead of the base head. `lowerMerges` does not run, and `base_changed` stays.
+3. `preHeads` gets an optional `pushed`. `restoreUpdate` gives it back.
+4. After each parent merge, `pointerBack` runs on the changed submodules that did not merge. It must skip merged and unchanged submodules, because other code moves those.
+5. "Try again" reads `updateFrom` from the row that the reason names.
+
+**First version:** ahead, both sides without a conflict, submodules, pointers, checks, own review, Stop, restart, and Undo.
+
+**Later, with the sentence that leads on:**
+
+| Case | Sentence |
+|---|---|
+| Conflict | "`<file>` and 2 more files conflict. In `<folder>`, run `git merge <hash>` and commit. Then click "Leave it" in More, then "Run the checks again"." |
+| Rewritten branch | "Someone rewrote `<branch>` of `<repository>`. It no longer has 3 commits that you pushed. Open the folder and choose which commits stay. Then click "Run the checks again"." |
+
+Outside the `ready` state, the driver already has other words for "Leave it" (`clear`, line 4893). Use them. The conflict package is small, because `resolveConflicts` exists. I recommend it directly after the first version.
+
+## 3. Who checks the foreign commits
+
+- Setup runs when it is due. All checks run at the new head, also after a fast-forward.
+- The own review runs after green checks, each time. Commits by hand get the same today (AC-PRG45). `RESOLVED_UPDATE` must also match `updateFrom = branch`, so a restart does not skip the review.
+- Red checks keep the commits. The user can tell Claude, or undo.
+- **Grant:** the row names each repository in `foreign`, so G16 holds the part. G8 also holds it, because a branch is on the server. The action itself never pushes.
+- Two queries end "Claude asks for a newer base" after a good update: `Q.asked` in `grant.ts` and `needsBaseOf` in `tasks.ts`. Both must ignore this kind of update.
+- The checks run the code of a colleague on the user's computer. "Continue on `<branch>`" does this today, so the trust does not change.
+- The Git author name is free text. The page shows it, and no rule depends on it.
+
+## 4. State machine
+
+The phase machine in `machine.ts` stays the same. "Offered" is data of the base check, not a stored state.
+
+| State | Event | Effect | Next |
+|---|---|---|---|
+| None | The base check finds foreign commits | Keep count, authors, and titles in memory | Offered |
+| None | Push refused as stale | Run the base check at once | Offered or Refused |
+| Offered | Click | New `update` row with `updateFrom = branch` | Updating |
+| Offered | The server has nothing new now | 409 with a sentence | None |
+| Offered | Second click, or a push runs | 409 (driver, version, or OPENING) | Offered |
+| Offered | Close | As today. Nothing changes on the server. Reopen checks again | Closed |
+| Updating | All merges and pointers are done | One transaction: heads, base commits, `pushed = S` | Checking |
+| Updating | Conflict, rewritten branch, wrong pointer, file in the way, failed fetch | All repositories go back to `preHeads` | Refused |
+| Updating | Stop | The same reset. Reason: "you stopped it" | Refused |
+| Updating | App end | The next start resets with `recoverUpdates` | Refused |
+| Checking | Green | Update row ends as green | Own review |
+| Checking | Red | The commits stay | Red |
+| Checking | Stop or app end | `restoreUpdate`, with `pushed` | Refused |
+| Own review | Ends | Points show as today | Got |
+| Own review | Stop or app end | The commits stay. The review is still due | Continue runs the review |
+| Updating, Checking, Own review | Close | 409: "Stop it first" (`Q.busy`) | No change |
+| Updating, Checking, Own review | The colleague pushes again | The fetched S counts. The check at the end finds the rest | Offered after the end |
+| Refused | "Try again" | New row with the same `updateFrom` | Updating |
+| Refused | "Leave it" | Clear the reason | Offered |
+| Refused | The reset failed | Result `restart`, as today. "Continue tries again." | Updating |
+| Red | Undo | `restoreUpdate`, with `pushed` | Offered |
+| Red | Tell Claude or Continue | As after a red update today | Got |
+| Got | L is S | Nothing to push | Waiting for review |
+| Got | L is ahead of S | "Push to `<branch>`" | Existing push path |
+
+## 5. The page
+
+**Place.** The button is in the status area of the Task view. It replaces each button whose push the server would refuse: "Push to `<branch>`", "Update from `<base>`" on a conflict, and the PR buttons of a branch that is already on the server. When the PR only waits for review, it is the main button, and "Needs you" stays off. In each other wait, it is in More.
+
+**Before the click.** No dialog opens, because the user has nothing to choose.
+
+> `<branch>` has 2 commits on the server that this task does not have.
+> `<author>`: `<title>`
+> `<author>`: `<title>`
+> **[Get their commits]**
+
+The list shows the newest five commits, then "and 4 more". With several repositories, each list has a line "`<repository>` · 2 commits". The text does not say who pushed, because the app cannot prove it.
+
+**Other states:**
+
+| Moment | Text |
+|---|---|
+| Running | "Getting the new commits of `<branch>`: merging." with Log and Stop |
+| Refused | "The app did not get the commits of `<branch>`: `<reason>`. The branch is as it was." |
+| Red | "Needs you: the tests fail with the new commits of `<branch>`." More has "Leave their commits out" |
+| Done, nothing to push | The PR wait again. The Log row says "Got 2 commits of `<branch>`." |
+| Done, with local commits | "Push to `<branch>`" |
+
+**Refresh.** The base check runs before the PR dialog already. A found foreign commit must also keep that dialog closed. The refused push starts a base check, as `routes.ts:284` does after a merge.
+
+## 6. Work packages
+
+The packages run one after the other. GC1 and GC2 both change `loop.ts` and `tasks.ts`, so they are not file-disjoint. Never run them in parallel. GC1 starts only after the guard of the other agent is on main.
+
+| Order | Package | Size, tier | Files |
+|---|---|---|---|
+| 1 | GC0 Spec | S, `implementer` | `spec.md` 6.8 (lines 1690, 1892), 6.18, AC-PRG76, new criteria; `tasks.md` |
+| 2 | GC1 Find the commits | S, `implementer` | `update.ts`, `repos.ts`, `loop.ts` (`refreshBases`), `tasks.ts`, `dto.ts`, `routes.ts`; `base-checks.test.ts` |
+| 3 | GC2 Get the commits | L, `implementer-high` | `shared/task.ts`, `update.ts`, `loop.ts`, `tasks.ts`, `grant.ts`, `dto.ts`, `routes.ts`; new `tests/tasks/their-commits.test.ts`, one grant test |
+| 4 | GC3 Page | M, `implementer` | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts`; web tests, e2e, guide (lines 503 to 513), screenshots, `CHANGELOG.md`, `smoke-task.md` |
+| 5 | GC4 Claude resolves conflicts | S, `implementer` | `update.ts` (`conflictsFile`), `loop.ts`; `their-commits.test.ts` |
+
+Write the tests of each package first, and see them fail. `remoteCommit` in `update-fixture.ts` can already add a commit to the task branch of the fake server. AC-PRG97 is the next free number at this commit.
+
+| Criterion | Text | Package |
+|---|---|---|
+| AC-PRG97 | S holds P, and L does not hold S. The task then has the count, authors, and titles of `L..S` per repository. | GC1 |
+| AC-PRG98 | The app offers nothing when S is P, when L holds S, when L does not hold P, or when nothing was pushed. | GC1 |
+| AC-PRG99 | The server is ahead. The head becomes S, no merge commit exists, and nothing waits for a push. | GC2 |
+| AC-PRG100 | Both have commits. One merge commit holds both heads. The next push is a fast-forward with lease S. | GC2 |
+| AC-PRG101 | A conflict in one repository puts every repository back to its head. The reason names the files. | GC2 |
+| AC-PRG102 | A rewritten branch changes no repository. The reason names it. | GC2 |
+| AC-PRG103 | A new commit on the submodule branch gives one pointer commit in the parent. A pointer that is already right gives none. | GC2 |
+| AC-PRG104 | A colleague's pointer to a commit outside the submodule branch stops the action. The app never takes it back. | GC2 |
+| AC-PRG105 | The parent points at the merged commit of a merged submodule. The action takes that pointer. | GC2 |
+| AC-PRG106 | The colleague merged the base. The line count excludes the base commits. | GC2 |
+| AC-PRG107 | Checks and the own review run at the new head, also after a restart between them. | GC2 |
+| AC-PRG108 | Stop or an app end before the end of the checks restores heads, base commits, and `pushed`. "Try again" gets the commits again. | GC2 |
+| AC-PRG109 | Undo restores the same values, and the offer returns. | GC2 |
+| AC-PRG110 | The action pushes nothing. The PR grant holds the part with G16. | GC2 |
+| AC-PRG111 | The action does not end "Claude asks for a newer base", and it does not clear a picked base. | GC2 |
+| AC-PRG112 | An uncommitted file in the way stops the action. The file keeps its bytes. | GC2 |
+| AC-PRG113 | The page shows the commits before the click. One click starts, with Log and Stop. | GC3 |
+| AC-PRG114 | After a push refused as stale, the button shows without a reload. | GC3 |
+
+## Invariants
+
+| Invariant | Evidence |
+|---|---|
+| A stale lease stops the push, and each push is a fast-forward | `push.ts:81-127`, `pr.ts:880-891` |
+| An update is all or nothing, and it saves work before a reset | `loop.ts:4670-4715`, `5249-5336` |
+| A parent never loses a pointer that a person committed | `implement.ts:1561-1580` |
+| Close waits for running steps and pushes | `tasks.ts:4053-4055`, `Q.busy` at line 764 |
+| Foreign commits hold the grant | `grant.ts:161-166` (G16), line 170 (G8) |
+| Published branches merge, and never rebase | `loop.ts:4937`, `spec.md:2395` |
+
+## 7. Questions for the user
+
+1. **Does the own review run each time on the commits of a colleague?** Recommendation: yes. Commits by hand get it today, and the cost is one review per click.
+2. **Is a refusal enough for a rewritten branch?** Recommendation: yes for now. A button "Take their version" can drop the user's commits, so it needs its own design.
+3. **Does a colleague's push alone set "Needs you" in the Tasks list?** Recommendation: no. Set it only when the task has something to push. Otherwise each small fix of a colleague calls the user.
+
+## Open points (unverified)
+
+- The guard of the other agent was not in the checkout that I read. Its names and line numbers can change GC2.
+- The fetch into the app's own ref must accept a rewritten branch. AC-PRG102 proves it.
+- A spec part takes the same path: no checks, no review, then `syncPlan`. I did not trace what this means for the plan approval. GC2 needs one test for it, or it leaves spec parts out.
+- Parts from "Continue on `<branch>`" (`adopted`) get no base check today in a plan with parts, so they get no offer there.
+
+Skipped: a notice at the moment of the colleague's push, and one button for "get and push". The largest risk is GC2, because it shares `driveUpdate` with every normal update, so all present update tests must stay green.
