@@ -98,7 +98,7 @@ describe("an added repository (spec.md section 6.16.5)", () => {
       mkdirSync(join(main?.dir as string, "repos", "PROJ", "other"), { recursive: true });
       writeFileSync(join(main?.dir as string, "repos", "PROJ", "other", "x.c"), "int x;\n");
       const bad = await treeCheck(trees, { allow: [], context: new Map() });
-      expect(bad.check.problems).toEqual([{ path: "../repos/PROJ/other/x.c", reason: "A step may change files only in repo/." }]);
+      expect(bad.check.problems).toEqual([{ path: "../repos/PROJ/other/", reason: "A step may change files only in repo/." }]);
     },
     SLOW,
   );
