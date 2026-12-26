@@ -621,12 +621,12 @@ describe("implement run", () => {
       // A denied file that the first check did not list: the second check finds it after the undo.
       mkdirSync(join(s.wt.repo, "docs"));
       writeFileSync(join(s.wt.repo, "docs", "CLAUDE.md"), "planted\n");
-      const file = join(s.root, "patches", "5.patch");
+      const file = join(s.wt.dir, "..", "patches", "5.patch");
       const u = await undoStep(s.wt, s.base, check, file, o);
       expect(u).toEqual({
         saved: file,
         full: true,
-        reset: join(s.root, "patches", "5.1.patch"),
+        reset: join(s.wt.dir, "..", "patches", "5.1.patch"),
         left: [{ path: "docs/CLAUDE.md", reason: "A step may not change this path." }],
       });
       expect(await status(s.wt)).toEqual([]);
@@ -748,6 +748,13 @@ describe("implement run", () => {
       const u = await undoStep(s.wt, s.base, check, file, o, appFileSet(s.db, s.part, s.wt));
       expect([u.full, u.reset]).toEqual([true, join(s.root, "patches", "5.1.patch")]);
       expect(readFileSync(u.reset as string, "utf8")).toContain("diff --git a/out/app.obj b/out/app.obj");
+      // No patch holds the ignored file, so the folder moves and no file goes.
+      expect(u.moved).toEqual([
+        "The app moved the folder part-1 to 5.1.1.files in the patches folder, because a file that git ignores changed. The app makes the folder again.",
+      ]);
+      expect(existsSync(s.wt.dir)).toBe(false);
+      expect(readFileSync(join(s.root, "patches", "5.1.1.files", "repo", "ignored", "planted.js"), "utf8")).toBe("planted\n");
+      expect(existsSync(join(s.root, "patches", "5.1.1.files", "repo", ".git"))).toBe(false);
     },
     SLOW,
   );

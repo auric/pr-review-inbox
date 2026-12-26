@@ -162,7 +162,7 @@ test(
     await update(s);
     expect(s.blocked()).toMatchObject({ kind: "update" });
     expect(s.blocked()?.text).toBe(
-      `The update from main stopped: ${POINTER(p)} Merge that commit in the folder lib, or commit the pointer that you want in PROJ/app. Then click Continue. The branch is as it was.`,
+      `The update from main stopped: ${POINTER(p)} Merge that commit in the folder lib, or commit the pointer that you want in PROJ/app. Then click Try again. The branch is as it was.`,
     );
     expect(await headOf(w)).toBe(hand);
   },
@@ -231,7 +231,7 @@ test(
     });
     const look = () =>
       openRepoTrees({
-        ...{ dataDir: s.dataDir, db: s.db, task: s.task, ord: 1, branch: BRANCH, main, look: true },
+        ...{ dataDir: s.dataDir, db: s.db, task: s.task, ord: 1, branch: BRANCH, main, look: "Go." },
         rows: taskRepos(s.db, taskRow(s.db, s.task) as NonNullable<ReturnType<typeof taskRow>>),
       });
     expect((await look()).map((t) => t.row.repo ?? "main")).toHaveLength(2);

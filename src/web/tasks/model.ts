@@ -1912,13 +1912,18 @@ export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   return { focused, part, view };
 }
 
-// spec.md section 6.18.4, Copy: the files that an update or its Undo moved into patches, until the part gets new work. t.steps: newest first.
-const AFTER_UPDATE: ReadonlySet<string> = new Set(["update", "resolve", "check", "review"]);
+// spec.md section 6.18.4, Copy: the files that the app moved into patches, until the part gets new work. A push and a pointer move are no
+// new work. t.steps: newest first. The newest step of the work holds what an open of the worktree or a Stop moved after it.
+const AFTER_UPDATE: ReadonlySet<string> = new Set(["update", "resolve", "check", "review", "pr", "push", "retarget"]);
+const BACK = " brings them back.";
+const BACK_HELP =
+  "If git refuses a patch, add --3way after apply, and solve each conflict that git marks. Then run git restore --staged . in that folder.";
 function withAside(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView {
   if (v.running || !part) return v;
   const mine = t.steps.filter((s) => s.part === part.id);
-  const end = mine.findIndex((s) => !AFTER_UPDATE.has(s.kind));
-  const aside = mine.slice(0, end < 0 ? mine.length : end).flatMap((s) => (s.kind === "update" ? s.detail.aside : []));
+  const end = mine.findIndex((s) => !AFTER_UPDATE.has(s.kind) && !(s.kind === "commit" && s.item === "pointer"));
+  const aside = mine.slice(0, end < 0 ? mine.length : end + 1).flatMap((s) => s.detail.aside);
+  if (aside.some((a) => a.endsWith(BACK))) aside.push(BACK_HELP);
   return aside.length ? { ...v, detail: [v.detail, ...aside].filter(Boolean).join(" ") } : v;
 }
 

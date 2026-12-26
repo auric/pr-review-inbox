@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { PointerLeave } from "../../shared/dto";
 import { git } from "../review/git";
 import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
-import { listOf, madeSet, repoLabel, unrecorded } from "./implement";
+import { listOf, madeSet, patchStep, recordGo, repoLabel, stepDetailOf, unrecorded } from "./implement";
 import { heldBy, inTheWay, moveText, moveTree, others } from "./move";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer, fetchSub } from "./update";
@@ -21,6 +21,8 @@ import {
   gitlinkAt,
   headOf,
   keepSub,
+  madeHolds,
+  madeNote,
   openRepoTrees,
   openWorktree,
   patchFile,
@@ -221,7 +223,7 @@ export async function commitGitlink(i: {
   const other = (await unrecorded(i.db, part.id, trees)).filter((x) => x.row.id !== i.sub.id);
   if (other.length)
     return {
-      error: `${other.map((x) => repoLabel(x.row)).join(" and ")} has a commit that the app did not check. Click Run the checks again in More, then try again.`,
+      error: `${other.map((x) => repoLabel(x.row)).join(" and ")} has a commit that the app did not check. ${recordGo(i.db, t.id)}`,
     };
   // spec.md AC-PRG67: the pointer commit takes the index of the parent, so only a staged change is in its way. git-status(1): the first
   // letter is the state of the index.
@@ -229,7 +231,7 @@ export async function commitGitlink(i: {
   const staged = (await trackedStatus(main)).filter((e) => e.xy[0] !== " " && e.path !== path).map((e) => e.path);
   if (staged.length)
     return {
-      error: `${t.project}/${t.repo} has staged changes, and the pointer commit would take them: ${listOf(staged)}. Unstage them with git restore --staged in the folder ${main.repo}, then try again.`,
+      error: `${t.project}/${t.repo} has staged changes, and the pointer commit would take them: ${listOf(staged)}. Unstage them with git -C "${main.repo}" restore --staged . and then try again.`,
     };
   // fix-setup-checks.md section 4.2: the command-made set with the new files of the checks does not count as a change. The move removes it
   // in the submodule, after a copy of each file that something changed since then. Each other untracked file stays there.
@@ -250,7 +252,7 @@ export async function commitGitlink(i: {
   }
   const moving = moves.filter((m) => m.from !== m.to);
   const links = new Set(moving.map((m) => m.t.full));
-  const { at: hashes, changed } = readMadeMark(main);
+  const mark = readMadeMark(main);
   // The command-made paths of each repository, which the move removes. copy: the ones that need a copy first.
   const drops: { t: Move["t"]; paths: string[]; copy: string[] }[] = [];
   for (const m of new Set([first, ...moving])) {
@@ -273,16 +275,19 @@ export async function commitGitlink(i: {
     const loose = (await status(wt)).filter((e) => e.xy === "??").map((e) => e.path);
     // AC-PRG47: the mark has the content of each command-made file at the end of the commands. An equal file needs no copy. A folder is a
     // git repository of its own, and the mark does not know what it holds.
-    const same = (p: string) => {
-      const at = hashes[p];
-      return !changed.includes(p) && at !== undefined && at !== "other" && at === contentHash(join(main.repo, ...p.split("/")));
-    };
+    const same = (p: string) => madeHolds(mark, p, contentHash(join(main.repo, ...p.split("/"))));
     const paths = [...new Set([...tracked, ...loose, ...all])].filter(isMade);
     drops.push({ t: m.t, paths, copy: paths.filter((p) => !same(`${full}/${p}`)) });
   }
   if (moving.length) {
     const file = freePatch(patchFile(i.dataDir, i.db, t.id, i.step), trees);
-    for (const x of drops) if (x.copy.length) i.notes.push(...copyNotes(await saveTree(x.t.wt, treePatch(file, x.t), x.copy, true)));
+    for (const x of drops) {
+      if (!x.copy.length) continue;
+      const c = await saveTree(x.t.wt, treePatch(file, x.t), x.copy, true);
+      i.notes.push(...copyNotes(c));
+      const { aside } = stepDetailOf(i.db, i.step);
+      patchStep(i.db, i.step, { aside: [...aside, ...(c.patch ? [madeNote(c.patch)] : []), ...c.moved] });
+    }
     for (const m of moving) if (m !== first) i.notes.push(...(await keepSub(m.t, m.to ?? m.t.row.pinned ?? m.from)));
     const moved = await moveTree(trees, first.t, i.from, i.commit, async () => {
       for (const x of drops) await restorePaths(x.t.wt, x.paths);
@@ -300,7 +305,15 @@ export async function commitGitlink(i: {
     });
     if (!moved) return { error: `${part.branch} of ${path} changed after the check. Try again.` };
   }
-  const head = await commitPointer(main, path, i.commit, `${t.key}: point ${path} at the merged commit`, i.who, checked);
+  const head = await commitPointer(
+    main,
+    path,
+    i.commit,
+    `${t.key}: point ${path} at the merged commit`,
+    i.who,
+    recordGo(i.db, t.id),
+    checked,
+  );
   const followed = moves.flatMap(({ t: x, to }) =>
     to && x.row.id !== tree.row.id && to !== x.row.pinned ? [{ id: x.row.id, commit: to }] : [],
   );

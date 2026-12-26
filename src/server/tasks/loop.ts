@@ -136,6 +136,8 @@ import {
   patchStep,
   planChanged,
   pointerBack,
+  recordClick,
+  recordGo,
   repoLabel,
   runningStep,
   type StepInput,
@@ -329,6 +331,7 @@ import {
   keepLocked,
   keepSub,
   lockedAt,
+  madeHolds,
   madeNote,
   matchEol,
   mergeBase,
@@ -344,10 +347,12 @@ import {
   removeWorktree,
   resetTrees,
   resetWorktree,
+  type Say,
   type StatusEntry,
   savePatch,
   saveWork,
   setupHash,
+  showEdits,
   status,
   takenBranches,
   takeRemoteBranch,
@@ -1249,13 +1254,19 @@ export async function backupPart(trees: readonly RepoTree[], task: number, ord: 
 // for main, and for each other repository its commit in starts, by task_repo ID. The shared row is the fallback. Then each submodule with
 // access read goes to its gitlink there, its parent first, because a run may not start at another commit. runPart then writes the plan
 // commit again.
-export async function resetToStart(trees: readonly RepoTree[], task: number, base: string, starts: ReadonlyMap<number, string>) {
+export async function resetToStart(
+  trees: readonly RepoTree[],
+  task: number,
+  base: string,
+  starts: ReadonlyMap<number, string>,
+  say: Say = log,
+) {
   const heads = editTrees(trees).map((t) => {
     const head = t.row.role === "main" ? base : (starts.get(t.row.id) ?? (t.row.role === "added" ? t.row.base_commit : t.row.pinned));
     if (!head) throw new Error(`The repository ${t.full || "main"} has no start commit.`);
     return { taskRepo: t.row.id, head, baseCommit: null, pinned: null, baseChanged: false };
   });
-  await resetToPre(trees, heads);
+  await resetToPre(trees, heads, say);
   for (const t of [...trees].sort((a, b) => a.row.depth - b.row.depth)) {
     // The reset of the parent removes the folder of a submodule that the start commit does not have.
     if (t.row.role !== "submodule" || t.row.access !== "read" || !t.wt || !existsSync(t.wt.repo)) continue;
@@ -1263,7 +1274,7 @@ export async function resetToStart(trees: readonly RepoTree[], task: number, bas
     const at = await lockedAt(trees, t, base);
     if ((await headOf(wt)) === at) continue;
     await locked(wt.cache, () => keepHead(wt, task, at));
-    await resetWorktree(wt, at);
+    await resetWorktree(wt, at, [], say);
   }
 }
 
@@ -1277,7 +1288,8 @@ class UpdateStuck extends UpdateAbort {
     super(`The app could not put back ${restart ? "the part whose new start" : "the update that"} stopped. ${why}`);
   }
 }
-const STUCK_GO = "Continue tries again.";
+// The button of the reason kind update is "Try again".
+const TRY_AGAIN = 'Click "Try again".';
 
 type StepRow = { id: number; part: number | null; kind: string; item: string | null; state: string; detail_json: string };
 
@@ -2248,7 +2260,8 @@ export function createLoop(opts: LoopOptions) {
       const before = new Set(await dirty(c.trees));
       const own = appFiles(c);
       const newFiles = before.size ? (await dirty(c.trees, true)).filter((p) => !own.has(p)) : [];
-      const rewritten = await rewrittenFiles(c);
+      const was = await seen(c.trees);
+      const rewritten = rewrittenFiles(c, was);
       const r = await checkStep({
         db: c.db,
         dataDir,
@@ -2276,7 +2289,7 @@ export function createLoop(opts: LoopOptions) {
           newFiles,
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
-      if (r.status === "ran") await markMade(c, rewritten);
+      if (r.status === "ran") await markMade(c, rewritten, was);
       changed(c.id);
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
@@ -2289,9 +2302,9 @@ export function createLoop(opts: LoopOptions) {
 
   // spec.md AC-PRG47: the command-made files that something changed after the commands, such as a Claude run with Bash. They stay out of the
   // commit (fix-setup-checks.md section 4.2), so the commit misses that change.
-  async function rewrittenFiles(c: Ctx): Promise<string[]> {
+  function rewrittenFiles(c: Ctx, was: Seen): string[] {
     const { at, changed } = readMadeMark(c.wt);
-    return [...(await seen(c.trees))].filter(([p, v]) => changed.includes(p) || (at[p] !== undefined && at[p] !== v.h)).map(([p]) => p);
+    return [...was].filter(([p, v]) => changed.includes(p) || (at[p] !== undefined && at[p] !== v.h)).map(([p]) => p);
   }
   // The copy of the work that an update, its end, or its Undo drops. The app files that can hold an edit of the user get their own patch,
   // and moved is empty, because aside names those folders. aside: the sentences of the Task view. cut: the worktrees whose patch also holds
@@ -2315,19 +2328,20 @@ export function createLoop(opts: LoopOptions) {
     return { patch: c.patch, work: c.work, moved: [] as string[], aside, notes: [...copyNotes(c), ...own, ...made.moved] };
   }
   // The app files that hold what a command wrote. The made mark proves it. An app file that is not in this set can hold an edit of the user.
-  // contentHash does not read a folder or a link ("other"), so the mark proves nothing for them.
   async function asMade(db: Database, part: number, trees: readonly RepoTree[]): Promise<Set<string>> {
     const main = trees[0]?.wt as Worktree;
-    const { at, changed } = readMadeMark(main);
+    const mark = readMadeMark(main);
     const now = await seen(trees);
-    const same = (p: string) => at[p] !== undefined && at[p] !== "other" && at[p] === now.get(p)?.h;
-    return new Set([...appFileSet(db, part, main)].filter((p) => same(p) && !changed.includes(p)));
+    return new Set([...appFileSet(db, part, main)].filter((p) => madeHolds(mark, p, now.get(p)?.h)));
   }
-  // The end of the commands. changed: rewrittenFiles from before them.
-  async function markMade(c: Ctx, changed: readonly string[]) {
+  // The end of the commands. changed: rewrittenFiles from before them. was: the files before them. A file that the commands left as it was
+  // is theirs only when the mark before them says so. appFileSet can name a file of the user that setup found in the folder.
+  async function markMade(c: Ctx, changed: readonly string[], was: Seen) {
     const own = appFiles(c);
-    const at = new Map([...(await seen(c.trees))].flatMap(([p, v]) => (own.has(p) ? [[p, v.h] as const] : [])));
-    writeMadeMark(c.wt, { at: Object.fromEntries(at), changed: changed.filter((p) => at.has(p)) });
+    const old = readMadeMark(c.wt).at;
+    const now = await seen(c.trees);
+    const at = [...now].flatMap(([p, { h }]) => (own.has(p) && (was.get(p)?.h !== h || old[p] === h) ? [[p, h] as const] : []));
+    writeMadeMark(c.wt, { at: Object.fromEntries(at), changed: changed.filter((p) => own.has(p) && now.has(p)) });
   }
 
   // No worktree of the part has a change but the command-made set and, as new files, the app files.
@@ -3179,6 +3193,12 @@ export function createLoop(opts: LoopOptions) {
     return blocked;
   }
 
+  // The sentence of a copy goes to the Log and to the Task view.
+  const sayOn = (db: Database, step: number) => (n: string) => {
+    const d = stepDetailOf(db, step);
+    patchStep(db, step, { notes: [...d.notes, n], aside: [...d.aside, n] });
+  };
+
   // Saves the uncommitted changes as a patch, then returns the worktree to its last commit (spec.md section 6.7, Continue). Several
   // repositories: a patch per changed worktree, then the reset deepest first (section 6.16.6). The row of step names the first saved
   // patch, or PATCH_LOST: it marks the reset for the Continue rule (workOf). A second reset with the same step never replaces a patch, and
@@ -3189,6 +3209,7 @@ export function createLoop(opts: LoopOptions) {
   // of the update that starts. It gets the notes, and the patch also holds each app file that can hold an edit of the user.
   async function undo(trees: RepoTree[], db: Database, id: number, step: number, update: number | null = null): Promise<string | null> {
     const main = trees[0]?.wt as Worktree;
+    for (const t of trees) if (t.wt) await showEdits(t.wt);
     if (!(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
     const part = (db.query(Q.stepPart).get({ id: step }) as { part: number | null } | null)?.part ?? null;
     const file = patchFile(dataDir, db, id, step);
@@ -3199,8 +3220,9 @@ export function createLoop(opts: LoopOptions) {
     if (a && update !== null) patchStep(db, update, { notes: [...stepDetailOf(db, update).notes, ...a.aside], aside: a.aside });
     moved.push(...(await keepLocked(trees, await headOf(main))));
     if (moved.length) patchStep(db, step, { notes: [...stepDetailOf(db, step).notes, ...moved] });
-    if (trees.length === 1) await resetWorktree(main, await headOf(main));
-    else await resetTrees(trees, await headOf(main));
+    const say = sayOn(db, update ?? step);
+    if (trees.length === 1) await resetWorktree(main, await headOf(main), [], say);
+    else await resetTrees(trees, await headOf(main), undefined, say);
     if (!work) return null;
     const had = stepDetailOf(db, step).patch;
     if (had === null || had === PATCH_LOST) patchStep(db, step, { patch: saved ? basename(saved) : PATCH_LOST });
@@ -3722,7 +3744,16 @@ export function createLoop(opts: LoopOptions) {
   async function trees(db: Database, t: TaskRow, part: PartRow, wt: Worktree, look = false): Promise<RepoTree[]> {
     const rows = taskRepos(db, t);
     if (rows.length === 1) return [{ row: rows[0] as TaskRepoRow, full: "", wt }];
-    return openRepoTrees({ dataDir, db, task: t.id, ord: part.ord, branch: part.branch, main: wt, rows, look });
+    return openRepoTrees({
+      dataDir,
+      db,
+      task: t.id,
+      ord: part.ord,
+      branch: part.branch,
+      main: wt,
+      rows,
+      look: look ? recordGo(db, t.id) : undefined,
+    });
   }
 
   // look: spec.md AC-PRG54, the worktrees stay as they are (WorktreeInput.look).
@@ -3799,6 +3830,7 @@ export function createLoop(opts: LoopOptions) {
     dropSetupMark(c.wt);
     const untracked = async () => (await status(c.wt)).filter((e) => e.xy === "??").map((e) => e.path);
     const before = new Set(await untracked());
+    const was = await seen(c.trees);
     const kept = (p: string) => !before.has(p) || old.has(p) || (fresh && !known.has(p) && !p.startsWith(plan));
     const files = async () => (await untracked()).filter(kept);
     let green = false;
@@ -3837,7 +3869,7 @@ export function createLoop(opts: LoopOptions) {
       writeSetupMark(c.wt, { hash, files: after.filter(kept), changed: tracked, complete: fresh || after.every(kept) });
       green = true;
       // Only the setup mark names the new files of setup.
-      await markMade(c, readMadeMark(c.wt).changed);
+      await markMade(c, readMadeMark(c.wt).changed, was);
     } finally {
       if (!green) writeSetupMark(c.wt, { hash: "", files: await files().catch(() => [...old]) });
     }
@@ -4744,10 +4776,11 @@ export function createLoop(opts: LoopOptions) {
           const all = await trees(db, t, part, wt);
           await keepWork(db, id, part.id, all, s.id, d.preHeads, true);
           // The rows moved to the new base only when the update reached its checks.
-          if (d.postHeads.length) await restoreUpdate(db, { id, part, trees: all }, d.preHeads);
-          else await resetToPre(all, d.preHeads);
+          const say = sayOn(db, s.id);
+          if (d.postHeads.length) await restoreUpdate(db, { id, part, trees: all }, d.preHeads, say);
+          else await resetToPre(all, d.preHeads, say);
           // The reset of "Start again" can remove the folder of a submodule that the start commit does not have.
-          if (s.item === RESTART_ITEM) await resetToPre(await trees(db, t, part, wt), d.preHeads);
+          if (s.item === RESTART_ITEM) await resetToPre(await trees(db, t, part, wt), d.preHeads, say);
         } catch (e) {
           throw new UpdateStuck(s.id, noUrl((e as Error).message), s.item === RESTART_ITEM);
         }
@@ -4877,7 +4910,7 @@ export function createLoop(opts: LoopOptions) {
       send(c, { type: "UPDATE" });
       const ctx = c;
       // AC-PRG62: the pointer commit of the update would take a pointer by hand back.
-      const behind = await pointerBack(db, part.id, c.trees);
+      const behind = await pointerBack(db, part.id, c.trees, undefined, "Try again");
       if (behind) throw new UpdateAbort(behind.message);
       await undo(c.trees, db, id, lastBefore(db, part.id, row), row);
       refreshPlan(c);
@@ -4909,14 +4942,7 @@ export function createLoop(opts: LoopOptions) {
       // followGitlinks resets a submodule that the rows do not list as changed, so a commit that no row holds stops the update.
       const lost = (await unrecorded(db, part.id, c.trees)).find((x) => x.row.role !== "main" && !changedIds.has(x.row.id));
       if (lost) {
-        // checksAgainOf needs a check command, and setupAgainOf needs a setup command. Both end with the commit step (AC-PRG45).
-        const kinds = taskCommands(db, id).map((x) => x.kind);
-        const checks = '"Run the checks again" in More';
-        const record = kinds.some((k) => CHECK_KINDS.includes(k))
-          ? checks
-          : kinds.length
-            ? '"Run setup again" in More'
-            : `add a check command with "Commands of this task" in More, then click ${checks}`;
+        const record = recordClick(db, id);
         throw new UpdateAbort(
           `${lost.full} has a commit that the task does not have yet. Click ${clear}, then ${record}. Then update again`,
         );
@@ -4957,7 +4983,7 @@ export function createLoop(opts: LoopOptions) {
         if (seen.get(tree.row.id) === head) return;
         const { foreign } = stepDetailOf(db, row);
         patchStep(db, row, { foreign: [...new Set([...foreign, repoLabel(tree.row)])] });
-        const back = await pointerBack(db, partId, ctx.trees, tree);
+        const back = await pointerBack(db, partId, ctx.trees, tree, "Try again");
         if (back) throw new UpdateAbort(back.message);
       };
       for (const r of repos) {
@@ -5028,7 +5054,7 @@ export function createLoop(opts: LoopOptions) {
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
-              stop = await continueUpdate(wt, at.mode, tree.full, stop.files, links, who);
+              stop = await continueUpdate(wt, at.mode, tree.full, stop.files, links, who, r.baseCommit);
             }
           }
           stops += n;
@@ -5045,7 +5071,7 @@ export function createLoop(opts: LoopOptions) {
           const apart = () => new UpdateAbort(pointerText(repoName(r), r.base, path, repoName(kid.row), then));
           // git took the pointer of the base, and the submodule holds another line of commits.
           if (to !== now && now !== old && !(await holds(kwt, now, to))) throw apart();
-          await commitPointer(wt, path, to, `${ctx.label}: point ${path} at the merged commit`, who);
+          await commitPointer(wt, path, to, `${ctx.label}: point ${path} at the merged commit`, who, TRY_AGAIN);
           // The base points at the task commit itself: only a fast-forward merge of the PR makes that the merged commit.
           if (to === old && to !== theirs) continue;
           const onBase = await headOnBase(id, kid, to, to === old);
@@ -5066,13 +5092,22 @@ export function createLoop(opts: LoopOptions) {
             await target(kid),
             `${ctx.label}: point ${kid.row.path} at the updated task branch`,
             who,
+            TRY_AGAIN,
           );
         seen.set(r.row.id, await headOf(wt));
       }
-      const followed = await followGitlinks(dataDir, id, ctx.trees, changedIds, remoteOf, async (tree, commit) => {
-        const notes = await keepSub(tree, commit);
-        if (notes.length) patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, ...notes] });
-      });
+      const followed = await followGitlinks(
+        dataDir,
+        id,
+        ctx.trees,
+        changedIds,
+        remoteOf,
+        async (tree, commit) => {
+          const notes = await keepSub(tree, commit);
+          if (notes.length) patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, ...notes] });
+        },
+        sayOn(db, row),
+      );
       const post = (await headsOf(ctx.trees, null)).map(({ taskRepo, head }) => ({ taskRepo, head }));
       for (const tree of ctx.trees) {
         const head = post.find((h) => h.taskRepo === tree.row.id)?.head;
@@ -5246,8 +5281,8 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // Resets every repository to its head before the update and restores the base, head, and pinned commits of the rows.
-  async function restoreUpdate(db: Database, c: Pick<Ctx, "id" | "part" | "trees">, pre: UpdateDetail["preHeads"]) {
-    await resetToPre(c.trees, pre);
+  async function restoreUpdate(db: Database, c: Pick<Ctx, "id" | "part" | "trees">, pre: UpdateDetail["preHeads"], say: Say) {
+    await resetToPre(c.trees, pre, say);
     db.transaction(() => {
       for (const h of pre) {
         const tree = c.trees.find((x) => x.row.id === h.taskRepo);
@@ -5313,8 +5348,8 @@ export function createLoop(opts: LoopOptions) {
     try {
       if (c && pre) {
         await keepWork(db, id, c.part.id, c.trees, row, pre, false);
-        if (phase === "checks") await restoreUpdate(db, c, pre);
-        else await resetToPre(c.trees, pre);
+        if (phase === "checks") await restoreUpdate(db, c, pre, sayOn(db, row));
+        else await resetToPre(c.trees, pre, sayOn(db, row));
       }
     } catch (err) {
       stuck = true;
@@ -5326,7 +5361,7 @@ export function createLoop(opts: LoopOptions) {
       if (forked && c) dropSessions(db, { part: c.part.id });
       const d = stepDetailOf(db, row).update;
       if (d) patchStep(db, row, { update: { ...d, result: stuck && pre ? "restart" : "aborted", reason: why } });
-      const then = stuck ? STUCK_GO : "The branch is as it was.";
+      const then = stuck ? TRY_AGAIN : "The branch is as it was.";
       setReason(db, id, { kind: "update", step: row, text: `The update from ${label} stopped: ${why}${end(why)} ${then}` });
     })();
     const t = taskRow(db, id);
@@ -5900,7 +5935,7 @@ export function createLoop(opts: LoopOptions) {
           const drop = () => db.query(Q.dropStep).run({ id: guardRow });
           const back = async () => {
             try {
-              await resetToPre(c.trees, heads);
+              await resetToPre(c.trees, heads, sayOn(db, last));
               drop();
             } catch (e) {
               // As in endUpdate: the next driver of the task tries again.
@@ -5929,7 +5964,7 @@ export function createLoop(opts: LoopOptions) {
           });
           let refused: string | null;
           try {
-            await resetToStart(c.trees, id, c.base, starts);
+            await resetToStart(c.trees, id, c.base, starts, sayOn(db, last));
             refused = mark();
           } catch (e) {
             await back();
@@ -6833,7 +6868,7 @@ export function createLoop(opts: LoopOptions) {
           if (tree?.wt && (await headOf(tree.wt)) !== h.head) return "The branch changed after the update.";
         }
         await keepWork(db, id, part.id, c.trees, u.step, u.detail.preHeads, true);
-        await restoreUpdate(db, c, u.detail.preHeads);
+        await restoreUpdate(db, c, u.detail.preHeads, sayOn(db, u.step));
         db.transaction(() => {
           patchStep(db, u.step, { update: { ...u.detail, undone: true } });
           const cur = taskRow(db, id) as TaskRow;
@@ -6893,7 +6928,7 @@ export function createLoop(opts: LoopOptions) {
               setReason(db, task, {
                 ...(e.restart ? { kind: "error", cause: "restart" } : { kind: "update" }),
                 step: e.step,
-                text: `${why} ${STUCK_GO}`,
+                text: `${why} ${e.restart ? "Continue tries again." : TRY_AGAIN}`,
               });
           }
         });
@@ -6959,7 +6994,7 @@ export function createLoop(opts: LoopOptions) {
           if (!held.has(t.full ? p.slice(t.full.length + 1) : p)) out.add(p);
         }
       }
-      for (const p of [...rest, ...(await rewrittenFiles(c))]) out.add(p);
+      for (const p of [...rest, ...rewrittenFiles(c, await seen(c.trees))]) out.add(p);
       return [...out].sort();
     },
 
@@ -6973,7 +7008,7 @@ export function createLoop(opts: LoopOptions) {
       const c = await context(db, t, part, "build", true);
       const own = appFiles(c);
       const made = madeSet(db, partId, c.wt);
-      const again = new Set(await rewrittenFiles(c));
+      const again = new Set(rewrittenFiles(c, await seen(c.trees)));
       // git-status(1) lists a submodule with changes also in its parent.
       const links = new Set(c.trees.map((x) => x.full));
       const out: string[] = [];

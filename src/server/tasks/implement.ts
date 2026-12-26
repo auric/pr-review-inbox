@@ -76,6 +76,7 @@ import {
 } from "../review/workspace";
 import { leadLines, pinOf, runAgents } from "./agents";
 import { type Capabilities, capabilityLines, manifest } from "./capabilities";
+import { CHECK_KINDS } from "./checks";
 import {
   checkGit,
   diskDiff,
@@ -93,7 +94,7 @@ import { MARK } from "./machine";
 import { RECORD_FILE } from "./record";
 import { fullPath, reposFile, type TaskRepoRow, taskRepos } from "./repos";
 import type { StepShell } from "./shell";
-import { dropSessions, holdBlocked, type SessionHeads, saveSession, stopForRun, taskRow } from "./tasks";
+import { dropSessions, holdBlocked, type SessionHeads, saveSession, stopForRun, taskCommands, taskRow } from "./tasks";
 import {
   addedFolders,
   adminOf,
@@ -119,6 +120,7 @@ import {
   keepSub,
   linksOn,
   lockedAt,
+  moveWorktree,
   newFiles,
   noneChanges,
   partDir,
@@ -126,7 +128,6 @@ import {
   type RepoTree,
   readSetupMark,
   removeUnder,
-  removeWorktree,
   resetTrees,
   resetWorktree,
   restoreGitLink,
@@ -535,11 +536,17 @@ async function resetAll(trees: readonly RepoTree[], tc: TreeCheck, last: string,
   for (const p of tc.check.outside) await rm(join(main.dir, p), { force: true });
   out.moved.push(...(await keepLocked(trees, last)));
   if (tc.check.ignored.length) {
-    await removeWorktree(main);
+    out.moved.push(
+      await moveWorktree(
+        main,
+        trees.flatMap((t) => t.wt ?? []),
+        patch,
+      ),
+    );
     return out;
   }
   const links = new Map(tc.parts.flatMap((p) => (p.check ? [[p.tree, p.check.links] as const] : [])));
-  await resetTrees(trees, last, links);
+  await resetTrees(trees, last, links, (n) => out.moved.push(n));
   return out;
 }
 
@@ -576,7 +583,7 @@ export async function undoTrees(
         if (!p.check?.changed.length && !p.own.length) continue;
         const at = await lockedAt(trees, t, last);
         moved.push(...(await keepSub(t, at)));
-        await resetWorktree(t.wt, at, p.check?.links);
+        await resetWorktree(t.wt, at, p.check?.links, (n) => moved.push(n));
       } else await undoPaths(t.wt, p.own, t.row.role === "main" ? (p.check?.ignored ?? []) : []);
     }
     const main = tc.parts.find((p) => p.tree.row.role === "main")?.check;
@@ -596,18 +603,18 @@ const lockedText = (p: PathProblem) =>
   `Needs you: Claude changed ${p.path}, which the task cannot change.${p.reason ? ` ${p.reason}` : ""}`;
 
 // The full reset: saves the patch first, removes the files outside repo/ and the links, then resets to last (spec.md section 6.8).
-// A changed ignored file has no copy to restore, so the worktree goes. The next step makes it again from the branch, with its setup.
+// A changed ignored file has no copy to restore, so the worktree folder moves to the patches folder. The next step makes it again from the branch, with its setup.
 // skip: as in resetAll. A patch that fails throws before any change (CopyError).
 async function resetStep(wt: Worktree, last: string, check: PathCheck, patch: string, skip: ReadonlySet<string>): Promise<Copy> {
   const list = check.changed.filter((p) => !skip.has(p));
   const saved = await saveTree(wt, patch, resetPaths(wt, check, list.length ? list : check.changed));
   for (const p of check.outside) await rm(join(wt.dir, p), { force: true });
   if (check.ignored.length) {
-    await removeWorktree(wt);
+    saved.moved.push(await moveWorktree(wt, [wt], patch));
     return saved;
   }
   if (!gitLinkOk(wt)) await restoreGitLink(wt);
-  await resetWorktree(wt, last, check.links);
+  await resetWorktree(wt, last, check.links, (n) => saved.moved.push(n));
   return saved;
 }
 
@@ -1529,6 +1536,17 @@ export async function unrecorded(db: Database, part: number, trees: readonly Rep
   return out;
 }
 
+// What the user clicks to record a commit by hand. checksAgainOf (loop.ts) needs a check command, and setupAgainOf needs a setup command.
+// Both end with the commit step (AC-PRG45).
+export const recordClick = (db: Database, task: number) => {
+  const commands = taskCommands(db, task);
+  const checks = '"Run the checks again" in More';
+  if (commands.some((c) => CHECK_KINDS.includes(c.kind))) return checks;
+  return commands.length ? '"Run setup again" in More' : `add a check command with "Commands of this task" in More, then click ${checks}`;
+};
+export const recordGo = (db: Database, task: number) =>
+  `${recordClick(db, task).replace(/^("|a)/, (c) => (c === "a" ? "A" : `Click ${c}`))}, then try again.`;
+
 // spec.md AC-PRG50: the commits of the app that wait for their row (StepDetail.ownCommits). The newest ended row of the part keeps them,
 // not a commit row, because a commit row drops the claim of the new files (WRITTEN_SQL).
 const OWN_COMMIT = {
@@ -1558,7 +1576,14 @@ export const partHeadOf = (db: Database, part: number) =>
 // `git add -u` in the parent would then commit the old pointer again.
 export class PointerBack extends WorkspaceError {}
 // parent: only the pointers of this repository. Absent: of every repository of the part.
-export async function pointerBack(db: Database, part: number, trees: readonly RepoTree[], parent?: RepoTree): Promise<PointerBack | null> {
+// then: the button that goes on.
+export async function pointerBack(
+  db: Database,
+  part: number,
+  trees: readonly RepoTree[],
+  parent?: RepoTree,
+  then = "Continue",
+): Promise<PointerBack | null> {
   for (const t of trees) {
     const up = trees.find((x) => x.row.id === t.row.parent);
     if (t.row.role !== "submodule" || !t.wt || !t.row.path || !up?.wt || (up.row.role !== "main" && up.row.access !== "edit")) continue;
@@ -1573,7 +1598,7 @@ export async function pointerBack(db: Database, part: number, trees: readonly Re
     );
     if (holds) continue;
     return new PointerBack(
-      `${repoLabel(up.row)} points at commit ${want.slice(0, 12)} of ${t.full}, but the folder ${t.full} does not hold that commit. The app did not take the pointer back. ${t.row.access === "edit" ? "Merge" : "Check out"} that commit in the folder ${t.full}, or commit the pointer that you want in ${repoLabel(up.row)}. Then click Continue.`,
+      `${repoLabel(up.row)} points at commit ${want.slice(0, 12)} of ${t.full}, but the folder ${t.full} does not hold that commit. The app did not take the pointer back. ${t.row.access === "edit" ? "Merge" : "Check out"} that commit in the folder ${t.full}, or commit the pointer that you want in ${repoLabel(up.row)}. Then click ${then}.`,
     );
   }
   return null;

@@ -6,7 +6,7 @@
 // heads before the update, and the context file of a resolve step. After a squash merge of the lower part, the squash check and the
 // three merges of section 6.20.10. Every git call runs in the worktree env or the cache env: the isolated config and the empty
 // core.hooksPath. The update pushes nothing.
-import { existsSync, lstatSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { UpdateDetail } from "../../shared/task";
@@ -15,13 +15,14 @@ import { deniedPath } from "../review/edits";
 import { git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
 import { listOf, outsideRepo, type PathProblem, sparseHidden } from "./implement";
-import { inTheWay } from "./move";
+import { inTheReplay, inTheWay, moveText } from "./move";
 import { sourceOf, type TaskRepoRow, type UpdateRepo } from "./repos";
 import {
   addedFolders,
   deepestFirst,
   gitLinkOk,
   gitlinkAt,
+  guardReset,
   headOf,
   type IgnoredSnapshot,
   ignoredChanges,
@@ -33,6 +34,8 @@ import {
   refusePaused,
   remoteBranches,
   resetWorktree,
+  type Say,
+  statOf,
   status,
   type Worktree,
   wtGit,
@@ -160,10 +163,15 @@ async function refuseWay(wt: Worktree, commit: string, full: string, merge = fal
   const from = merge && (await wtGit(wt, ["merge-base", "HEAD", commit]).catch(() => "")).trim();
   const theirs = from ? await names([...diff, from, commit]) : null;
   const real = theirs ? way.filter((w) => theirs.some((p) => p === w || p.startsWith(`${w}/`) || w.startsWith(`${p}/`))) : way;
-  if (real.length)
-    throw new UpdateAbort(
-      `${full || "The main repository"} has files that no commit holds, and the update would replace them: ${listOf(real)}. Move them out of the folder ${wt.repo}, then try again`,
-    );
+  if (real.length) throw wayText(wt, full, "no commit holds", real);
+}
+const wayText = (wt: Worktree, full: string, what: string, paths: string[]) =>
+  new UpdateAbort(
+    `${full || "The main repository"} has files that ${what}, and the update would replace them: ${listOf(paths)}. Move them out of the folder ${wt.repo}, then try again`,
+  );
+async function refuseReplay(wt: Worktree, base: string, full: string) {
+  const way = await inTheReplay(wt, base);
+  if (way.length) throw wayText(wt, full, "git does not track", way);
 }
 
 // spec.md section 6.18.3 step 3: `git rebase --onto <new base head> <base_commit> <branch>` before the first push, else
@@ -175,6 +183,7 @@ export async function startUpdate(
 ): Promise<Stop | null> {
   for (const h of [o.newBaseHead, o.baseCommit]) if (!HASH.test(h)) throw new UpdateAbort(`Invalid commit hash: ${h}`);
   await refuseWay(wt, o.newBaseHead, o.full, o.mode === "merge");
+  if (o.mode === "rebase") await refuseReplay(wt, o.baseCommit, o.full);
   const args =
     o.mode === "rebase"
       ? ["rebase", "--no-verify", "--onto", o.newBaseHead, o.baseCommit, wt.branch]
@@ -241,13 +250,16 @@ async function run(wt: Worktree, mode: "rebase" | "merge", full: string, args: s
   } catch (e) {
     const stop = await stopOf(wt, mode, full);
     if (stop) return stop;
-    throw new UpdateAbort(`git ${args[0]} failed in ${full || "the main repository"}: ${(e as Error).message}`);
+    const name = full || "the main repository";
+    const why = moveText(e, name, wt.repo);
+    throw new UpdateAbort(why === (e as Error).message ? `git ${args[0]} failed in ${name}: ${why}` : why);
   }
 }
 
 // spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
 // `git rm -- <path>` for a deleted path, the gitlinks at their commits (`git update-index --cacheinfo`), then `git rebase --continue` or
-// `git commit --no-edit`. Returns the next stop of a rebase, or null.
+// `git commit --no-edit`. base: the base commit of the rebase. A file can come into its way during a resolve step. Returns the next stop of
+// a rebase, or null.
 export async function continueUpdate(
   wt: Worktree,
   mode: "rebase" | "merge",
@@ -255,13 +267,15 @@ export async function continueUpdate(
   files: string[],
   gitlinks: Map<string, string>,
   who: { name: string; email: string },
+  base: string,
 ): Promise<Stop | null> {
   await matchEol(wt, [], files);
   for (const p of files) {
-    if (lstatSync(join(wt.repo, ...p.split("/")), { throwIfNoEntry: false })) await wtGit(wt, ["add", "--", p]);
+    if (statOf(join(wt.repo, ...p.split("/")))) await wtGit(wt, ["add", "--", p]);
     else await wtGit(wt, ["rm", "-q", "--", p]);
   }
   for (const [p, commit] of gitlinks) await setGitlink(wt, p, commit);
+  if (mode === "rebase") await refuseReplay(wt, base, full);
   return run(wt, mode, full, mode === "rebase" ? ["rebase", "--continue"] : ["commit", "--no-edit", "--no-verify", "-q"], who);
 }
 
@@ -289,8 +303,8 @@ export async function pointerFor(
 }
 
 // Commits the gitlink of path at commit in the parent worktree, unless it is already there (spec.md section 6.18.3, Pointer). Both
-// callers commit after the update of the parent ends, so the commit has one parent. from: the head that the caller checked. The commit
-// holds the tree of from and the gitlink only, also when the user stages or commits a file at the same time (AC-PRG91). Returns the
+// callers commit after the update of the parent ends, so the commit has one parent. go: what the user does when HEAD moved.
+// from: the head that the caller checked. The commit holds the tree of from and the gitlink only, also when the user stages or commits a file at the same time (AC-PRG91). Returns the
 // commit, or null when from already has the gitlink.
 export async function commitPointer(
   wt: Worktree,
@@ -298,6 +312,7 @@ export async function commitPointer(
   commit: string,
   message: string,
   who: { name: string; email: string },
+  go: string,
   from?: string,
 ): Promise<string | null> {
   const parent = from ?? (await headOf(wt));
@@ -317,9 +332,7 @@ export async function commitPointer(
   // The index first: after a stop between the two, a commit by hand holds the new pointer and not the old one.
   await setGitlink(wt, path, commit);
   await wtGit(wt, ["update-ref", "-m", "rl: point a submodule", "HEAD", made, parent]).catch(() => {
-    throw new UpdateAbort(
-      `${wt.branch} changed while the app moved the pointer of ${path}. Click Run the checks again in More, then try again.`,
-    );
+    throw new UpdateAbort(`${wt.branch} changed while the app moved the pointer of ${path}. ${go}`);
   });
   return made;
 }
@@ -328,7 +341,7 @@ export async function commitPointer(
 // marker size, followed by a space or the line end. The size comes from `git check-attr conflict-marker-size`, else 7. A lone =======
 // line is valid text. Returns the first path with a marker, or null.
 export async function markerLeft(wt: Worktree, paths: string[]): Promise<string | null> {
-  const files = paths.filter((p) => lstatSync(join(wt.repo, ...p.split("/")), { throwIfNoEntry: false })?.isFile());
+  const files = paths.filter((p) => statOf(join(wt.repo, ...p.split("/")))?.isFile());
   if (!files.length) return null;
   // git-check-attr(1) with -z: "<path> NUL <attribute> NUL <info> NUL".
   const out = (await wtGit(wt, ["check-attr", "-z", "conflict-marker-size", "--", ...files])).split("\0");
@@ -394,7 +407,7 @@ async function looseFiles(wt: Worktree): Promise<Map<string, string>> {
   for (const p of new Set([...diff, ...added])) {
     if (!p) continue;
     const f = join(wt.repo, ...p.split("/"));
-    const st = lstatSync(f, { throwIfNoEntry: false });
+    const st = statOf(f);
     out.set(p, !st ? "gone" : st.isFile() ? String(Bun.hash(readFileSync(f))) : st.isSymbolicLink() ? "link" : "other");
   }
   return out;
@@ -451,17 +464,22 @@ export async function resolveProblems(
   return problems;
 }
 
-// spec.md section 6.18.4, Abort, and the restart recovery: in each repository, `git rebase --abort` when a rebase runs, else
-// `git merge --abort` when MERGE_HEAD exists, then `git reset --hard <preHead>` and `git clean -ffd`, deepest first. A worktree of
+// spec.md section 6.18.4, Abort, and the restart recovery: first the guard of every repository (guardReset), because the abort of a rebase
+// also replaces files. Then in each repository, `git rebase --abort` when a rebase runs, else `git merge --abort` when MERGE_HEAD exists, then the reset to <preHead> (resetWorktree), deepest first. A worktree of
 // the task branch gets HEAD back on its branch first.
-export async function resetToPre(trees: readonly RepoTree[], pre: UpdateDetail["preHeads"]) {
+export async function resetToPre(trees: readonly RepoTree[], pre: UpdateDetail["preHeads"], say: Say) {
+  const headFor = (t: RepoTree) => pre.find((x) => x.taskRepo === t.row.id);
+  for (const t of trees) {
+    const p = headFor(t);
+    if (t.wt && p) await guardReset(t.wt, p.head, say);
+  }
   for (const t of deepestFirst(trees)) {
-    const p = pre.find((x) => x.taskRepo === t.row.id);
+    const p = headFor(t);
     if (!t.wt || !p) continue;
     if (await inRebase(t.wt)) await wtGit(t.wt, ["rebase", "--abort"]);
     else if (await inMerge(t.wt)) await wtGit(t.wt, ["merge", "--abort"]);
     if (t.wt.branch) await wtGit(t.wt, ["symbolic-ref", "HEAD", `refs/heads/${t.wt.branch}`]);
-    await resetWorktree(t.wt, p.head);
+    await resetWorktree(t.wt, p.head, [], say);
   }
 }
 
@@ -519,6 +537,7 @@ export async function followGitlinks(
   changed: ReadonlySet<number>,
   remote: (project: string, repo: string) => Promise<BranchRemote>,
   keep: (t: RepoTree, commit: string) => Promise<void>,
+  say: Say,
 ): Promise<{ row: TaskRepoRow; commit: string }[]> {
   const moved: { row: TaskRepoRow; commit: string }[] = [];
   for (const t of [...trees].sort((a, b) => a.row.depth - b.row.depth)) {
@@ -531,7 +550,7 @@ export async function followGitlinks(
       throw new UpdateAbort(`The new base of the repository points ${t.full} at a commit that is on no branch of its server.`);
     await refuseWay(t.wt, want, t.full);
     await keep(t, want);
-    await resetWorktree(t.wt, want);
+    await resetWorktree(t.wt, want, [], say);
     moved.push({ row: t.row, commit: want });
   }
   return moved;

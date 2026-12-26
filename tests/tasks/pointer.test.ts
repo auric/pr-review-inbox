@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
 import { createSyncEngine } from "../../src/server/sync/engine";
-import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { endStep, insertStep, recordGo } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
 import { createPrOpener, STOPPED_FIRST, STOPPED_OPENING, stoppedPush, strayText } from "../../src/server/tasks/pr";
 import { OPENING, taskDto } from "../../src/server/tasks/tasks";
@@ -335,7 +335,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await inRepo("add", "s1.txt", "s2.txt", "s3.txt", "s4.txt");
       const before = await heads();
       expect((await click()).error).toBe(
-        `PROJ/app has staged changes, and the pointer commit would take them: s1.txt, s2.txt, s3.txt and 1 more. Unstage them with git restore --staged in the folder ${wt.repo}, then try again.`,
+        `PROJ/app has staged changes, and the pointer commit would take them: s1.txt, s2.txt, s3.txt and 1 more. Unstage them with git -C "${wt.repo}" restore --staged . and then try again.`,
       );
       expect(await heads()).toEqual(before);
       await inRepo("restore", "--staged", ".");
@@ -659,7 +659,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
         const g = (args: string[]) => git(["--git-dir", s.m.app.remote, ...args], { env: s.m.app.env });
         if (by === "commit") {
           expect(row.error).toBe(
-            `The app could not move the pointer of lib: ${BRANCH} changed while the app moved the pointer of lib. Click Run the checks again in More, then try again.`,
+            `The app could not move the pointer of lib: ${BRANCH} changed while the app moved the pointer of lib. Click "Run the checks again" in More, then try again.`,
           );
           expect(await appRemoteHead(s)).toBe(sent);
           expect((await inRepo("log", "-1", "--format=%s")).trim()).toBe("by hand");
@@ -1061,7 +1061,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect((await appRemoteHead(s)).trim()).toBe(appHead);
       expect(rowOf(dto(s), "lib")).toMatchObject({
         pointer: "task_branch",
-        error: strayText("PROJ/app", "PROJ/other", other.head as string),
+        error: strayText("PROJ/app", "PROJ/other", other.head as string, recordGo(s.db, s.task)),
       });
     },
     SLOW,
@@ -1084,8 +1084,20 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await click();
       expect(rowOf(dto(s), "lib")).toMatchObject({
         pointer: "task_branch",
-        error: "PROJ/app has a commit that the app did not check. Click Run the checks again in More, then try again.",
+        error: 'PROJ/app has a commit that the app did not check. Click "Run the checks again" in More, then try again.',
       });
+      // "Run the checks again" is not in More without a check command.
+      const had = s.db.query("SELECT commands_json FROM task WHERE id = $id").get({ id: s.task }) as { commands_json: string };
+      const setup = [{ id: "s1", name: "Setup", kind: "setup", argv: ["git", "--version"], timeoutSec: 60 }];
+      for (const [commands, go] of [
+        [setup, 'Click "Run setup again" in More, then try again.'],
+        [[], 'Add a check command with "Commands of this task" in More, then click "Run the checks again" in More, then try again.'],
+      ] as const) {
+        s.db.query("UPDATE task SET commands_json = $c WHERE id = $id").run({ id: s.task, c: JSON.stringify(commands) });
+        await click();
+        expect(rowOf(dto(s), "lib").error).toBe(`PROJ/app has a commit that the app did not check. ${go}`);
+      }
+      s.db.query("UPDATE task SET commands_json = $c WHERE id = $id").run({ id: s.task, c: had.commands_json });
       expect([await headOf(wt), (await appRemoteHead(s)).trim()]).toEqual([mine, appHead]);
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
       await s.loop.idle(s.task);

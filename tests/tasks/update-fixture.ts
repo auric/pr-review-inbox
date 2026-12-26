@@ -278,7 +278,7 @@ export type Setup = {
   // The base branch of the task. A branch other than main starts at the base commit of main.
   base?: string;
   // Each entry is one more commit of the part after the plan commit, with these files.
-  commits?: Record<string, string>[];
+  commits?: Record<string, string | null>[];
   sessionGates?: typeof SESSION_GATES;
 };
 
@@ -299,7 +299,12 @@ export async function builtTask(o: Setup = {}) {
   let head = (await commitStep(w, `${KEY}: Add the plan`, WHO, [`specs/${KEY}/plan.md`, "src/feature.ts"])) as string;
   for (const files of o.commits ?? []) {
     await write(w, files);
-    head = (await commitStep(w, `${KEY}: more`, WHO, Object.keys(files))) as string;
+    head = (await commitStep(
+      w,
+      `${KEY}: more`,
+      WHO,
+      Object.keys(files).filter((p) => files[p] !== null),
+    )) as string;
   }
   db.query(
     `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, head, created_at, updated_at)

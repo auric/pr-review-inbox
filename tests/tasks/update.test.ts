@@ -628,14 +628,14 @@ describe("Resets of an update keep the work (spec.md section 6.18.4, Copy)", () 
       const b = s.blocked();
       expect([b?.kind, b?.step]).toEqual(["update", step]);
       expect(b?.text).toContain("The app could not save a copy of the work that is not committed, so it did not reset the files.");
-      expect(b?.text).toEndWith("Continue tries again.");
+      expect(b?.text).toEndWith('Click "Try again".');
       // Continue while the fault stays: the same reason, no loop, and no lost file.
       const go = async () => {
         expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
         await s.loop.idle(s.task);
       };
       await go();
-      expect(s.blocked()?.text).toEndWith("Continue tries again.");
+      expect(s.blocked()?.text).toEndWith('Click "Try again".');
       expect([await headOf(w), (await status(w)).map((e) => e.path)]).toEqual([late, ["README.md"]]);
       rmSync(dir);
       await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
@@ -673,7 +673,7 @@ describe("Resets of an update keep the work (spec.md section 6.18.4, Copy)", () 
       expect(text).toStartWith(
         "The update from main stopped: Claude could not resolve src/feature.ts: Which side wins? The app could not save a copy",
       );
-      expect(text).toEndWith("Continue tries again.");
+      expect(text).toEndWith('Click "Try again".');
       expect([await inRebase(w), readFileSync(join(w.repo, "src", "feature.ts"), "utf8")]).toEqual([true, half.text]);
       const first = s.steps().find((x) => x.kind === "update");
       expect(first?.detail.update).toMatchObject({ result: "restart", recovered: false });

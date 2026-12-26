@@ -1256,6 +1256,21 @@ describe("AC-B57: the 'Your instructions' group of the Log tab (spec.md section 
   });
 });
 
+test("the page names each patch until the part gets new work, also after a push and a pointer move (spec.md section 6.18.4, Copy)", () => {
+  const cmd = 'The app moved the uncommitted files into a patch, and git -C "r" apply "p" brings them back.';
+  const at = (id: number, kind: TaskStepDto["kind"], aside: string[] = [], item: string | null = null) =>
+    step({ id, kind, part: 7, item, detail: stepDetail.parse({ aside }) });
+  const steps = [at(39, "push"), at(38, "commit", ["Of the pointer move."], "pointer"), at(37, "update", [cmd]), at(36, "check")];
+  const of = (rows: TaskStepDto[]) =>
+    shownView(building({ state: "ready", parts: [part({ state: "self_reviewed" })], steps: rows }), 7, SUB_OPTS).view.detail ?? "";
+  const help =
+    "If git refuses a patch, add --3way after apply, and solve each conflict that git marks. Then run git restore --staged . in that folder.";
+  expect(of([...steps, at(35, "commit", ["Of the last work."]), at(34, "update", ["Old."])])).toEndWith(
+    `Of the pointer move. ${cmd} Of the last work. ${help}`,
+  );
+  expect(of([at(40, "commit"), ...steps])).not.toContain("patch");
+});
+
 describe("the plan check rows (spec.md section 6.22.9)", () => {
   type Check = NonNullable<NonNullable<TaskDto["plan"]>["check"]>;
   const p = (id: string, severity: "blocker" | "major" | "minor" | "info", part: number | null = null) => ({

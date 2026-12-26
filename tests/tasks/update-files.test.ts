@@ -9,9 +9,9 @@ import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { insertStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { commitStep, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { commitStep, resetWorktree, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import { sendOf, shownView } from "../../src/web/tasks/model";
-import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, WHO, write } from "./update-fixture";
+import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/update", "tasks/worktree"])
   console.log(`update-files.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -48,13 +48,14 @@ async function click(s: S, label: string) {
 const read = (w: Worktree, p: string) => (existsSync(join(w.repo, p)) ? readFileSync(join(w.repo, p), "utf8") : null);
 // Runs the command of the page as a user whose git changes line ends. Returns the patch files of the sentences.
 const COMMAND = /git -C "([^"]+)" -c core\.autocrlf=false apply --whitespace=nowarn "([^"]+)" brings them back\./g;
-async function bringBack(text: string) {
+// merge: with --3way, as the help on the page says, and git can end with a conflict.
+async function bringBack(text: string, merge = false) {
   const files: string[] = [];
   for (const [, repo, patch] of text.matchAll(COMMAND) as Iterable<[string, string, string]>) {
     const user = { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "true" };
-    const args = ["git", "-C", repo, "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", patch];
+    const args = ["git", "-C", repo, "-c", "core.autocrlf=false", "apply", ...(merge ? ["--3way"] : []), "--whitespace=nowarn", patch];
     const p = Bun.spawnSync(args, { env: user, timeout: 30_000 });
-    expect(p.stderr.toString()).toBe("");
+    if (!merge) expect(p.stderr.toString()).toBe("");
     files.push(patch);
   }
   return files;
@@ -281,6 +282,154 @@ test(
   },
   SLOW,
 );
+
+test(
+  "Undo saves an ignored file that the old head tracks, and --3way brings back an edit of a file that the base changed too",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    await remoteCommit(s.r, "main", { "README.md": null, ".gitignore": "README.md\n", "src/app.ts": "export const app = 'base';\n" });
+    await write(w, { "src/app.ts": "export const app = 'mine';\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    expect(detail(s)).toContain(
+      "If git refuses a patch, add --3way after apply, and solve each conflict that git marks. Then run git restore --staged . in that folder.",
+    );
+    expect(await bringBack(detail(s), true)).toHaveLength(1);
+    expect(read(w, "src/app.ts")).toContain("'mine'");
+    expect(read(w, "src/app.ts")).toContain("'base'");
+    await wtGit(w, ["reset", "-q", "--hard"]);
+
+    await write(w, { "README.md": "my ignored readme\n" });
+    expect(await undo(s)).toBe(200);
+    expect(read(w, "README.md")).not.toContain("my ignored");
+    const files = await bringBack(detail(s), true);
+    expect(files).toHaveLength(2);
+    expect(read(w, "README.md")).toContain("my ignored readme");
+  },
+  SLOW,
+);
+
+test(
+  "a rebase stops before it replays a commit that adds a file with the name of an ignored file, also when a later commit removes it",
+  async () => {
+    const s = await builtTask({ commits: [{ "tool.cfg": "one\n" }, { "tool.cfg": null, ".gitignore": "*.cfg\n" }] });
+    const [w, head] = [await s.wt(), s.part().head];
+    await write(w, { "tool.cfg": "mine\n" });
+    await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await update(s))?.detail.update?.result).toBe("aborted");
+    expect(s.blocked()?.text).toBe(
+      `The update from main stopped: The main repository has files that git does not track, and the update would replace them: tool.cfg. Move them out of the folder ${w.repo}, then try again. The branch is as it was.`,
+    );
+    expect([await headOf(w), read(w, "tool.cfg")]).toEqual([head, "mine\n"]);
+    rmSync(join(w.repo, "tool.cfg"));
+    expect((await update(s))?.detail.update?.result).toBe("green");
+  },
+  SLOW,
+);
+
+test(
+  "a rebase stops before it goes on when an ignored file came into its way while Claude resolved a conflict",
+  async () => {
+    const resolved = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const base = 'base';\n" };
+    const late = { path: "repo/tool.cfg", text: "mine\n" };
+    const s = await builtTask({
+      commits: [{ "tool.cfg": "one\n" }, { "tool.cfg": null }],
+      seq: { "implement:resolve": [{ writes: [resolved, late] }] },
+    });
+    const w = await s.wt();
+    await remoteCommit(s.r, "main", { "src/feature.ts": "export const feature = 'base';\n", ".gitignore": "*.cfg\n" });
+    expect((await update(s))?.detail.update?.result).toBe("aborted");
+    expect(s.blocked()?.text).toContain("tool.cfg");
+    const saved = read(w, "tool.cfg") ?? [...detail(s).matchAll(COMMAND)].map((m) => readFileSync(m[2] as string, "utf8")).join("");
+    expect(saved).toContain("mine");
+  },
+  SLOW,
+);
+
+test(
+  "Undo saves a file of the user that the setup found in the folder",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    const list = JSON.parse((s.db.query("SELECT commands_json AS c FROM repo_task_settings").get() as { c: string }).c) as {
+      argv: string[];
+    }[];
+    const setup = { id: "s", name: "setup", kind: "setup", argv: ["git", "--version"], timeoutSec: 60 };
+    s.db.query("UPDATE task SET commands_json = $c WHERE id = $id").run({ id: s.task, c: JSON.stringify([setup, ...list]) });
+    await write(w, { "mine.txt": "mine\n" });
+    await click(s, "Run setup again");
+    expect(read(w, "mine.txt")).toBe("mine\n");
+    await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    // The mark of the setup names the file, so it goes into the patch of the setup files.
+    const saved = () => [...detail(s).matchAll(/"([^"]+\.patch)"/g)].map((m) => readFileSync(m[1] as string, "utf8")).join("");
+    expect(saved()).toContain("+mine\n");
+    await write(w, { "mine.txt": "mine 2\n" });
+    await click(s, "Run setup again");
+    expect(await undo(s)).toBe(200);
+    expect(saved()).toContain("+mine 2\n");
+  },
+  SLOW,
+);
+
+test(
+  "Stop of Tell Claude saves the user's edit of a file that a check wrote",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    await checksThatWrite(s, { "gen.cfg": "generated\n", "same.cfg": "not edited\n" });
+    await write(w, { "gen.cfg": "generated\nmy line\n" });
+    s.scenario({ "implement:instruct": [{ hang: true, writes: [{ path: "repo/new.ts", text: "export {};\n" }] }] });
+    expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add a file." }).status).toBe(202);
+    await until(() => existsSync(join(w.repo, "new.ts")));
+    expect(s.loop.stop(s.db, s.task, { version: s.t().version }).status).toBe(200);
+    await s.loop.idle(s.task);
+    const dir = join(w.dir, "..", "patches");
+    const all = (existsSync(dir) ? readdirSync(dir) : []).map((f) => readFileSync(join(dir, f), "utf8")).join("");
+    expect(`${read(w, "gen.cfg")}${all}`).toContain("my line");
+    expect(all).not.toContain("not edited");
+    expect(detail(s)).toContain("The app moved the uncommitted files into a patch");
+  },
+  SLOW,
+);
+
+for (const holds of [true, false])
+  test(
+    `a reset to a commit without a submodule ${holds ? "moves the folder with an ignored file aside" : "removes a folder that holds nothing"}`,
+    async () => {
+      const s = await multiTask({});
+      const lib = (await s.tree("lib")).wt as Worktree;
+      const deep = (await s.tree("lib/deep")).wt as Worktree;
+      const at = await headOf(lib);
+      if (holds) {
+        const exclude = (await wtGit(deep, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])).trim();
+        mkdirSync(join(exclude, ".."), { recursive: true });
+        writeFileSync(exclude, "*.local\n");
+        await write(deep, { "a.local": "my a\n" });
+      }
+      const extra = {
+        GIT_INDEX_FILE: join(s.root, "own.index"),
+        ...{
+          GIT_AUTHOR_NAME: "Ada",
+          GIT_AUTHOR_EMAIL: "a@example.invalid",
+          GIT_COMMITTER_NAME: "Ada",
+          GIT_COMMITTER_EMAIL: "a@example.invalid",
+        },
+      };
+      await wtGit(lib, ["read-tree", at], { extra });
+      await wtGit(lib, ["update-index", "--force-remove", "deep"], { extra });
+      const tree = (await wtGit(lib, ["write-tree"], { extra })).trim();
+      const next = (await wtGit(lib, ["commit-tree", tree, "-p", at, "-m", "drop deep"], { extra })).trim();
+      const said: string[] = [];
+      await resetWorktree(lib, next, [], (n) => said.push(n));
+      expect(existsSync(deep.repo)).toBe(false);
+      expect(await status(lib)).toEqual([]);
+      const to = /^The app moved deep to (\S+) in the patches folder, because it has files that no commit holds\.$/.exec(said.join())?.[1];
+      if (!holds) expect(said).toEqual([]);
+      else expect(readFileSync(join(lib.dir, "..", "patches", to ?? "none", "deep", "a.local"), "utf8")).toBe("my a\n");
+    },
+    SLOW,
+  );
 
 // The text of a stopped update names only buttons that the page has in that state, and they bring the next update to its end.
 for (const [state, kind, next, clicks] of [

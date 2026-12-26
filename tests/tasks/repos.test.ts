@@ -557,7 +557,7 @@ describe("the path check per repository (AC-B35)", () => {
     writeFileSync(p.at("lib/deep/deep.txt"), "changed\n");
     const tc = await treeCheck(p.trees, { allow: [] });
     expect(tc.locked).toEqual({ path: "lib/deep/deep.txt", reason: REPO_REASON.nested });
-    const patch = join(s.root, "patches", "7.patch");
+    const patch = join(p.main.dir, "..", "patches", "7.patch");
     const deep = patch.replace(/\.patch$/, `-${p.tree("lib/deep").row.id}.patch`);
     const u = await undoTrees(p.trees, tc, await headOf(p.main), patch, { allow: [] });
     expect(u).toEqual({ saved: deep, full: false, reset: null, left: [] });

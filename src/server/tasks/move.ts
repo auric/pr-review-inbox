@@ -5,11 +5,11 @@
 // first and the branch after them. A ref names the new commit until the move ends. openRepoTrees calls settleMove, so no run and no
 // commit of the app starts on files between two commits.
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../review/git";
 import { locked, WorkspaceError } from "../review/workspace";
-import { gitLinkOk, gitlinkAt, headOf, type RepoTree, type Worktree, wtGit } from "./worktree";
+import { gitLinkOk, gitlinkAt, headOf, type RepoTree, statOf, type Worktree, wtGit } from "./worktree";
 
 const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const SHOWN = 3;
@@ -28,7 +28,7 @@ const equal = (a: Entry | null | undefined, b: Entry | null | undefined) => (a?.
 const list = (out: string) => out.split("\0").filter(Boolean);
 
 // git-diff-tree(1), raw format with -z: ":<mode> <mode> <oid> <oid> <status>" NUL "<path>" NUL. Mode 000000: the side has no file.
-async function changedPaths(wt: Worktree, from: string, to: string): Promise<Map<string, { from: Entry | null; to: Entry | null }>> {
+export async function changedPaths(wt: Worktree, from: string, to: string): Promise<Map<string, { from: Entry | null; to: Entry | null }>> {
   const out = list(await wtGit(wt, ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", from, to]));
   const side = (mode: string, oid: string) => (/^0+$/.test(mode) ? null : { mode, oid });
   const map = new Map<string, { from: Entry | null; to: Entry | null }>();
@@ -39,15 +39,7 @@ async function changedPaths(wt: Worktree, from: string, to: string): Promise<Map
   return map;
 }
 
-// POSIX gives ENOTDIR for a path below a file, and throwIfNoEntry covers ENOENT only.
-const stat = (wt: Worktree, p: string) => {
-  try {
-    return lstatSync(join(wt.repo, ...p.split("/")), { throwIfNoEntry: false });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
-    throw e;
-  }
-};
+const stat = (wt: Worktree, p: string) => statOf(join(wt.repo, ...p.split("/")));
 
 // true: the regular file on disk is the blob of entry. The app caches turn off the line end conversion ("* -text"). A path with another
 // conversion never matches, which only refuses more.
@@ -76,22 +68,36 @@ export async function heldBy(wt: Worktree, from: string, to: string): Promise<(p
 export async function inTheWay(wt: Worktree, from: string, to: string): Promise<string[]> {
   const diff = await changedPaths(wt, from, to);
   const gone = [...diff].filter(([, d]) => !d.to).map(([p]) => p.toLowerCase());
+  const added = [...diff].filter(([p, d]) => !d.from && !isBlob(wt, p, d.to)).map(([p]) => p);
+  return blocking(wt, added, (at) => gone.some((g) => g === at.toLowerCase() || g.startsWith(`${at.toLowerCase()}/`)));
+}
+
+// The untracked paths on disk that a rebase onto another commit would replace or delete: it writes each path of the commits after base
+// again, also a path that a later one of them removes. A file with the same content also goes, so it counts.
+export async function inTheReplay(wt: Worktree, base: string): Promise<string[]> {
+  const fold = (p: string) => (process.platform === "linux" ? p : p.toLowerCase());
+  const args = ["log", "-z", "--format=", "--name-only", "--no-renames", `${base}..refs/heads/${wt.branch}`, "--"];
+  const tracked = new Set(list(await wtGit(wt, ["ls-files", "-z"])).map(fold));
+  const paths = new Set(list(await wtGit(wt, args)).filter((p) => !tracked.has(fold(p))));
+  return blocking(wt, paths, (at) => tracked.has(fold(at)));
+}
+
+// The untracked paths on disk in the way of new files at paths. goes: the file at a path on the way is not untracked, or it goes itself.
+async function blocking(wt: Worktree, paths: Iterable<string>, goes: (at: string) => boolean): Promise<string[]> {
   const found = new Set<string>();
   let loose: string[] | null = null;
-  for (const [p, d] of diff)
-    if (!d.from && !isBlob(wt, p, d.to))
-      for (let end = p.indexOf("/"); ; end = p.indexOf("/", end + 1)) {
-        const at = end < 0 ? p : p.slice(0, end);
-        const st = stat(wt, at);
-        if (!st) break;
-        const low = at.toLowerCase();
-        if (st.isDirectory()) {
-          if (end >= 0) continue;
-          loose ??= await others(wt);
-          for (const f of loose) if (f.toLowerCase().startsWith(`${low}/`)) found.add(f);
-        } else if (!gone.some((g) => g === low || g.startsWith(`${low}/`))) found.add(at);
-        break;
-      }
+  for (const p of paths)
+    for (let end = p.indexOf("/"); ; end = p.indexOf("/", end + 1)) {
+      const at = end < 0 ? p : p.slice(0, end);
+      const st = stat(wt, at);
+      if (!st) break;
+      if (st.isDirectory()) {
+        if (end >= 0) continue;
+        loose ??= await others(wt);
+        for (const f of loose) if (f.toLowerCase().startsWith(`${at.toLowerCase()}/`)) found.add(f);
+      } else if (!goes(at)) found.add(at);
+      break;
+    }
   return [...found];
 }
 
@@ -237,16 +243,14 @@ async function settle(trees: readonly RepoTree[], t: RepoTree & { wt: Worktree }
 }
 
 // Each open of the worktrees of a part ends a cut move first, or throws a sentence that names what stops it. look: the call changes
-// nothing, so it only throws.
-export async function settleMoves(trees: readonly RepoTree[], look = false) {
+// nothing, so it only throws, with this sentence on what the user does.
+export async function settleMoves(trees: readonly RepoTree[], look?: string) {
   for (const t of trees) {
     if (!t.wt || t.row.role !== "submodule" || t.row.access !== "edit") continue;
     if (running.has(t.wt.admin))
       throw new WorkspaceError(`The app moves ${t.full} to another commit now. Wait until it is done, then try again.`);
     if (!look) await settle(trees, { ...t, wt: t.wt });
     else if ((await wtGit(t.wt, ["rev-parse", "--verify", "--quiet", movingRef(t)]).catch(() => "")).trim())
-      throw new WorkspaceError(
-        `The app did not end a move of ${t.full} to another commit. Click Run the checks again in More, then try again.`,
-      );
+      throw new WorkspaceError(`The app did not end a move of ${t.full} to another commit. ${look}`);
   }
 }

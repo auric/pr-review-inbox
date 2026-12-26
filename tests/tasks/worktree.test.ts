@@ -27,6 +27,7 @@ import { git, gitEnv } from "../../src/server/review/git";
 import { checkEnv } from "../../src/server/tasks/checks";
 import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
+import { inTheReplay } from "../../src/server/tasks/move";
 import { shellEnv } from "../../src/server/tasks/shell";
 import { commitPointer, continueUpdate, mergeInto } from "../../src/server/tasks/update";
 import {
@@ -56,6 +57,7 @@ import {
   setupHash,
   setupMark,
   slug,
+  statOf,
   status,
   statusSync,
   tasksRoot,
@@ -653,7 +655,7 @@ describe("line endings (spec.md section 6.7, AC-B170)", () => {
       const stop = await mergeInto(wt, { head: side, message: "K-1: merge", full: "" }, WHO);
       expect(stop?.files).toEqual(["lf.txt"]);
       writeFileSync(join(wt.repo, "lf.txt"), "a\r\nY\r\nc\r\n");
-      expect(await continueUpdate(wt, "merge", "", ["lf.txt"], new Map(), WHO)).toBeNull();
+      expect(await continueUpdate(wt, "merge", "", ["lf.txt"], new Map(), WHO, s.base)).toBeNull();
       expect(await blob(wt, "HEAD", "lf.txt")).toBe("a\nY\nc\n");
     },
     SLOW,
@@ -729,16 +731,16 @@ describe("the commit and the recovery git calls", () => {
         const p = join(wt.admin, f);
         if (f.startsWith("rebase-") || f === "sequencer") mkdirSync(p);
         else writeFileSync(p, `${other}\n`);
-        await expect(commitPointer(wt, "lib", other, "K-1: point lib", WHO)).rejects.toThrow(`paused git operation (${f})`);
+        await expect(commitPointer(wt, "lib", other, "K-1: point lib", WHO, "Go.")).rejects.toThrow(`paused git operation (${f})`);
         expect(await headOf(wt)).toBe(before);
         expect((await wtGit(wt, ["diff", "--cached", "--name-only"])).trim()).toBe("");
         rmSync(p, { recursive: true, force: true });
       }
-      const made = (await commitPointer(wt, "lib", other, "K-1: point lib", WHO)) as string;
+      const made = (await commitPointer(wt, "lib", other, "K-1: point lib", WHO, "Go.")) as string;
       expect(await headOf(wt)).toBe(made);
       expect((await wtGit(wt, ["show", "-s", "--format=%P", made])).trim()).toBe(before);
       expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(other);
-      expect(await commitPointer(wt, "lib", other, "K-1: point lib", WHO)).toBeNull();
+      expect(await commitPointer(wt, "lib", other, "K-1: point lib", WHO, "Go.")).toBeNull();
     },
     SLOW,
   );
@@ -994,6 +996,183 @@ describe("gate G-FS1: the repo/.git link (fix-setup-checks.md section 3.6)", () 
       const again = await s.open();
       expect(again.admin).toBe(wt.admin);
       expect((await wtGit(again, ["config", "--worktree", "--get", "core.hooksPath"])).trim()).toBe(hooksDir(again));
+    },
+    SLOW,
+  );
+});
+
+describe("the guard of a reset (spec.md section 6.8, Guard)", () => {
+  const CP1251 = Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x0a]);
+  const bytes = (wt: Worktree, p: string) => readFileSync(join(wt.repo, p));
+  // The command of the Task view, with --3way.
+  const apply = (wt: Worktree, patch: string) =>
+    git(["-C", wt.repo, "-c", "core.autocrlf=false", "apply", "--3way", "--whitespace=nowarn", patch], { env: wt.env });
+  const patches = (wt: Worktree) => {
+    const dir = join(resolve(wt.dir, ".."), "patches");
+    return existsSync(dir) ? readdirSync(dir).map((f) => join(dir, f)) : [];
+  };
+  const commit = (wt: Worktree, text: string, created: string[] = []) => commitStep(wt, `K-1: ${text}`, WHO, created) as Promise<string>;
+
+  test(
+    "a patch keeps each byte of a text that is not UTF-8",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      for (const save of [savePatch, savePatchSync]) {
+        writeFileSync(join(wt.repo, "README.md"), CP1251);
+        writeFileSync(join(wt.repo, "new.txt"), CP1251);
+        const patch = (await save(wt, join(s.root, `${save.name}.patch`), ["README.md", "new.txt"])) as string;
+        await resetWorktree(wt, s.base);
+        await apply(wt, patch);
+        for (const p of ["README.md", "new.txt"]) expect(bytes(wt, p).equals(CP1251)).toBe(true);
+        await resetWorktree(wt, s.base);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "a reset saves the changes that nobody saved, once, and a file that another commit starts to ignore stays",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, ".gitignore"), "*.key\n");
+      const old = await commit(wt, "ignore", [".gitignore"]);
+      writeFileSync(join(wt.repo, "my.key"), "secret\n");
+      writeFileSync(join(wt.repo, ".gitignore"), "# nothing\n");
+      writeFileSync(join(wt.repo, "README.md"), "mine\n");
+      // The reset target does not ignore *.key, so git clean after the reset would delete my.key.
+      writeFileSync(join(wt.repo, ".gitignore"), "*.key\n");
+      const said: string[] = [];
+      await resetWorktree(wt, s.base, [], (n) => said.push(n));
+      expect(String(bytes(wt, "my.key"))).toBe("secret\n");
+      expect(said).toHaveLength(1);
+      expect(patches(wt)).toHaveLength(1);
+      await apply(wt, patches(wt)[0] as string);
+      expect(String(bytes(wt, "README.md"))).toBe("mine\n");
+
+      // A caller that saved the work gets no second patch.
+      said.length = 0;
+      await savePatch(wt, join(wt.dir, "..", "patches", "own.patch"), ["README.md", "my.key"]);
+      await resetWorktree(wt, old, [], (n) => said.push(n));
+      expect(said).toEqual([]);
+      expect(patches(wt)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "a patch outside the patches folder of the task is no copy, so the reset saves the file",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "README.md"), "mine\n");
+      // As the continue diff of a run (loop.ts), which deletes its folder.
+      const tmp = join(s.root, "rl-continue");
+      await savePatch(wt, join(tmp, "1.patch"), ["README.md"]);
+      rmSync(tmp, { recursive: true, force: true });
+      await resetWorktree(wt, s.base);
+      expect(patches(wt)).toHaveLength(1);
+      await apply(wt, patches(wt)[0] as string);
+      expect(String(bytes(wt, "README.md"))).toBe("mine\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a reset saves an ignored file that the other commit tracks",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "notes.cfg"), "tracked\n");
+      const old = await commit(wt, "track", ["notes.cfg"]);
+      rmSync(join(wt.repo, "notes.cfg"));
+      writeFileSync(join(wt.repo, ".gitignore"), "*.cfg\n");
+      await commit(wt, "ignore", [".gitignore"]);
+      writeFileSync(join(wt.repo, "notes.cfg"), CP1251);
+      const said: string[] = [];
+      await resetWorktree(wt, old, [], (n) => said.push(n));
+      expect(String(bytes(wt, "notes.cfg"))).toBe("tracked\n");
+      expect(said.join()).toContain(patches(wt)[0] as string);
+      const back = await git(["-C", wt.repo, "apply", "--numstat", patches(wt)[0] as string], { env: wt.env });
+      expect(back).toContain("notes.cfg");
+      await wtGit(wt, ["reset", "-q", "--hard", s.base]);
+      await apply(wt, patches(wt)[0] as string);
+      expect(bytes(wt, "notes.cfg").equals(CP1251)).toBe(true);
+    },
+    SLOW,
+  );
+
+  test.each(["--assume-unchanged", "--skip-worktree"])(
+    "a reset saves an edit under git update-index %s",
+    async (flag) => {
+      const s = await setup();
+      const wt = await s.open();
+      await wtGit(wt, ["update-index", flag, "README.md"]);
+      writeFileSync(join(wt.repo, "README.md"), "hidden edit\n");
+      await resetWorktree(wt, s.base);
+      expect(patches(wt)).toHaveLength(1);
+      await apply(wt, patches(wt)[0] as string);
+      expect(String(bytes(wt, "README.md"))).toBe("hidden edit\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a reset saves staged content that the disk does not have",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "README.md"), "staged\n");
+      writeFileSync(join(wt.repo, "gone.txt"), "staged only\n");
+      await wtGit(wt, ["add", "README.md", "gone.txt"]);
+      writeFileSync(join(wt.repo, "README.md"), "disk\n");
+      rmSync(join(wt.repo, "gone.txt"));
+      const said: string[] = [];
+      await resetWorktree(wt, s.base, [], (n) => said.push(n));
+      expect(said).toHaveLength(2);
+      expect(said[1]).toContain("the staged content of README.md, gone.txt");
+      const file = /in the patch "([^"]+)"/.exec(said[1] as string)?.[1] as string;
+      await apply(wt, file);
+      expect(String(bytes(wt, "README.md"))).toBe("staged\n");
+      expect(String(bytes(wt, "gone.txt"))).toBe("staged only\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a failed copy stops the reset, and the files stay",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "README.md"), "mine\n");
+      writeFileSync(join(resolve(wt.dir, ".."), "patches"), "a file in the way");
+      await expect(resetWorktree(wt, s.base)).rejects.toThrow("could not save a copy");
+      expect(String(bytes(wt, "README.md"))).toBe("mine\n");
+    },
+    SLOW,
+  );
+
+  test("statOf gives undefined for a path below a file", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rl-wpb3-wt-"));
+    dirs.push(root);
+    writeFileSync(join(root, "a"), "file\n");
+    expect(statOf(join(root, "a", "b"))).toBeUndefined();
+  });
+
+  test(
+    "inTheReplay names the ignored file of a commit that a later one removes",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      writeFileSync(join(wt.repo, "tool.cfg"), "one\n");
+      await commit(wt, "add", ["tool.cfg"]);
+      rmSync(join(wt.repo, "tool.cfg"));
+      writeFileSync(join(wt.repo, ".gitignore"), "*.cfg\n");
+      await commit(wt, "remove", [".gitignore"]);
+      expect(await inTheReplay(wt, s.base)).toEqual([]);
+      writeFileSync(join(wt.repo, "tool.cfg"), "mine\n");
+      expect(await inTheReplay(wt, s.base)).toEqual(["tool.cfg"]);
     },
     SLOW,
   );

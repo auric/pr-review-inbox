@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -23,7 +24,7 @@ import {
 } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { BRANCH_SUFFIX_MAX, type TaskCommand } from "../../shared/task";
 import { dbStem } from "../context/attachments";
@@ -31,7 +32,7 @@ import { log } from "../log";
 import { removePath, removePathSync } from "../remove";
 import { GitError, git, gitEnv, gitFailed, worktreeConfig } from "../review/git";
 import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
-import { settleMoves } from "./move";
+import { changedPaths, inTheWay, moveText, others, settleMoves } from "./move";
 import { ADDED_ROOT, fullPath, replaced, sourceOf, type TaskRepoRow } from "./repos";
 
 // spec.md section 6.8: the sparse patterns of a task worktree, in this order. The matching paths are absent on disk, and a commit keeps
@@ -77,6 +78,16 @@ const norm = (p: string) => {
   const r = resolve(p).replaceAll("\\", "/");
   return process.platform === "win32" ? r.toLowerCase() : r;
 };
+
+// POSIX gives ENOTDIR for a path below a file, and throwIfNoEntry covers ENOENT only.
+export function statOf(file: string) {
+  try {
+    return lstatSync(file, { throwIfNoEntry: false });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw e;
+  }
+}
 
 // true: p is root or a path under root.
 export function inside(root: string, p: string) {
@@ -467,15 +478,19 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
       if (!i.detach) await c(["branch", "--no-track", "--end-of-options", branch, i.base]);
     }
     if (off) {
-      const saved = await copyOff(off, i, patch, has.trim() || i.base);
+      const { notes, aside } = await copyOff(off, i, patch, has.trim() || i.base);
+      const say = (n: string) => {
+        notes.push(n);
+        aside.push(n);
+      };
       try {
-        await backOnBranch(off, i);
-        noteCopy(i, [`The folder ${repo} was not on its branch. The app put it back.`, ...saved]);
+        await backOnBranch(off, i, has.trim() || i.base, say);
+        noteCopy(i, [`The folder ${repo} was not on its branch. The app put it back.`, ...notes], aside);
         return off;
       } catch (e) {
         // For example, a killed git left index.lock. The new worktree below needs none of the old git data.
         log(`Task ${i.task}: could not put ${repo} back on its branch: ${noUrl((e as Error).message)}`);
-        noteCopy(i, saved);
+        noteCopy(i, notes, aside);
       }
     }
     if (dirsIn(repo).some((n) => n !== ".git")) {
@@ -485,9 +500,8 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
       });
       // The link would show the git data of the next worktree with this name.
       if (linksOn(to, ".git").length) await rm(join(to, ".git"), { force: true });
-      noteCopy(i, [
-        `The app could not use the git data of the folder ${repo}. It moved the files to ${basename(to)} in the patches folder.`,
-      ]);
+      const note = `The app could not use the git data of the folder ${repo}. It moved the files to ${basename(to)} in the patches folder.`;
+      noteCopy(i, [note], [note]);
     }
     await removePath(repo);
     await c(["worktree", "prune"]);
@@ -503,14 +517,19 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
   });
 }
 
-// The copy of a worktree that is not on its branch. target: the commit that it gets. Returns the sentences for the notes.
+// The copy of a worktree that is not on its branch. target: the commit that it gets. Returns the sentences for the notes and for the Task
+// view.
 // shortcut: the patch leaves out the setup files only, not the files of the checks (madeSet is in implement.ts). An equal copy stays one.
-async function copyOff(wt: Worktree, i: WorktreeInput, first: string, target: string): Promise<string[]> {
+async function copyOff(wt: Worktree, i: WorktreeInput, first: string, target: string) {
   try {
     const app = new Set(readSetupMark(wt)?.files ?? []);
     const paths = (await workEntries(wt)).map((e) => e.path).filter((p) => !app.has(p));
-    const c = await saveTree(wt, freePatch(first), paths);
-    return copyNotes({ ...c, patch: c.patch && oneCopy(first, c.patch) }, await keepHead(wt, i.task, target));
+    const { moved, patch: made } = await saveTree(wt, freePatch(first), paths);
+    const patch = made && oneCopy(first, made);
+    return {
+      notes: copyNotes({ patch, moved }, await keepHead(wt, i.task, target)),
+      aside: [...(patch ? [backNote(wt, patch)] : []), ...moved],
+    };
   } catch (e) {
     throw copyFailed(e, wt.repo);
   }
@@ -518,23 +537,23 @@ async function copyOff(wt: Worktree, i: WorktreeInput, first: string, target: st
 
 // Puts a worktree back on its branch, or on base when it is detached. A paused merge or rebase ends. The ignored files and the submodule
 // worktrees under it stay.
-async function backOnBranch(wt: Worktree, i: WorktreeInput) {
+async function backOnBranch(wt: Worktree, i: WorktreeInput, target: string, say: Say) {
   for (const f of SEQUENCER) await removePath(join(wt.admin, f));
   // git-checkout(1): -f goes on with changes and with untracked files in the way.
-  await wtGit(wt, ["checkout", "-q", "-f", ...(i.detach ? ["--detach", i.base] : [i.branch]), "--"]);
-  await resetWorktree(wt, await headOf(wt));
+  await resetWorktree(wt, target, [], say, ["checkout", "-q", "-f", ...(i.detach ? ["--detach", i.base] : [i.branch]), "--"]);
 }
 
 // The notes of an open go to i.step, or to the newest ended step of the part: a step that runs writes its notes again at its end.
-const NOTE_SQL = `UPDATE task_step SET detail_json = json_set(detail_json, '$.notes', json(COALESCE(json_extract(detail_json, '$.notes'), '[]')),
-    '$.notes[#]', $note)
+const NOTE_SQL = `UPDATE task_step SET detail_json = json_set(detail_json, $list, json(COALESCE(json_extract(detail_json, $list), '[]')),
+    $list || '[#]', $note)
   WHERE id = COALESCE($step, (SELECT MAX(s.id) FROM task_step s JOIN task_part p ON p.id = s.part
     WHERE p.task = $task AND p.ord = $ord AND s.state NOT IN ('waiting', 'running')))`;
-function noteCopy(i: WorktreeInput, notes: string[]) {
-  for (const note of notes) {
-    log(`Task ${i.task}: ${note}`);
+// aside: the sentences for the Task view (StepDetail.aside).
+function noteCopy(i: WorktreeInput, notes: string[], aside: string[]) {
+  for (const note of notes) log(`Task ${i.task}: ${note}`);
+  for (const [list, note] of [...notes.map((n) => ["$.notes", n] as const), ...aside.map((n) => ["$.aside", n] as const)]) {
     try {
-      i.db.query(NOTE_SQL).run({ note, step: i.step ?? null, task: i.task, ord: i.ord });
+      i.db.query(NOTE_SQL).run({ list, note, step: i.step ?? null, task: i.task, ord: i.ord });
     } catch (e) {
       log(`Task ${i.task}: could not write the note: ${(e as Error).message}`);
     }
@@ -589,7 +608,7 @@ function ignoredOf(wt: Worktree, text: string): IgnoredSnapshot {
     throw new WorkspaceError(`The worktree has more than ${MAX_IGNORED} files that git ignores, so the app cannot check them.`);
   const out: IgnoredSnapshot = new Map();
   for (const p of list) {
-    const st = lstatSync(join(wt.repo, p), { throwIfNoEntry: false });
+    const st = statOf(join(wt.repo, p));
     if (st) out.set(p, `${st.isSymbolicLink() ? "link" : "file"} ${st.size} ${st.mtimeMs}`);
   }
   return out;
@@ -645,10 +664,10 @@ export function dropSetupMark(wt: Worktree) {
 // spec.md AC-PRG47: the command-made files at the end of the last setup or check commands, from the main repository root. at: a hash of
 // each content. changed: the files whose content changed between two runs of the commands, while git still lists them as changed. It lies
 // beside the setup mark, so a new worktree has none.
-const madeMark = (wt: Worktree) => join(wt.admin, "rl-made");
+const madeMark = (wt: Pick<Worktree, "admin">) => join(wt.admin, "rl-made");
 const madeMarkJson = z.object({ at: z.record(z.string(), z.string()), changed: z.array(z.string()) });
 export type MadeMark = z.infer<typeof madeMarkJson>;
-export function readMadeMark(wt: Worktree): MadeMark {
+export function readMadeMark(wt: Pick<Worktree, "admin">): MadeMark {
   try {
     return madeMarkJson.parse(JSON.parse(readFileSync(madeMark(wt), "utf8")));
   } catch {
@@ -663,6 +682,9 @@ export function contentHash(file: string): string {
     return "gone";
   }
 }
+// true: the mark proves that a command wrote this content of p. contentHash does not read a folder or a link ("other").
+export const madeHolds = (m: MadeMark, p: string, hash: string | undefined) =>
+  hash !== undefined && hash !== "other" && m.at[p] === hash && !m.changed.includes(p);
 export const writeMadeMark = (wt: Worktree, mark: MadeMark) => writeFileSync(madeMark(wt), JSON.stringify(mark));
 
 // sha256 of the setup commands in run order, argv and timeout of each (spec.md section 6.7). A changed list runs setup again.
@@ -695,9 +717,25 @@ function copyIndex(wt: Worktree, to: string) {
 // The paths that are on the disk, and the paths that are gone. git add fails on a path that is gone from the disk and the index, such as a
 // staged delete, so update-index --remove takes the gone ones.
 function onDisk(wt: Worktree, list: string[]): [string[], string[]] {
-  const here = (p: string) => !!lstatSync(join(wt.repo, p), { throwIfNoEntry: false });
+  const here = (p: string) => !!statOf(join(wt.repo, p));
   return [list.filter(here), list.filter((p) => !here(p))];
 }
+
+// The content that a patch in the patches folder holds, saved by this process, by Worktree.repo: the hash of each path. "": the index, for its staged content.
+const kept = new Map<string, Map<string, string>>();
+const keptOf = (wt: Worktree) => kept.get(wt.repo) ?? (kept.set(wt.repo, new Map()).get(wt.repo) as Map<string, string>);
+
+// git writes the patch file itself: a decoded string loses each byte that is not UTF-8.
+const diffTo = (file: string) => [
+  "diff",
+  "--cached",
+  "--binary",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  `--output=${file}`,
+  "HEAD",
+];
 
 // Saves the changes of paths as a binary patch against HEAD, for the user and for Resume (spec.md section 6.7). A copy of the index
 // keeps the skip-worktree bits, so the files that sparse checkout hides do not show as deleted. Links are left out. only: the patch
@@ -713,6 +751,8 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
     // The staged paths go, and also the unmerged ones.
     if (only) await wtGit(wt, ["read-tree", "HEAD"], { extra });
     const [add, gone] = onDisk(wt, list);
+    // A change after this hash gives another hash, so guardReset saves the file again.
+    const hashes = add.map((p) => [p, contentHash(join(wt.repo, ...p.split("/")))] as const);
     // -f: the undo of a step also saves an ignored file.
     if (add.length)
       await wtGit(wt, ["add", "-A", "-f", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"], {
@@ -720,9 +760,10 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
         extra,
       });
     if (gone.length) await wtGit(wt, ["update-index", "--remove", "-z", "--stdin"], { stdin: `${gone.join("\0")}\0`, extra });
-    const diff = await wtGit(wt, ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"], { extra });
     mkdirSync(join(file, ".."), { recursive: true });
-    writeFileSync(file, diff);
+    await wtGit(wt, diffTo(file), { extra });
+    // A patch in another folder is no copy: the continue diff of a run (loop.ts) goes with its folder.
+    if (longPath(dirname(file)) === join(dirname(wt.dir), "patches")) for (const [p, h] of hashes) keptOf(wt).set(p, h);
     return file;
   } finally {
     await removePath(tmp);
@@ -809,7 +850,7 @@ export async function saveTree(wt: Worktree, file: string, paths: string[], only
 
 // The status entries that hold work. A gitlink folder is out: its worktree has its own entries, and its commits have a ref.
 export const workEntries = async (wt: Worktree) =>
-  (await status(wt)).filter((e) => e.path.endsWith("/") || !lstatSync(join(wt.repo, e.path), { throwIfNoEntry: false })?.isDirectory());
+  (await status(wt)).filter((e) => e.path.endsWith("/") || !statOf(join(wt.repo, e.path))?.isDirectory());
 
 // Moves the files in the folder of a repository with access none, which no git call lists. clearNone makes the folder again.
 export async function saveNone(trees: readonly RepoTree[], t: RepoTree, file: string): Promise<string[]> {
@@ -892,35 +933,152 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
     // -f: the run can add an ignore rule for a file that it changed.
     if (add.length) git(["add", "-A", "-f", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"], `${add.join("\0")}\0`);
     if (gone.length) git(["update-index", "--remove", "-z", "--stdin"], `${gone.join("\0")}\0`);
-    const diff = git(["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"]);
     mkdirSync(join(file, ".."), { recursive: true });
-    writeFileSync(file, diff);
+    git(diffTo(file));
     return file;
   } finally {
     removePathSync(tmp);
   }
 }
 
-// Returns the worktree to commit last (spec.md section 6.8): links go first, so no later step follows them out of repo/. Then
-// `git reset --hard` and `git clean -ffd`. git-clean(1): the second -f also removes nested repositories, and each removed path prints
-// a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone, or when setup changed a tracked path,
-// because the reset restores it. A mark without files, and an empty list that is not complete, go when the clean removed any path.
+// ---------- The guard of a reset (spec.md section 6.8, Guard) ----------
+
+// Takes the sentence of a copy that a reset made.
+export type Say = (note: string) => void;
+
+// git-update-index(1), --assume-unchanged: git does not report a change of such a file, and a reset or a merge writes over it. git-ls-files(1)
+// -v prints a lower case tag for the flag.
+export async function showEdits(wt: Worktree) {
+  const flagged = (await wtGit(wt, ["ls-files", "-v", "-z"])).split("\0").filter((l) => /^[a-z] /.test(l));
+  if (flagged.length)
+    await wtGit(wt, ["update-index", "--no-assume-unchanged", "-z", "--stdin"], {
+      stdin: `${flagged.map((l) => l.slice(2)).join("\0")}\0`,
+    });
+}
+
+// true: the folder p is a worktree of the app. The .git of another repository is a folder or a file.
+const isTree = (wt: Worktree, p: string) => statOf(join(wt.repo, p, ".git"))?.isSymbolicLink() === true;
+
+// Saves what a reset of wt to last deletes or replaces, when no patch of savePatch and no made mark holds that content. It names the
+// ignored files that last replaces, the changes that the caller did not list, and staged content that is not on the disk. It changes no
+// file, and it throws CopyError when a copy fails. Returns the untracked paths that the reset removes. An ignored file stays, also when
+// last has other ignore rules.
+export async function guardReset(wt: Worktree, last: string, say: Say): Promise<string[]> {
+  try {
+    if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
+    await showEdits(wt);
+    const list = await workEntries(wt);
+    // git diff AUTO_MERGE: the changes after the stop of a merge or a rebase. git staged the others itself.
+    const paused = SEQUENCER.some((f) => statOf(join(wt.admin, f)));
+    const auto = paused
+      ? await wtGit(wt, ["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "AUTO_MERGE"]).catch(() => null)
+      : null;
+    const own = auto === null ? null : new Set(auto.split("\0"));
+    const mine = (e: StatusEntry) => !paused || (own ? e.xy === "??" || own.has(e.path) : e.xy[1] !== " ");
+    const mark = readMadeMark({ admin: join(wt.dir, "repo", ".git") });
+    const main = join(wt.dir, "repo");
+    const lost = (p: string) => {
+      const f = join(wt.repo, ...p.split("/"));
+      if (linksOn(wt.repo, p).length) return false;
+      if (p.endsWith("/")) return !!statOf(f) && !isTree(wt, p);
+      const h = contentHash(f);
+      return h !== "gone" && h !== "other" && keptOf(wt).get(p) !== h && !madeHolds(mark, relative(main, f).replaceAll("\\", "/"), h);
+    };
+    const paths = [...new Set([...list.filter(mine).map((e) => e.path), ...(await inTheWay(wt, "HEAD", last))])].filter(lost);
+    const first = join(dirname(wt.dir), "patches", `${basename(wt.dir)}.patch`);
+    if (paths.length) {
+      const c = await saveTree(wt, freePatch(first), paths, true);
+      for (const n of [...(c.patch ? [backNote(wt, oneCopy(first, c.patch))] : []), ...c.moved]) say(n);
+    }
+    const staged = paused ? [] : list.filter((e) => /^[MTARC][MTD]$/.test(e.xy)).map((e) => e.path);
+    const at = contentHash(join(wt.admin, "index"));
+    if (staged.length && keptOf(wt).get("") !== at) {
+      const file = freePatch(first);
+      mkdirSync(dirname(file), { recursive: true });
+      await wtGit(wt, diffTo(file));
+      keptOf(wt).set("", at);
+      say(
+        `The app saved the staged content of ${staged.join(", ")} in the patch "${oneCopy(first, file)}", because the files on the disk differ.`,
+      );
+    }
+    return list.filter((e) => e.xy === "??").map((e) => e.path);
+  } catch (e) {
+    throw copyFailed(e, wt.repo);
+  }
+}
+
+// true: a worktree of the app holds a file that no commit holds, also one that git ignores.
+async function holdsWork(wt: Worktree): Promise<boolean> {
+  if (!statOf(wt.admin)?.isSymbolicLink()) return readdirSync(wt.repo).length > 0;
+  if ((await workEntries(wt)).length || (await others(wt)).length) return true;
+  for (const l of (await wtGit(wt, ["ls-files", "-s", "-z"])).split("\0"))
+    if (l.startsWith("160000 ") && (await holdsWork(subOf(wt, l.slice(l.indexOf("\t") + 1))))) return true;
+  return false;
+}
+const subOf = (wt: Worktree, p: string): Worktree => {
+  const repo = join(wt.repo, ...p.replace(/\/$/, "").split("/"));
+  return { ...wt, repo, admin: join(repo, ".git") };
+};
+
+// Removes the folder of a submodule that wt no longer has. A folder with a file that no commit holds moves to the patches folder.
+async function dropSub(wt: Worktree, p: string, say: Say) {
+  const sub = subOf(wt, p);
+  if (!statOf(sub.repo)?.isDirectory()) return;
+  if (!(await holdsWork(sub))) return removePath(sub.repo);
+  const to = filesOf(freePatch(join(dirname(wt.dir), "patches", `${basename(wt.dir)}.patch`)));
+  if (isTree(wt, p)) await rm(sub.admin, { force: true });
+  await moveAside(sub.repo, join(to, p));
+  say(`The app moved ${p.replace(/\/$/, "")} to ${basename(to)} in the patches folder, because it has files that no commit holds.`);
+}
+
+// Deletes an untracked path that guardReset gave, and the folders that are then empty.
+async function dropLoose(wt: Worktree, p: string) {
+  await removeUnder(wt.repo, p).catch(() => {
+    throw new WorkspaceError(
+      `The app could not delete ${p} in the folder ${wt.repo}. Close each program that uses that file, then try again.`,
+    );
+  });
+  for (let d = posix.dirname(p); d !== "."; d = posix.dirname(d))
+    try {
+      rmdirSync(join(wt.repo, d));
+    } catch {
+      break;
+    }
+}
+
+// Returns the worktree to commit last (spec.md section 6.8): links go first, so no later step follows them out of repo/. Then the guard
+// saves what nobody saved, the untracked files go, and `git reset --hard` runs. git clean after the reset would use the ignore rules of
+// last, and delete files that nobody listed. move: the git command in place of the reset. Ignored files stay. The setup mark goes when a
+// path that setup made is gone, or when setup changed a tracked path, because the reset restores it. A mark without files, and an empty list
+// that is not complete, go when any path went.
 // git status clears the skip-worktree bit of a hidden file that is present (git 2.37, sparse.expectFilesOutsideOfPatterns), so
 // `sparse-checkout reapply` hides those paths again.
-export async function resetWorktree(wt: Worktree, last: string, links: string[] = []) {
+export async function resetWorktree(
+  wt: Worktree,
+  last: string,
+  links: string[] = [],
+  say: Say = log,
+  move: string[] = ["reset", "-q", "--hard", last],
+) {
   if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
   for (const l of links) {
     const p = join(wt.repo, l);
     if (inside(wt.repo, p) && lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) await rm(p, { force: true });
   }
   if (!gitLinkOk(wt)) await restoreGitLink(wt);
-  await wtGit(wt, ["reset", "-q", "--hard", last]);
+  const loose = await guardReset(wt, last, say);
+  const subs = [...(await changedPaths(wt, "HEAD", last))].filter(([, d]) => d.from?.mode === "160000" && d.to?.mode !== "160000");
+  for (const p of loose) await (isTree(wt, p) ? dropSub(wt, p, say) : dropLoose(wt, p));
+  for (const [p] of subs) await dropSub(wt, p, say);
+  await wtGit(wt, move).catch((e) => {
+    throw new WorkspaceError(moveText(e, `the folder ${wt.repo}`));
+  });
+  kept.delete(wt.repo);
   // The card can hold ticks after last. The loop writes it again from the commits of the part.
   if (wt.repo === join(wt.dir, "repo")) await rm(cardPath(wt), { force: true });
-  const removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
   const mark = readSetupMark(wt);
   const named = mark && (mark.files?.length || mark.complete) ? (mark.files ?? []) : null;
-  const lost = !!mark?.changed?.length || (named ? named.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed);
+  const lost = !!mark?.changed?.length || (named ? named.some((f) => !statOf(join(wt.repo, f))) : loose.length > 0);
   if (lost) rmSync(setupMark(wt), { force: true });
   await wtGit(wt, ["sparse-checkout", "reapply"]);
 }
@@ -952,6 +1110,18 @@ export async function restorePaths(wt: Worktree, paths: readonly string[]) {
 export async function removeWorktree(wt: Worktree) {
   await removePath(wt.dir);
   await locked(wt.cache, () => git([`--git-dir=${wt.cache}`, "worktree", "prune"], { env: wt.env }));
+}
+
+// removeWorktree, but the part folder moves to the patches folder with the ignored files that no patch holds. trees: the worktrees in it,
+// whose git links would show the git data of the next worktrees. Returns the sentence for the step.
+export async function moveWorktree(wt: Worktree, trees: readonly Worktree[], patch: string): Promise<string> {
+  const to = filesOf(freePatch(patch));
+  for (const t of trees) if (linksOn(t.repo, ".git").length) await rm(join(t.repo, ".git"), { force: true });
+  await moveAside(wt.dir, to).catch((e) => {
+    throw copyFailed(e, wt.dir);
+  });
+  await removeWorktree(wt);
+  return `The app moved the folder ${basename(wt.dir)} to ${basename(to)} in the patches folder, because a file that git ignores changed. The app makes the folder again.`;
 }
 
 // ---------- Several repositories (spec.md sections 6.16.5 and 6.16.6) ----------
@@ -996,7 +1166,7 @@ export async function openRepoTrees(i: {
   branch: string;
   main: Worktree;
   rows: readonly TaskRepoRow[];
-  look?: boolean;
+  look?: string;
 }): Promise<RepoTree[]> {
   const out: RepoTree[] = [];
   for (const row of i.rows) {
@@ -1023,7 +1193,7 @@ export async function openRepoTrees(i: {
         branch: i.branch,
         base: row.base_commit,
         at,
-        look: i.look,
+        look: !!i.look,
       });
       out.push({ row, full, wt });
       continue;
@@ -1053,7 +1223,7 @@ export async function openRepoTrees(i: {
       base,
       at,
       detach: row.access !== "edit",
-      look: i.look,
+      look: !!i.look,
     });
     out.push({ row, full, wt });
   }
@@ -1114,18 +1284,23 @@ export async function keepLocked(trees: readonly RepoTree[], mainLast: string): 
 
 // spec.md section 6.16.6, Reset: each repository returns to its last commit, deepest first. A submodule with access read returns to its
 // gitlink in this part, and the caller calls keepLocked first. The main worktree goes last. links: the links of each worktree, as in
-// resetWorktree. `git clean -ffd` in a parent keeps the gitlink folders, because they are tracked entries.
-export async function resetTrees(trees: readonly RepoTree[], mainLast: string, links: ReadonlyMap<RepoTree, string[]> = new Map()) {
+// resetWorktree.
+export async function resetTrees(
+  trees: readonly RepoTree[],
+  mainLast: string,
+  links: ReadonlyMap<RepoTree, string[]> = new Map(),
+  say: Say = log,
+) {
   for (const t of deepestFirst(trees)) {
     if (t.row.role === "main") continue;
     if (!t.wt) {
       if (t.row.access === "none" && trees.find((x) => x.row.id === t.row.parent)?.wt) await clearNone(trees, t);
       continue;
     }
-    await resetWorktree(t.wt, t.row.access === "edit" ? await headOf(t.wt) : await lockedAt(trees, t, mainLast), links.get(t));
+    await resetWorktree(t.wt, t.row.access === "edit" ? await headOf(t.wt) : await lockedAt(trees, t, mainLast), links.get(t), say);
   }
   const main = trees.find((x) => x.row.role === "main");
-  if (main?.wt) await resetWorktree(main.wt, mainLast, links.get(main));
+  if (main?.wt) await resetWorktree(main.wt, mainLast, links.get(main), say);
 }
 
 // spec.md section 6.7: the untracked files of the worktree that no ignore rule covers, split by claimed: add, the ones that the commit

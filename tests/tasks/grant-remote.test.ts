@@ -83,7 +83,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
     return { old: old.head, head };
   };
   const NOWHERE = (head: string) =>
-    `Nothing was pushed. PROJ/app points at commit ${head.slice(0, 12)} of PROJ/lib, which is not on the server. Click Run the checks again in More, then try again. If this comes back, push that commit to a branch of PROJ/lib.`;
+    `Nothing was pushed. PROJ/app points at commit ${head.slice(0, 12)} of PROJ/lib, which is not on the server. Click "Run the checks again" in More, then try again. If this comes back, push that commit to a branch of PROJ/lib.`;
 
   test(
     "the user's click and a later push send nothing while a submodule pointer names a commit that is on no server (AC-PRG46)",

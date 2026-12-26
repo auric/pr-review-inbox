@@ -25,6 +25,10 @@
 - Build a Jira task: when the app ends while it opens the last of several pull requests, the page says that the pull request is not confirmed. Before, it said that it failed, with no reason.
 - Build a Jira task: the row of a part that waits for your answer shows the reason. Before, it said "Ready." with a button that did not work.
 - After the pull request of a submodule merged, "Update from" takes the newer submodule commit of the base branch. Before, the update stopped or could move the submodule back to the commit of the task.
+- Build a Jira task: "Update from", "Undo the update", and Stop no longer lose work that you did not commit. They now save files that git ignores, files that a changed .gitignore names, staged changes, changes that git hides, and your edits of files that a check wrote.
+- Build a Jira task: the patches of your files keep each byte of a text that is not UTF-8.
+- Build a Jira task: the page names each patch with your files also after a push, and it says what to do when git refuses a patch.
+- Build a Jira task: the texts of a stopped update and of "Point <repo> at the merged commit" name only buttons that the page has.
 - "Point <repo> at the merged commit" pushes nothing when the pull request of that repository merged or was declined in the meantime.
 - "Point <repo> at the merged commit" keeps your work: it saves your changes to files that a check or setup command made, and the Log tab names the patch. It also stops when the merged commit makes a file of a folder that holds new files of yours.
 - "Point <repo> at the merged commit" no longer moves a submodule back when the branch already points at a newer commit. When that commit is only on your computer, it stops and names the commit.

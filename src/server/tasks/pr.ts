@@ -31,7 +31,7 @@ import { titleFormatOf } from "../review/instructions";
 import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
-import { endStep, insertStep, patchStep } from "./implement";
+import { endStep, insertStep, patchStep, recordGo } from "./implement";
 import { moveText } from "./move";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
 import { commitGitlink, keepLeft, leaveOf, noMergeText, notBehind, onServer, pointerTarget } from "./pointer";
@@ -446,8 +446,8 @@ const waitsText = (r: PrRow, rows: readonly PrRow[]) =>
     : `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`;
 
 // spec.md AC-PRG46: a commit that nobody can fetch. "Run the checks again" records a commit that the rows do not hold.
-export const strayText = (parent: string, sub: string, commit: string) =>
-  `Nothing was pushed. ${parent} points at commit ${commit.slice(0, 12)} of ${sub}, which is not on the server. Click Run the checks again in More, then try again. If this comes back, push that commit to a branch of ${sub}.`;
+export const strayText = (parent: string, sub: string, commit: string, go: string) =>
+  `Nothing was pushed. ${parent} points at commit ${commit.slice(0, 12)} of ${sub}, which is not on the server. ${go} If this comes back, push that commit to a branch of ${sub}.`;
 
 // ps6-ps7-plan.md section 1 item 7: the most time that "Push to <branch>" waits for one sync cycle.
 export const SYNC_WAIT_MS = 60_000;
@@ -781,7 +781,7 @@ export function createPrOpener(deps: OpenPrDeps) {
           const name = nameOf(at);
           if (kid && head === kid.head && kid.state !== "merged") return { row, text: waitsText({ ...row, waits: name }, rows) };
           if (!(await onServer(dir, id, at, await deps.review.taskRemote(at.project, at.repo), head)))
-            return { row, text: strayText(nameOf(row), name, head) };
+            return { row, text: strayText(nameOf(row), name, head, recordGo(db, id)) };
         }
       } catch (e) {
         return {
