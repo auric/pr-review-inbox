@@ -138,6 +138,12 @@ export function RunLog(props: {
     if (path.length) setFolds((f) => new Map([...f, ...path.map((id) => [id, true] as const)]));
   }
 
+  // The focus moves in before the run loads. Else Esc goes to the page behind, and a talk there takes it (Discuss.tsx).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each open request moves the focus once.
+  useLayoutEffect(() => {
+    close.current?.focus({ preventScroll: true });
+  }, [target.n]);
+
   useLayoutEffect(() => {
     const ol = list.current;
     if (!ol || !events || done.current === target.n) return;

@@ -826,10 +826,18 @@ test("Ask Claude about a verdict in the task: two talks, a change of the plan wi
   await expect(plan.turns).toContainText("Claude is reading the code.");
   await keep.box.fill("My second thought.");
   await expect(plan.box).toHaveValue("The owner asked for more.");
+  // Esc closes the log also before its run has loaded.
+  const loaded = Promise.withResolvers<void>();
+  await page.route(/\/api\/runs\/\d+$/, async (r) => {
+    await loaded.promise;
+    await r.continue();
+  });
   await keep.turns.getByRole("button", { name: "Log" }).click();
   await expect(page.locator("#run-log")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#run-log")).toBeHidden();
+  loaded.resolve();
+  await page.unrouteAll({ behavior: "wait" });
   await expect(keep.turns.getByRole("button", { name: "Log" })).toBeFocused();
   await keep.box.focus();
   await page.keyboard.press("Escape");
@@ -875,7 +883,8 @@ test("Ask Claude about a verdict in the task: two talks, a change of the plan wi
   await expect(second.proposal).toBeVisible({ timeout: 30_000 });
   let old: unknown = null;
   other.on("request", (r) => {
-    if (r.method() !== "GET") old = null;
+    // A tab claims new events by itself, at any time. Only the click ends the old state.
+    if (r.method() !== "GET" && !r.url().endsWith("/api/notifications/claim")) old = null;
   });
   await other.route(/\/api\/tasks\/\d+$/, (r) => (old && r.request().method() === "GET" ? r.fulfill({ json: old }) : r.continue()));
   const freeze = async () => {
