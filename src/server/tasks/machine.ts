@@ -57,6 +57,8 @@ export const PART_EVENTS = [
   "ADOPT_MERGED",
   // part-session.md section 9.3.2: "Start this part again" of a part that has no push.
   "RESTART",
+  // merged-below.md: the PR merged into the branch of another part, and that part merged without the code.
+  "MISSED",
 ] as const;
 export type PartEvent = { type: (typeof PART_EVENTS)[number] };
 
@@ -126,16 +128,31 @@ export const partMachine = setup({
         GATE_PASSED: { guard: "gate", target: "approved" },
         MERGED: "merged",
         DECLINED: "declined",
+        MISSED: "self_reviewed",
       },
     },
     // A withdrawn "Needs work" with a failing gate goes back to pr_open (part-session.md G3).
     changes_requested: {
-      on: { GATE_PASSED: { guard: "gate", target: "approved" }, GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" },
+      on: {
+        GATE_PASSED: { guard: "gate", target: "approved" },
+        GATE_FAILED: "pr_open",
+        MERGED: "merged",
+        DECLINED: "declined",
+        MISSED: "self_reviewed",
+      },
     },
-    approved: { on: { CHANGES_REQUESTED: "changes_requested", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" } },
-    merged: { type: "final" },
+    approved: {
+      on: {
+        CHANGES_REQUESTED: "changes_requested",
+        GATE_FAILED: "pr_open",
+        MERGED: "merged",
+        DECLINED: "declined",
+        MISSED: "self_reviewed",
+      },
+    },
+    merged: { on: { MISSED: "self_reviewed" } },
     // A user can open a declined PR again on Bitbucket, and merge it before the app looks.
-    declined: { on: { REOPENED: "pr_open", MERGED: "merged", ABANDON: "abandoned" } },
+    declined: { on: { REOPENED: "pr_open", MERGED: "merged", MISSED: "self_reviewed", ABANDON: "abandoned" } },
     abandoned: { type: "final" },
   },
 });

@@ -14,6 +14,7 @@ import {
   commentPosts,
   DASHBOARD_PATH,
   findComment,
+  onePage,
   PR_PATH,
   PR_REF,
   pageRoutes,
@@ -791,5 +792,27 @@ describe("forge data", () => {
     body.body.values.push({ ...clone(v), type: "MOVE", path: { toString: "b/new.md" }, srcPath: { toString: "a/old.md" } });
     const r = await setup({ [key("GET", `${PR_PATH}/changes`)]: body }).listChanges(PR_REF);
     expect(r.items[1]).toEqual({ path: "b/new.md", srcPath: "a/old.md", type: "MOVE" });
+  });
+});
+
+// merged-below.md: the sync reads the activities of each PR already, so the merge commit costs no request.
+describe("the merge commit in listComments (AC-PRG151)", () => {
+  const MERGE = "c".repeat(40);
+  const user = secondUser();
+  const list = (commit?: unknown) => [{ id: 9, action: "MERGED", createdDate: 1, user, ...(commit ? { commit } : {}) }, ...inline()];
+  const read = async (values: unknown[]) =>
+    setup({ [key("GET", ACTIVITIES_PATH)]: { status: 200, body: onePage(values) } }).listComments(PR_REF);
+
+  test("one read gives the comments and the commit of the MERGED activity", async () => {
+    const r = await read(list({ id: MERGE, parents: [] }));
+    expect([r.complete, r.items.length, r.mergeCommit]).toEqual([true, 3, MERGE]);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  test("an open PR, a MERGED activity without a commit, and a commit that is no hash give none", async () => {
+    for (const values of [inline(), list(), list({ id: "main", parents: [] })]) {
+      expect((await read(values)).mergeCommit).toBeUndefined();
+      fake.stop();
+    }
   });
 });

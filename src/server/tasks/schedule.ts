@@ -7,8 +7,9 @@ import { BUILT_PARTS, type PartState, type StartMode } from "../../shared/task";
 
 // One part. label: its name in a sentence. spec: the spec part (spec-pr-path.md section 3.5). after: the task_part ID of the lower part.
 // gate: the part passed the part gate (spec.md section 6.10). override: the user started it before colleagues approved its lower part.
-// done: Jira says that each sub-task of the part is done. pins: why the part cannot start on the lower part on (null: the task base),
-// because another part works on other start commits (tasks.ts pinWaitOf).
+// adopted: the PR of a colleague, which the app only tracks. done: Jira says that each sub-task of the part is done. pins: why the part cannot start on the lower part on (null: the task base),
+// because another part works on other start commits (tasks.ts pinWaitOf). away: its PR merged into the branch of another part, and the
+// target does not have the code yet (tasks.ts awayOf), as a sentence.
 export type SchedulePart = {
   id: number;
   ord: number;
@@ -19,8 +20,10 @@ export type SchedulePart = {
   after: number | null;
   gate: boolean;
   override: boolean;
+  adopted: boolean;
   done: boolean;
   pins?: { on: number | null; text: string } | null;
+  away?: string | null;
 };
 
 // starts: the parts to start, by ord. on: the lower part that a part builds on, null for a start from the task base. waits: the reason of
@@ -33,8 +36,12 @@ const HAS_PR = new Set<PartState>(["pr_open", "changes_requested", "approved"]);
 // The base of a planned part when its start condition holds, else the reason it waits.
 function startOf(p: SchedulePart, parts: readonly SchedulePart[]): { on: number | null } | { wait: string } {
   const lower = p.start === "base" || p.start === null || p.after === null ? undefined : parts.find((x) => x.id === p.after);
-  // A dropped, merged, or done lower part frees the part: it starts from the base (design.md Q70).
-  if (!lower || lower.done || lower.state === "abandoned" || lower.state === "merged") return { on: null };
+  // Before done: a Jira automation can set Done at the merge of the PR (merged-below.md rule 3).
+  if (lower?.away) return { wait: `Waits for ${lower.label}. ${lower.away}` };
+  // A dropped or merged lower part frees the part: it starts from the base. Done in Jira does so too, but not for a part that the app
+  // started, because the target can still miss its code (design.md Q70, spec.md AC-PRG159).
+  const done = lower?.done && (lower.adopted || lower.state === "planned");
+  if (!lower || done || lower.state === "abandoned" || lower.state === "merged") return { on: null };
   if (lower.state === "declined") return { wait: `Waits for ${lower.label}, which is declined.` };
   if (p.start === "merge") return { wait: `Waits for ${lower.label} to merge.` };
   if (HAS_PR.has(lower.state) && (lower.gate || p.override)) return { on: lower.id };
@@ -48,7 +55,7 @@ function startOf(p: SchedulePart, parts: readonly SchedulePart[]): { on: number 
 export function nextPart(parts: readonly SchedulePart[], maxOpen: number, atOnce = 1): Schedule {
   const waits = new Map<number, string>();
   const busy = parts.filter((p) => p.state === "implementing");
-  const open = parts.filter((p) => !p.spec && BUILT_PARTS.has(p.state)).length;
+  const open = parts.filter((p) => !p.spec && !p.away && BUILT_PARTS.has(p.state)).length;
   const starts: Schedule["starts"] = [];
   for (const p of [...parts].sort((a, b) => a.ord - b.ord)) {
     if (p.state !== "planned") continue;

@@ -102,6 +102,8 @@ const SQL = {
   clearChanges: "DELETE FROM pr_change WHERE pr = $pr",
   change: "INSERT INTO pr_change (pr, path, src_path, type) VALUES ($pr, $path, $src_path, $type) ON CONFLICT DO NOTHING",
   metaHead: "UPDATE pull_request SET meta_head = $heads WHERE id = $pr",
+  // merged-below.md: empty when the server named no commit.
+  mergeCommit: "INSERT INTO pr_merge_commit (pr, hash) VALUES ($pr, $commit) ON CONFLICT (pr) DO UPDATE SET hash = excluded.hash",
   tombstone: "UPDATE comment SET tombstoned_at = $now WHERE pr = $pr AND comment_id = $id AND tombstoned_at IS NULL",
   initialized: "UPDATE pull_request SET initialized_at = COALESCE(initialized_at, $now) WHERE id = $id",
   event: "INSERT INTO event (pr, kind, ref, created_at, digest) VALUES ($pr, $kind, $ref, $now, $digest) ON CONFLICT DO NOTHING",
@@ -446,6 +448,8 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
           for (const c of meta.changes) run(SQL.change, { pr: row.id, path: c.path, src_path: c.srcPath, type: c.type });
           run(SQL.metaHead, { pr: row.id, heads: meta.heads });
         }
+        // row.state is from before the read of the activities, so a merge between the two reads stays unread.
+        if (row.state === "MERGED") run(SQL.mergeCommit, { pr: row.id, commit: r.mergeCommit ?? "" });
         for (const id of deleted) run(SQL.tombstone, { pr: row.id, id, now: t });
         // Only a draft that turns stale in this sync notifies.
         const stale = before

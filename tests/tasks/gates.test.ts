@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
 import { partGate, startable, syncParts } from "../../src/server/tasks/gates";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
-import { defaultReviewers, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { defaultReviewers, rowDto, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 
 for (const m of ["tasks/gates", "tasks/tasks"])
   console.log(`gates.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -337,6 +337,275 @@ describe("syncParts (spec.md sections 6.20.7 and 6.20.11)", () => {
     db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: v.id });
     expect(syncParts(db, [d], 7)).toEqual([]);
     expect(stateOf(v.parts[0] as number)).toBe("pr_open");
+  });
+});
+
+// merged-below.md: the parts A (ABC-11), B (ABC-12, on A), and C (ABC-13, on B). The PR of B merged into the branch of A.
+describe("a stacked PR that merged into the branch below (AC-PRG151 to AC-PRG158)", () => {
+  const MERGE = "c".repeat(40);
+  const OWN = "d".repeat(40);
+  const TIP = "e".repeat(40);
+  const [IN_A, IN_B] = ["feature/ABC-11-p", "feature/ABC-12-p"];
+  type PrSet = { state?: string; target?: string; merge?: string; meta?: string | null; commits?: string[] };
+  const set = (id: number, o: PrSet) => {
+    if (o.state) db.query("UPDATE pull_request SET state = $v WHERE id = $id").run({ id, v: o.state });
+    if (o.target) db.query("UPDATE pull_request SET target_branch = $v WHERE id = $id").run({ id, v: o.target });
+    if (o.merge) db.query("INSERT INTO pr_merge_commit (pr, hash) VALUES ($id, $v)").run({ id, v: o.merge });
+    if (o.meta !== undefined) db.query("UPDATE pull_request SET meta_head = $v WHERE id = $id").run({ id, v: o.meta });
+    for (const [ord, hash] of (o.commits ?? []).entries())
+      db.query(
+        "INSERT INTO pr_commit (pr, hash, ord, message, author_slug, author_name, ts) VALUES ($id, $hash, $ord, 'm', NULL, 'A', 1)",
+      ).run({
+        id,
+        hash,
+        ord,
+      });
+  };
+  // The sync read the commit list of the PR at its heads.
+  const read = (id: number, commits: string[]) => {
+    db.query("UPDATE pull_request SET target_head = $t WHERE id = $id").run({ id, t: TIP });
+    set(id, { meta: `${HEAD}:${TIP}`, commits });
+  };
+  function stack(b: { state?: string; merge?: string | null } = {}, c: { state: string; start?: string } = { state: "planned" }) {
+    const prA = pr("OPEN");
+    const prB = pr("MERGED", [["Anna", "APPROVED"]], OWN);
+    set(prB, { target: IN_A });
+    if (b.merge !== null) db.query("INSERT INTO pr_merge_commit (pr, hash) VALUES ($id, $v)").run({ id: prB, v: b.merge ?? MERGE });
+    const t = task([
+      { state: "pr_open", pr: prA },
+      { state: b.state ?? "approved", pr: prB, start: "stack", after: 0 },
+      { start: "stack", ...c, after: 1 },
+    ]);
+    db.query("UPDATE task_part SET remote_pr = 7, pushed = $h, head = $h WHERE id = $id").run({ id: t.parts[1] as number, h: OWN });
+    return { ...t, a: t.parts[0] as number, b: t.parts[1] as number, c: t.parts[2] as number, prA, prB };
+  }
+  const row = (id: number) =>
+    db.query("SELECT state, pr, remote_pr FROM task_part WHERE id = $id").get({ id }) as {
+      state: string;
+      pr: number | null;
+      remote_pr: number | null;
+    };
+  const dto = (id: number) => taskDto(db, taskRow(db, id) as TaskRow);
+  const num = (id: number) => (db.query("SELECT pr_id AS n FROM pull_request WHERE id = $id").get({ id }) as { n: number }).n;
+  const WAIT = `Waits for ABC-12. Its PR merged into ${IN_A}, and main does not have it yet.`;
+  const GONE = { state: "self_reviewed", pr: null, remote_pr: null };
+  const setTask = (id: number, state: string) => db.query("UPDATE task SET state = $state WHERE id = $id").run({ id, state });
+
+  test("AC-PRG151: while the PR of A is open, B keeps its state, no cycle changes it, and C waits, also when Jira says Done", () => {
+    for (const state of ["pr_open", "changes_requested", "approved", "declined"]) {
+      const t = stack({ state });
+      expect(syncParts(db, [t.prA, t.prB], 5)).toEqual([]);
+      expect(syncParts(db, [], 6)).toEqual([]);
+      expect(row(t.b)).toEqual({ state, pr: t.prB, remote_pr: 7 });
+      expect(dto(t.id).parts.map((p) => [p.away ?? null, p.wait])).toEqual([
+        [null, null],
+        [{ pr: num(t.prB), into: IN_A, lower: "ABC-11", state: "waits" }, null],
+        [null, WAIT],
+      ]);
+      db.query(`INSERT INTO task_subtask (task, key, ord, summary, status, category, issue_json, links_json, found_json, read_at, status_at)
+        VALUES ($t, 'ABC-12', 1, 'x', 'Done', 'done', NULL, '[]', '[]', 1, 1)`).run({ t: t.id });
+      expect(dto(t.id).parts[2]?.wait).toBe(WAIT);
+      expect(startable(db, t.id)).toBe(false);
+    }
+  });
+
+  test("AC-PRG152: A merged with the code: the list holds the head of B or its merge commit. B ends in the same cycle, and C starts from main", () => {
+    for (const commits of [
+      [OWN, OLD],
+      [MERGE, OLD],
+    ]) {
+      const t = stack();
+      set(t.prA, { state: "MERGED" });
+      read(t.prA, commits);
+      expect(syncParts(db, [t.prA], 5)).toEqual([t.id]);
+      expect([stateOf(t.a), stateOf(t.b), row(t.b).pr]).toEqual(["merged", "merged", t.prB]);
+      expect(dto(t.id).parts[1]?.away ?? null).toBeNull();
+      expect(startable(db, t.id)).toBe(true);
+    }
+  });
+
+  test("AC-PRG152: without a list for the current heads of A, or without the merge commit of B, no event goes out", () => {
+    const unread = stack();
+    set(unread.prA, { state: "MERGED" });
+    read(unread.prA, [OLD]);
+    set(unread.prA, { meta: `${OLD}:${TIP}` });
+    const none = stack();
+    set(none.prA, { state: "MERGED" });
+    const noMerge = stack({ merge: null });
+    set(noMerge.prA, { state: "MERGED" });
+    read(noMerge.prA, [OLD]);
+    for (const t of [unread, none, noMerge]) {
+      syncParts(db, [t.prA, t.prB], 5);
+      expect([row(t.b).state, row(t.b).pr, dto(t.id).parts[1]?.away?.state]).toEqual(["approved", t.prB, "checks"]);
+      expect(dto(t.id).parts[2]?.wait).toBe(WAIT);
+    }
+    // An app stop lost the event: the next cycle sends it, also without a changed PR.
+    db.query("INSERT INTO pr_commit (pr, hash, ord, message, author_slug, author_name, ts) VALUES ($id, $h, 9, 'm', NULL, 'A', 1)").run({
+      id: unread.prA,
+      h: MERGE,
+    });
+    set(unread.prA, { meta: `${HEAD}:${TIP}` });
+    expect(syncParts(db, [], 6)).toEqual([unread.id]);
+    expect(stateOf(unread.b)).toBe("merged");
+  });
+
+  test("AC-PRG153: A merged without the code: MISSED takes B from each state to its PR step, and a ready task builds again", () => {
+    for (const state of ["pr_open", "changes_requested", "approved", "declined", "merged"])
+      for (const merge of [MERGE, ""]) {
+        const t = stack({ state, merge }, { state: "abandoned" });
+        setTask(t.id, "ready");
+        set(t.prA, { state: "MERGED" });
+        read(t.prA, [OLD]);
+        expect(syncParts(db, [], 5)).toEqual([]);
+        db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: t.a });
+        expect(syncParts(db, [], 6)).toEqual([t.id]);
+        expect(row(t.b)).toEqual(GONE);
+        expect(taskRow(db, t.id)?.state).toBe("implementing");
+        // The merged PR stays known by the branch of B until B moves.
+        db.query("UPDATE pull_request SET source_branch = $b WHERE id = $id").run({ b: IN_B, id: t.prB });
+        db.query("UPDATE task_part SET base_branch = $b WHERE id = $id").run({ b: IN_A, id: t.b });
+        expect(dto(t.id).parts[1]?.away).toEqual({ pr: num(t.prB), into: IN_A, lower: "ABC-11", state: "gone" });
+        db.query("UPDATE task_part SET base_branch = 'main' WHERE id = $id").run({ id: t.b });
+        expect(dto(t.id).parts[1]?.away ?? null).toBeNull();
+        expect(syncParts(db, [], 7)).toEqual([]);
+      }
+  });
+
+  test("AC-PRG153: no MISSED while a step of B waits or runs, or in a stopped task; it comes in the next cycle after that", () => {
+    const t = stack();
+    set(t.prA, { state: "MERGED" });
+    read(t.prA, [OLD]);
+    const step = (
+      db
+        .query("INSERT INTO task_step (task, part, kind, state, ord, started_at) VALUES ($t, $p, 'push', 'running', 1, 1) RETURNING id")
+        .get({
+          t: t.id,
+          p: t.b,
+        }) as { id: number }
+    ).id;
+    expect(syncParts(db, [t.prA], 5)).toEqual([t.id]);
+    expect([stateOf(t.a), stateOf(t.b)]).toEqual(["merged", "approved"]);
+    db.query("UPDATE task_step SET state = 'waiting' WHERE id = $step").run({ step });
+    expect(syncParts(db, [], 6)).toEqual([]);
+    db.query("UPDATE task_step SET state = 'ok' WHERE id = $step").run({ step });
+    setTask(t.id, "stopped");
+    expect(syncParts(db, [], 7)).toEqual([]);
+    expect(row(t.b)).toEqual({ state: "approved", pr: t.prB, remote_pr: 7 });
+    setTask(t.id, "implementing");
+    expect(syncParts(db, [], 8)).toEqual([t.id]);
+    expect(row(t.b)).toEqual(GONE);
+  });
+
+  test("AC-PRG153: a stop inside MISSED changes nothing, and the next cycle sends it", () => {
+    const t = stack({}, { state: "abandoned" });
+    set(t.prA, { state: "MERGED" });
+    read(t.prA, [OLD]);
+    db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: t.a });
+    setTask(t.id, "ready");
+    db.exec("CREATE TEMP TRIGGER cut BEFORE UPDATE OF state ON task WHEN NEW.state = 'implementing' BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    const version = taskRow(db, t.id)?.version;
+    expect(() => syncParts(db, [], 5)).toThrow("cut");
+    db.exec("DROP TRIGGER cut");
+    expect([row(t.b), taskRow(db, t.id)?.version]).toEqual([{ state: "approved", pr: t.prB, remote_pr: 7 }, version]);
+    expect(syncParts(db, [], 6)).toEqual([t.id]);
+    expect(row(t.b)).toEqual(GONE);
+  });
+
+  test("AC-PRG155: B went into A, and A went into the branch of a part below: each part asks only the part that took it", () => {
+    const [low, mid, top] = [pr("OPEN", [], TIP), pr("MERGED"), pr("MERGED", [], OWN)];
+    set(mid, { target: IN_A, merge: OLD });
+    set(top, { target: IN_B, merge: MERGE });
+    const t = task([
+      { state: "pr_open", pr: low },
+      { state: "pr_open", pr: mid, start: "stack", after: 0 },
+      { state: "pr_open", pr: top, start: "stack", after: 1 },
+    ]);
+    read(mid, [HEAD, MERGE]);
+    expect(syncParts(db, [low, mid, top], 5)).toEqual([]);
+    expect(dto(t.id).parts.map((p) => p.away?.state ?? null)).toEqual([null, "waits", "waits"]);
+    set(low, { state: "MERGED" });
+    db.query("UPDATE pull_request SET target_head = $t WHERE id = $id").run({ id: low, t: HEAD });
+    set(low, { meta: `${TIP}:${HEAD}`, commits: [HEAD, OLD, MERGE] });
+    expect(syncParts(db, [low], 6)).toEqual([t.id]);
+    expect(t.parts.map((p) => stateOf(p))).toEqual(["merged", "merged", "merged"]);
+  });
+
+  test("AC-PRG156: a tracked PR that is gone declines its part, and C waits for it; a tracked part that is merged already holds nothing", () => {
+    const t = stack();
+    db.query("UPDATE task_part SET adopted = 1 WHERE id = $id").run({ id: t.b });
+    set(t.prA, { state: "MERGED" });
+    read(t.prA, [OLD]);
+    expect(syncParts(db, [t.prA], 5)).toEqual([t.id]);
+    expect(row(t.b)).toEqual({ state: "declined", pr: t.prB, remote_pr: 7 });
+    expect(dto(t.id).parts[2]?.wait).toBe(WAIT);
+    expect(syncParts(db, [], 6)).toEqual([]);
+
+    const old = stack({ state: "merged" });
+    db.query("UPDATE task_part SET adopted = 1 WHERE id = $id").run({ id: old.b });
+    expect(syncParts(db, [], 7)).toEqual([]);
+    expect([stateOf(old.b), startable(db, old.id)]).toEqual(["merged", true]);
+  });
+
+  test("AC-PRG157: a task from before this rule: B stays merged and holds C while A is open, and the task does not end before the check", () => {
+    const t = stack({ state: "merged", merge: null });
+    expect(syncParts(db, [], 5)).toEqual([]);
+    expect([stateOf(t.b), dto(t.id).parts[1]?.away?.state, dto(t.id).parts[2]?.wait]).toEqual(["merged", "waits", WAIT]);
+
+    db.query("UPDATE task_part SET state = 'abandoned' WHERE id = $id").run({ id: t.c });
+    setTask(t.id, "ready");
+    set(t.prA, { state: "MERGED" });
+    expect(syncParts(db, [t.prA], 6)).toEqual([t.id]);
+    expect([stateOf(t.a), stateOf(t.b), taskRow(db, t.id)?.state]).toEqual(["merged", "merged", "ready"]);
+    set(t.prB, { merge: MERGE });
+    read(t.prA, [MERGE]);
+    expect(syncParts(db, [], 7)).toEqual([t.id]);
+    expect(taskRow(db, t.id)?.state).toBe("done");
+
+    const ended = stack({ state: "merged" }, { state: "abandoned" });
+    setTask(ended.id, "done");
+    expect(syncParts(db, [ended.prA, ended.prB], 8)).toEqual([]);
+    expect(dto(ended.id).parts[1]?.away?.state).toBe("waits");
+  });
+
+  test("AC-PRG158: the Tasks row counts no away part as merged, and the notice of a missed part asks for the move", () => {
+    const t = stack({}, { state: "abandoned" });
+    const progress = () => rowDto(db, taskRow(db, t.id) as TaskRow, null).progress;
+    db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: t.a });
+    set(t.prA, { state: "MERGED" });
+    setTask(t.id, "ready");
+    expect(progress()).toMatchObject({ merged: false, part: 2 });
+    db.query("UPDATE pull_request SET source_branch = $b WHERE id = $id").run({ b: IN_B, id: t.prB });
+    db.query("UPDATE task_part SET base_branch = $b WHERE id = $id").run({ b: IN_A, id: t.b });
+    read(t.prA, [OLD]);
+    expect(syncParts(db, [], 5)).toEqual([t.id]);
+    expect(progress()?.waits.map((w) => w.kind)).toEqual(["lower"]);
+  });
+
+  test("AC-PRG159: Done in Jira frees C above a part that never started and above a tracked PR, not above a part that the app built", () => {
+    const free = (state: string, adopted: number) => {
+      const t = task([
+        { state, pr: state === "planned" ? null : pr("OPEN") },
+        { state: "planned", start: "merge", after: 0 },
+      ]);
+      db.query("UPDATE task_part SET adopted = $a WHERE id = $id").run({ a: adopted, id: t.parts[0] as number });
+      db.query(`INSERT INTO task_subtask (task, key, ord, summary, status, category, issue_json, links_json, found_json, read_at, status_at)
+        VALUES ($t, 'ABC-11', 1, 'x', 'Done', 'done', NULL, '[]', '[]', 1, 1)`).run({ t: t.id });
+      return dto(t.id).parts[1]?.wait ?? null;
+    };
+    expect([free("planned", 0), free("pr_open", 1)]).toEqual([null, null]);
+    for (const state of ["self_reviewed", "pr_open"]) expect([state, free(state, 0)]).toEqual([state, "Waits for ABC-11 to merge."]);
+    expect(free("implementing", 0)).toBe("Waits for ABC-11 to merge.");
+  });
+
+  test("the PR of a part into a branch of no other part ends the part, as before", () => {
+    const p = pr("MERGED");
+    set(p, { target: "release/1.0" });
+    const t = task([
+      { state: "pr_open", pr: p },
+      { state: "planned", start: "stack", after: 0 },
+    ]);
+    expect(syncParts(db, [p], 5)).toEqual([t.id]);
+    expect([stateOf(t.parts[0] as number), startable(db, t.id)]).toEqual(["merged", true]);
   });
 });
 

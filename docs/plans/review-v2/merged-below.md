@@ -1,6 +1,6 @@
 # A stacked PR that merged into the branch below
 
-Status: designed on 2026-12-26. Not built. The question at the end waits for the user.
+Status: designed on 2026-12-26. ML-0 and ML-1 are built (spec.md AC-PRG151 to AC-PRG159). ML-2 and ML-3 are open. The user answered the question at the end on 2026-12-26.
 
 Problem: part 2 of a large task has a PR into the branch of part 1. When that PR merges there, the app counts part 2 as merged into the target. Part 3 then starts without the code of part 2, or the task ends as done while the target does not have part 2.
 
@@ -11,7 +11,7 @@ Problem: part 2 of a large task has a PR into the branch of part 1. When that PR
 3. There is no new state. The PR row (`MERGED` plus its target branch) is the stored fact.
 4. If the lower part merged without the code, one new event, `MISSED`, sends the part back to `self_reviewed` without a PR.
 5. The existing buttons "Move ABC-12 to main" and "Open PR" then bring it out.
-6. One new column stores the merge commit. The sync downloads that data today, so it costs no extra request.
+6. One new table, `pr_merge_commit`, stores the merge commit. A column in `pull_request` would check each child table at the upgrade, and an old orphan row there would block the app start. The sync downloads that data today, so it costs no extra request.
 7. The same rule repairs open tasks after the update. No data migration.
 8. Build it after GC2 and after the fix package.
 
@@ -35,7 +35,7 @@ Line numbers are from 158ea426.
 - **Chain of three:** each part asks only its own L, in plan order. The rest follows in the next cycle.
 - **Cost:** the activities are read for each polled PR today. The two commit and change reads run only after a head change, as today.
 - **Silent server:** no event goes out. A closed PR is read again after one hour, or at the first cycle after an app start.
-- **Column:** `merge_commit` NULL means not read. Empty means that the server named none.
+- **Table:** no row in `pr_merge_commit` means not read. An empty `hash` means that the server named none.
 
 One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr, into, lower, state: "waits" | "checks" | "gone" } | null`. After `MISSED`, it finds the merged PR by the branch of the part, until the part moves.
 
@@ -69,7 +69,7 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 | Push and move | Same button. `mergedText` no longer tells the user to open a PR by hand. |
 | Sub-tasks and the spec part | Same rule, because both use the parts plan. |
 | Submodule and added repository rows | No stack. Their `base_branch` comes from the repository row (`loop.ts:1061`). No change. |
-| End check in `syncParts` | No change. An away part is not `merged`, so `ALL_MERGED` cannot fire. |
+| End check in `syncParts` | An away part is not `merged`, so `ALL_MERGED` cannot fire. Only a part from before this rule can be `merged` and away (rule 8). For `checks` and `gone`, the guard of `ALL_MERGED` then refuses (`otherGoesOn` in `tasks.ts`). |
 | Tracked PR of a colleague | The app has no branch to push. `gone` sends `DECLINED`, so "Drop" is the exit and no planned part starts without the code. |
 
 **8. Tasks that exist today.**
@@ -111,14 +111,14 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 | T8 | `move()` with nothing left | main already has ABC-12. The app marked it as merged. |
 
 - **Tasks list:** an away part no longer counts as merged. For `gone`, the row shows the existing "Needs you: move a part to its new base".
-- **Notification:** none for T1 and T2. One "Needs you" for `gone`. After `MISSED`, the task has no linked PR, so `routes.ts:291` must also pass the tasks that `syncParts` changed.
+- **Notification:** none for T1 and T2. One "Needs you" for `gone`. After `MISSED`, the part has no linked PR, and in a cycle without a changed PR nothing else links the task. So `routes.ts:291` must also pass the tasks that `syncParts` changed.
 - `waitFacts.lower` is true for `gone` before the base check ends. Otherwise the first notice wrongly says "open the PR".
 
 ## App stop
 
 | Stop after | State on disk | Next start |
 |---|---|---|
-| The PR row says merged, commits not read | `meta_head` differs, or `merge_commit` is NULL | Waits. The first cycle reads closed PRs again. |
+| The PR row says merged, commits not read | `meta_head` differs, or `pr_merge_commit` has no row | Waits. The first cycle reads closed PRs again. |
 | Commits read, no part event | The away part is selected again | The event goes out |
 | Inside the `MISSED` transaction | Nothing changed | The next cycle sends it |
 | `MISSED`, no base check yet | `self_reviewed`, no PR | T3 shows. The base check runs when the task opens. |
@@ -130,8 +130,8 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 
 | Package | Files | Size, tier | Tests | Main risk |
 |---|---|---|---|---|
-| ML-0 Spec | `spec.md` 6.20.10 and 6.20.11, new AC numbers, AC-PRG115 text | S, `implementer` | none | AC numbers of parallel work |
-| ML-1 Core | migration 079, `db.ts`, `provider.ts` (`listComments`), `sync/engine.ts`, `machine.ts`, `tasks.ts`, `schedule.ts`, `gates.ts`, `routes.ts` (one line), `dto.ts` | M, `implementer-high` | `machine`, `gates`, `schedule`, `stack` (S1, S5, S6), one grant test (G1), sync and provider tests | A sync that meets a running push or move of the part |
+| ML-0 Spec (built) | `spec.md` 6.20.10 and 6.20.11, new AC numbers, AC-PRG115 text | S, `implementer` | none | AC numbers of parallel work |
+| ML-1 Core (built) | migration 079, `db.ts`, `provider.ts` (`listComments`), `sync/engine.ts`, `machine.ts`, `tasks.ts`, `schedule.ts`, `gates.ts`, `routes.ts` (one line), `dto.ts` | M, `implementer-high` | `machine`, `gates`, `schedule`, `stack` (S1, S5, S6), one grant test (G1), sync and provider tests | A sync that meets a running push or move of the part |
 | ML-2 Way out | `pr.ts`, `upperOf` in `loop.ts` | M, `implementer-high` | `stack.test.ts`: each merge kind, deleted branch, nothing left, line 671 | The exceptions for old PRs must not weaken AC-PRG82 and AC-PRG119 |
 | ML-3 Page | `model.ts`, `task-status.ts`, web tests, guide, screenshots, `CHANGELOG.md`, `smoke-task.md` | M, `implementer` | One test per text, one e2e | The case `merged` must not win over `away` |
 
@@ -164,7 +164,7 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 | A rebase merge names its last commit in the `MERGED` activity | Same |
 | Bitbucket lists PRs of a deleted branch | "Open PR" can refuse with the existing text. Bring the branch back. |
 | The sync polls each task PR | An archived PR stays at T2 until it is followed again. |
-| A started part above a tracked `gone` part can update, then move | Not traced. ML-1 adds a test. |
+| A started part above a tracked `gone` part can update, then move | Confirmed by a test of ML-1 (`stack.test.ts`, AC-PRG156). |
 
 ## Rejected
 
@@ -178,5 +178,7 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 - A data migration: rule 8 covers open tasks.
 
 ## Question for the user
+
+**Answer 2026-12-26: yes.** Done stops counting for a part that the app started: `adopted` is 0 and the state is not `planned`. It still counts for a planned part and for a tracked PR. Built in ML-1 (`startOf` in `schedule.ts`, AC-PRG159).
 
 After `MISSED`, or while the new PR of part 2 is open, Jira can say Done for ABC-12. Today Done frees part 3, also while that PR is open (Q70, `schedule.test.ts:111`), so part 3 would start without the code. **Should Done stop counting for a part that the app has built?** I recommend yes. It is one condition in `schedule.ts` and one changed test.

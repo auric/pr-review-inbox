@@ -11,6 +11,7 @@ import type { PartEvent } from "./machine";
 import {
   advance,
   advancePart,
+  awayOf,
   lowerHowOf,
   lowerOf,
   type PartRow,
@@ -25,9 +26,13 @@ export type PartGate = { pass: boolean; why: string };
 
 const SQL = {
   pr: "SELECT state, reviewers_json FROM pull_request WHERE id = $id",
-  // The parts of open tasks that follow one of the changed PRs.
-  linked: `SELECT p.id, p.task, p.pr, p.kind, p.state, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
-    WHERE p.pr IN (SELECT value FROM json_each($prs)) AND t.state NOT IN ('done', 'failed') ORDER BY p.task, p.ord`,
+  // The parts of open tasks that follow one of the changed PRs, and each part whose PR merged into the branch of another part, because an
+  // app stop can lose the change (merged-below.md rule 2).
+  linked: `SELECT p.id, p.task, p.pr, p.kind, p.state, p.adopted, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
+    WHERE t.state NOT IN ('done', 'failed') AND (p.pr IN (SELECT value FROM json_each($prs)) OR (r.state = 'MERGED'
+      AND EXISTS (SELECT 1 FROM task_part l WHERE l.task = p.task AND l.id <> p.id AND l.branch = r.target_branch))) ORDER BY p.task, p.ord`,
+  busy: "SELECT 1 FROM task_step WHERE task = $task AND part = $part AND state IN ('waiting', 'running')",
+  unlink: "UPDATE task_part SET pr = NULL, remote_pr = NULL WHERE id = $id",
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   states: "SELECT state FROM task_part WHERE task = $id",
   ended: `SELECT id, version FROM task t WHERE state = 'ready' AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id)
@@ -68,9 +73,17 @@ export function partGate(db: Database, part: { pr: number | null; kind?: PartKin
   return { pass: true, why: `Approved. ${build ? BUILD_WHY[build.state] : "The app has not read the builds of the newest commit yet."}` };
 }
 
-// The event of one part for the synced PR. The part machine refuses an event that its state does not take.
-function eventOf(db: Database, part: { pr: number; kind: PartKind; pr_state: string | null }, approvals: number): PartEvent["type"] | null {
-  if (part.pr_state === "MERGED") return "MERGED";
+type LinkedPart = { id: number; task: number; pr: number; kind: PartKind; state: PartState; adopted: number; pr_state: string | null };
+
+// The event of one part for the synced PR. The part machine refuses an event that its state does not take. A PR in the branch of another
+// part ends its part only when the target has the code. A tracked PR has no branch that the app can move, so its part ends as declined
+// (merged-below.md rules 1 and 7).
+function eventOf(db: Database, part: LinkedPart, approvals: number): PartEvent["type"] | null {
+  if (part.pr_state === "MERGED") {
+    const away = awayOf(db, part.id);
+    if (!away) return "MERGED";
+    return away.state !== "gone" ? null : part.adopted === 1 ? "DECLINED" : "MISSED";
+  }
   if (part.pr_state === "DECLINED") return "DECLINED";
   const pr = db.query(SQL.pr).get({ id: part.pr }) as { reviewers_json: string | null } | null;
   if (asksOf(reviewersOf(pr?.reviewers_json ?? null)).length) return "CHANGES_REQUESTED";
@@ -82,14 +95,7 @@ function eventOf(db: Database, part: { pr: number; kind: PartKind; pr_state: str
 // add-repo.md section 12.4: then ALL_MERGED of each ready task whose parts all ended, also without a changed PR, because an app stop can
 // lose the change. Returns the IDs of the changed tasks.
 export function syncParts(db: Database, prIds: readonly number[], now = Date.now()): number[] {
-  const rows = db.query(SQL.linked).all({ prs: JSON.stringify(prIds) }) as {
-    id: number;
-    task: number;
-    pr: number;
-    kind: PartKind;
-    state: PartState;
-    pr_state: string | null;
-  }[];
+  const rows = db.query(SQL.linked).all({ prs: JSON.stringify(prIds) }) as LinkedPart[];
   const changed = new Set<number>();
   for (const r of rows)
     db.transaction(() => {
@@ -102,8 +108,15 @@ export function syncParts(db: Database, prIds: readonly number[], now = Date.now
       const t = taskRow(db, r.task);
       const event = t && eventOf(db, r, approvalsOf(db, t));
       if (!t || !event) return;
+      const missed = event === "MISSED";
+      // A push, a move, or a run of the part works on the PR that MISSED takes away.
+      if (missed && ((t.state !== "implementing" && t.state !== "ready") || db.query(SQL.busy).get({ task: t.id, part: r.id }))) return;
       const a = advancePart(db, { task: t.id, version: t.version, part: r.id }, { type: event }, { gate: event === "GATE_PASSED" }, now);
-      if (a.status === 200) changed.add(t.id);
+      if (a.status !== 200) return;
+      changed.add(t.id);
+      if (!missed) return;
+      db.query(SQL.unlink).run({ id: r.id });
+      if (t.state === "ready") advance(db, { task: t.id, version: a.version }, { type: "START_BUILDING" }, {}, now);
     })();
   for (const id of changed)
     db.transaction(() => {

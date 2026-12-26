@@ -2556,6 +2556,10 @@ export type TaskPartDto = {
   grantFolder?: string;
   // The folders of the part that exist on disk now, the main repository first. The routes set it from tasks/folders.ts.
   folders?: TaskFolderDto[];
+  // merged-below.md: PR pr of the part merged into the branch into of another part, lower ("ABC-11"), and the target does not have the
+  // code. waits: lower did not merge. checks: the app has not read its commits yet. gone: lower merged without the code. Absent: none of
+  // them.
+  away?: { pr: number; into: string; lower: string; state: "waits" | "checks" | "gone" };
 };
 
 // GET /api/tasks/:id/parts/:part/uncommitted: the repositories ("PROJ/lib") with changes that no commit holds. A push does not send them.

@@ -602,6 +602,47 @@ describe("follow state (A15)", () => {
     expect(h.sent.find(([e]) => e === "changed")?.[1]).not.toHaveProperty("tasks");
   });
 
+  // merged-below.md: no row means not read, and empty means that the server named none.
+  test("AC-PRG151: the sync stores the merge commit of a merged PR without one more request; an open PR and a partial read store nothing", async () => {
+    const MERGE = "c".repeat(40);
+    const withMerge = (commit?: object): Activity[] => [
+      { id: 9_000_001, action: "MERGED", createdDate: 1, user: OTHER, ...(commit && { commit }) },
+      ...activities("activities-opened-only.json"),
+    ];
+    for (const [commit, hash] of [
+      [{ id: MERGE, parents: [] }, MERGE],
+      [undefined, ""],
+    ] as const) {
+      world.author = [ownPr()];
+      world.own = activities("activities-opened-only.json");
+      const h = await setup();
+      await h.cycle();
+      const stored = () => h.db().query("SELECT hash FROM pr_merge_commit").all();
+      expect(stored()).toEqual([]);
+      const merged = ownPr();
+      merged.state = "MERGED";
+      world.author = [];
+      fake.routes[key("GET", PR_PATH)] = { status: 200, body: merged };
+      // The first page of the activities arrives, the second does not.
+      fake.routes[key("GET", ACTIVITIES_PATH, 0)] = {
+        status: 200,
+        body: { size: 1, limit: 1, start: 0, isLastPage: false, nextPageStart: 1, values: withMerge(commit).slice(0, 1) },
+      };
+      fake.routes[key("GET", ACTIVITIES_PATH, 1)] = { status: 500, body: {} };
+      await h.cycle();
+      expect([h.pr(2).state, stored()]).toEqual(["MERGED", []]);
+      delete fake.routes[key("GET", ACTIVITIES_PATH, 0)];
+      delete fake.routes[key("GET", ACTIVITIES_PATH, 1)];
+      world.own = withMerge(commit);
+      h.clock.t += 3_600_000;
+      const from = fake.requests.length;
+      await h.cycle();
+      expect(stored()).toEqual([{ hash }]);
+      const reads = requests(from, PR_PATH).filter((r) => !r.includes("/commits") && !r.includes("/changes"));
+      expect(reads).toEqual([`${key("GET", ACTIVITIES_PATH)}?limit=50&start=0`]);
+    }
+  });
+
   test("a followed MERGED PR gets no single-PR GET after it is stored, but new comments still arrive", async () => {
     const base = byUser(inline(), 1000003, OTHER);
     world.own = base;

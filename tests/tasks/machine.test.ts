@@ -89,16 +89,29 @@ const TASK_TABLE: Record<TaskState, Partial<Record<TaskEventType, TaskState>>> =
 
 // Part states (spec.md section 6.2): planned → implementing → self_reviewed → pr_open → changes_requested → approved → merged, with
 // the side states declined and abandoned. spec.md section 6.20.7: the plan approval follows a PR that the app did not create.
+// merged-below.md: MISSED takes a part back to its PR step when the target did not get its code, so merged is no end state.
 const PART_TABLE: Record<PartState, Partial<Record<PartEventType, PartState>>> = {
   planned: { START: "implementing", ABANDON: "abandoned", ADOPT_OPEN: "pr_open", ADOPT_MERGED: "merged" },
   implementing: { REVIEWED: "self_reviewed", RESTART: "implementing", ABANDON: "abandoned" },
   self_reviewed: { PR_OPENED: "pr_open", RESTART: "implementing", ABANDON: "abandoned" },
-  pr_open: { CHANGES_REQUESTED: "changes_requested", GATE_PASSED: "approved", MERGED: "merged", DECLINED: "declined" },
+  pr_open: {
+    CHANGES_REQUESTED: "changes_requested",
+    GATE_PASSED: "approved",
+    MERGED: "merged",
+    DECLINED: "declined",
+    MISSED: "self_reviewed",
+  },
   // part-session.md G3: a withdrawn "Needs work" with a failing gate.
-  changes_requested: { GATE_PASSED: "approved", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" },
-  approved: { CHANGES_REQUESTED: "changes_requested", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined" },
-  merged: {},
-  declined: { REOPENED: "pr_open", MERGED: "merged", ABANDON: "abandoned" },
+  changes_requested: { GATE_PASSED: "approved", GATE_FAILED: "pr_open", MERGED: "merged", DECLINED: "declined", MISSED: "self_reviewed" },
+  approved: {
+    CHANGES_REQUESTED: "changes_requested",
+    GATE_FAILED: "pr_open",
+    MERGED: "merged",
+    DECLINED: "declined",
+    MISSED: "self_reviewed",
+  },
+  merged: { MISSED: "self_reviewed" },
+  declined: { REOPENED: "pr_open", MERGED: "merged", ABANDON: "abandoned", MISSED: "self_reviewed" },
   abandoned: {},
 };
 
@@ -870,7 +883,7 @@ describe("reachability and dead ends (part-session.md section 9.7, invariants 1 
       states: PART_STATES,
       events: PART_EVENTS,
       contexts: () => PART_CONTEXTS,
-      terminals: ["merged", "abandoned"],
+      terminals: ["abandoned"],
     },
     {
       name: "phase",
@@ -1207,17 +1220,21 @@ describe("machineMermaid", () => {
   pr_open --> approved: GATE_PASSED if gate
   pr_open --> merged: MERGED
   pr_open --> declined: DECLINED
+  pr_open --> self_reviewed: MISSED
   changes_requested --> approved: GATE_PASSED if gate
   changes_requested --> pr_open: GATE_FAILED
   changes_requested --> merged: MERGED
   changes_requested --> declined: DECLINED
+  changes_requested --> self_reviewed: MISSED
   approved --> changes_requested: CHANGES_REQUESTED
   approved --> pr_open: GATE_FAILED
   approved --> merged: MERGED
   approved --> declined: DECLINED
-  merged --> [*]
+  approved --> self_reviewed: MISSED
+  merged --> self_reviewed: MISSED
   declined --> pr_open: REOPENED
   declined --> merged: MERGED
+  declined --> self_reviewed: MISSED
   declined --> abandoned: ABANDON
   abandoned --> [*]`);
   });

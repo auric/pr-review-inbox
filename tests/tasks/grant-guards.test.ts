@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { syncParts } from "../../src/server/tasks/gates";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { NO_POINTS } from "../../src/server/tasks/loop";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
@@ -910,6 +911,41 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(r.status).toBe(202);
       await s.loop.idle(s.task);
       expect([reviews().length, s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([4, "self_reviewed", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "merged-below.md G1: the grant opens no second PR for a part whose PR merged into the branch of a part that merged without it",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      setGrant(s, true);
+      const part = s.part().id;
+      const row = (n: number, source: string, target: string) =>
+        (
+          s.db
+            .query(`INSERT INTO pull_request (project, repo, pr_id, title, source_branch, target_branch, state, source_head, target_head, meta_head)
+              VALUES ('PROJ', 'app', $n, 'x', $source, $target, 'MERGED', $head, 'e', $head || ':e') RETURNING id`)
+            .get({ n, source, target, head: s.part().head }) as { id: number }
+        ).id;
+      const lower = "feature/TU-0-below";
+      s.db
+        .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, state, created_at, updated_at)
+          VALUES ($task, 9, 'single', 'Below', $lower, 'main', $pr, 'merged', 1, 1)`)
+        .run({ task: s.task, lower, pr: row(901, lower, "main") });
+      const pr = row(902, BRANCH, lower);
+      s.db.query("INSERT INTO pr_merge_commit (pr, hash) VALUES ($pr, 'c')").run({ pr });
+      s.db.query("UPDATE task_part SET state = 'approved', pushed = head, pr = $pr, remote_pr = 902 WHERE id = $part").run({ pr, part });
+      const w = wire(s);
+      expect(syncParts(s.db, [])).toEqual([s.task]);
+      expect(s.db.query("SELECT state, pr FROM task_part WHERE id = $part").get({ part })).toEqual({ state: "self_reviewed", pr: null });
+      poke(s);
+      await w.rest(() => held(s) !== undefined);
+      expect([held(s), creates(s), opening(s)]).toEqual([
+        "A branch of this part is on the server already. Look at the change, then open the PR.",
+        [],
+        [],
+      ]);
     },
     SLOW,
   );

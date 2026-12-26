@@ -2596,7 +2596,7 @@ The pure function `nextPart(parts, maxOpen, atOnce)` in src/server/tasks/schedul
 - base: the part starts.
 - stack: the part starts when the lower part passed the part gate (section 6.10). "Start <key> now" with the confirm "Colleagues have not approved ABC-11 yet. Start ABC-12 anyway?" overrides the gate (design.md B11). A lower part that merged before the start makes the part start from the base.
 - merge: the part starts when the lower part merged.
-- A lower sub-task that is done in Jira counts as met (design.md Q70).
+- A lower sub-task that is done in Jira counts as met (design.md Q70), unless the app started its part (user decision of 2026-12-26). The part above then waits by the rules of its start until the lower part merges or is dropped, because Jira can say Done while the target does not have the code (AC-PRG159).
 - Order: the startable parts by ord. A part never builds with the part that it builds on: a stack part waits for the PR of its lower part, and a merge part for its merge. The loop builds each part with the loop of one part (section 6.7, unchanged), and asks the scheduler again after each start, after each end of a part, and after each kick. It stops when no part builds. The sync and the user actions start it again (section 6.20.11). A kick while the loop builds makes it ask the scheduler again, so a part that can start now starts beside the others.
 - Start commits (add-repo.md WAR-5): a part starts each submodule at the gitlink of its own base commit, and the task_repo row moves to it. While another started part works on other commits of the row, the part waits: "Waits: ABC-11 builds on another commit of lib than this part needs. Merge the PR of ABC-11." The sentence gives the way out for the state of ABC-11. task_part.pin_wait keeps the check, and the wait ends when ABC-11 merges, is dropped, is skipped, or moves to the new commit.
 - While part 1 waits for its PR click, the loop can build part 2. The primary button stays the user's action (section 6.20.13).
@@ -2622,7 +2622,7 @@ Start of a part:
 
 #### 6.20.7 States
 
-Task states use the small path of the machine (APPROVE with size small): interview, spec_draft, implementing, ready, done. implementing holds while any part is planned, implementing, or self_reviewed. LAST_PR_OPEN fires when no such part is left. ALL_MERGED fires when every part merged or was dropped. A plan with tracked PRs only goes to ready at the approval.
+Task states use the small path of the machine (APPROVE with size small): interview, spec_draft, implementing, ready, done. implementing holds while any part is planned, implementing, or self_reviewed. LAST_PR_OPEN fires when no such part is left. ALL_MERGED fires when every part merged or was dropped. A part is merged only when the target has its code (section 6.20.10, "A PR that merged into the branch below"). A plan with tracked PRs only goes to ready at the approval.
 
 | From | Event | To | Who sends |
 |---|---|---|---|
@@ -2637,6 +2637,7 @@ Task states use the small path of the machine (APPROVE with size small): intervi
 | open states | MERGED, DECLINED | merged, declined | sync |
 | declined | REOPENED | pr_open | "Push and move" opens the PR again, or sync: somebody opened it again (AC-PRG116) |
 | declined | MERGED | merged | sync: somebody opened the PR again and merged it (AC-PRG116) |
+| pr_open, changes_requested, approved, declined, merged | MISSED (new) | self_reviewed | sync: the PR merged into the branch of another part, and that part merged without the code (AC-PRG153) |
 | planned, declined | ABANDON | abandoned | "Drop this sub-task" |
 
 - "Drop this sub-task" refuses while a started part builds on it: "ABC-13 builds on ABC-12. Move or drop ABC-13 first." A planned part that builds on it starts from the base, with a note.
@@ -2731,10 +2732,16 @@ When the diff is not clean, or the update needs Claude:
 - After the merge, M1 is an ancestor of B, so a merge-base diff and a merge-preview diff give the same files. Gate G19 confirms it on the server.
 - Other merge strategies than a merge commit and a squash take the plain merge with the resolve step, and the status says why (design.md Q73).
 
+A PR that merged into the branch below (merged-below.md, approved on 2026-12-26; AC-PRG151 to AC-PRG159). The PR of B can merge into the branch of A. The target then does not have the code of B.
+
+- B keeps its state until the stored commit list of the merged PR of A holds the head of B or the merge commit of B. Then B is merged. `awayOf` in tasks.ts answers this for each caller: `waits` (A did not reach the target), `checks` (the commits of A or the merge commit of B are not read), or `gone` (A merged without the code).
+- For `gone`, B goes back to its PR step without a PR. "Move ABC-12 to <target>" and "Open PR" then bring it to the target. After a squash merge of A, the update comes first, as in the steps above.
+- A planned part on top of B waits, also when Jira says Done. "Move" of a started part on top of B comes only after the target has B.
+
 #### 6.20.11 Sync, gate, and loop start
 
 - New src/server/tasks/gates.ts: `partGate(db, part, approvals)` reads pull_request.reviewers_json (the APPROVED count, any NEEDS_WORK), properties.openTaskCount when the sync stores it (else no task rule), and the pr_build row of the head (failed 0 and inProgress 0; no build counts as green). It returns {pass, why}.
-- `syncParts(db, prIds)` runs after each sync cycle for the task parts linked to the changed PRs. It sends MERGED, DECLINED, CHANGES_REQUESTED, GATE_PASSED, and GATE_FAILED through advancePart, then LAST_PR_OPEN through advance. Each cycle also sends ALL_MERGED to each ready task whose parts all merged or were dropped, and the guard decides (add-repo.md section 12.4). It returns the IDs of the changed tasks.
+- `syncParts(db, prIds)` runs after each sync cycle for the task parts linked to the changed PRs, and for each part whose PR merged into the branch of another part, because an app stop can lose the change. It sends MISSED (section 6.20.10), MERGED, DECLINED, CHANGES_REQUESTED, GATE_PASSED, and GATE_FAILED through advancePart, then LAST_PR_OPEN through advance. Each cycle also sends ALL_MERGED to each ready task whose parts all merged or were dropped, and the guard decides (add-repo.md section 12.4). It returns the IDs of the changed tasks.
 - The sync engine gets one callback `onTaskPrs(fn)`, called after the cycle commits, with the changed PR IDs (the pattern of settings.onTasksChanged). createTaskRoutes registers it: the gates, then `loop.kick(id)` for a task in implementing with a startable part, then the Jira status read for due tasks.
 - The Jira status read runs during the sync, at most every JIRA_STATUS_AGE_MS per open sub-task task. A PR that the app opens makes the read of its task due in the sync cycle after it. A task in done or failed gets no read.
 - The loop never pushes or posts. A kick only starts Claude steps of the plan that the user approved.
@@ -4296,6 +4303,18 @@ The guards G1 to G16 are those of pr-grant.md section 3. They are not the Bitbuc
 133. AC-PRG133. One rule for a push without a stored result (AC-PRG118, AC-PRG127): the branch on the server decides, for "Update from <base>" and for "Pick a base branch". When the server does not have the branch, the update rebases, and the base can change. When it has the branch, the update merges, because the app never force-pushes. The pick then answers 409: "The branch <branch> of <repo> is on the server from an earlier push of the app, and it starts from the old base branch. If nobody needs it, delete that branch on the server. Then pick the base branch again.". A push that arrives between the pick and the update stops the update with the same sentence and "Then update again.". When the server does not answer, both stop. A push that arrives after the rebase gives the 409 of AC-PRG127.
 134. AC-PRG134. Bitbucket lists a PR of a fork into its upstream repository also as a PR from the fork. Only a PR whose target repository is the repository of the row counts, for each list of PRs from a branch and after a 409 of a create. The case of the project key and of the slug does not count.
 135. AC-PRG135. A PR that merged exactly the pushed commit wins over a newer PR of the same commit that was declined. The click links the merged one.
+
+"A PR that merged into the branch below" (merged-below.md, section 6.20.10): B is a part, and A is the part whose branch took the PR of B. Away means that the target does not have the code of B. Each criterion names its package. The page shows the reason for B only after ML-3.
+
+151. AC-PRG151. (ML-1, built) The PR of B merged into the branch of A, and A is not merged. B keeps its state, no gate event goes out, and the task does not end. The sync stores the commit of the MERGED activity in `pr_merge_commit` from the read that it does already, so it sends no more requests. A PR into a branch of no other part ends its part, as before.
+152. AC-PRG152. (ML-1, built) A merged. B ends as merged when the stored commit list of the PR of A holds the head of B or its merge commit. So a merge commit, a squash, and a rebase of B count. While the list is not from the merged heads of A, or the merge commit of B is not read, the app waits. Each cycle asks again, also after an app stop.
+153. AC-PRG153. (ML-1, built) A merged, and its list holds neither commit. MISSED sends B to self_reviewed in one transaction: B has no PR then, and a ready task goes back to implementing. This happens only in a task in implementing or ready, and only while no step of B waits or runs. Otherwise the next cycle after that sends it.
+154. AC-PRG154. (ML-1, built) While B is away, a planned part on top of it waits: "Waits for ABC-12. Its PR merged into <branch of A>, and <target> does not have it yet." A sub-task that Jira shows as Done does not free it. B takes no place of the limit of open PRs. A started part on top of B gets no "Move" before the target has B.
+155. AC-PRG155. (ML-1, built) In a chain, each part asks only the part that took its PR. That part counts as merged only when the target has its own code.
+156. AC-PRG156. (ML-1, built) The app has no branch of a tracked PR to push. When its code is gone, its part ends as declined, so "Drop" is the way out. A planned part on top of it waits. A started part on top of it can update from the target and then move. A tracked part that is merged already stays so and holds nothing.
+157. AC-PRG157. (ML-1, built) A part that an older version marked as merged follows the same rule in an open task. While A is open, the part stays merged and holds the next part. When A merged with the code, nothing changes. When A merged without it, the part takes MISSED. The task does not end before that check. A done task stays done.
+158. AC-PRG158. (ML-1, built) The Tasks row does not count an away part as merged. After MISSED, the row and one notice say "Needs you: move a part to its new base", also before the base check ends.
+159. AC-PRG159. (ML-1, built) The app started a part when `task_part.adopted` is 0 and its state is not `planned`. Done in Jira does not free the part above such a part. It frees the part above a planned part, and above a tracked PR that is not away. When the user finished the sub-task in another way, "Start this part again" (before the first push), "Hold", and "Skip this part" free the part above. After the PR opened, a declined PR and "Drop this sub-task" do so.
 
 "Get their commits" (get-commits.md): P is the last pushed commit of a repository, L is its local head, and S is the head of its task branch on the server. Each criterion names its package. "Open" means that no code does it yet. GC1 finds the commits, and GC2 takes them with a route. GC4 lets Claude resolve the conflicts. GC3 shows them in the Task view (get-commits.md section 5).
 

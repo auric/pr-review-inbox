@@ -60,6 +60,10 @@ const mergedPr = z.object({
   toRef: z.object({ displayId: z.string() }),
 });
 
+// Gate G17: the commit that the MERGED activity names.
+const mergedIn = (list: readonly z.infer<typeof activity>[]) =>
+  list.find((a) => a.action === "MERGED" && a.commit && HASH.test(a.commit.id))?.commit?.id;
+
 const repoPath = (project: string, repo: string) => `${API}/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(repo)}`;
 const prPath = (ref: PrRef) => `${repoPath(ref.project, ref.repo)}/pull-requests/${ref.id}`;
 // The ref object of a create or a retarget (spec.md section 6.9, Gates G2 and G4).
@@ -486,7 +490,7 @@ export function createBitbucketProvider(opts: ClientOptions) {
     // properties.mergeCommit only when no MERGED activity names a commit. null: Bitbucket names none. A failed read throws.
     async mergeCommit(ref: PrRef): Promise<string | null> {
       const r = await client.list(`${prPath(ref)}/activities`, activity);
-      const id = r.items.find((a) => a.action === "MERGED" && a.commit && HASH.test(a.commit.id))?.commit?.id;
+      const id = mergedIn(r.items);
       if (id) return id;
       // The MERGED activity can be on a page that the list did not read.
       if (!r.complete) throw r.error instanceof ForgeError ? r.error : new ForgeError("shape", `${prPath(ref)}/activities`);
@@ -534,7 +538,8 @@ export function createBitbucketProvider(opts: ClientOptions) {
 
     // Replies have no activity of their own. They are nested in comment.comments[] of the root comment.
     // Gate v3 U16: a reply carries a copy of the root anchor. The thread comes only from the nesting, so a reply keeps no anchor.
-    async listComments(ref: PrRef): Promise<ListResult<Comment>> {
+    // mergeCommit: the commit of the MERGED activity (Gate G17), absent when the list names none.
+    async listComments(ref: PrRef): Promise<ListResult<Comment> & { mergeCommit?: string }> {
       const r = await client.list(`${prPath(ref)}/activities`, activity);
       const byId = new Map<number, Comment>();
       const visit = (c: RawComment, parentId: number | null, rootId: number, diff: RawDiff | undefined) => {
@@ -565,7 +570,8 @@ export function createBitbucketProvider(opts: ClientOptions) {
         for (const child of c.comments ?? []) visit(child, c.id, rootId, undefined);
       };
       for (const a of r.items) if (a.comment) visit(a.comment, null, a.comment.id, a.diff);
-      return { ...r, items: [...byId.values()] };
+      const mergeCommit = mergedIn(r.items);
+      return { ...r, items: [...byId.values()], ...(mergeCommit && { mergeCommit }) };
     },
 
     // Read only when the PR heads change (plan v3 WP4).

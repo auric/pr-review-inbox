@@ -21,7 +21,9 @@ import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import { startable, syncParts } from "../../src/server/tasks/gates";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
+import { claimTaskEvents } from "../../src/server/tasks/notify";
 import { partStepFile, renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { pushRefusal } from "../../src/server/tasks/push";
@@ -1284,6 +1286,225 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
       const end = Date.now() + 60_000;
       while (s.lowerOfPart(s.pB) === null && Date.now() < end) await Bun.sleep(50);
       expect(s.lowerOfPart(s.pB)).toEqual({ key: "ABC-11", how: "merge" });
+    },
+    SLOW,
+  );
+});
+
+// merged-below.md: a person merges the PR of B into the branch of A. The real sync reads the fake Bitbucket, and each PR lists the commits
+// that its source had over its target before the merge, as Bitbucket does.
+describe("the PR of B merged into the branch of A (merged-below.md, ML-1)", () => {
+  const WAIT = `Waits for ABC-12. Its PR merged into ${A}, and main does not have it yet.`;
+  const page = (values: unknown[]): Reply => ({
+    status: 200,
+    body: { values, size: values.length, limit: 50, start: 0, isLastPage: true },
+  });
+
+  // routes: the hook of the app routes with its notices, else only the part events.
+  function syncOf(s: S, routes = false) {
+    s.fake.routes[key("GET", "/rest/api/1.0/dashboard/pull-requests")] = page([]);
+    const lists = new Map<number, string[]>();
+    let broken = false;
+    // The heads and the commit list of each open PR, from the bare remote.
+    const refresh = async () => {
+      for (const pr of s.w.prs.values()) {
+        const at = `${s.w.path}/pull-requests/${pr.id}`;
+        if (pr.state === "OPEN") {
+          pr.fromRef.latestCommit = await s.r.g(["rev-parse", pr.fromRef.id]);
+          pr.toRef.latestCommit = await s.r.g(["rev-parse", pr.toRef.id]);
+          lists.set(pr.id, (await s.r.g(["rev-list", `${pr.toRef.id}..${pr.fromRef.id}`])).split("\n").filter(Boolean));
+        }
+        s.fake.routes[key("GET", `${at}/activities`)] ??= page([]);
+        s.fake.routes[key("GET", `${at}/changes`)] = page([]);
+        s.fake.routes[key("GET", `${at}/commits`)] = () =>
+          broken
+            ? { status: 500, body: { errors: [{ message: "Internal error." }] } }
+            : page(
+                (lists.get(pr.id) ?? []).map((id) => ({
+                  id,
+                  message: "x",
+                  parents: [],
+                  author: { name: "jdoe" },
+                  authorTimestamp: 1,
+                  committerTimestamp: 1,
+                })),
+              );
+      }
+    };
+    const engine = () => {
+      const sync = createSyncEngine({ settings: s.settings, live: s.live });
+      if (routes) createApp({ port: PORT, token: SESSION, live: s.live, settings: s.settings, review: s.jobs, sync });
+      else sync.onTaskPrs((prs) => void syncParts(s.db, prs));
+      return sync;
+    };
+    let sync = engine();
+    return {
+      refresh,
+      break: (on: boolean) => {
+        broken = on;
+      },
+      cycle: async () => {
+        await refresh();
+        await sync.syncNow();
+      },
+      // A new engine reads each closed PR in its first cycle.
+      restart: () => {
+        sync.stop();
+        sync = engine();
+      },
+      merge: async (id: number, squash: boolean) => {
+        await refresh();
+        const pr = s.prOf(id) as NonNullable<ReturnType<S["prOf"]>>;
+        const m = await forgeMerge(s.r, { target: pr.toRef.displayId, source: pr.fromRef.displayId, squash });
+        s.w.merge(pr.id, { activity: m.commit, parents: m.parents });
+      },
+    };
+  }
+  const states = (s: S) => [s.pA, s.pB, s.pC].map((id) => s.part(id).state);
+  const dto = (s: S, id: number) => taskDto(s.db, s.t()).parts.find((p) => p.id === id);
+
+  test.each([
+    ["a merge commit", false],
+    ["a squash", true],
+  ])(
+    "S1, AC-PRG151, AC-PRG152: %s into A keeps B and C until main has the code; a stop before the commit read loses nothing",
+    async (_, squash) => {
+      const s = await setup();
+      const y = syncOf(s);
+      await y.cycle();
+      await y.merge(s.pB, squash);
+      await y.cycle();
+      expect(states(s)).toEqual(["pr_open", "pr_open", "planned"]);
+      expect(dto(s, s.pB)?.away).toEqual({ pr: s.part(s.pB).remote_pr as number, into: A, lower: "ABC-11", state: "waits" });
+      expect([dto(s, s.pC)?.wait, startable(s.db, s.task)]).toEqual([WAIT, false]);
+
+      // A colleague pushes to A and merges it at once, and the commit read fails, so the stored list is older than the merged head.
+      await remoteCommit(s.r, A, { "src/late.txt": "late\n" }, "Late");
+      y.break(true);
+      await y.merge(s.pA, true);
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "pr_open", "planned"]);
+      expect([dto(s, s.pB)?.away?.state, dto(s, s.pC)?.wait]).toEqual(["checks", WAIT]);
+      y.break(false);
+      y.restart();
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "merged", "planned"]);
+      expect([dto(s, s.pB)?.away, startable(s.db, s.task)]).toEqual([undefined, true]);
+      expect((await s.r.g(["ls-tree", "-r", "--name-only", "main"])).split("\n")).toContain("src/b.txt");
+    },
+    SLOW,
+  );
+
+  test(
+    "S5, AC-PRG153, AC-PRG158: A merged before B went into it: one notice, then Move and Open PR bring B to main with only its own work",
+    async () => {
+      const s = await setup();
+      const y = syncOf(s, true);
+      await y.cycle();
+      const old = s.part(s.pB).remote_pr;
+      await y.merge(s.pA, false);
+      await y.merge(s.pB, false);
+      claimTaskEvents(s.db, Date.now(), null);
+      // A push of B runs, so MISSED waits. In the next cycle no PR changed, so only syncParts names the task to the notices.
+      const step = insertStep(s.db, { task: s.task, part: s.pB, kind: "push", item: B });
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "pr_open", "planned"]);
+      expect(claimTaskEvents(s.db, Date.now(), null).filter((e) => e.kind === "needs_you")).toEqual([]);
+      endStep(s.db, step, "ok", {});
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "self_reviewed", "planned"]);
+      expect(s.part(s.pB)).toMatchObject({ pr: null, remote_pr: null, base_branch: A });
+      expect(dto(s, s.pB)?.away).toEqual({ pr: old as number, into: A, lower: "ABC-11", state: "gone" });
+      const asks = claimTaskEvents(s.db, Date.now(), null).filter((e) => e.kind === "needs_you");
+      expect(asks.map((e) => e.text)).toEqual(["Needs you: move a part to its new base"]);
+      expect([dto(s, s.pC)?.wait, startable(s.db, s.task)]).toEqual([WAIT, false]);
+
+      await s.loop.checkBases(s.db, s.task);
+      expect(s.lowerOfPart(s.pB)).toEqual({ key: "ABC-11", how: "merge" });
+      expect((await s.prs.move(s.db, s.task, s.pB, version(s))).status).toBe(202);
+      expect([s.part(s.pB).base_branch, dto(s, s.pB)?.away]).toEqual(["main", undefined]);
+      expect((await s.prs.open(s.db, s.task, s.pB, { ...version(s), reviewers: [] })).status).toBe(200);
+      expect(s.part(s.pB).state).toBe("pr_open");
+      expect(s.part(s.pB).remote_pr).not.toBe(old);
+      expect(s.prOf(s.pB)?.toRef.displayId).toBe("main");
+      expect((await s.r.g(["rev-list", `main..${B}`])).split("\n")).toEqual([s.bHead]);
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "pr_open", "planned"]);
+      s.db.query("UPDATE task_part SET state = 'abandoned' WHERE id = $id").run({ id: s.pC });
+      await y.merge(s.pB, true);
+      await y.cycle();
+      expect([states(s), s.t().state]).toEqual([["merged", "merged", "abandoned"], "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "S5: a squash of A: B updates from main first, then moves and opens its new PR",
+    async () => {
+      const s = await setup();
+      const y = syncOf(s);
+      await y.cycle();
+      await y.merge(s.pA, true);
+      await y.merge(s.pB, true);
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "self_reviewed", "planned"]);
+      expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({ status: 409, error: "Update ABC-12 from main first." });
+      expect((await s.update(s.pB)).status).toBe(202);
+      expect(s.blocked()).toBeNull();
+      expect((await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).status).toBe(202);
+      expect((await s.prs.open(s.db, s.task, s.pB, { ...version(s), reviewers: [] })).status).toBe(200);
+      expect([s.part(s.pB).state, s.prOf(s.pB)?.toRef.displayId]).toEqual(["pr_open", "main"]);
+    },
+    SLOW,
+  );
+
+  test.each([
+    ["with", ["merged", "merged", "planned"], true],
+    ["without", ["merged", "self_reviewed", "planned"], false],
+  ] as const)(
+    "S6, AC-PRG157: a task whose part B an older version marked merged waits for A, which merges %s the code of B",
+    async (how, after, starts) => {
+      const s = await setup();
+      const y = syncOf(s);
+      await y.cycle();
+      if (how === "without") await y.merge(s.pA, false);
+      await y.merge(s.pB, false);
+      s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: s.pB });
+      if (how === "with") {
+        await y.cycle();
+        expect(states(s)).toEqual(["pr_open", "merged", "planned"]);
+        expect([dto(s, s.pB)?.away?.state, dto(s, s.pC)?.wait, startable(s.db, s.task)]).toEqual(["waits", WAIT, false]);
+        await y.merge(s.pA, true);
+      }
+      await y.cycle();
+      expect(states(s)).toEqual([...after]);
+      expect(startable(s.db, s.task)).toBe(starts);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG156: C is built on a tracked PR that went into A too late: B ends as declined, and C updates from main, then moves",
+    async () => {
+      const s = await setup();
+      s.db.query("UPDATE task_part SET adopted = 1, pushed = NULL WHERE id = $id").run({ id: s.pB });
+      const w = await s.wt(3, C, s.bHead);
+      await write(w, { "src/c.txt": "c\n" });
+      const head = await commitStep(w, "ABC-13: Add c", WHO, ["src/c.txt"]);
+      s.db
+        .query("UPDATE task_part SET head = $head, base_commit = $base, state = 'self_reviewed' WHERE id = $id")
+        .run({ id: s.pC, head, base: s.bHead });
+      const y = syncOf(s);
+      await y.cycle();
+      await y.merge(s.pA, true);
+      await y.merge(s.pB, false);
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "declined", "self_reviewed"]);
+      expect((await s.prs.move(s.db, s.task, s.pC, version(s))).status).toBe(409);
+      expect((await s.update(s.pC)).status).toBe(202);
+      expect(s.blocked()).toBeNull();
+      expect((await s.prs.move(s.db, s.task, s.pC, version(s))).status).toBe(202);
+      expect(s.part(s.pC).base_branch).toBe("main");
     },
     SLOW,
   );

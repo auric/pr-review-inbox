@@ -18,6 +18,7 @@ const p = (id: number, o: Partial<SchedulePart> = {}): SchedulePart => ({
   after: null,
   gate: false,
   override: false,
+  adopted: false,
   done: false,
   ...o,
 });
@@ -105,13 +106,52 @@ describe("nextPart (spec.md section 6.20.6, AC-B78)", () => {
     expect(start([p(1, { state: "merged" }), upper])).toEqual({ id: 2, on: null });
   });
 
-  test("a lower part that merged before the start gives a base start; a dropped or done one too; a declined one waits", () => {
+  test("a lower part that merged before the start gives a base start; a dropped one too; a declined one waits", () => {
     expect(start([p(1, { state: "merged" }), p(2, { start: "stack", after: 1 })])).toEqual({ id: 2, on: null });
     expect(start([p(1, { state: "abandoned" }), p(2, { start: "stack", after: 1 })])).toEqual({ id: 2, on: null });
-    expect(start([p(1, { state: "pr_open", done: true }), p(2, { start: "merge", after: 1 })])).toEqual({ id: 2, on: null });
     expect(waits([p(1, { state: "declined" }), p(2, { start: "stack", after: 1 })])).toEqual({ 2: "Waits for ABC-11, which is declined." });
     // A lower part that the plan no longer has.
     expect(start([p(2, { start: "stack", after: 9 })])).toEqual({ id: 2, on: null });
+  });
+
+  test("AC-PRG159: Done in Jira does not free the part above a part that the app built", () => {
+    const wait = {
+      implementing: "Waits for a review of ABC-11.",
+      self_reviewed: "Waits for a review of ABC-11.",
+      pr_open: "Waits for a review of ABC-11.",
+      changes_requested: "Waits for a review of ABC-11.",
+      approved: "Waits for a review of ABC-11.",
+      declined: "Waits for ABC-11, which is declined.",
+    };
+    for (const [state, text] of Object.entries(wait) as [SchedulePart["state"], string][])
+      expect([state, waits([p(1, { state, done: true }), p(2, { start: "stack", after: 1 })], 5, 2)]).toEqual([state, { 2: text }]);
+    expect(waits([p(1, { state: "pr_open", done: true }), p(2, { start: "merge", after: 1 })])).toEqual({
+      2: "Waits for ABC-11 to merge.",
+    });
+    // Its approved PR takes the next part on top, as without Done.
+    expect(start([p(1, { state: "approved", gate: true, done: true }), p(2, { start: "stack", after: 1 })])).toEqual({ id: 2, on: 1 });
+    for (const state of ["merged", "abandoned"] as const)
+      expect(start([p(1, { state, done: true }), p(2, { start: "merge", after: 1 })])).toEqual({ id: 2, on: null });
+  });
+
+  test("AC-PRG159: Done in Jira frees the part above a part that never started, and above a tracked PR (design.md Q70)", () => {
+    expect(starts([p(1, { done: true }), p(2, { start: "merge", after: 1 })], 5, 2)).toContainEqual({ id: 2, on: null });
+    for (const state of ["pr_open", "changes_requested", "approved", "declined"] as const)
+      expect(start([p(1, { state, adopted: true, done: true }), p(2, { start: "merge", after: 1 })])).toEqual({ id: 2, on: null });
+  });
+
+  test("AC-PRG154: a lower part whose PR merged below holds the part in each state, also when Jira says Done, and takes no place of the limit", () => {
+    const away = "Its PR merged into feature/ABC-10-a, and main does not have it yet.";
+    const upper = p(2, { start: "stack", after: 1 });
+    for (const state of ["self_reviewed", "pr_open", "changes_requested", "approved", "declined", "merged"] as const)
+      for (const done of [false, true])
+        expect([state, done, waits([p(1, { state, done, away, gate: true }), upper], 5)]).toEqual([
+          state,
+          done,
+          { 2: `Waits for ABC-11. ${away}` },
+        ]);
+    expect(waits([p(1, { state: "approved", away }), p(2, { start: "merge", after: 1 })])).toEqual({ 2: `Waits for ABC-11. ${away}` });
+    expect(start([p(1, { state: "approved", away }), p(2)], 1)).toEqual({ id: 2, on: null });
   });
 
   test("the reason of the order comes before the limit and the build; a met part waits for the limit", () => {

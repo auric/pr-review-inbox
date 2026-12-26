@@ -338,6 +338,7 @@ const SQL = {
       AND json_extract(s.detail_json, '$.byApp') = 1 AND (p.seen_at IS NULL OR p.seen_at < s.ended_at)`,
   mergedMulti: `SELECT * FROM task_part p WHERE task = $task AND state = 'merged' AND adopted = 0
     AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id)`,
+  mergedParts: "SELECT id FROM task_part WHERE task = $task AND state = 'merged'",
 };
 
 export const SEND_STOPPED = "Stopped. The message did not run. The text is back in the box.";
@@ -396,11 +397,13 @@ function write(db: Database, sql: string, params: Record<string, string | number
   if (db.query(sql).run(params).changes !== 1) throw new Error(TASK_CHANGED);
 }
 
-// add-repo.md section 12.4: another repository of a merged part goes on.
+// add-repo.md section 12.4: another repository of a merged part goes on. merged-below.md: or a merged part is not in the target, and the
+// part that took its PR has merged. A task from before that rule has such parts.
 function otherGoesOn(db: Database, task: number): boolean {
   const merged = db.query(SQL.mergedMulti).all({ task }) as PartRow[];
   const t = merged.length ? taskRow(db, task) : null;
-  return t !== null && merged.some((p) => otherOpen(prRows(db, t, p)));
+  if (t !== null && merged.some((p) => otherOpen(prRows(db, t, p)))) return true;
+  return (db.query(SQL.mergedParts).all({ task }) as { id: number }[]).some((p) => (awayOf(db, p.id)?.state ?? "waits") !== "waits");
 }
 
 // _facts: the task machine reads no fact of the caller (spec-pr-path.md section 3.2). The callers keep the argument of advancePart.
@@ -1485,7 +1488,7 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
       prState: p.pr_state,
       bases: built && (p.picked || p.clash || moved) ? partBases(db, t, p) : [],
       busy: p.blocked_json !== null || p.working === 1 || (on && !many),
-      lower: many && built && lowerHowOf(db, p.id) !== null && lowerOf(db, t, p, all) !== null,
+      lower: many && built && ((lowerHowOf(db, p.id) !== null && lowerOf(db, t, p, all) !== null) || awayOf(db, p.id)?.state === "gone"),
       prs: p.multi ? prRows(db, t, p).map((r) => ({ ...r, build: buildOf(db, r.pr) })) : [],
       asked: moved && needsBaseOf(stepDtos(db, t.id)) !== null,
       comments: built && p.talks ? partComments(db, p, me) : null,
@@ -1539,7 +1542,9 @@ export function rowDtos(
     const all = parts.get(t.id) ?? [];
     const b = t.blocked_json === null ? null : taskBlocked.safeParse(JSON.parse(t.blocked_json));
     const code = all.filter((p) => p.kind !== "spec");
-    const merged = (p: RowPart) => p.state === "merged" || p.pr_state === "MERGED";
+    const ended = all.filter((p) => p.state === "merged" || p.pr_state === "MERGED");
+    const inTarget = new Set(all.length > 1 ? ended.filter((p) => !awayOf(db, p.id)) : ended);
+    const merged = (p: RowPart) => inTarget.has(p);
     const docs = docsOf(t);
     const checking = t.state === "spec_draft" && checkWaits(docs?.check);
     const builds = t.state === "implementing" || t.state === "ready";
@@ -1842,9 +1847,46 @@ export function partNames(
   return out;
 }
 
+// merged-below.md rule 1: PR pr of a part merged into the branch into of another part, lower, and the stored rows do not show its code in
+// the target. waits: lower did not reach the target. checks: the sync has not read the facts. gone: lower merged without the code. null: no
+// such PR, or the target has the code. A part finds its PR by its branch after MISSED, until it moves. A tracked part that is merged
+// already holds nothing (rule 8).
+export type Away = { pr: number; into: string; lower: number; state: "waits" | "checks" | "gone" };
+const AWAY = `SELECT r.pr_id AS pr, r.target_branch AS branch, g.hash AS merge, l.id AS lower, l.state AS state, l.pr AS lowerPr,
+    m.meta_head = m.source_head || ':' || m.target_head AS listed,
+    EXISTS (SELECT 1 FROM pr_commit c WHERE c.pr = l.pr AND c.hash IN (r.source_head, g.hash)) AS holds
+  FROM task_part p JOIN task t ON t.id = p.task
+  JOIN pull_request r ON r.id = CASE WHEN p.pr IS NULL AND p.state = 'self_reviewed' THEN (SELECT x.id FROM pull_request x
+    WHERE x.project = t.project AND x.repo = t.repo AND x.source_branch = p.branch AND x.target_branch = p.base_branch AND x.state = 'MERGED'
+    ORDER BY x.pr_id DESC LIMIT 1) ELSE p.pr END
+  JOIN task_part l ON l.task = p.task AND l.id <> p.id AND l.branch = r.target_branch
+  LEFT JOIN pull_request m ON m.id = l.pr LEFT JOIN pr_merge_commit g ON g.pr = r.id
+  WHERE p.id = $part AND r.state = 'MERGED' AND p.state <> 'abandoned' AND NOT (p.state = 'merged' AND p.adopted = 1)`;
+export function awayOf(db: Database, part: number, below: readonly number[] = []): Away | null {
+  const r = db.query(AWAY).get({ part }) as {
+    pr: number;
+    branch: string;
+    merge: string | null;
+    lower: number;
+    state: PartState;
+    lowerPr: number | null;
+    listed: number | null;
+    holds: number;
+  } | null;
+  if (!r) return null;
+  const as = (state: Away["state"]): Away => ({ pr: r.pr, into: r.branch, lower: r.lower, state });
+  // below: two parts can hold a PR into each other.
+  if (r.state !== "merged" || below.includes(r.lower) || awayOf(db, r.lower, [...below, part])) return as("waits");
+  if (r.lowerPr === null) return as("gone");
+  if (!r.listed) return as("checks");
+  if (r.holds) return null;
+  return as(r.merge === null ? "checks" : "gone");
+}
+
 // spec.md section 6.20.10: the lower part of a started part after it merged, while the PR of the part still targets the lower branch.
 // aFinal: the last head of the lower part, its pushed head for an app part, the synced source head for a tracked PR. The sync marks the
-// merge in the part state (WP-ST5) or in the synced PR state. null: no merged lower part, or the part moved.
+// merge in the part state (WP-ST5) or in the synced PR state. null: no merged lower part, or the part moved. Also null while the target
+// does not have the code of the lower part, except for a tracked PR that is gone, because the app cannot bring that one to the target.
 export type LowerPart = { id: number; name: string; branch: string; aFinal: string | null; remotePr: number | null };
 type LowerRow = Pick<PartRow, "id" | "ord" | "kind" | "keys_json" | "branch" | "state" | "pushed" | "adopted" | "pr" | "remote_pr">;
 export function lowerOf(
@@ -1859,6 +1901,8 @@ export function lowerOf(
   const pr =
     lower.pr === null ? null : (db.query(Q.lowerPr).get({ id: lower.pr }) as { state: string | null; source_head: string | null } | null);
   if (lower.state !== "merged" && pr?.state !== "MERGED") return null;
+  const away = awayOf(db, lower.id);
+  if (away && !(lower.adopted === 1 && away.state === "gone")) return null;
   return {
     id: lower.id,
     name: partNames(t.key, rows).get(lower.id)?.text ?? t.key,
@@ -1933,6 +1977,7 @@ type ScheduleRow = {
   start_mode: StartMode | null;
   after_part: number | null;
   override: number;
+  adopted: number;
   pin_wait: string | null;
 };
 
@@ -1985,6 +2030,7 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
   const names = partNames(t.key, rows);
   const parts = rows.map((p) => {
     const keys = keysOf(p);
+    const away = awayOf(db, p.id);
     return {
       id: p.id,
       ord: p.ord,
@@ -1995,8 +2041,10 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
       after: p.after_part,
       gate: p.state === "approved",
       override: p.override === 1,
+      adopted: p.adopted === 1,
       done: keys.length > 0 && keys.every((k) => done.has(k)),
       pins: pinWaitOf(db, t, p),
+      away: away && `Its PR merged into ${away.into}, and ${t.target_branch} does not have it yet.`,
     };
   });
   return nextPart(parts, Math.min(settingsOf(t).maxOpen ?? MAX_OPEN_DEFAULT, MAX_OPEN_CAP), buildsAtOnceOf(t));
@@ -2274,6 +2322,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
   const kept = new Set(rows.some((q) => q.cause === "plan") ? planChanges(db, t.id).map((c) => c.id) : []);
   const asks = rows.filter((q) => q.cause !== "plan" || kept.has(q.id));
   const schedule = scheduleOf(db, t, partRows);
+  const names = partNames(t.key, partRows);
   const approvals = approvalsOf(db, t);
   const parts = partRows.map((p): TaskPartDto => {
     const lower = lowerOf(db, t, p, partRows);
@@ -2281,6 +2330,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     const synced =
       p.pr === null ? null : (db.query(Q.partPr).get({ id: p.pr }) as (DescriptionRow & { reviewers_json: string | null }) | null);
     const reviewers = synced?.reviewers_json ? (JSON.parse(synced.reviewers_json) as { name: string; status: string }[]) : [];
+    const away = awayOf(db, p.id);
     return {
       id: p.id,
       ord: p.ord,
@@ -2314,6 +2364,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       comments: null,
       ci: partCi(db, p.id),
       descriptionStale: synced && descriptionStale(synced),
+      ...(away && { away: { ...away, lower: names.get(away.lower)?.text ?? t.key } }),
     };
   });
   const docs = docsOf(t);

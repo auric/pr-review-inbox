@@ -295,7 +295,9 @@ export function createTaskRoutes(opts: {
     if (!db) return;
     const moved = syncParts(db, prs);
     if (moved.length) opts.live.broadcast("changed", { tasks: moved });
-    if (noteTaskWaits(db, linkedTasks(db, prs), Date.now(), { me: slug(), on: loop.running })) opts.live.broadcast("events", { count: 1 });
+    // After MISSED the part has no PR, so linkedTasks does not find its task.
+    if (noteTaskWaits(db, new Set([...linkedTasks(db, prs), ...moved]), Date.now(), { me: slug(), on: loop.running }))
+      opts.live.broadcast("events", { count: 1 });
     for (const id of moved) {
       kick(db, id);
       checkLower(db, id);

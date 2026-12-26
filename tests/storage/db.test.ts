@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 75;
+const LATEST = 76;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2501,4 +2501,23 @@ test("078_grant_clear.sql keeps a row with NULL settings", () => {
   db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/078_grant_clear.sql"), "utf8"));
   expect(db.query("SELECT settings_json AS s FROM task ORDER BY id").all()).toEqual([{ s: null }, { s: "{}" }]);
   db.close();
+});
+
+test("079_merge_commit.sql: a merged PR has no stored commit after the upgrade, empty is a value, and a PR delete clears its row", () => {
+  const db = openDb(join(dir, "merge-commit.sqlite"));
+  try {
+    db.exec("INSERT INTO pull_request (id, project, repo, pr_id, state) VALUES (1, 'P', 'r', 1, 'MERGED'), (2, 'P', 'r', 2, 'MERGED')");
+    const all = () => db.query("SELECT p.id, m.hash FROM pull_request p LEFT JOIN pr_merge_commit m ON m.pr = p.id ORDER BY p.id").all();
+    expect(all()).toEqual([
+      { id: 1, hash: null },
+      { id: 2, hash: null },
+    ]);
+    db.exec("INSERT INTO pr_merge_commit (pr, hash) VALUES (1, '')");
+    expect(() => db.exec("INSERT INTO pr_merge_commit (pr, hash) VALUES (2, NULL)")).toThrow(/NOT NULL/);
+    expect(all()[0]).toEqual({ id: 1, hash: "" });
+    db.exec("DELETE FROM pull_request WHERE id = 1");
+    expect(db.query("SELECT * FROM pr_merge_commit").all()).toEqual([]);
+  } finally {
+    db.close();
+  }
 });
