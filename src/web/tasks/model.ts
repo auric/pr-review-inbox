@@ -74,6 +74,7 @@ import {
   openGroups,
   openSubPrs,
   otherOpen,
+  otherState,
   type PartFacts,
   partWait,
   partWaits,
@@ -1416,10 +1417,9 @@ export function taskView(
         primary: t.closedFrom === null ? null : REOPEN,
         screen: "end",
       };
-    const n = codeParts(t).length;
     return {
       ...base,
-      status: n > 1 ? `Done. All ${n} PRs merged.` : "Done. The PR merged.",
+      status: `Done. ${endText(t, codeParts(t))}`,
       primary: CLOSE,
       screen: "end",
     };
@@ -1497,7 +1497,7 @@ export function taskView(
     if (merged && open)
       return {
         ...base,
-        status: `${prs.length > 1 ? `All ${prs.length} PRs merged` : "The PR merged"}. Finish your checklist: ${open === 1 ? "1 step is" : `${open} steps are`} open.`,
+        status: `${endText(t, prs)} Finish your checklist: ${open === 1 ? "1 step is" : `${open} steps are`} open.`,
         primary: null,
         more: [CLOSE],
         screen: "end",
@@ -1506,7 +1506,7 @@ export function taskView(
     if (merged)
       return {
         ...base,
-        status: prs.length > 1 ? `Done. All ${prs.length} PRs merged.` : "Done. The PR merged.",
+        status: `Done. ${endText(t, prs)}`,
         primary: CLOSE,
         screen: "end",
       };
@@ -1631,27 +1631,17 @@ export function taskView(
   if (run) return working(stepSentence(t, run, R, o.name), stopOnly || !HOLD_AT.has(rowPhase(run)) ? [STOP] : [...holdOf(run.part), STOP]);
   if (t.working || (t.state === "implementing" && part?.state !== "self_reviewed"))
     return working(t.working ? "The app prepares the next step." : `${R} is building your change.`, [STOP]);
-  const after = others ? latePrs(partRows(t, part)) : [];
-  if (after.length)
-    return {
-      ...base,
-      status: `${o.name ? `${o.name}: the` : "The"} main PR merged. ${lateText(after)}`,
-      detail: after.find((r) => r.error)?.error ?? null,
-      primary: openLate(after),
-      more: [{ kind: "show-diff", label: "Show the diff" }, goPr, CLOSE],
-      screen: "pr",
-      needsYou: true,
-    };
   // The server takes no pointer move and no update for a merged part, so none of the rows below fits it.
   if (others && part) {
-    const push = partWait(partFacts(t, part, null))?.kind === "push";
+    const { text, detail, primary, links, needsYou } = otherWait(t, part);
     return {
       ...base,
-      status: push ? `${o.name ?? "Your change"} has new commits that are not on the server yet.` : `Waiting for ${waitingFor([])}.`,
-      primary: push ? { kind: "push", label: `Push to ${part.branch}` } : goPr,
-      more: [{ kind: "show-diff", label: "Show the diff" }, ...(push ? [goPr] : []), CLOSE],
+      status: `${o.name ? `${o.name}: the` : "The"} main PR merged. ${text}`,
+      detail: [detail, base.detail].filter(Boolean).join(" ") || null,
+      primary,
+      more: [{ kind: "show-diff", label: "Show the diff" }, ...links, CLOSE],
       screen: "pr",
-      needsYou: push,
+      needsYou,
     };
   }
 
@@ -2146,6 +2136,81 @@ const openLate = (late: TaskPrDto[]): Action => ({
   label: late.length === 1 ? `Push and open the PR for ${listText(late.map(prName))}…` : `Push and open ${late.length} PRs…`,
 });
 
+// add-repo.md section 12.3: what the other repositories of a merged part wait for, from the same wait as the Tasks row. links: the open PRs
+// beside the main button. The Task view takes no comments for a merged part, so the detail line leads to the PR pages.
+function otherWait(t: TaskDto, p: TaskPartDto) {
+  const rows = partRows(t, p);
+  const kind = partWait(partFacts(t, p, null))?.kind;
+  const late = kind === "late-pr" ? latePrs(rows) : [];
+  const push = kind === "push" ? rows.filter((r) => r.role !== "main" && otherState(r) === "ahead") : [];
+  const open = openSubPrs(rows);
+  const names = (list: TaskPrDto[]) => listText(list.map(prName));
+  const goTo = open.map((r): Action => ({ kind: "go-pr", label: `Go to ${prName(r)} #${r.remotePr}`, pr: r.pr ?? undefined }));
+  const sends = [...late, ...push];
+  const subs = sends.filter((r) => r.role === "submodule");
+  const what = sends.length === 1 ? "this change" : `the changes of ${names(subs)}`;
+  const pin = subs.length ? ` ${t.project}/${t.repo} does not get ${what} by itself.` : "";
+  const one = open.length === 1;
+  const base = {
+    detail:
+      [
+        late.find((r) => r.error)?.error,
+        open.length &&
+          `Open the ${one ? "page" : "pages"} of the ${names(open)} ${one ? "PR" : "PRs"} to answer or fix ${one ? "its" : "their"} comments.`,
+      ]
+        .filter(Boolean)
+        .join(" ") || null,
+    links: goTo,
+    needsYou: true,
+  };
+  if (late.length) return { ...base, text: `${lateText(late)}${pin}`, primary: openLate(late) };
+  const [first] = push;
+  if (first)
+    return {
+      ...base,
+      text: `${names(push)} ${push.length === 1 ? "has" : "have"} new commits that are not on the server yet.${pin}`,
+      primary: { kind: "push", label: `Push to ${first.branch}` } satisfies Action,
+    };
+  // Without an open PR, a step of the part works on it now.
+  const [primary = null, ...links] = goTo;
+  const text = open.length ? `Waiting for the ${names(open)} ${one ? "PR" : "PRs"}.` : "The app works on the other repositories.";
+  return { ...base, text, primary, links, needsYou: false };
+}
+
+// The merged and declined PRs of the other repositories.
+const endedOthers = (t: Pick<TaskDto, "prs">, parts: TaskPartDto[]): TaskPrDto[] =>
+  parts.flatMap((p) =>
+    p.state === "abandoned" ? [] : partRows(t, p).filter((r) => r.role !== "main" && (r.state === "merged" || r.state === "declined")),
+  );
+
+// add-repo.md section 12.3: how the PRs of these parts ended. The app moves no pin after the main PR merged, so the text names each merged
+// submodule whose parent does not point at the merge.
+function endText(t: TaskDto, parts: TaskPartDto[]): string {
+  const others = endedOthers(t, parts);
+  if (!others.length) return parts.length > 1 ? `All ${parts.length} PRs merged.` : "The PR merged.";
+  const declined = others.filter((r) => r.state === "declined");
+  const mains = parts.filter((p) => p.state !== "abandoned").length;
+  const head = declined.length
+    ? `The main ${mains > 1 ? "PRs" : "PR"} merged. The ${listText([...new Set(declined.map(prName))])} ${declined.length > 1 ? "PRs were" : "PR was"} declined.`
+    : "All PRs merged.";
+  // The newest part with a merged PR of the submodule tells where the pin is.
+  const last = new Map(others.filter((r) => r.role === "submodule" && r.state === "merged").map((r) => [r.taskRepo, r]));
+  const pins = [...last.values()]
+    .filter((r) => r.pointer !== "merged_commit")
+    .map((r) => {
+      const path = r.path ?? r.repo;
+      const up = t.repos
+        .filter((x) => x.role === "submodule" && x.path && path.startsWith(`${x.path}/`))
+        .sort((a, b) => b.depth - a.depth)[0];
+      return { name: up?.path ? path.slice(up.path.length + 1) : path, parent: up ? repoName(up) : `${t.project}/${t.repo}` };
+    });
+  const texts = [...Map.groupBy(pins, (x) => x.parent)].map(([parent, list]) => {
+    const one = list.length === 1;
+    return ` The app did not move the ${one ? "pin" : "pins"} of ${listText(list.map((x) => x.name))} in ${parent}. Move ${one ? "it" : "them"} in a new PR when ${parent} needs ${one ? "this change" : "these changes"}.`;
+  });
+  return `${head}${texts.join("")}`;
+}
+
 // repos: the repositories with work that no commit holds. null: none. next: what the user can click. A push sends commits only, an update
 // moves that work, and Close keeps the folders.
 const LOOSE = {
@@ -2633,8 +2698,8 @@ export function questionPart(
 
 // spec.md section 6.20.13, the default focus, first match: the part of the reason; the part of the first wait, which the Tasks row names
 // too; a part whose lower part merged or whose base moved; the part that the runner builds; the first part that waits for a review. Then
-// the first part that is not merged or dropped, then the first part. The spec part (ord 0) comes first
-// (spec-pr-path.md section 4.3).
+// the first part that is not merged or dropped, then the merged part whose other repositories go on, then the first part. The spec part
+// (ord 0) comes first (spec-pr-path.md section 4.3).
 export function defaultFocus(t: TaskDto): TaskPartDto | null {
   const parts = t.parts;
   const b = blockedPart(t);
@@ -2647,6 +2712,7 @@ export function defaultFocus(t: TaskDto): TaskPartDto | null {
     (p) => p.state === "implementing",
     (p) => p.state === "pr_open" || p.state === "changes_requested",
     (p) => !FINAL.has(p.state),
+    (p) => goesOn(t, p),
   ];
   for (const f of tests) {
     const hit = parts.find(f);
@@ -2762,8 +2828,11 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       const ci = state === "failed" ? " A build failed." : state === "running" ? " A build runs." : "";
       return { text: `Approved.${ci} Waits for the merge.`, actor: "The merger", action: goPr };
     }
-    case "merged":
-      return { text: "Merged.", actor: "No one", action: null };
+    case "merged": {
+      if (!goesOn(t, p)) return { text: "Merged.", actor: "No one", action: null };
+      const { text, primary, needsYou } = otherWait(t, p);
+      return { text: `The main PR merged. ${text}`, actor: needsYou ? "You" : "Reviewers", action: primary };
+    }
     case "declined":
       return { text: p.adopted ? "Declined outside the app." : "Declined.", actor: "You", action: drop };
     case "abandoned":
@@ -2820,6 +2889,7 @@ export function subtaskRows(t: TaskDto, o: SubOpts): SubRow[] {
 export function parentHint(t: TaskDto, tracker: string): string | null {
   const parts = codeParts(t);
   if (!parts.length || !parts.every((p) => FINAL.has(p.state)) || !parts.some((p) => p.state === "merged")) return null;
+  if (parts.some((p) => goesOn(t, p))) return null;
   return `All sub-tasks merged. ${tracker} says ${t.issueStatus ?? "an unknown status"} for ${t.key}.`;
 }
 
@@ -3104,7 +3174,15 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     case "merged":
     case "abandoned":
       if (goesOn(t, p)) return withExtra(taskView({ ...narrow, state: "ready" }, own));
-      return { ...base, status: `${name}: ${p.state === "merged" ? "merged" : "dropped"}.`, primary: null, more: extra, screen: "pr" };
+      return {
+        ...base,
+        status: `${name}: ${
+          endedOthers(t, [p]).length ? endText(t, [p]).replace(/^./, (x) => x.toLowerCase()) : p.state === "merged" ? "merged." : "dropped."
+        }`,
+        primary: null,
+        more: extra,
+        screen: "pr",
+      };
     case "declined":
       return {
         ...base,

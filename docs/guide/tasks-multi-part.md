@@ -201,11 +201,26 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 - Each description links the other pull requests.
 - Before the send, each row shows "Not pushed" or "Pushed, no PR yet". "Push not confirmed" means that the app ended during the push, so the branch can be on the server. "PR not confirmed" means that the app ended while it opened the pull request. After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
 - When a repository changes for the first time after the main pull request opened, the button says "Push and open the PR for PROJ/lib…". The dialog then shows only that repository. Open its pull request first, then push the main repository. When a submodule with a declined pull request has new commits, the main repository waits. Open that pull request again first.
-- The button also shows after the main pull request merged, for another repository that you added to the task. The task ends after you open that pull request. A submodule gets no button then, because the merged pull request cannot take its new pin. Its commits stay on this computer.
+- After the main pull request merged, the button also shows for each other repository. See [After the main pull request merged](#after-the-main-pull-request-merged).
 - A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request. When a new try cannot help yet, the row has no "Try again" and says what you must do first.
 - To get the texts before you open the dialog, turn on "Write the PR texts when the build ends" in Settings, Task defaults.
 
 ![The dialog that pushes and opens the pull requests of a repository and its submodule, with a title and a description of Claude in each row, and the reviewers of each row](../screenshots/task-repos-prs.webp)
+
+### After the main pull request merged
+
+The task goes on until the pull request of each other repository merges or is declined. This is the same for a submodule and for a repository that you added. The task then ends by itself. Finish an open checklist first.
+
+| The view says | What you do |
+|---|---|
+| "The main PR merged. PROJ/lib has commits and no PR yet." | Click "Push and open the PR for PROJ/lib…". |
+| "The main PR merged. PROJ/lib has new commits that are not on the server yet." | Click "Push to <branch>". The app pushes nothing to the main repository. |
+| "The main PR merged. Waiting for the PROJ/lib PR." | Nothing, or click "Go to PROJ/lib #8" to see the pull request. The task list says "Waiting for review". |
+
+- Answer and fix the comments of that pull request on its own page. The task takes no comments after the main pull request merged.
+- A submodule change does not reach the main repository by itself, because the merged pull request cannot take a new pin. The view says so. At the end, it says "The app did not move the pin of lib in PROJ/app." Move the pin in a new pull request when the main repository needs the change.
+- A declined pull request of another repository does not hold the task. The view says "Done. The main PR merged. The PROJ/lib PR was declined."
+- When the base branch of the other repository changed before its pull request opened, the app cannot open it. The message after the click gives the steps to do it by hand.
 
 ### When a submodule pull request merges
 

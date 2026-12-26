@@ -484,7 +484,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 
 ## 12. After the main PR merged, and the rest of the wave
 
-Status: design of 2026-12-25 against 730bbb1a. The user answered the questions of section 12.10 on 2026-12-26, all as recommended. WAR-4b and WAR-7S (server) are built. WAR-7W (web and docs) and WAR-6 are not built.
+Status: design of 2026-12-25 against 730bbb1a. The user answered the questions of section 12.10 on 2026-12-26, all as recommended. WAR-4b, WAR-7S (server), and WAR-7W (web and docs) are built. WAR-6 is not built.
 
 ### 12.1 What is true today (730bbb1a)
 
@@ -610,11 +610,18 @@ Decisions of the build:
 - Each push goes through `send` in `pr.ts`. It refuses the main row when the part is merged or the stored main PR is merged. So a merge while the app prepares the push also stops it.
 - A changed base branch of a repository stops only a click that names this repository.
 - `PrDetail.task` is null after the main PR ended (`commentPart` in `task-pr.ts`), because the PR page hides Fix while it names a task. The line of the task on the PR page stays.
-- Until WAR-7W, the Task view shows the waits of section 12.3 with older sentences.
 
 **WAR-7W**
 - Tests: `tasks-model.test.ts` has each sentence of 12.3, for one part and for sub-tasks. Run `names.test.ts`.
 - Risk: the list and the Task view disagree. Both must read `partWait`.
+- Status: built on 2026-12-26.
+
+Decisions of the build:
+- The sentence of another base branch (gap 3) stays the answer to the click on "Push and open the PR for PROJ/lib…". The page does not know it before the click, because a merged part sends no bases.
+- The pin sentence shows only when the pin was not moved (`pointer` is not `merged_commit`). A nested submodule names its own parent.
+- The detail line leads to the PR page for comments. The sentences of section 12.3 stay as they are.
+- The row of a merged part in the list of parts shows the same sentence and the same button. The hint "All sub-tasks merged" waits for the last PR.
+- Without a wait, the default focus takes the merged part whose other repositories go on.
 
 **WAR-4b**
 - Tests: `repo-ask.test.ts` asks from a message, a comment, and a build fix. It covers Add, refuse, merge, decline, Close, Reopen, and a restart.

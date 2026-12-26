@@ -39,7 +39,7 @@ import {
   type TaskBlocked,
   taskProfileId,
 } from "../../src/shared/task";
-import { phaseRow, type RowPhase, rowPhase } from "../../src/shared/task-status";
+import { otherState, phaseRow, type RowPhase, rowPhase } from "../../src/shared/task-status";
 import { COMMAND_HOLD, CommandProposalForm } from "../../src/web/tasks/CommandProposal";
 import { LogTab } from "../../src/web/tasks/LogTab";
 import {
@@ -1961,6 +1961,119 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     expect(shape(view(multi(two, READY_OPEN)))).toMatchObject({
       status: "PROJ/lib and PROJ/other have commits and no PR yet. Open their PRs first. Then push the other new commits.",
       primary: "Push and open 2 PRs…",
+    });
+  });
+
+  // add-repo.md section 12.3. sub: the merged part belongs to a task with sub-tasks.
+  describe("after the main PR merged (add-repo.md section 12.3)", () => {
+    const NEXT = "c".repeat(40);
+    const main = { ...opened(MAIN, 101), state: "merged" as const };
+    const added = { ...LIB, role: "added" as const, path: null };
+    const end = (r: TaskPrDto, state: "merged" | "declined"): TaskPrDto => ({ ...opened(r, 8), state });
+    const COMMENTS = "Open the page of the PROJ/lib PR to answer or fix its comments.";
+    const one = (prs: TaskPrDto[], o: Partial<TaskDto> = {}) =>
+      multi([...prs, main], { state: "ready", parts: [part({ ...PR_PART, state: "merged", prState: "MERGED" })], ...o });
+    const subs = (prs: TaskPrDto[], parts: TaskPartDto[] = []) =>
+      subTask([p12({ state: "merged" }), p13({ state: "merged", remotePr: 101 }), ...parts], {
+        state: "ready",
+        repos: REPOS,
+        prs: [...prs, main].map((r) => ({ ...r, part: 13 })),
+      });
+    const go = (r: TaskPrDto, n = 8) => ({ kind: "go-pr" as const, label: `Go to PROJ/${r.repo} #${n}`, pr: n + 1000 });
+    const NO_PIN = " PROJ/repo does not get this change by itself.";
+    const waits: [string, TaskPrDto, string, unknown, string | null][] = [
+      ["late", LIB, "PROJ/lib has commits and no PR yet.", { kind: "open-pr", label: "Push and open the PR for PROJ/lib…" }, null],
+      [
+        "ahead",
+        { ...opened(LIB, 8), head: NEXT },
+        "PROJ/lib has new commits that are not on the server yet.",
+        { kind: "push", label: `Push to ${LIB.branch}` },
+        COMMENTS,
+      ],
+      ["open", opened(LIB, 8), "Waiting for the PROJ/lib PR.", go(LIB), COMMENTS],
+    ];
+
+    test("each wait: its sentence and its main button, for one part and for sub-tasks, and the list says the same", () => {
+      for (const [state, row, text, primary, detail] of waits)
+        for (const role of ["submodule", "added"] as const) {
+          const r = { ...row, role };
+          expect<string>(otherState(r)).toBe(state);
+          const sentence = `main PR merged. ${text}${role === "submodule" && state !== "open" ? NO_PIN : ""}`;
+          const v = view(one([r]));
+          expect([v.status, v.primary, v.detail]).toEqual([`The ${sentence}`, primary as TaskView["primary"], detail]);
+          const t = subs([r]);
+          // The default focus is the part that waits, not the first merged one.
+          const s = subtaskView(t, null, SUB_OPTS);
+          expect([s.status, s.primary, s.detail]).toEqual([`ABC-13 (2 of 2): the ${sentence}`, primary as TaskView["primary"], detail]);
+          const line = subtaskRows(t, SUB_OPTS).find((x) => x.part?.id === 13);
+          expect([line?.text, line?.actor, line?.action]).toEqual([
+            `The ${sentence}`,
+            state === "open" ? "Reviewers" : "You",
+            primary as TaskView["primary"],
+          ]);
+          expect(parentHint(t, "Tracker")).toBeNull();
+        }
+    });
+
+    test("several repositories: a count, each open PR has its button, and only a submodule leaves PROJ/repo behind", () => {
+      const tools = prRow({ taskRepo: 6, repo: "tools", role: "added" });
+      const late = view(one([LIB, tools]));
+      expect([late.status, late.primary?.label]).toEqual([
+        "The main PR merged. PROJ/lib and PROJ/tools have commits and no PR yet. PROJ/repo does not get the changes of PROJ/lib by itself.",
+        "Push and open 2 PRs…",
+      ]);
+      const mixed = view(one([LIB, opened(tools, 9)]));
+      expect(mixed.detail).toBe("Open the page of the PROJ/tools PR to answer or fix its comments.");
+      expect(mixed.more.map((a) => a.label)).toEqual(["Show the diff", "Go to PROJ/tools #9", "Close the task"]);
+      const open = view(one([opened(LIB, 8), opened(tools, 9)]));
+      expect([open.status, open.primary, open.detail]).toEqual([
+        "The main PR merged. Waiting for the PROJ/lib and PROJ/tools PRs.",
+        go(LIB),
+        "Open the pages of the PROJ/lib and PROJ/tools PRs to answer or fix their comments.",
+      ]);
+      expect(open.more).toEqual([{ kind: "show-diff", label: "Show the diff" }, go(tools, 9), { kind: "close", label: "Close the task" }]);
+      // A failed opening keeps its reason.
+      expect(view(one([{ ...LIB, state: "failed", error: "The token cannot push." }])).detail).toBe("The token cannot push.");
+    });
+
+    test("the end: each sentence, for one part and for sub-tasks, and Close", () => {
+      const PIN = " The app did not move the pin of lib in PROJ/repo. Move it in a new PR when PROJ/repo needs this change.";
+      const cases: [TaskPrDto[], string][] = [
+        [[end(added, "merged")], "All PRs merged."],
+        [[end(LIB, "merged")], `All PRs merged.${PIN}`],
+        [[{ ...end(LIB, "merged"), pointer: "merged_commit" }], "All PRs merged."],
+        [[end(added, "declined")], "The main PR merged. The PROJ/lib PR was declined."],
+        [[end(LIB, "declined")], "The main PR merged. The PROJ/lib PR was declined."],
+        [[{ ...LIB, same: true }], "The PR merged."],
+      ];
+      for (const [prs, text] of cases) {
+        for (const state of ["ready", "done"] as const)
+          expect(shape(view(one(prs, { state })))).toMatchObject({ status: `Done. ${text}`, primary: "Close the task", screen: "end" });
+        const t = subs(prs);
+        const own = text === "The PR merged." ? "merged." : text.replace(/^./, (x) => x.toLowerCase());
+        expect(subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS).status).toBe(`ABC-13 (2 of 2): ${own}`);
+        expect(subtaskView({ ...t, state: "done" }, null, SUB_OPTS).status).toBe(
+          `Done. ${text === "The PR merged." ? "All 2 PRs merged." : text.replace("main PR ", "main PRs ")}`,
+        );
+      }
+    });
+
+    test("the end: a nested submodule names its own parent, and two submodules share one sentence", () => {
+      const deep = end(prRow({ taskRepo: 7, repo: "deep", path: "lib/deep" }), "merged");
+      const tools = end(prRow({ taskRepo: 8, repo: "tools" }), "merged");
+      expect(view(one([deep], { state: "done" })).status).toBe(
+        "Done. All PRs merged. The app did not move the pin of deep in PROJ/lib. Move it in a new PR when PROJ/lib needs this change.",
+      );
+      expect(view(one([end(LIB, "merged"), tools], { state: "done" })).status).toBe(
+        "Done. All PRs merged. The app did not move the pins of lib and tools in PROJ/repo. Move them in a new PR when PROJ/repo needs these changes.",
+      );
+    });
+
+    test("an open checklist keeps the end text before its steps", () => {
+      const external = [{ id: 1, text: "Tell the team", origin: "plan", state: "open", reason: null, doneAt: null }] as never;
+      expect(view(one([end(added, "declined")], { external })).status).toBe(
+        "The main PR merged. The PROJ/lib PR was declined. Finish your checklist: 1 step is open.",
+      );
     });
   });
 

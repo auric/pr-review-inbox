@@ -492,7 +492,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       });
     if (!r.part) return;
     setFocusId(r.part.id);
-    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update" || a.kind === "skip") return run(a.kind, r.part);
+    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update" || a.kind === "skip") return run(a.kind, r.part, a.pr);
     return partAction(a.kind, r.part);
   };
 
@@ -733,6 +733,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "go-pr": {
         const at = target?.comments?.find((c) => c.pr === pr);
         if (at) return onPr({ project: at.project, repo: at.repo, id: at.prId });
+        // A merged part has no comments here, and its button names the PR of another repository.
+        const other = pr === undefined ? undefined : partRows(t, target).find((x) => x.pr === pr);
+        if (other?.remotePr) return onPr({ project: other.project, repo: other.repo, id: other.remotePr });
         if (subs && target?.remotePr) return onPr({ project: t.project, repo: t.repo, id: target.remotePr });
         const p = [...t.parts].reverse().find((x) => x.remotePr !== null);
         if (p?.remotePr) return onPr({ project: t.project, repo: t.repo, id: p.remotePr });

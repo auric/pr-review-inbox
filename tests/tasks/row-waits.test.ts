@@ -514,8 +514,14 @@ describe("a late repository without a PR", () => {
         const m = setup("ready", plan, [{ state: "merged", pr: { unpushed: true } }]);
         m.db.query("UPDATE pull_request SET state = 'MERGED'").run();
         expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+        // Each state of the other repository: look() proves that the list and the Task view agree, and the sentence names the wait.
+        const says = () => {
+          const d = taskDto(m.db, m.row());
+          return (partsPlan(d) ? subtaskView(d, null, OPTS) : taskView(d, OPTS)).status;
+        };
         const tools = late(m, "tools", { role, state: "failed" });
         expect(m.look()).toEqual(ONE);
+        expect(says()).toContain("main PR merged. PROJ/tools has commits and no PR yet.");
         expect(label(m)).toBe("Push and open the PR for PROJ/tools…");
         const set = (state: string, pushed = NEW) =>
           m.db
@@ -523,12 +529,19 @@ describe("a late repository without a PR", () => {
             .run({ state, pushed, tools });
         set("pr_open", HEAD);
         expect(m.look()).toEqual(["Needs you: push the new commits", true, "push"]);
+        expect(says()).toContain("main PR merged. PROJ/tools has new commits that are not on the server yet.");
         set("pr_open");
         expect(m.look()).toEqual(["Waiting for review", false, "go-pr"]);
+        expect(says()).toContain("main PR merged. Waiting for the PROJ/tools PR.");
+        expect(label(m)).toBe("Go to PROJ/tools #9");
         for (const end of ["merged", "declined"]) {
           set(end);
           expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+          expect(says()).toMatch(end === "merged" ? /all PRs merged\./i : /main PR merged\. The PROJ\/tools PR was declined\.$/);
         }
+        m.db.query("UPDATE task_pr SET state = 'changed', head = base_commit, remote_pr = NULL WHERE task_repo = $tools").run({ tools });
+        expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+        expect(says()).toMatch(/merged\.$/);
       }
     // The next part builds, and the added repository of the merged part still has its button.
     const next = setup("implementing", "parts", [{ state: "merged", pr: {} }, { state: "implementing" }]);

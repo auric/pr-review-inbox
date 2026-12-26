@@ -1261,6 +1261,7 @@ describe("a repository that changes for the first time after the main PR opened 
       endPr(s.db, "lib", "merged");
       expect(syncParts(s.db, [])).toEqual([s.task]);
       expect([s.t().state, s.t().closed_from]).toEqual(["done", null]);
+      expect(taskView(now(), OPTS).status).toBe("Done. All PRs merged.");
     },
     SLOW,
   );
@@ -1317,6 +1318,9 @@ describe("a repository that changes for the first time after the main PR opened 
       expect([syncParts(s.db, []), s.t().state]).toEqual([[], "ready"]);
       endPr(s.db, "other", "merged");
       expect([syncParts(s.db, []), s.t().state]).toEqual([[s.task], "done"]);
+      expect(taskView(dto(s), OPTS).status).toBe(
+        "Done. All PRs merged. The app did not move the pins of lib and other in PROJ/app. Move them in a new PR when PROJ/app needs these changes.",
+      );
     },
     SLOW,
   );
@@ -1362,6 +1366,7 @@ describe("a repository that changes for the first time after the main PR opened 
       expect([syncParts(s.db, []), s.t().state]).toEqual([[], "ready"]);
       endPr(s.db, "lib", "declined");
       expect([syncParts(s.db, []), s.t().state]).toEqual([[s.task], "done"]);
+      expect(taskView(dto(s), OPTS).status).toBe("Done. The main PR merged. The PROJ/lib PR was declined.");
       // The task is done, so an open again changes nothing.
       endPr(s.db, "lib", "pr_open");
       expect([syncParts(s.db, []), s.t().state]).toEqual([[], "done"]);
