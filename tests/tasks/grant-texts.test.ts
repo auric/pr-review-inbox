@@ -4,11 +4,13 @@
 // The texts of the PR grant (docs/plans/review-v2/spec.md section 6.38): the mark of a PR that the app opened by itself and its notice
 // (AC-PRG122), and the reasons that name the cause of an incomplete, failed, or stopped own review (AC-PRG123) and the decisions (AC-PRG124).
 import { afterEach, expect, test } from "bun:test";
+import { ForgeError } from "../../src/server/bitbucket/client";
 import { createGrant } from "../../src/server/tasks/grant";
 import { claimTaskEvents } from "../../src/server/tasks/notify";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { grantHoldOf, setPrGrant, taskDto } from "../../src/server/tasks/tasks";
-import { cleanup, multiTask, NO_COVERAGE, SLOW, until } from "./update-fixture";
+import { key, type Reply } from "../support/fake-bitbucket";
+import { BRANCH, cleanup, multiTask, NO_COVERAGE, SLOW, until } from "./update-fixture";
 
 console.log(`grant-texts.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/grant", import.meta.dir)}`);
 
@@ -27,6 +29,8 @@ async function reviewed() {
   await s.loop.idle(s.task);
   expect(s.part().state).toBe("self_reviewed");
   let broken: string | null = null;
+  let lost: string | null = null;
+  let onUpdate = () => {};
   const prs = createPrOpener({
     review: s.jobs,
     settings: {
@@ -36,8 +40,16 @@ async function reviewed() {
         return (
           p && {
             ...p,
-            createPullRequest: (project: string, repo: string, input: Parameters<typeof p.createPullRequest>[2]) =>
-              repo === broken ? Promise.reject(new Error("The server is down.")) : p.createPullRequest(project, repo, input),
+            createPullRequest: async (project: string, repo: string, input: Parameters<typeof p.createPullRequest>[2]) => {
+              if (repo === broken) throw new ForgeError("forbidden", "pull-requests", 403);
+              const res = await p.createPullRequest(project, repo, input);
+              if (repo === lost) throw new ForgeError("timeout", "pull-requests");
+              return res;
+            },
+            updatePullRequest: (...a: Parameters<typeof p.updatePullRequest>) => {
+              onUpdate();
+              return p.updatePullRequest(...a);
+            },
           }
         );
       },
@@ -53,7 +65,11 @@ async function reviewed() {
   s.live.onTasks((ids) => {
     for (const id of ids) grant.check(id);
   });
-  return { s, prs, breakCreate: (repo: string | null) => (broken = repo), poke: () => s.live.broadcast("changed", { tasks: [s.task] }) };
+  const breakCreate = (repo: string | null, answer: string | null = null) => {
+    broken = repo;
+    lost = answer;
+  };
+  return { s, prs, breakCreate, onUpdate: (f: () => void) => (onUpdate = f), poke: () => s.live.broadcast("changed", { tasks: [s.task] }) };
 }
 
 const marked = (s: S) => taskDto(s.db, s.t()).prs.flatMap((r) => (r.appOpened ? [r.repo] : []));
@@ -64,11 +80,19 @@ const seen = (s: S, repo: string, at: number | null) =>
 test(
   "AC-PRG122: a PR that the app opened by itself keeps its mark until the user opens the PR, and the notice says to read the texts",
   async () => {
-    const { s, poke } = await reviewed();
+    const { s, poke, onUpdate } = await reviewed();
     expect(marked(s)).toEqual([]);
+    // The app can end after the last create, when it writes the links.
+    let during: string[] | undefined;
+    onUpdate(() => (during ??= marked(s)));
     poke();
-    await until(() => marked(s).length > 0);
-    expect(marked(s)).toEqual(["lib", "app"]);
+    await until(() => marked(s).length > 1);
+    await until(() => during !== undefined);
+    expect([during, marked(s)]).toEqual([
+      ["lib", "app"],
+      ["lib", "app"],
+    ]);
+    await until(() => s.db.query("SELECT 1 FROM task_event").get() !== null);
     expect(texts(s)).toEqual(["The app opened the 2 PRs of part 1 of 1. Read their texts."]);
     // A visit from before the opening does not count.
     seen(s, "lib", 1);
@@ -87,13 +111,38 @@ test(
     const { s, prs, poke, breakCreate } = await reviewed();
     breakCreate("app");
     poke();
-    await until(() => marked(s).length > 0);
+    await until(() => taskDto(s.db, s.t()).prs.some((r) => r.error !== null));
+    await prs.idle(s.task);
     expect(marked(s)).toEqual(["lib"]);
     breakCreate(null);
     const rows = taskDto(s.db, s.t()).prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] as string[] }));
     expect((await prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows })).status).toBe(202);
     await prs.idle(s.task);
     expect([s.part().state, marked(s)]).toEqual(["pr_open", ["lib"]]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG122: the click that finds the PR of a create without an answer gives it the mark, and not to the PR of a person",
+  async () => {
+    const { s, prs, poke, breakCreate } = await reviewed();
+    // The server refuses the PR of lib, and it opens the PR of app without an answer.
+    breakCreate("lib", "app");
+    poke();
+    await until(() => taskDto(s.db, s.t()).prs.every((r) => r.error !== null));
+    await prs.idle(s.task);
+    expect([marked(s), s.m.forges.app?.prs.size, s.m.forges.lib?.prs.size]).toEqual([[], 1, 0]);
+    breakCreate(null);
+    const path = "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests";
+    const body = JSON.stringify({ title: "Mine", fromRef: { id: `refs/heads/${BRANCH}` }, toRef: { id: "refs/heads/main" } });
+    await (s.fake.routes[key("POST", path)] as (r: Request) => Promise<Reply>)(
+      new Request(`${s.fake.url}${path}`, { method: "POST", body }),
+    );
+    const rows = taskDto(s.db, s.t()).prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] as string[] }));
+    expect((await prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows })).status).toBe(202);
+    await prs.idle(s.task);
+    expect([s.part().state, marked(s), s.m.forges.app?.prs.size, s.m.forges.lib?.prs.size]).toEqual(["pr_open", ["app"], 1, 1]);
   },
   SLOW,
 );

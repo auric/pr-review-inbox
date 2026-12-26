@@ -59,9 +59,6 @@ const Q = {
   // The newest own review of one repository at one head, whatever its end.
   lastReview: `SELECT r.status, r.error_text AS error FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part
     AND s.kind = 'review' AND s.item = 'review' AND r.idem_key LIKE $key ORDER BY s.id DESC LIMIT 1`,
-  // AC-PRG122.
-  byApp: `UPDATE task_step SET detail_json = json_set(detail_json, '$.byApp', json('true'))
-    WHERE part = $part AND kind = 'pr' AND state = 'ok'`,
   // An item that the user accepted, posted, or discarded is not new.
   points: "SELECT payload_json FROM review_item WHERE run = $run AND kind = 'finding' AND status = 'new' ORDER BY id",
   questions:
@@ -370,8 +367,6 @@ export function createGrant(deps: GrantDeps) {
     if ("error" in r)
       return holds() && !db.query(Q.tried).get({ part: partId }) ? { text: `The app did not open the PR. ${noUrl(r.error)}` } : "again";
     await prs.idle(id);
-    // AC-PRG122. G4 let no opening run before this one, so each PR of the part is of this opening.
-    if (db.query(Q.byApp).run({ part: partId }).changes) deps.live.broadcast("changed", { tasks: [id] });
     const part = db.query(Q.part).get({ part: partId, task: id }) as Part;
     if (part.remote_pr === null) return "again";
     // The main PR is the last one, so a row without a PR failed.

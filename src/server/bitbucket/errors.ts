@@ -20,6 +20,10 @@ export class NotReviewer extends Error {
   }
 }
 
+// true: the server can have taken the write. client.ts: a timeout, a network error, a 5xx, or a 2xx with a bad body can follow it.
+export const unknownOutcome = (e: ForgeError) =>
+  e.kind === "timeout" || e.kind === "network" || e.kind === "shape" || (e.status ?? 0) >= 500;
+
 export type WriteAction = "create" | "update";
 export type WriteProblem = { sentence: string; button: "Try again" | "Open settings" };
 

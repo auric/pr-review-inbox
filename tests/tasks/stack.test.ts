@@ -698,6 +698,32 @@ describe("Push and move when the PR on the server is not as the app shows it", (
     SLOW,
   );
 
+  test(
+    "AC-PRG128: the PR of a create whose answer got lost: the next click takes it and does not open the declined one",
+    async () => {
+      const { s, pr } = await declined();
+      const url = `${s.w.path}/pull-requests`;
+      const keys = [key("POST", `${url}/${pr.id}/reopen`), key("POST", url), key("GET", url)] as const;
+      const real = keys.map((k) => s.fake.routes[k]);
+      const busy = { status: 503, body: { errors: [{ message: "Busy" }] } };
+      s.fake.routes[keys[0]] = busy;
+      s.fake.routes[keys[1]] = async (req) => {
+        await (real[1] as (req: Request) => Promise<Reply>)(req);
+        s.fake.routes[keys[2]] = busy;
+        return busy;
+      };
+      expect((await s.prs.move(s.db, s.task, s.pB, version(s))).status).toBe(502);
+      keys.forEach((k, i) => {
+        s.fake.routes[k] = real[i] as NonNullable<(typeof real)[number]>;
+      });
+      expect((await s.prs.move(s.db, s.task, s.pB, version(s))).status).toBe(202);
+      const open = ofB(s).filter((x) => x[1] === "OPEN");
+      expect(open).toEqual([[s.part(s.pB).remote_pr as number, "OPEN", "refs/heads/main"]]);
+      expect([pr.state, s.part(s.pB).state]).toEqual(["DECLINED", "pr_open"]);
+    },
+    SLOW,
+  );
+
   for (const how of ["open", "declined"])
     test(
       `AC-PRG117: a Stop while the app reads the ${how} PR writes nothing`,

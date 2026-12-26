@@ -461,6 +461,36 @@ describe("the PR grant (spec.md section 6.38)", () => {
   );
 
   test(
+    "a colleague opens and declines a PR while the app reads the branches before its create: the grant opens no second one (AC-PRG119)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const path = "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests";
+      const real = s.jobs.taskRemote;
+      let id = 0;
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (!id && opening(s).includes("push:PROJ/app:ok")) {
+          const body = JSON.stringify({ title: "Mine", fromRef: { id: `refs/heads/${BRANCH}` }, toRef: { id: "refs/heads/main" } });
+          const post = s.fake.routes[key("POST", path)] as (req: Request) => Promise<Reply>;
+          await post(new Request(`${s.fake.url}${path}`, { method: "POST", body }));
+          const pr = [...(s.m.forges.lib?.prs.values() ?? [])][0] as { id: number; state: string };
+          pr.state = "DECLINED";
+          id = pr.id;
+        }
+        return real(p, r);
+      }) as typeof real;
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).includes("push:PROJ/lib:failed") || s.part().state === "pr_open");
+      expect([...(s.m.forges.lib?.prs.values() ?? [])].map((x) => x.id)).toEqual([id]);
+      expect(rowOf(s, "lib")?.error).toBe(
+        `PR #${id} of PROJ/lib has this commit and is declined. Open it again on Bitbucket, then try again.`,
+      );
+    },
+    SLOW,
+  );
+
+  test(
     "somebody deleted the pushed branch: the grant waits, and the click pushes it again as a new branch (AC-PRG77)",
     async () => {
       const s = await reviewed(await multiTask({ forge: true }));

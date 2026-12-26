@@ -6,6 +6,10 @@
 - Builds: when one build gets green and another one fails at nearly the same time, the page names the build that is red now. Before, it could name the old one.
 - Builds: when more builds failed than the app lists, the text says how many are not listed. The app now also finds a failed build among up to 100 builds of a commit. Before, it read 25.
 - Build a Jira task: a failed build that you start again and that fails again no longer notifies you a second time.
+- Build a Jira task: the app opens no second pull request beside an open one from the same branch into another branch. The message says how to go on.
+- Build a Jira task: the app opens no empty pull request after a colleague added a commit and merged the branch. A merge into another branch no longer stops the pull request.
+- Build a Jira task: after a lost answer of the server, "Push and move" takes the pull request that it opened and leaves no second one.
+- Build a Jira task: a push that arrives late no longer looks like a push of somebody else.
 - Esc closes the run log also right after it opens. Before, Esc could close the talk behind the log, and the log stayed open.
 - Build a Jira task: Claude can now ask for another repository while the pull request is open. This works from your message, from a run on the comments, and from a build fix. After "Add the repository", the run starts again, and the new repository gets its own pull request button.
 - Build a Jira task: Claude can change files and then ask a question or ask to run a command. The app now checks and commits these files also when the next run changes nothing more. Before, they stayed in the folder of the task.

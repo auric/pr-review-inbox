@@ -620,7 +620,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     const post = s.fake.routes[key("POST", PRS(repo))] as (req: Request) => Promise<Reply>;
     const body = JSON.stringify({ title: "By hand", fromRef: { id: REF }, toRef: { id: "refs/heads/main" } });
     await post(new Request(`${s.fake.url}${PRS(repo)}`, { method: "POST", body }));
-    return [...(s.m.forges[repo]?.prs.values() ?? [])].at(-1) as { id: number; state: string };
+    return [...(s.m.forges[repo]?.prs.values() ?? [])].at(-1) as { id: number; state: string; toRef: object };
   };
   const squash = async (r: { remote: string; env: Record<string, string> }) => {
     const c = await g(r, "commit-tree", `${REF}^{tree}`, "-p", "refs/heads/main", "-m", "Squash");
@@ -731,6 +731,114 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
       expect((await click(["lib"])).status).toBe(202);
       expect([rowOf(dto(s), "lib").state, openPrs(s, "lib")]).toEqual(["pr_open", 1]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG126: an open PR of the branch into another target gets no second PR beside it, and the way on works",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = block(s, "app");
+      await click(["lib", "app"]);
+      free();
+      const other = await byHand(s, "app");
+      Object.assign(other, { toRef: { ...other.toRef, id: "refs/heads/release", displayId: "release" } });
+      const error = `PR #${other.id} of PROJ/app is open from the same branch into release, so the app opened no PR into main. Change its target to main on Bitbucket, or open a PR into main there. Then try again.`;
+      for (const grant of [undefined, grantOf(s)]) {
+        expect((await click(["app"], grant)).status).toBe(202);
+        expect([rowOf(dto(s), "app").error, openPrs(s, "app")]).toEqual([error, 1]);
+      }
+      // Both PRs are on purpose: the app takes the one into its target, and it does not matter which one is newer.
+      const mine = await byHand(s, "app");
+      expect((await click(["app"])).status).toBe(202);
+      expect([rowOf(dto(s), "app").remotePr, openPrs(s, "app")]).toEqual([mine.id, 2]);
+    },
+    SLOW,
+  );
+
+  // Each push fails before the server takes it. The returned function brings the pushes to the server.
+  const holdPush = () => {
+    const spawn = Bun.spawn;
+    const late: [string[], Record<string, string> | undefined][] = [];
+    (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: { env?: Record<string, string> }) => {
+      const real = spawn as (a: unknown, b: unknown) => unknown;
+      if (cmd[0] !== "git" || !cmd.includes("push")) return real(cmd, o);
+      late.push([cmd, o.env]);
+      return real(["git", "--git-dir=no-such-folder", "push"], o);
+    }) as unknown;
+    return () => {
+      (Bun as { spawn: unknown }).spawn = spawn;
+      for (const [cmd, env] of late) Bun.spawnSync(cmd, { env, timeout: 30_000 });
+    };
+  };
+
+  test(
+    "AC-PRG127: a push that arrives after the app read the branch stays a commit of the app",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      const first = holdPush();
+      await click(["lib"]).finally(first);
+      expect([rowOf(dto(s), "lib").pushed, await g(s.m.lib, "rev-parse", REF)]).toEqual([null, rowOf(dto(s), "lib").head]);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      expect((await click(["lib", "app"])).status).toBe(202);
+      expect(dto(s).prs.map((r) => r.state)).toEqual(["pr_open", "pr_open"]);
+
+      await update(s);
+      const second = holdPush();
+      expect((await push().finally(second)).status).toBe(502);
+      expect((await undo(s)).status).toBe(200);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect(await push()).toMatchObject({
+        status: 409,
+        error: `The app pushed a commit to ${BRANCH} of PROJ/lib that the task does not have now. "Undo the update" can be the cause. Get that commit first.`,
+      });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG127: a push that did not arrive makes no deleted branch: an old PR of the same branch does not stop the next click",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      await g(s.m.lib, "update-ref", REF, "refs/heads/main");
+      (await byHand(s, "lib")).state = "MERGED";
+      await g(s.m.lib, "update-ref", "-d", REF);
+      const back = failPush(false);
+      await click(["lib"]).finally(back);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "failed", pushed: null });
+      expect((await click(["lib"])).status).toBe(202);
+      expect(rowOf(dto(s), "lib").state).toBe("pr_open");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG129: no empty PR after a colleague added a commit and merged the branch, and a merge into another branch stops nothing",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = [block(s, "app"), block(s, "lib")];
+      await click(["lib", "app"]);
+      for (const f of free) f();
+      await remoteCommit(s.m.app, BRANCH, { "src/review.ts": "export const r = 1;\n" });
+      const app = await byHand(s, "app");
+      await squash(s.m.app);
+      app.state = "MERGED";
+      const lib = await byHand(s, "lib");
+      Object.assign(lib, { state: "MERGED", toRef: { ...lib.toRef, id: "refs/heads/release", displayId: "release" } });
+      expect((await click(["lib", "app"])).status).toBe(202);
+      expect(dto(s).prs.map((r) => [r.state, r.error])).toEqual([
+        ["pr_open", null],
+        [
+          "failed",
+          `PR #${app.id} of PROJ/app merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`,
+        ],
+      ]);
+      expect([openPrs(s, "app"), openPrs(s, "lib")]).toEqual([0, 1]);
     },
     SLOW,
   );

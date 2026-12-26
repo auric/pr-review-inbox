@@ -691,7 +691,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const real = s.jobs.taskRemote;
       s.jobs.taskRemote = (async (p: string, r: string) => {
         const version = () => ({ version: s.t().version });
-        // The push of app reads its remote. The next one is its create.
+        // The push of app reads its remote.
         if (!did.length && opening(s).includes("push:PROJ/lib:ok"))
           did.push(s.loop.stop(s.db, s.task, version()).status, s.loop.resume(s.db, s.task, version()).status);
         return real(p, r);
@@ -703,7 +703,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await s.loop.idle(s.task);
       await w.rest();
       expect(did).toEqual([200, 200]);
-      expect([creates(s), opening(s)]).toEqual([[], ["push:PROJ/lib:ok", "push:PROJ/app:ok", "push:PROJ/app:failed"]]);
+      expect([creates(s), opening(s)]).toEqual([[], ["push:PROJ/lib:ok", "push:PROJ/app:failed", "push:PROJ/app:failed"]]);
+      expect(await remoteHead(s.m.app)).toBeNull();
       expect([s.t().state, s.part().state]).toEqual(["implementing", "self_reviewed"]);
       expect(held(s)).toBe(STOPPED_OPENING);
       const next = w.make();

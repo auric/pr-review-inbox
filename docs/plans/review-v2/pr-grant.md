@@ -112,7 +112,8 @@ Two points of the old row are out of date:
 - Your click takes the lease from the server in two cases: the new commit holds the commit on the server, or somebody deleted the branch before its PR opened (AC-PRG76, AC-PRG77). Both pushes overwrite nothing. A click checks only its own repositories (AC-PRG79).
 - Your click makes a deleted branch new again only when no PR of somebody else came from it (AC-PRG82).
 - When the server is at an earlier push of the app, your click pushes again and the Task view says so (AC-PRG83, AC-PRG84). The grant never does this, because somebody can have taken the commit back.
-- No second PR opens for a commit whose PR ended while the branch stays (AC-PRG119). When the app cannot read the PRs, the grant waits.
+- No second PR opens for a commit whose PR ended while the branch stays (AC-PRG119). When the app cannot read the PRs, the grant waits. This read is the last one before the create.
+- No PR opens beside an open PR of the branch into another target (AC-PRG126).
 - A push without an answer is read on the server (AC-PRG118).
 
 **Pointers.** Two rules keep each submodule pointer on the server. Both also hold for your own click.

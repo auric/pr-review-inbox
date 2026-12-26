@@ -20,7 +20,7 @@ import {
   type User,
 } from "../../shared/types";
 import { type ClientOptions, createClient, DASHBOARD, ForgeError } from "./client";
-import { NoCloneLink, NotReviewer } from "./errors";
+import { NoCloneLink, NotReviewer, unknownOutcome } from "./errors";
 import {
   activity,
   branch,
@@ -414,13 +414,13 @@ export function createBitbucketProvider(opts: ClientOptions) {
       };
     },
 
-    // spec.md AC-PRG82: the newest PR from a branch, in any state, also when the branch is gone. null: none. Not checked on a real server:
-    // the filter at for a branch that is gone (Gates G9 and G20 cover only open PRs).
-    async newestPullRequestFrom(project: string, repo: string, branch: string): Promise<PullRequest | null> {
+    // spec.md AC-PRG82: one page of the PRs from a branch in any state, the newest first, also when the branch is gone. Not checked on a real
+    // server: the filter at for a branch that is gone (Gates G9 and G20 cover only open PRs).
+    async pullRequestsFrom(project: string, repo: string, branch: string): Promise<PullRequest[]> {
       const at = encodeURIComponent(`refs/heads/${branch}`);
       const path = `${repoPath(project, repo)}/pull-requests?state=ALL&order=NEWEST&at=${at}&direction=OUTGOING&limit=${OPEN_PR_LIMIT}`;
       const { data } = await client.get(path, page(pullRequest));
-      return data.values.map(toPr).find((p) => p.sourceBranch === branch) ?? null;
+      return data.values.map(toPr).filter((p) => p.sourceBranch === branch);
     },
 
     // spec.md section 6.20.4: one page of the newest merged PRs of a repository, for the review times of context/pr-history.md.
@@ -454,9 +454,7 @@ export function createBitbucketProvider(opts: ClientOptions) {
         return { status: "created", pr, dropped: input.reviewers.filter((name) => !kept.has(name)) };
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
-        // client.ts: a timeout, a network error, a 5xx, or a 2xx with a bad body can follow an accepted write.
-        const unknown = e.kind === "timeout" || e.kind === "network" || e.kind === "shape" || (e.status ?? 0) >= 500;
-        if (e.status !== 409 && !unknown) throw e;
+        if (e.status !== 409 && !unknownOutcome(e)) throw e;
         const open = await listOpenPullRequests(project, repo, input.from).catch(() => null);
         const pr = open?.items.find((p) => p.sourceBranch === input.from && p.targetBranch === input.to);
         if (pr) return { status: "exists", pr };

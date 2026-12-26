@@ -517,6 +517,10 @@ When the message says that the branch already exists on the server, look at its 
 
 When a pull request with the same commits merged or was declined, the app opens no second one. Open a declined pull request again on the server, then click again. The app then uses it.
 
+When a pull request from the same branch is open into another branch, the app opens no second one. Change its target on the server, then click again. If you want both, open the second one on the server, then click again. The app then uses the one into its target.
+
+When the message says that the app pushed a commit that the task does not have now, take that commit in with the steps above.
+
 When somebody moved the branch back to an older commit, your next push sends the newer commits again. A line under the status then tells you. If a colleague took the commits back on purpose, ask them before you merge the pull request.
 
 ### Update from the base branch
