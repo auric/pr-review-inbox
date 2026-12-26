@@ -509,7 +509,7 @@ Click "Get their commits". When your task has something to push, this is the mai
 - The app merges the commits into your task. It then runs the setup and the checks when the task has them, and Claude reviews the change again. "Stop" in More puts the branch back.
 - The app pushes nothing. When your task has commits of its own, click "Push to <branch>" after it.
 - When your tests fail with the new commits, the commits stay. Tell Claude what to fix, or click "Leave their commits out" in More. This works only before the next push.
-- When your files and their commits change the same lines, the app stops and the branch stays as it was. The text names the files. Merge by hand with the steps below.
+- When your files and their commits change the same lines, Claude resolves the conflicts and keeps the intent of both sides. The view names the files, and "Stop" in More works. Read the result before you push. When Claude cannot resolve a file, the branch stays as it was and the text says why. Click "Try again", or merge by hand with the steps below.
 - When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay.
 - After such a stop, "Try again" gets the commits again. "Leave it" in More goes on without them. While the task still builds, click "Stop" in More, then "Continue".
 

@@ -27,6 +27,7 @@ import type {
   TaskPlanChangeInput,
   TaskRepoAskInput,
   TaskResumeInput,
+  TheirCommitsDto,
 } from "../../shared/dto";
 import { plural, replyVerdict, shortHash } from "../../shared/outcome";
 import type { FindingPayload, ReplyPayload } from "../../shared/review";
@@ -124,7 +125,6 @@ import {
   foreignRepos,
   inDir,
   insertStep,
-  listOf,
   madeSet,
   mainPath,
   ORDER_KEPT,
@@ -1815,6 +1815,7 @@ export function createLoop(opts: LoopOptions) {
       session?: StepInput["session"] | null;
       points?: boolean;
       tries?: StepInput["tries"];
+      theirs?: true;
     },
   ): Promise<{ r: StepOutcome | null; shell: StepShell | null; unchanged: boolean }> {
     let waiting: number | null = o.row ?? null;
@@ -1914,6 +1915,7 @@ export function createLoop(opts: LoopOptions) {
         ...(session && { session }),
         ...(o.points && { points: true }),
         ...(o.tries && { tries: o.tries }),
+        ...(o.theirs && { theirs: true as const }),
         ...(repair && { repair: true as const }),
         ...(mayAskRepo(c, mode, repair || look) && { askRepo: true as const }),
         // spec-pr-path.md section 4.5: a follow-up of the spec part is a plan edit. A resolve run takes the merge of the target.
@@ -4922,7 +4924,7 @@ export function createLoop(opts: LoopOptions) {
   // its own picked base, deepest first: a rebase before the first push, else a merge. A conflict goes to a resolve step. Any failure
   // before the checks aborts the update in every repository. The phase goes idle, updating, (resolving, updating)*, checking, idle
   // (part-session.md section 9.3.3). In implementing, the driver then builds the other parts, as driveFollow does. get-commits.md: with
-  // updateFrom "branch" on the row, the source is the task branch on the server. Then a conflict aborts, and base_changed stays.
+  // updateFrom "branch" on the row, the source is the task branch on the server. Then base_changed stays.
   async function driveUpdate(db: Database, id: number, partId: number, row: number) {
     let c: Ctx | null = null;
     let pre: UpdateDetail["preHeads"] | null = null;
@@ -4991,6 +4993,7 @@ export function createLoop(opts: LoopOptions) {
       );
       const plan = new Map<number, { newBaseHead: string; mode: "rebase" | "merge" }>();
       const baseHeads = new Map<number, string | null>();
+      const commits = new Map<number, TheirCommitsDto>();
       for (const r of theirs ? repos : []) {
         guard(ctx);
         if (!r.theirs) continue;
@@ -5010,6 +5013,7 @@ export function createLoop(opts: LoopOptions) {
         if (!m.theirs || !m.their) continue;
         plan.set(r.row.id, { newBaseHead: m.their, mode: "merge" });
         baseHeads.set(r.row.id, m.fetched);
+        commits.set(r.row.id, m.theirs);
       }
       for (const r of theirs ? [] : repos) {
         guard(ctx);
@@ -5110,16 +5114,15 @@ export function createLoop(opts: LoopOptions) {
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
               }
-              if (stop.files.length && theirs) {
-                const files = listOf(stop.files.map((f) => (tree.full ? `${tree.full}/${f}` : f)));
-                throw new UpdateAbort(
-                  `these files conflict: ${files}. In the folder ${wt.repo}, run git merge ${at.newBaseHead.slice(0, 12)}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
-                );
-              }
               if (stop.files.length) {
                 send(ctx, { type: "CONFLICT" });
                 forked ||= joined;
-                joined = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined);
+                joined = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined, commits.get(r.row.id)).catch((e) => {
+                  if (!theirs || !(e instanceof UpdateAbort)) throw e;
+                  throw new UpdateAbort(
+                    `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${at.newBaseHead.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
+                  );
+                });
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
@@ -5296,7 +5299,8 @@ export function createLoop(opts: LoopOptions) {
   // One resolve step (spec.md section 6.18.4): context/conflicts.md, the path check against the unmerged paths of this stop, and the
   // marker check. Its changes go to patches/<step>.patch. A question, a changed path without a conflict, a remaining marker, or a failed
   // run aborts the update. fork: the session guard held at the update start (part-session.md section 2.13), so the run forks the newest
-  // kept transcript; an earlier resolve run of the update replaced it. Returns true when the run forked the session.
+  // kept transcript; an earlier resolve run of the update replaced it. theirs: the commits that "Get their commits" merges, absent for a
+  // base (AC-PRG171). Returns true when the run forked the session.
   async function resolveConflicts(
     c: Ctx,
     tree: RepoTree,
@@ -5305,11 +5309,13 @@ export function createLoop(opts: LoopOptions) {
     paths: string[],
     row: number,
     fork: boolean,
+    theirs?: TheirCommitsDto,
   ): Promise<boolean> {
     const wt = tree.wt as Worktree;
     const item = itemOf(c.db, row);
     const at = (x: string) => (tree.full ? `${tree.full}/${x}` : x);
-    const file = conflictsFile({ name: repoName(r), full: tree.full, base: r.base, newBaseHead: p.newBaseHead, mode: p.mode, paths });
+    const base = (theirs && r.theirs?.branch) || r.base;
+    const file = conflictsFile({ name: repoName(r), full: tree.full, base, newBaseHead: p.newBaseHead, mode: p.mode, paths, theirs });
     const before = await resolveSnapshot(c.trees, tree);
     const run = async (kept: string | null) => {
       const rrow = insertStep(
@@ -5326,6 +5332,7 @@ export function createLoop(opts: LoopOptions) {
         row: rrow,
         resolveCheck: (context, ignored) => resolveProblems(c.trees, tree, paths, before, context, ignored),
         session,
+        ...(theirs && { theirs: true as const }),
       });
       return o;
     };

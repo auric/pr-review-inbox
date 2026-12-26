@@ -380,7 +380,9 @@ export async function continueUpdate(
   }
   for (const [p, commit] of gitlinks) await setGitlink(wt, p, commit);
   if (mode === "rebase") await refuseReplay(wt, base, full);
-  return run(wt, mode, full, mode === "rebase" ? ["rebase", "--continue"] : ["commit", "--no-edit", "--no-verify", "-q"], who);
+  // git-merge(1): MERGE_MSG lists the conflicts in # lines, and --no-edit alone keeps them.
+  const commit = ["commit", "--no-edit", "--cleanup=strip", "--no-verify", "-q"];
+  return run(wt, mode, full, mode === "rebase" ? ["rebase", "--continue"] : commit, who);
 }
 
 export async function setGitlink(wt: Worktree, path: string, commit: string, extra?: Record<string, string>) {
@@ -463,7 +465,8 @@ export async function markerLeft(wt: Worktree, paths: string[]): Promise<string 
 }
 
 // spec.md section 6.18.4: context/conflicts.md, untrusted data. It names the sides "base side" and "task side", because a rebase and a
-// merge swap ours and theirs.
+// merge swap ours and theirs. theirs: the commits of the server branch base in "Get their commits" (AC-PRG171). Then the other side is the
+// "server side".
 export function conflictsFile(o: {
   name: string;
   full: string;
@@ -471,9 +474,11 @@ export function conflictsFile(o: {
   newBaseHead: string;
   mode: "rebase" | "merge";
   paths: string[];
+  theirs?: TheirCommitsDto;
 }): ContextFile {
-  const sides =
-    o.mode === "rebase"
+  const sides = o.theirs
+    ? 'Other people pushed commits to the branch of this task on the server. The app merges them into the task branch. In each conflict, the lines between "<<<<<<<" and "=======" are the task side, and the lines between "=======" and ">>>>>>>" are the server side.'
+    : o.mode === "rebase"
       ? 'The app replays the task commits on the newest base. In each conflict, the lines between "<<<<<<<" and "=======" are the base side, and the lines between "=======" and ">>>>>>>" are the task side.'
       : 'The app merges the newest base into the task branch. In each conflict, the lines between "<<<<<<<" and "=======" are the task side, and the lines between "=======" and ">>>>>>>" are the base side.';
   const at = (p: string) => (o.full ? `${o.full}/${p}` : p);
@@ -483,11 +488,20 @@ export function conflictsFile(o: {
       "# Conflicts",
       "",
       `- Repository: ${o.name} at ./repo${o.full ? `/${o.full}` : ""}`,
-      `- Base: ${o.base} at ${o.newBaseHead}`,
+      `- ${o.theirs ? "Server branch" : "Base"}: ${o.base} at ${o.newBaseHead}`,
       `- Mode: ${o.mode}`,
       "",
       sides,
       "",
+      ...(o.theirs
+        ? [
+            "## Commits of the server side, newest first",
+            "",
+            ...o.theirs.newest.map((c) => `- ${c.hash} ${c.author}: ${c.title}`),
+            ...(o.theirs.count > o.theirs.newest.length ? [`- and ${o.theirs.count - o.theirs.newest.length} more`] : []),
+            "",
+          ]
+        : []),
       "## Files with conflicts (paths from ./repo)",
       "",
       ...o.paths.map((p) => `- ${at(p)}`),

@@ -5,8 +5,23 @@
 // remotes stand in for the server. get-commits.test.ts holds the tests of one repository.
 import { afterEach, describe, expect, test } from "bun:test";
 import { gitlinkAt, status, wtGit } from "../../src/server/tasks/worktree";
-import { commitHand, get, land, lib, libTree, offers, pushedMulti, refused, updates, version } from "./get-commits-fixture";
-import { BRANCH, cleanup, headOf, KEY, remoteCommit, SLOW, WHO } from "./update-fixture";
+import {
+  BOTH,
+  byHand,
+  commitHand,
+  get,
+  land,
+  lib,
+  libTree,
+  MINE,
+  offers,
+  pushedMulti,
+  refused,
+  THEIRS,
+  updates,
+  version,
+} from "./get-commits-fixture";
+import { BRANCH, cleanup, headOf, implement, KEY, remoteCommit, SLOW, WHO } from "./update-fixture";
 
 for (const m of ["loop", "update", "repos", "tasks"])
   console.log(`get-commits-repos.test.ts imported from ${Bun.resolveSync(`../../src/server/tasks/${m}`, import.meta.dir)}`);
@@ -39,28 +54,23 @@ describe("several repositories", () => {
   );
 
   test(
-    "AC-PRG101: a conflict in the parent puts the submodule back too; the reason names the files, and the way by hand works",
+    "AC-PRG101: a conflict in the parent that Claude cannot resolve puts the submodule back too, and the way by hand of the reason works",
     async () => {
-      const s = await pushedMulti();
+      const q = { text: "Which name wins?", why: "Both change the line.", options: [], recommended: null };
+      const s = await pushedMulti({ seq: { "implement:resolve": [{ implement: implement({ question: q }) }] } });
       const heads = async () => [s.part().head, s.part().pushed, lib(s).head, lib(s).pushed, await headOf(await libTree(s))];
-      await s.commitMore({ "src/feature.ts": "export const feature = 'works for me';\n", "src/two.ts": "export const two = 'mine';\n" });
+      await s.commitMore({ ...MINE, "src/two.ts": "export const two = 'mine';\n" });
       const before = await heads();
       await remoteCommit(s.m.lib, BRANCH, { "theirs.h": "int theirs;\n" });
-      const server = await remoteCommit(s.m.app, BRANCH, {
-        "src/feature.ts": "export const feature = 'works for them';\n",
-        "src/two.ts": "export const two = 'theirs';\n",
-      });
+      const server = await remoteCommit(s.m.app, BRANCH, { ...THEIRS, "src/two.ts": "export const two = 'theirs';\n" });
       expect(await get(s)).toEqual([202]);
       const w = await s.wt();
       expect(s.blocked()).toMatchObject({
         kind: "update",
-        text: refused(
-          `these files conflict: src/feature.ts, src/two.ts. In the folder ${w.repo}, run git merge ${server.slice(0, 12)}, solve the conflicts, and commit. Then click "Stop" in More, then "Continue", then "Run the checks again" in More`,
-        ),
+        text: refused(`Claude could not resolve src/feature.ts: Which name wins? ${byHand(w.repo, server)}`),
       });
       expect([await heads(), await headOf(w), await status(w)]).toEqual([before, before[0] as string, []]);
       expect(offers(s)).toEqual([1, 1]);
-      expect(s.runCalls()).toEqual([]);
       const ids = ["-c", `user.name=${WHO.name}`, "-c", `user.email=${WHO.email}`];
       await wtGit(w, [...ids, "merge", server.slice(0, 12)]).catch(() => "");
       const mine = await commitHand(w, { "src/feature.ts": "export const feature = 'works for both';\n", "src/two.ts": "export {};\n" });
@@ -74,13 +84,53 @@ describe("several repositories", () => {
   );
 
   test(
-    "AC-PRG101: a conflict in the submodule names the file from the main folder",
+    "AC-PRG101, AC-PRG171: Claude resolves a conflict in the submodule and one in the parent; when the second one fails, the submodule goes back too",
+    async () => {
+      const inLib = { writes: [{ path: "repo/lib/lib.c", text: "int lib = 5;\nint more = 6;\n" }] };
+      const s = await pushedMulti({ seq: { "implement:resolve": [inLib, { writes: [] }, inLib, { writes: [BOTH] }] } });
+      await s.commitMore({ ...MINE, "lib/lib.c": "int lib = 5;\n" });
+      const heads = async () => [s.part().head, s.part().pushed, lib(s).head, lib(s).pushed, await headOf(await libTree(s))];
+      const before = await heads();
+      const [mine, , mineLib] = before as string[];
+      const theirLib = await remoteCommit(s.m.lib, BRANCH, { "lib.c": "int lib = 6;\n" }, "Their lib");
+      const theirApp = await remoteCommit(s.m.app, BRANCH, THEIRS, "Their app");
+      expect(await get(s)).toEqual([202]);
+      expect(s.blocked()?.text).toStartWith(
+        `The app did not get the commits of ${BRANCH}: conflict markers remain in src/feature.ts. To merge by hand, `,
+      );
+      expect(await heads()).toEqual(before);
+      expect(await get(s)).toEqual([202]);
+      expect(s.blocked()).toBeNull();
+      const files = s.runCalls().flatMap((c) => c.context["conflicts.md"] ?? []);
+      expect(files.map((f) => /at \.\/repo\S*/.exec(f)?.[0])).toEqual(["at ./repo/lib", "at ./repo", "at ./repo/lib", "at ./repo"]);
+      expect([files[0]?.includes("Their lib"), files[0]?.includes("Their app"), files[1]?.includes("Their app")]).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      const w = await libTree(s);
+      const parents = async (x: typeof w, at: string) => (await wtGit(x, ["log", "-1", "--format=%P", at])).trim();
+      expect(await parents(w, "HEAD")).toBe(`${mineLib} ${theirLib}`);
+      expect(await parents(await s.wt(), "HEAD^")).toBe(`${mine} ${theirApp}`);
+      expect((await s.log())[0]).toStartWith(`${KEY}: point lib at the updated task branch|`);
+      expect([s.part().pushed, lib(s).pushed, await gitlinkAt(await s.wt(), "HEAD", "lib")]).toEqual([theirApp, theirLib, lib(s).head]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG104: a conflict in a submodule pointer stops with its reason, also beside a conflict in a file, and no Claude run starts",
     async () => {
       const s = await pushedMulti();
-      await s.commitMore({ "lib/lib.c": "int lib = 5;\n" });
-      await remoteCommit(s.m.lib, BRANCH, { "lib.c": "int lib = 6;\n" });
+      await s.commitMore({ ...MINE, "lib/lib.c": "int lib = 5;\n" });
+      await s.m.lib.g(["update-ref", "refs/heads/side", s.m.lib.base]);
+      const side = await remoteCommit(s.m.lib, "side", { "side.c": "int side;\n" });
+      await remoteCommit(s.m.app, BRANCH, { ...THEIRS, lib: { gitlink: side } }, "Point lib at side");
+      const before = [s.part().head, s.part().pushed, lib(s).head, await headOf(await libTree(s))];
       expect(await get(s)).toEqual([202]);
-      expect(s.blocked()?.text).toContain(`these files conflict: lib/lib.c. In the folder ${(await libTree(s)).repo}, run git merge `);
+      expect(s.blocked()?.text).toContain(`of PROJ/app points lib at a commit that the PROJ/lib task branch does not contain.`);
+      expect([s.part().head, s.part().pushed, lib(s).head, await headOf(await libTree(s))]).toEqual(before);
+      expect(s.runCalls()).toEqual([]);
     },
     SLOW,
   );

@@ -58,6 +58,12 @@ export const offers = (s: Pick<S, "db" | "t">) => taskDto(s.db, s.t()).bases.map
 export const updates = (s: Pick<S, "steps">) => s.steps().filter((x) => x.kind === "update");
 export const kinds = (s: Pick<S, "steps">) => s.steps().map((x) => `${x.kind}:${x.state}`);
 export const refused = (why: string) => `The app did not get the commits of ${BRANCH}: ${why}. The branch is as it was.`;
+// The same line of src/feature.ts on both sides, and a result with the intent of both.
+export const MINE = { "src/feature.ts": "export const feature = 'works for me';\n" };
+export const THEIRS = { "src/feature.ts": "export const feature = 'their feature';\n" };
+export const BOTH = { path: "repo/src/feature.ts", text: "export const feature = 'works for me';\nexport const more = 'their feature';\n" };
+export const byHand = (repo: string, commit: string) =>
+  `To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${repo}, solve the conflicts, and commit. Then click "Stop" in More, then "Continue", then "Run the checks again" in More`;
 export const commitHand = async (w: Worktree, files: Record<string, string>, message = "by hand") => {
   await write(w, files);
   await wtGit(w, ["add", "-A"]);

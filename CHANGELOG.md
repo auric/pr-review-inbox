@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail.
+- Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, lets Claude resolve conflicts, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail.
 - Build a Jira task: after the main pull request merged, the task stays open until the pull requests of its submodules and added repositories merge or are declined. The Task view names the repository, says what it waits for, and has the button for the next step. You can still open these pull requests and push their new commits.
 - Build a Jira task: after the main pull request merged, Fix and "Judge comments" work on the page of a pull request of another repository. When the task ends, it names each declined pull request and each submodule pin that you must move yourself.
 - Builds: when another build of the same commit fails later, you get one more notification. Before, only the first failed build of a commit gave one.

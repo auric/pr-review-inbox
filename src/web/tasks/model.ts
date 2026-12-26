@@ -975,14 +975,16 @@ export function gitNote(
 
 // The update, the resolve step, or the base of a running update step.
 function updateSentence(t: TaskDto, s: TaskStepDto, runner: string): string {
+  const getting = `Getting the new commits of ${t.parts.find((p) => p.id === s.part)?.branch ?? "the branch"}`;
   if (s.kind === "resolve") {
     const p = s.detail.resolve?.paths ?? [];
     const what = p.length > 1 ? `${p[0]} and ${plural(p.length - 1, "more file")}` : (p[0] ?? "the files");
-    return `${runner} resolves the conflicts in ${what}.`;
+    const text = `${runner} resolves the conflicts in ${what}.`;
+    // The newest update of the part is the update of this run.
+    return t.steps.find((x) => x.kind === "update" && x.part === s.part)?.detail.updateFrom ? `${getting}: ${text}` : text;
   }
   const repos = s.detail.update?.repos ?? [];
-  if (s.detail.updateFrom)
-    return `Getting the new commits of ${t.parts.find((p) => p.id === s.part)?.branch ?? "the branch"}${repos.length ? ": merging" : ""}.`;
+  if (s.detail.updateFrom) return `${getting}${repos.length ? ": merging" : ""}.`;
   const bases = repos.length ? repos.map((r) => r.base) : movedBases(t).map((b) => b.branch);
   const label = bases.length ? baseLabel(bases) : t.targetBranch;
   const what = partText(t, s.part) ?? "your change";

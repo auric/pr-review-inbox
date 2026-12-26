@@ -170,6 +170,17 @@ describe("while it runs and after it", () => {
     expect(stoppedAt(one(OPEN, { steps: [row({ state: "failed" })] }))).toBe("Stopped at: the new commits of the branch.");
   });
 
+  test("running: the resolve run of a conflict, with Stop and its log; the run of an update from the base keeps its own sentence", () => {
+    const paths = ["src/a.ts", "src/b.ts"];
+    const detail = stepDetail.parse({ resolve: { taskRepo: 1, paths } });
+    const resolve = step({ id: 41, kind: "resolve", part: 7, item: "U1", state: "running", endedAt: null, run: 5, detail });
+    const claude = "Claude resolves the conflicts in src/a.ts and 1 more file.";
+    const v = show(one(OPEN, { steps: [resolve, row({ state: "running", endedAt: null })] }));
+    expect(shape(v)).toMatchObject({ status: `Getting the new commits of ${B}: ${claude}`, primary: null, more: ["Stop"] });
+    const own = step({ id: 40, kind: "update", part: 7, state: "running", endedAt: null });
+    expect(show(one(OPEN, { steps: [resolve, own, row({ id: 30 })] })).status).toBe(claude);
+  });
+
   test("red: the commits stay, and More has the undo with its own name", () => {
     const blocked: TaskBlocked = { kind: "red", step: 41, text: `Needs you: the tests fail with the new commits of ${B}.` };
     const steps = [step({ id: 41, kind: "check", part: 7, state: "failed" }), row()];

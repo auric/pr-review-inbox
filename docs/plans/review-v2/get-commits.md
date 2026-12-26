@@ -1,6 +1,6 @@
 # Get their commits (WP-GC): design
 
-Status: designed on 2026-12-26. GC0 to GC3 are built. GC4 is not built. The user answered the three questions of section 7 on 2026-12-26.
+Status: designed on 2026-12-26. GC0 to GC4 are built. The user answered the three questions of section 7 on 2026-12-26.
 
 Base: `c616c519`. I ran no test and no build. P is the last pushed commit (`pushed`), L is the local head, and S is the head of the task branch on the server.
 
@@ -16,7 +16,7 @@ Ordered steps:
 | 2 | `update.ts` `checkBase`; `loop.ts` `refreshBases`; `repos.ts` `UpdateRepo`; `tasks.ts` `BaseMoves`; `dto.ts` | The base check also finds foreign commits | The app's own commits show as foreign |
 | 3 | `shared/task.ts`; `update.ts` `mergeInto`; `loop.ts` `driveUpdate`, `restoreUpdate`, `endUpdate`, `beginUpdate`, `update`; `tasks.ts`; `grant.ts` | The driver merges S | An abort loses `pushed` or a pointer |
 | 4 | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts` | The page offers the action | It hides another main button |
-| 5 | `update.ts` `conflictsFile`; `loop.ts` | Claude resolves conflicts (later) | Wrong side names in the prompt |
+| 5 | `update.ts` `conflictsFile`; `loop.ts` | Claude resolves conflicts | Wrong side names in the prompt |
 
 The acceptance criteria in section 6 name the tests of each step.
 
@@ -29,7 +29,7 @@ The offer needs three facts: P exists, L holds P, and S is not P. Without them, 
 | Nothing to get | L holds S. This includes a branch that moved back to a commit before P | No offer. AC-PRG84 handles the push |
 | Server is ahead | S holds L | Fast-forward to S. No merge commit |
 | Both have commits | S holds P, and neither head holds the other | One merge commit with the app's message |
-| Conflict | The merge stops on files | First version: abort all repositories. The reason names the files and the way by hand |
+| Conflict | The merge stops on files | Claude resolves the files, and the app makes the merge commit. When Claude cannot, abort all repositories. The reason says why and gives the way by hand |
 | Rewritten branch | S does not hold P, and P does not hold S | Refuse before the first git change. Name the repository |
 | Submodule branch | The same tests per repository | Deepest first, all or nothing |
 | Parent must point at the new submodule commit | The submodule head changed | The present `commitPointer` step makes the pointer commit. It does nothing when the colleague already moved the pointer |
@@ -57,11 +57,11 @@ New in the driver:
 
 **First version:** ahead, both sides without a conflict, submodules, pointers, checks, own review, Stop, restart, and Undo.
 
-**Later, with the sentence that leads on:**
+**Not in the first version, with the sentence that leads on.** GC4 built the conflict: the sentence now follows the reason why Claude could not resolve it.
 
 | Case | Sentence |
 |---|---|
-| Conflict | "`<file>` and 2 more files conflict. In `<folder>`, run `git merge <hash>` and commit. Then click "Leave it" in More, then "Run the checks again"." |
+| Conflict that Claude did not resolve | "To merge by hand, run git merge `<hash>` in the folder `<folder>`, solve the conflicts, and commit. Then click "Leave it" in More, then "Run the checks again" in More." |
 | Rewritten branch | "Someone rewrote `<branch>` of `<repository>`. It no longer has 3 commits that you pushed. Open the folder and choose which commits stay. Then click "Run the checks again"." |
 
 Outside the `ready` state, the driver already has other words for "Leave it" (`clear`, line 4893). Use them. The conflict package is small, because `resolveConflicts` exists. I recommend it directly after the first version.
@@ -89,7 +89,10 @@ The phase machine in `machine.ts` stays the same. "Offered" is data of the base 
 | Offered | Second click, or a push runs | 409 (driver, version, or OPENING) | Offered |
 | Offered | Close | As today. Nothing changes on the server. Reopen checks again | Closed |
 | Updating | All merges and pointers are done | One transaction: heads, base commits, `pushed = S` | Checking |
-| Updating | Conflict, rewritten branch, wrong pointer, file in the way, failed fetch | All repositories go back to `preHeads` | Refused |
+| Updating | Conflict in files | A resolve run in the phase `resolving`, with its log and Stop | Resolving |
+| Resolving | The files have no markers | The merge commit, with both parents | Updating |
+| Resolving | A question, a marker, a changed path without a conflict, a failed run, Stop, or app end | All repositories go back to `preHeads` | Refused |
+| Updating | Rewritten branch, wrong pointer, file in the way, failed fetch | All repositories go back to `preHeads` | Refused |
 | Updating | Stop | The same reset. Reason: "you stopped it" | Refused |
 | Updating | App end | The next start resets with `recoverUpdates` | Refused |
 | Checking | Green | Update row ends as green | Own review |
@@ -125,6 +128,7 @@ The list shows the newest five commits, then "and 4 more". With several reposito
 | Moment | Text |
 |---|---|
 | Running | "Getting the new commits of `<branch>`: merging." with Log and Stop |
+| Claude resolves a conflict | "Getting the new commits of `<branch>`: Claude resolves the conflicts in `<file>`." with Log and Stop |
 | Refused | "The app did not get the commits of `<branch>`: `<reason>`. The branch is as it was." |
 | Red | "Needs you: the tests fail with the new commits of `<branch>`." More has "Leave their commits out" |
 | Done, nothing to push | The PR wait again. The Log row "Get their commits" says "Got the new commits of `<branch>`." The step row stores no count |
@@ -145,7 +149,7 @@ The packages run one after the other. GC1 and GC2 both change `loop.ts` and `tas
 | 2 | GC1 Find the commits (built) | S, `implementer` | `update.ts`, `repos.ts`, `loop.ts` (`refreshBases`), `tasks.ts`, `dto.ts`; `their-commits.test.ts`, `stack.test.ts` |
 | 3 | GC2 Get the commits (built) | L, `implementer-high` | `shared/task.ts`, `update.ts`, `loop.ts`, `tasks.ts`, `grant.ts`, `implement.ts`, `routes.ts`; `get-commits.test.ts`, `get-commits-repos.test.ts`, and one test each in the grant, stack, and spec part tests |
 | 4 | GC3 Page (built) | M, `implementer` | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts`; web tests, e2e, guide (lines 503 to 513), screenshots, `CHANGELOG.md`, `smoke-task.md` |
-| 5 | GC4 Claude resolves conflicts | S, `implementer` | `update.ts` (`conflictsFile`), `loop.ts`; `their-commits.test.ts` |
+| 5 | GC4 Claude resolves conflicts (built) | S, `implementer` | `update.ts` (`conflictsFile`), `loop.ts`, `implement.ts` (the prompt lines), `model.ts`; `get-commits.test.ts`, `get-commits-repos.test.ts`, `tests/web/get-commits.test.ts` |
 
 Write the tests of each package first, and see them fail. `remoteCommit` in `update-fixture.ts` can already add a commit to the task branch of the fake server. AC-PRG97 is the next free number at this commit.
 
@@ -155,7 +159,7 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | AC-PRG98 | The app offers nothing when S is P, when L holds S, when L does not hold P, or when nothing was pushed. | GC1, built |
 | AC-PRG99 | The server is ahead. The head becomes S, no merge commit exists, and nothing waits for a push. | GC2, built |
 | AC-PRG100 | Both have commits. One merge commit holds both heads. The next push is a fast-forward with lease S. | GC2, built |
-| AC-PRG101 | A conflict in one repository puts every repository back to its head. The reason names the files. | GC2, built |
+| AC-PRG101 | Claude resolves a conflict. When the run fails, asks a question, or leaves markers, every repository goes back to its head. The reason says why and gives the way by hand. | GC2 and GC4, built |
 | AC-PRG102 | A rewritten branch changes no repository. The reason names it. | GC2, built |
 | AC-PRG103 | A new commit on the submodule branch gives one pointer commit in the parent. A pointer that is already right gives none. | GC2, built |
 | AC-PRG104 | A colleague's pointer to a commit outside the submodule branch stops the action. The app never takes it back. | GC2, built |
@@ -169,6 +173,8 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | AC-PRG112 | An ignored file in the way stops the action and keeps its bytes. Each other uncommitted file goes into a patch first. | GC2, built |
 | AC-PRG113 | The page shows the commits before the click. One click starts, with Log and Stop. | GC3, built |
 | AC-PRG114 | After a push refused as stale, the button shows without a reload. | GC3, built |
+| AC-PRG171 | The resolve run names the task side and the server side, never a base side. The commits are untrusted data. | GC4, built |
+| AC-PRG172 | The merge commit of a resolve run has both parents and only the message of the app. | GC4, built |
 
 ## Invariants
 

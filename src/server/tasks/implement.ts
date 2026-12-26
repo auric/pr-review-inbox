@@ -966,7 +966,7 @@ export const ASK_REPO_LINE =
 // lines that send a plan change to the user, no tick line, and no command line. lead: the lead lines of the workflow agents of the run
 // (writing-subagents.md R7). They stand beside EXPLORER_RULE, so a resumed run gets them only from its first prompt. note: the note of
 // the user for the task (withTaskNote). Every shape of the prompt holds it, so an edit reaches a resumed run too. askRepo: the run may ask
-// for another repository (add-repo.md section 4.1).
+// for another repository (add-repo.md section 4.1). theirs: a resolve run of "Get their commits" (AC-PRG171).
 export function implementPrompt(
   mode: StepMode,
   specDir: string,
@@ -983,6 +983,7 @@ export function implementPrompt(
   lead: string[] = [],
   note = "",
   askRepo = false,
+  theirs = false,
 ): string {
   // ps6-ps7-plan.md section 1 item 2: only a message run has "Your instructions". The comments stay in context/comments.md, and the
   // build log in context/ci-log.md.
@@ -1044,11 +1045,18 @@ export function implementPrompt(
           ],
     // spec.md section 6.18.4, prompt lines of mode resolve.
     resolve: [
-      "The app paused a merge or a rebase in ./repo. ./context/conflicts.md lists the files with conflicts.",
-      "Edit only those files. Remove every conflict marker. Keep the changes of the base side and the intent of the task side.",
+      ...(theirs
+        ? [
+            "The app paused a merge in ./repo. Other people pushed commits to the branch of this task. ./context/conflicts.md lists these commits and the files with conflicts.",
+            "Edit only those files. Remove every conflict marker. The server side is the work of other people, and the task side is the work of this task. Keep the intent of both sides. Never drop a change of the server side.",
+          ]
+        : [
+            "The app paused a merge or a rebase in ./repo. ./context/conflicts.md lists the files with conflicts.",
+            "Edit only those files. Remove every conflict marker. Keep the changes of the base side and the intent of the task side.",
+          ]),
       "Make no other change: no refactor, no new file, and no test change that the conflict does not need.",
       "When you cannot resolve a conflict safely, change nothing, set question, and stop.",
-      "You cannot run git. The app continues the merge or the rebase after your step.",
+      `You cannot run git. The app continues the merge${theirs ? "" : " or the rebase"} after your step.`,
     ],
   }[mode];
   // spec.md section 6.16.5: an added repository sits at ./repos/<project>/<slug>, beside ./repo.
@@ -1839,6 +1847,8 @@ export type StepInput = {
   repair?: true;
   // add-repo.md section 4.1: the run may ask for another repository. It gets needsRepo, its prompt line, and context/repos.md.
   askRepo?: true;
+  // Mode resolve of "Get their commits": the other side is the task branch on the server.
+  theirs?: true;
   // spec-pr-path.md section 4.5: a plan edit of the spec part, with its plan folder (CheckOptions.only).
   only?: string;
   // part-session.md section 2.2: a run of the part session. keep: the folder of the kept transcript. resume: the kept file to fork, null
@@ -2254,6 +2264,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         team ? leadLines(team.agents, { mode: i.mode, ask: i.shell?.mode === "allowlist" }) : [],
         note ?? "",
         i.askRepo,
+        i.theirs,
       ),
     maxTurns: i.mode === "implement" ? (session?.turns ?? RUN_LIMITS.sessionTurns.def) : STEP_TURNS[i.mode],
     // part-session.md section 2.10: no step time. The process cap stays.
