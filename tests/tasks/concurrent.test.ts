@@ -6,7 +6,7 @@
 // fake Bitbucket, and the fake CLI. No test starts the real CLI or reaches a forge or Jira.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { writeConfig } from "../../src/server/config";
@@ -737,6 +737,21 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       const at = calls.indexOf("part-1:instruct");
       expect(at).toBeGreaterThan(-1);
       expect(calls.slice(at + 1).filter((x) => x.endsWith(":build"))).toEqual(["part-2:build", "part-3:build"]);
+    },
+    SLOW,
+  );
+
+  // The prune deletes data/runs, which holds the MCP file of each running step. A critic of one part must not start it beside a step.
+  test(
+    "the first step of the process deletes the run folders of an earlier process before Claude starts",
+    async () => {
+      const s = await setup({ atOnce: 1, third: "base", scenario: HANG });
+      const runs = join(s.root, "data", "runs");
+      mkdirSync(join(runs, "99", "app"), { recursive: true });
+      s.apps[0]?.loop.build(s.db, s.task);
+      await until(() => s.implementRuns().length === 1);
+      expect(readdirSync(runs)).toHaveLength(1);
+      expect(readdirSync(runs)).not.toContain("99");
     },
     SLOW,
   );

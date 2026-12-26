@@ -2988,6 +2988,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       }
     };
     const c = await check();
+    // The first prune deletes data/runs, also the MCP file of a step that runs then.
+    await prune();
     const cwd = longPath(t.cwd);
     const repo = join(cwd, "repo");
     // The MCP file can hold secrets of the user's MCP config, so it stays outside the cwd.
