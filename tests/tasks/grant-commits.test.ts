@@ -26,6 +26,7 @@ import {
   reviewed,
   type S,
   setGrant,
+  spyPush,
   subRow,
   tell,
   version,
@@ -33,7 +34,7 @@ import {
   wire,
 } from "./grant-fixture";
 import { review } from "./loop-fixture";
-import { cleanup, remoteCommit, SLOW } from "./update-fixture";
+import { BRANCH, cleanup, remoteCommit, SLOW } from "./update-fixture";
 
 for (const m of ["tasks/grant", "tasks/pr", "tasks/notify", "tasks/loop", "live"])
   console.log(`grant-commits.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -102,6 +103,32 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await click(s, w);
       expect([subRow(s, "lib")?.head, await pointer(s, "lib"), await remoteHead(s.m.lib)]).toEqual([head, head, head]);
       expect(s.db.query("SELECT 1 FROM review_run WHERE kind = 'review' AND idem_key LIKE $k").get({ k: `%${head}%` })).not.toBeNull();
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG110: commits of a colleague that the task took from the server hold the part, and nothing is pushed",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const old = subRow(s, "lib")?.head as string;
+      const lib = (await s.tree("lib")).wt as W;
+      await git([`--git-dir=${lib.cache}`, "push", "-q", s.m.lib.remote, `${old}:refs/heads/${BRANCH}`], { env: lib.env });
+      s.db.query("UPDATE task_pr SET pushed = head").run();
+      const theirs = await remoteCommit(s.m.lib, BRANCH, { "theirs.h": "int theirs;\n" });
+      const spy = spyPush();
+      try {
+        expect((await s.loop.update(s.db, s.task, s.part().id, version(s), "branch")).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect([s.blocked(), subRow(s, "lib")?.head]).toEqual([null, theirs]);
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined);
+        expect([held(s), opening(s), creates(s), spy.calls]).toEqual([FOREIGN("PROJ/lib"), [], [], []]);
+      } finally {
+        spy.restore();
+      }
     },
     SLOW,
   );

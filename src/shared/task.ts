@@ -1006,12 +1006,14 @@ export const updateDetail = z.object({
   repos: z.array(z.object({ taskRepo: z.number().int(), base: z.string(), mode: z.enum(["rebase", "merge"]), newBaseHead: z.string() })),
   // baseChanged: the flag of "Pick a base branch" (spec.md section 6.16.7), which an abort and Undo restore. baseCommit and pinned are of
   // the task_repo row, which all parts share. partBase: task_pr.base_commit of this part, absent without a row and in an older update.
+  // pushed: the last pushed commit, only in an update from the task branch (updateFrom), because that update moves it.
   preHeads: z.array(
     repoHead.extend({
       baseCommit: z.string().nullable(),
       pinned: z.string().nullable(),
       baseChanged: z.boolean().default(false),
       partBase: z.string().optional(),
+      pushed: z.string().optional(),
     }),
   ),
   postHeads: z.array(repoHead).default([]),
@@ -1160,6 +1162,8 @@ export const stepDetail = z.object({
   // spec.md section 6.18.6.
   instruct: instructDetail.nullable().default(null),
   update: updateDetail.nullable().default(null),
+  // get-commits.md: an update row that takes the commits of the task branch on the server. Absent: "Update from <base>".
+  updateFrom: z.literal("branch").optional(),
   // An update row: the sentences of the files that the update or its Undo moved into patches. The Task view shows them.
   aside: z.array(z.string()).default([]),
   // jenkins-logs.md section 4: a row of kind question with item ci.

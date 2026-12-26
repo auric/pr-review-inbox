@@ -1,6 +1,6 @@
 # Get their commits (WP-GC): design
 
-Status: designed on 2026-12-26. GC0 and GC1 are built. GC2 to GC4 are not built. The three questions of section 7 wait for the user.
+Status: designed on 2026-12-26. GC0 to GC2 are built. GC3 and GC4 are not built. The user answered the three questions of section 7 on 2026-12-26.
 
 Base: `c616c519`. I ran no test and no build. P is the last pushed commit (`pushed`), L is the local head, and S is the head of the task branch on the server.
 
@@ -49,7 +49,7 @@ Reused without change: the saved patches and `keepWork`, `resetToPre`, `recoverU
 
 New in the driver:
 
-1. A step field `updateFrom: "base" | "branch"`, default "base". `beginUpdate` writes it at the top level of the step detail, because line 4908 of `loop.ts` replaces the `update` object.
+1. A step field `updateFrom: "branch"`, absent for the base. `beginUpdate` writes it at the top level of the step detail, because the driver replaces the `update` object. `endStep` must keep it.
 2. Step 2 of the driver plans S instead of the base head. `lowerMerges` does not run, and `base_changed` stays.
 3. `preHeads` gets an optional `pushed`. `restoreUpdate` gives it back.
 4. After each parent merge, `pointerBack` runs on the changed submodules that did not merge. It must skip merged and unchanged submodules, because other code moves those.
@@ -140,7 +140,7 @@ The packages run one after the other. GC1 and GC2 both change `loop.ts` and `tas
 |---|---|---|---|
 | 1 | GC0 Spec (built) | S, `implementer` | `spec.md` 6.8 (lines 1690, 1892), 6.18, AC-PRG76, new criteria; `tasks.md` |
 | 2 | GC1 Find the commits (built) | S, `implementer` | `update.ts`, `repos.ts`, `loop.ts` (`refreshBases`), `tasks.ts`, `dto.ts`; `their-commits.test.ts`, `stack.test.ts` |
-| 3 | GC2 Get the commits | L, `implementer-high` | `shared/task.ts`, `update.ts`, `loop.ts`, `tasks.ts`, `grant.ts`, `dto.ts`, `routes.ts`; `tests/tasks/their-commits.test.ts`, one grant test |
+| 3 | GC2 Get the commits (built) | L, `implementer-high` | `shared/task.ts`, `update.ts`, `loop.ts`, `tasks.ts`, `grant.ts`, `implement.ts`, `routes.ts`; `get-commits.test.ts`, `get-commits-repos.test.ts`, and one test each in the grant, stack, and spec part tests |
 | 4 | GC3 Page | M, `implementer` | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts`; web tests, e2e, guide (lines 503 to 513), screenshots, `CHANGELOG.md`, `smoke-task.md` |
 | 5 | GC4 Claude resolves conflicts | S, `implementer` | `update.ts` (`conflictsFile`), `loop.ts`; `their-commits.test.ts` |
 
@@ -150,20 +150,20 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 |---|---|---|
 | AC-PRG97 | S holds P, and L does not hold S. The task then has the count, authors, and titles of `L..S` per repository, without the commits that the app sent or that the base holds. | GC1, built |
 | AC-PRG98 | The app offers nothing when S is P, when L holds S, when L does not hold P, or when nothing was pushed. | GC1, built |
-| AC-PRG99 | The server is ahead. The head becomes S, no merge commit exists, and nothing waits for a push. | GC2, open |
-| AC-PRG100 | Both have commits. One merge commit holds both heads. The next push is a fast-forward with lease S. | GC2, open |
-| AC-PRG101 | A conflict in one repository puts every repository back to its head. The reason names the files. | GC2, open |
-| AC-PRG102 | A rewritten branch changes no repository. The reason names it. | GC2, open |
-| AC-PRG103 | A new commit on the submodule branch gives one pointer commit in the parent. A pointer that is already right gives none. | GC2, open |
-| AC-PRG104 | A colleague's pointer to a commit outside the submodule branch stops the action. The app never takes it back. | GC2, open |
-| AC-PRG105 | The parent points at the merged commit of a merged submodule. The action takes that pointer. | GC2, open |
-| AC-PRG106 | The colleague merged the base. The line count excludes the base commits. | GC2, open |
-| AC-PRG107 | Checks and the own review run at the new head, also after a restart between them. | GC2, open |
-| AC-PRG108 | Stop or an app end before the end of the checks restores heads, base commits, and `pushed`. "Try again" gets the commits again. | GC2, open |
-| AC-PRG109 | Undo restores the same values, and the offer returns. | GC2, open |
-| AC-PRG110 | The action pushes nothing. The PR grant holds the part with G16. | GC2, open |
-| AC-PRG111 | The action does not end "Claude asks for a newer base", and it does not clear a picked base. | GC2, open |
-| AC-PRG112 | An uncommitted file in the way stops the action. The file keeps its bytes. | GC2, open |
+| AC-PRG99 | The server is ahead. The head becomes S, no merge commit exists, and nothing waits for a push. | GC2, built |
+| AC-PRG100 | Both have commits. One merge commit holds both heads. The next push is a fast-forward with lease S. | GC2, built |
+| AC-PRG101 | A conflict in one repository puts every repository back to its head. The reason names the files. | GC2, built |
+| AC-PRG102 | A rewritten branch changes no repository. The reason names it. | GC2, built |
+| AC-PRG103 | A new commit on the submodule branch gives one pointer commit in the parent. A pointer that is already right gives none. | GC2, built |
+| AC-PRG104 | A colleague's pointer to a commit outside the submodule branch stops the action. The app never takes it back. | GC2, built |
+| AC-PRG105 | The parent points at the merged commit of a merged submodule. The action takes that pointer. | GC2, built |
+| AC-PRG106 | The colleague merged the base. The line count excludes the base commits. | GC2, built |
+| AC-PRG107 | Checks and the own review run at the new head, also after a restart between them. | GC2, built |
+| AC-PRG108 | Stop or an app end before the end of the checks restores heads, base commits, and `pushed`. "Try again" gets the commits again. | GC2, built |
+| AC-PRG109 | Undo restores the same values, and the offer returns. | GC2, built |
+| AC-PRG110 | The action pushes nothing. The PR grant holds the part with G16. | GC2, built |
+| AC-PRG111 | The action does not end "Claude asks for a newer base", and it does not clear a picked base. | GC2, built |
+| AC-PRG112 | An ignored file in the way stops the action and keeps its bytes. Each other uncommitted file goes into a patch first. | GC2, built |
 | AC-PRG113 | The page shows the commits before the click. One click starts, with Log and Stop. | GC3, open |
 | AC-PRG114 | After a push refused as stale, the button shows without a reload. | GC3, open |
 
@@ -178,17 +178,17 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | Foreign commits hold the grant | `grant.ts:161-166` (G16), line 170 (G8) |
 | Published branches merge, and never rebase | `loop.ts:4937`, `spec.md:2395` |
 
-## 7. Questions for the user
+## 7. Questions for the user (answered on 2026-12-26)
 
-1. **Does the own review run each time on the commits of a colleague?** Recommendation: yes. Commits by hand get it today, and the cost is one review per click.
-2. **Is a refusal enough for a rewritten branch?** Recommendation: yes for now. A button "Take their version" can drop the user's commits, so it needs its own design.
-3. **Does a colleague's push alone set "Needs you" in the Tasks list?** Recommendation: no. Set it only when the task has something to push. Otherwise each small fix of a colleague calls the user.
+1. **Does the own review run each time on the commits of a colleague?** Recommendation: yes. Commits by hand get it today, and the cost is one review per click. Answer: yes, each time.
+2. **Is a refusal enough for a rewritten branch?** Recommendation: yes for now. A button "Take their version" can drop the user's commits, so it needs its own design. Answer: yes, the app refuses and explains.
+3. **Does a colleague's push alone set "Needs you" in the Tasks list?** Recommendation: no. Set it only when the task has something to push. Otherwise each small fix of a colleague calls the user. Answer: no.
 
 ## Open points (unverified)
 
-- The guard of the other agent was not in the checkout that I read. Its names and line numbers can change GC2.
-- The fetch into the app's own ref must accept a rewritten branch. AC-PRG102 proves it.
-- A spec part takes the same path: no checks, no review, then `syncPlan`. I did not trace what this means for the plan approval. GC2 needs one test for it, or it leaves spec parts out.
+- Checked in GC2: a spec part takes the same path, with no checks and no review. `syncPlan` then writes the plan files of the colleague to the task, and changed parts wait with the reason plan_parts. The approval of the plan stays.
+- Open for GC3: "Try again" on the reason of a stopped action sends `/update`, and the server reads the source from the step. While that reason waits, `/update` does not take the base.
+- Open for GC3: the base check right after a push that the server refused (AC-PRG114).
 - Checked in GC1: a part from "Continue on `<branch>`" has `adopted` 0, so it gets the base check and the offer. `adopted` 1 is a PR that the app only tracks, and it gets no offer.
 
-Skipped: a notice at the moment of the colleague's push, and one button for "get and push". The largest risk is GC2, because it shares `driveUpdate` with every normal update, so all present update tests must stay green.
+Skipped: a notice at the moment of the colleague's push, and one button for "get and push". GC2 shares `driveUpdate` with every normal update, so all update tests must stay green.

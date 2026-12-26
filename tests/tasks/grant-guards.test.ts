@@ -63,7 +63,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
         s.db.query(sql).run(args);
       };
       const step = (
-        kind: "implement" | "push" | "pr" | "instruct" | "question" | "commit",
+        kind: "implement" | "update" | "push" | "pr" | "instruct" | "question" | "commit",
         state: "running" | "ok" | "failed" | "cancelled",
         detail: Parameters<typeof patchStep>[2] = {},
       ) => patchStep(s.db, insertStep(s.db, { task: s.task, part, kind, item: "x", state }), detail);
@@ -216,6 +216,16 @@ describe("the PR grant (spec.md section 6.38)", () => {
             dropSteps();
             run("DELETE FROM task_part WHERE ord = 2");
           },
+          "Claude asked for a newer base. Update from the base branch, or open the PR.",
+        ],
+        // AC-PRG111: the commits of the task branch bring no newer base.
+        [
+          "G7 commits of the task branch",
+          () => {
+            step("implement", "ok", { needsBase: { reason: "It needs the new API." } });
+            step("update", "ok", { updateFrom: "branch" });
+          },
+          dropSteps,
           "Claude asked for a newer base. Update from the base branch, or open the PR.",
         ],
         [

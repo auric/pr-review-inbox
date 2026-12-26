@@ -368,6 +368,30 @@ describe("a plan edit of the spec part (spec-pr-path.md section 4.5)", () => {
   );
 
   test(
+    "get-commits.md: a plan edit of a colleague on the spec branch goes to docs_json with no checks and no review; changed parts wait, and a push needs no merge",
+    async () => {
+      const { s, spec } = await specBuilt({ size: "large" });
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      expect(opened.status).toBe(200);
+      const theirs = (LARGE.tasks as string).replace("Goal: The two works.", "Goal: The two works for all.");
+      const head = await remoteCommit(s.r, SPEC_BRANCH, { [TASKS]: theirs }, "Colleague edit");
+      const steps = (t: Parameters<typeof partOf>[0]) =>
+        t.steps.filter((x) => x.part === spec.id && (x.kind === "check" || x.kind === "review")).length;
+      const before = steps(opened.body);
+      expect((await s.post(`/parts/${spec.id}/their-commits`)).status).toBe(202);
+      const after = await s.settle();
+      expect([partOf(after, 0).head, partOf(after, 0).pushed, after.blocked, steps(after)]).toEqual([head, head, null, before]);
+      expect(docsNow(s).tasks).toBe(theirs);
+      await remoteCommit(s.r, SPEC_BRANCH, { [TASKS]: `${theirs}${PART_FOUR}` }, "Add part four");
+      expect((await s.post(`/parts/${spec.id}/their-commits`)).status).toBe(202);
+      await s.settle();
+      expect(docsNow(s).tasks).toBe(theirs);
+      expect(blockedOf(s)).toMatchObject({ kind: "error", cause: "plan_parts", text: planMovedText(SPEC_BRANCH, KEY) });
+    },
+    SLOW,
+  );
+
+  test(
     "section 4.5: a pushed plan edit shows Update from the spec branch on the started code part 1",
     async () => {
       // A plan edit that only ticks a task.

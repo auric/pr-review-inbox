@@ -1201,9 +1201,11 @@ export const mustFixPoint = (p: Pick<FindingPayload, "verify" | "severity" | "sk
 // The newest commit of Claude's work: no plan commit, line-end repair, plan change, or restart mark.
 export const WORK_COMMIT = `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'commit' AND state = 'ok'
   AND item NOT IN ('plan', 'eol', 'spec', 'restart') AND id > ${MARK}`;
-// Q57: an update whose resolve run wrote code, also with red checks, because the resolved code stays. An undone update left no code.
+// Q57: an update whose resolve run wrote code, also with red checks, because the resolved code stays. AC-PRG107: an update that took the
+// commits of other people too. An undone update left no code.
 const RESOLVED_UPDATE = `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'update' AND state = 'ok' AND id > ${MARK}
-  AND json_extract(detail_json, '$.update.result') IN ('green', 'red') AND json_extract(detail_json, '$.update.resolved') = 1
+  AND json_extract(detail_json, '$.update.result') IN ('green', 'red')
+  AND (json_extract(detail_json, '$.update.resolved') = 1 OR json_extract(detail_json, '$.updateFrom') = 'branch')
   AND COALESCE(json_extract(detail_json, '$.update.undone'), 0) = 0`;
 // part-session.md section 9.3.3, guard review: the step of the newest work that needs an own review, 0 for none.
 export const workCommit = (db: Database, part: number) =>
@@ -2170,10 +2172,11 @@ function subtaskCount(db: Database, t: TaskRow, rows: PartRow[]): { done: number
   return { done: n.done, total: n.build };
 }
 
-// spec.md section 6.18.2: the newest Claude step that asked for the newest base, when no update ran after it. steps: newest first.
+// spec.md section 6.18.2: the newest Claude step that asked for the newest base, when no update from the base ran after it (AC-PRG111).
+// steps: newest first.
 function needsBaseOf(steps: { kind: string; state: string; detail: TaskStepDto["detail"] }[]): TaskDto["needsBase"] {
   for (const s of steps) {
-    if (s.kind === "update" && s.state === "ok" && !s.detail.update?.undone) return null;
+    if (s.kind === "update" && s.state === "ok" && !s.detail.update?.undone && !s.detail.updateFrom) return null;
     if (s.detail.needsBase) return s.detail.needsBase;
   }
   return null;

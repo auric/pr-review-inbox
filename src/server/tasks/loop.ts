@@ -28,7 +28,7 @@ import type {
   TaskRepoAskInput,
   TaskResumeInput,
 } from "../../shared/dto";
-import { replyVerdict, shortHash } from "../../shared/outcome";
+import { plural, replyVerdict, shortHash } from "../../shared/outcome";
 import type { FindingPayload, ReplyPayload } from "../../shared/review";
 import { LIMIT_HINTS, type RunCut } from "../../shared/run-log";
 import {
@@ -124,6 +124,7 @@ import {
   foreignRepos,
   inDir,
   insertStep,
+  listOf,
   madeSet,
   mainPath,
   ORDER_KEPT,
@@ -290,6 +291,7 @@ import {
 } from "./tasks";
 import {
   type BaseMove,
+  baseAfter,
   baseIn,
   checkBase,
   commitPointer,
@@ -1047,6 +1049,8 @@ const Q = {
   prBase: "UPDATE task_pr SET base_commit = $base, head = $head WHERE part = $part AND task_repo = $repo",
   prBases: "SELECT task_repo, base_commit FROM task_pr WHERE part = $part",
   prHead: "UPDATE task_pr SET head = $head WHERE part = $part AND task_repo = $repo",
+  partPushed: "UPDATE task_part SET pushed = $pushed WHERE id = $part",
+  prPushed: "UPDATE task_pr SET pushed = $pushed WHERE part = $part AND task_repo = $repo",
   pushedHead: "SELECT pushed FROM task_part WHERE id = $id",
   partHead: "UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id",
   subLines: "UPDATE task_pr SET lines = $lines, files = $files WHERE part = $part AND task_repo = $repo",
@@ -1291,6 +1295,9 @@ class UpdateStuck extends UpdateAbort {
     super(`The app could not put back ${restart ? "the part whose new start" : "the update that"} stopped. ${why}`);
   }
 }
+// get-commits.md: "branch": the commits of the task branch on the server. undefined: the base branches.
+type UpdateFrom = StepDetail["updateFrom"];
+const NOTHING_NEW = "The server has no commit of this branch that the task can get";
 // The button of the reason kind update is "Try again".
 const TRY_AGAIN = 'Click "Try again".';
 
@@ -3132,8 +3139,9 @@ export function createLoop(opts: LoopOptions) {
 
   // spec-pr-path.md section 4.5 and section 8 item 7: docs_json takes the plan files as HEAD of the spec part holds them. HEAD is the only
   // source, so a lost sync after an earlier commit comes back with the next one. Commits that others push to the spec branch are not in
-  // HEAD, and the push of the part refuses them (push.ts staleText). merged: an update merged the target into HEAD. A merge that changes the
-  // parts or the Outside Claude list (Q5) leaves docs_json as it is, because the code parts follow the stored parts. Then it returns false.
+  // HEAD, and the push of the part refuses them (push.ts staleText), until "Get their commits" merges them. merged: an update merged the
+  // target or those commits into HEAD. A merge that changes the parts or the Outside Claude list (Q5) leaves docs_json as it is, because
+  // the code parts follow the stored parts. Then it returns false.
   // rev: SP-5 reads the fetched target head after a merge of the spec PR.
   async function syncPlan(c: Pick<Ctx, "db" | "id" | "wt" | "specDir" | "docs">, merged = false, rev = "HEAD"): Promise<boolean> {
     const docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
@@ -4913,11 +4921,13 @@ export function createLoop(opts: LoopOptions) {
   // spec.md sections 6.18.3 and 6.18.4: one update of a built part. row: its update step, which the route wrote. Each repository takes
   // its own picked base, deepest first: a rebase before the first push, else a merge. A conflict goes to a resolve step. Any failure
   // before the checks aborts the update in every repository. The phase goes idle, updating, (resolving, updating)*, checking, idle
-  // (part-session.md section 9.3.3). In implementing, the driver then builds the other parts, as driveFollow does.
+  // (part-session.md section 9.3.3). In implementing, the driver then builds the other parts, as driveFollow does. get-commits.md: with
+  // updateFrom "branch" on the row, the source is the task branch on the server. Then a conflict aborts, and base_changed stays.
   async function driveUpdate(db: Database, id: number, partId: number, row: number) {
     let c: Ctx | null = null;
     let pre: UpdateDetail["preHeads"] | null = null;
     let phase: "git" | "checks" | "review" = "git";
+    const theirs = stepDetailOf(db, row).updateFrom === "branch";
     let label = taskRow(db, id)?.target_branch ?? "";
     let forked = false;
     try {
@@ -4926,6 +4936,7 @@ export function createLoop(opts: LoopOptions) {
       await recoverUpdates(db, id);
       const t = taskRow(db, id) as TaskRow;
       let part = parts(db, id).find((p) => p.id === partId) as PartRow;
+      if (theirs) label = part.branch;
       c = await context(db, t, part, "update");
       c.phase = "idle";
       send(c, { type: "UPDATE" });
@@ -4945,11 +4956,12 @@ export function createLoop(opts: LoopOptions) {
       const pins = merged.filter((x) => x.pin);
       // Point and "Run the checks again" answer 409 while the reason of the stopped update waits. leaveReason works in ready only.
       const clear = t.state === "ready" ? '"Leave it" in More' : '"Stop" in More, then "Continue"';
-      const then = `Click ${clear}, then "Point ${t.project}/${t.repo} at the merged commit". Then update again`;
+      const again = theirs ? "Then get the commits again" : "Then update again";
+      const then = `Click ${clear}, then "Point ${t.project}/${t.repo} at the merged commit". ${again}`;
       const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
       const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
-      label = baseLabel(repos.map((r) => r.base));
+      if (!theirs) label = baseLabel(repos.map((r) => r.base));
       // Step 1: the heads of every repository before any git command that changes one.
       const own = new Map(
         (db.query(Q.prBases).all({ part: part.id }) as { task_repo: number; base_commit: string }[]).map((r) => [
@@ -4957,16 +4969,19 @@ export function createLoop(opts: LoopOptions) {
           r.base_commit,
         ]),
       );
-      pre = (await headsOf(c.trees, baseOf(t, part))).map((h) => ({ ...h, partBase: own.get(h.taskRepo) }));
+      const pushed = new Map(theirs ? repos.map((r) => [r.row.id, r.theirs?.pushed]) : []);
+      pre = (await headsOf(c.trees, baseOf(t, part))).map((h) => ({
+        ...h,
+        partBase: own.get(h.taskRepo),
+        pushed: pushed.get(h.taskRepo),
+      }));
       // AC-PRG50: the update writes the heads to the rows, so its row names the commits that the app did not make.
       patchStep(db, row, { update: updateDetail.parse({ repos: [], preHeads: pre }), foreign: await foreignRepos(db, part.id, c.trees) });
       // followGitlinks resets a submodule that the rows do not list as changed, so a commit that no row holds stops the update.
       const lost = (await unrecorded(db, part.id, c.trees)).find((x) => x.row.role !== "main" && !changedIds.has(x.row.id));
       if (lost) {
         const record = recordClick(db, id);
-        throw new UpdateAbort(
-          `${lost.full} has a commit that the task does not have yet. Click ${clear}, then ${record}. Then update again`,
-        );
+        throw new UpdateAbort(`${lost.full} has a commit that the task does not have yet. Click ${clear}, then ${record}. ${again}`);
       }
       // part-session.md section 2.13: the resolve runs fork the part session only when its guard holds now. A conflict stop moves HEAD.
       let joined = review.sessionGates.resolve && (await sessionOf(c, "resolve", false)).why === null;
@@ -4975,7 +4990,28 @@ export function createLoop(opts: LoopOptions) {
         (taskDto(db, t).parts.find((x) => x.id === part.id)?.bases ?? []).filter((b) => b.conflicted).map((b) => b.taskRepo),
       );
       const plan = new Map<number, { newBaseHead: string; mode: "rebase" | "merge" }>();
-      for (const r of repos) {
+      const baseHeads = new Map<number, string | null>();
+      for (const r of theirs ? repos : []) {
+        guard(ctx);
+        if (!r.theirs) continue;
+        const { branch } = r.theirs;
+        const remote = await review.taskRemote(r.project, r.repo);
+        const at = { ...r, head: pre.find((h) => h.taskRepo === r.row.id)?.head ?? r.head };
+        const m = await checkBase(dataDir, id, at, remote, await remoteBranches(dataDir, remote, [r.base, branch]), () =>
+          ownCommits(db, part.id),
+        );
+        // AC-PRG102: before the first merge of any repository.
+        if (m.rewritten) {
+          const folder = ctx.trees.find((x) => x.row.id === r.row.id)?.wt?.repo;
+          throw new UpdateAbort(
+            `somebody rewrote ${branch} of ${repoName(r)}. It lost ${plural(m.rewritten, "commit")} that this task has. Open the folder ${folder} and choose which commits stay. Then click ${clear}, then ${recordClick(db, id)}`,
+          );
+        }
+        if (!m.theirs || !m.their) continue;
+        plan.set(r.row.id, { newBaseHead: m.their, mode: "merge" });
+        baseHeads.set(r.row.id, m.fetched);
+      }
+      for (const r of theirs ? [] : repos) {
         guard(ctx);
         const head = await fetchBase(dataDir, id, r, await review.taskRemote(r.project, r.repo));
         // spec.md section 6.16.7: a picked base can be behind the old one, so its head is in the branch. The rebase still drops the
@@ -4983,13 +5019,14 @@ export function createLoop(opts: LoopOptions) {
         if ((head !== r.baseCommit && !(await baseIn(dataDir, r, head))) || conflicted.has(r.row.id) || r.row.base_changed === 1)
           plan.set(r.row.id, { newBaseHead: head, mode: r.published ? "merge" : "rebase" });
       }
-      if (!plan.size) throw new UpdateAbort(`${label} has no new commits`);
-      label = baseLabel(repos.filter((r) => plan.has(r.row.id)).map((r) => r.base));
+      if (!plan.size) throw new UpdateAbort(theirs ? NOTHING_NEW : `${label} has no new commits`);
+      if (!theirs) label = baseLabel(repos.filter((r) => plan.has(r.row.id)).map((r) => r.base));
+      const from = (r: UpdateRepo) => (theirs ? label : r.base);
       patchStep(db, row, {
         update: updateDetail.parse({
           repos: repos.flatMap((r) => {
             const p = plan.get(r.row.id);
-            return p ? [{ taskRepo: r.row.id, base: r.base, ...p }] : [];
+            return p ? [{ taskRepo: r.row.id, base: from(r), ...p }] : [];
           }),
           preHeads: pre,
         }),
@@ -5013,7 +5050,12 @@ export function createLoop(opts: LoopOptions) {
         const wt = tree.wt;
         const p = plan.get(r.row.id);
         if (p) guard(ctx);
-        const merges = p?.mode === "merge" && lower && r.row.role === "main" ? await lowerMerges(ctx, r, lower, p.newBaseHead, row) : null;
+        const merges =
+          p && theirs
+            ? [{ head: p.newBaseHead, message: `${ctx.label}: merge the commits of ${label} on the server`, ff: true }]
+            : p?.mode === "merge" && lower && r.row.role === "main"
+              ? await lowerMerges(ctx, r, lower, p.newBaseHead, row)
+              : null;
         // An abort goes back to the commit by hand. A paused rebase leaves HEAD off the branch, so keepWork would not see that commit.
         const at = await headOf(wt);
         const own = heads.find((h) => h.taskRepo === r.row.id);
@@ -5031,11 +5073,11 @@ export function createLoop(opts: LoopOptions) {
           return !old || old === head || (await headOnBase(id, kid, head)) ? head : old;
         };
         const mergedKids = ctx.trees.filter((x) => x.row.parent === tree.row.id && x.wt && merged.some((m) => m.task_repo === x.row.id));
-        const theirsOf = (kid: RepoTree) => gitlinkAt(wt, p?.newBaseHead ?? r.baseCommit, kid.row.path as string);
+        const pointerOf = (kid: RepoTree) => gitlinkAt(wt, p?.newBaseHead ?? r.baseCommit, kid.row.path as string);
         // git compares two pointers only when the submodule has both commits.
         for (const kid of mergedKids) {
-          const theirs = p && (await theirsOf(kid));
-          if (theirs) await fetchSub(dataDir, id, ctx.trees, kid, theirs, remoteOf);
+          const want = p && (await pointerOf(kid));
+          if (want) await fetchSub(dataDir, id, ctx.trees, kid, want, remoteOf);
         }
         if (p) {
           const o = { ...p, baseCommit: r.baseCommit, key: ctx.label, base: r.base, full: tree.full };
@@ -5053,11 +5095,11 @@ export function createLoop(opts: LoopOptions) {
                 const kid = ctx.trees.find((x) => x.row.parent === tree.row.id && x.row.path === g);
                 if (!kid?.wt)
                   throw new UpdateAbort(`The update changes ${tree.full ? `${tree.full}/${g}` : g}, which the task cannot edit`);
-                const parent = { wt, name: repoName(r), base: r.base, newBaseHead: at.newBaseHead };
+                const parent = { wt, name: repoName(r), base: from(r), newBaseHead: at.newBaseHead };
                 const head = await target(kid);
                 const isMerged = mergedKids.includes(kid);
                 // pointerFor takes the commit of the base only when it holds the head of the merged submodule.
-                const join = `In ${repoName(kid.row)}, merge that commit with commit ${head.slice(0, 12)}, and point ${g} in ${r.base} of ${parent.name} at the merge. Then update again`;
+                const join = `In ${repoName(kid.row)}, merge that commit with commit ${head.slice(0, 12)}, and point ${g} in ${parent.base} of ${parent.name} at the merge. ${again}`;
                 const sub = {
                   path: g,
                   name: repoName(kid.row),
@@ -5067,6 +5109,12 @@ export function createLoop(opts: LoopOptions) {
                   next: pins.some((x) => x.task_repo === kid.row.id) ? then : isMerged ? join : "",
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
+              }
+              if (stop.files.length && theirs) {
+                const files = listOf(stop.files.map((f) => (tree.full ? `${tree.full}/${f}` : f)));
+                throw new UpdateAbort(
+                  `these files conflict: ${files}. In the folder ${wt.repo}, run git merge ${at.newBaseHead.slice(0, 12)}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
+                );
               }
               if (stop.files.length) {
                 send(ctx, { type: "CONFLICT" });
@@ -5081,20 +5129,34 @@ export function createLoop(opts: LoopOptions) {
           stops += n;
           patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), stops, resolved } });
         }
+        // AC-PRG104: commitPointer below would take a pointer of a colleague back that the submodule does not hold.
+        const newKids = ctx.trees.filter(
+          (x) => theirs && p && x.row.parent === tree.row.id && changedIds.has(x.row.id) && !mergedKids.includes(x),
+        );
+        for (const kid of newKids) {
+          const path = kid.row.path as string;
+          const now = await gitlinkAt(wt, "HEAD", path);
+          if (!now || now === (await gitlinkAt(wt, at, path)) || (await holds(kid.wt as Worktree, now))) continue;
+          const name = repoName(kid.row);
+          const go = (await fetchSub(dataDir, id, ctx.trees, kid, now, remoteOf))
+            ? `In the folder ${kid.wt?.repo}, merge commit ${now.slice(0, 12)}, then try again`
+            : `No branch of ${name} on the server has commit ${now.slice(0, 12)}. Ask its author to push it, then try again`;
+          throw new UpdateAbort(pointerText(repoName(r), label, path, name, go));
+        }
         // The parent never goes back behind the pointer of its base. A merged submodule then follows the pointer, as after the click.
         for (const kid of mergedKids) {
           const kwt = kid.wt as Worktree;
           const path = kid.row.path as string;
           const now = await gitlinkAt(wt, "HEAD", path);
           if (!now || !pins.some((x) => x.task_repo === kid.row.id)) continue;
-          const [old, theirs, mine, head] = [await gitlinkAt(wt, at, path), await theirsOf(kid), await target(kid), await headOf(kwt)];
+          const [old, want, mine, head] = [await gitlinkAt(wt, at, path), await pointerOf(kid), await target(kid), await headOf(kwt)];
           const to = (await holds(kwt, mine, now)) ? now : mine;
-          const apart = () => new UpdateAbort(pointerText(repoName(r), r.base, path, repoName(kid.row), then));
+          const apart = () => new UpdateAbort(pointerText(repoName(r), from(r), path, repoName(kid.row), then));
           // git took the pointer of the base, and the submodule holds another line of commits.
           if (to !== now && now !== old && !(await holds(kwt, now, to))) throw apart();
           await commitPointer(wt, path, to, `${ctx.label}: point ${path} at the merged commit`, who, TRY_AGAIN);
           // The base points at the task commit itself: only a fast-forward merge of the PR makes that the merged commit.
-          if (to === old && to !== theirs) continue;
+          if (to === old && to !== want) continue;
           const onBase = await headOnBase(id, kid, to, to === old);
           if (to === old && !onBase) continue;
           if (await holds(kwt, head, to)) {
@@ -5128,30 +5190,48 @@ export function createLoop(opts: LoopOptions) {
           if (notes.length) patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, ...notes] });
         },
         sayOn(db, row),
+        theirs ? `The new ${label}` : undefined,
       );
       const post = (await headsOf(ctx.trees, null)).map(({ taskRepo, head }) => ({ taskRepo, head }));
       for (const tree of ctx.trees) {
         const head = post.find((h) => h.taskRepo === tree.row.id)?.head;
         if (head && (tree.row.role === "main" || changedIds.has(tree.row.id))) await byHand(tree, head);
       }
-      // Step 5: base_commit moves to the new base head, and the heads move to the new commits.
+      // Step 5: base_commit moves to the new base head, and the heads move to the new commits. AC-PRG100: the commit that the update took
+      // from the task branch is the lease of the next push.
+      const bases = new Map<number, string>();
+      for (const r of repos) {
+        const p = plan.get(r.row.id);
+        const { wt } = ctx.trees.find((x) => x.row.id === r.row.id) as RepoTree;
+        const head = post.find((h) => h.taskRepo === r.row.id)?.head as string;
+        if (p)
+          bases.set(
+            r.row.id,
+            theirs ? await baseAfter(wt as Worktree, r.baseCommit, head, baseHeads.get(r.row.id) ?? null) : p.newBaseHead,
+          );
+      }
       db.transaction(() => {
         for (const r of repos) {
           const p = plan.get(r.row.id);
+          const base = bases.get(r.row.id);
           const head = post.find((h) => h.taskRepo === r.row.id)?.head as string;
-          if (p) db.query(Q.baseChanged).run({ task: id, id: r.row.id, main: r.row.role === "main" ? 1 : 0, changed: 0 });
+          if (p && !theirs) db.query(Q.baseChanged).run({ task: id, id: r.row.id, main: r.row.role === "main" ? 1 : 0, changed: 0 });
           if (r.row.role === "main") {
-            if (p && part.base_commit !== null) db.query(Q.partBase).run({ id: part.id, base: p.newBaseHead, now: now() });
-            else if (p) {
-              db.query(Q.baseCommit).run({ id, base: p.newBaseHead });
-              if (r.row.id) db.query(Q.repoBase).run({ id: r.row.id, base: p.newBaseHead });
+            if (base && part.base_commit !== null) db.query(Q.partBase).run({ id: part.id, base, now: now() });
+            else if (base) {
+              db.query(Q.baseCommit).run({ id, base });
+              if (r.row.id) db.query(Q.repoBase).run({ id: r.row.id, base });
             }
             db.query(Q.partHead).run({ id: part.id, head, now: now() });
           } else {
-            if (p) db.query(Q.repoBase).run({ id: r.row.id, base: p.newBaseHead });
-            db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: p?.newBaseHead ?? r.baseCommit, head });
+            if (base) db.query(Q.repoBase).run({ id: r.row.id, base });
+            db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: base ?? r.baseCommit, head });
           }
+          if (p && theirs) setPushed(db, part.id, r.row, p.newBaseHead);
         }
+        // AC-PRG110: the guard G16 of the PR grant reads this row.
+        const got = theirs ? repos.filter((r) => plan.has(r.row.id)).map((r) => repoLabel(r.row)) : [];
+        if (got.length) patchStep(db, row, { foreign: [...new Set([...stepDetailOf(db, row).foreign, ...got])] });
         for (const f of followed) {
           db.query(Q.repoPin).run({ id: f.row.id, pinned: f.commit, base: f.commit });
           // undoTarget compares this row with the head after the update.
@@ -5193,16 +5273,17 @@ export function createLoop(opts: LoopOptions) {
             kind: "red",
             cause: "update",
             step: k.step,
-            text: `Needs you: the tests fail after the update from ${label}.`,
+            text: `Needs you: the tests fail ${theirs ? `with the new commits of ${label}` : `after the update from ${label}`}.`,
           });
       })();
       // spec-pr-path.md SP-4: other parts from the target hold the code parts. Continue cannot take them (formOf).
       if (spec && !(await syncPlan(c, true)))
         setReason(db, id, { kind: "error", cause: "plan_parts", step: row, part: part.id, text: planMovedText(label, c.t.key) });
       changed(id);
-      // Q57: Claude wrote code in a resolve step, so the own review runs. A spec part has no own review.
+      // Q57: Claude wrote code in a resolve step, so the own review runs. AC-PRG107: also after commits of other people. A spec part has no
+      // own review.
       phase = "review";
-      if (green && resolved && !spec) await ownReview(c);
+      if (green && (resolved || theirs) && !spec) await ownReview(c);
       if (taskRow(db, id)?.state === "implementing" && free(db, id) && !stopping.has(id)) {
         modes.delete(id);
         await buildParts(db, id);
@@ -5301,7 +5382,12 @@ export function createLoop(opts: LoopOptions) {
     return plain;
   }
 
-  // Resets every repository to its head before the update and restores the base, head, and pinned commits of the rows.
+  const setPushed = (db: Database, part: number, row: Pick<TaskRepoRow, "id" | "role">, pushed: string) => {
+    if (row.role === "main") db.query(Q.partPushed).run({ part, pushed });
+    else db.query(Q.prPushed).run({ part, repo: row.id, pushed });
+  };
+
+  // Resets every repository to its head before the update and restores the base, head, pushed, and pinned commits of the rows.
   async function restoreUpdate(db: Database, c: Pick<Ctx, "id" | "part" | "trees">, pre: UpdateDetail["preHeads"], say: Say) {
     await resetToPre(c.trees, pre, say);
     db.transaction(() => {
@@ -5309,6 +5395,7 @@ export function createLoop(opts: LoopOptions) {
         const tree = c.trees.find((x) => x.row.id === h.taskRepo);
         if (!tree) continue;
         if (h.baseChanged) db.query(Q.baseChanged).run({ task: c.id, id: h.taskRepo, main: tree.row.role === "main" ? 1 : 0, changed: 1 });
+        if (h.pushed) setPushed(db, c.part.id, tree.row, h.pushed);
         if (tree.row.role === "main") {
           if (h.baseCommit && c.part.base_commit !== null) db.query(Q.partBase).run({ id: c.part.id, base: h.baseCommit, now: now() });
           else if (h.baseCommit) {
@@ -5383,7 +5470,8 @@ export function createLoop(opts: LoopOptions) {
       const d = stepDetailOf(db, row).update;
       if (d) patchStep(db, row, { update: { ...d, result: stuck && pre ? "restart" : "aborted", reason: why } });
       const then = stuck ? TRY_AGAIN : "The branch is as it was.";
-      setReason(db, id, { kind: "update", step: row, text: `The update from ${label} stopped: ${why}${end(why)} ${then}` });
+      const what = fromOf(db, row) ? `The app did not get the commits of ${label}` : `The update from ${label} stopped`;
+      setReason(db, id, { kind: "update", step: row, text: `${what}: ${why}${end(why)} ${then}` });
     })();
     const t = taskRow(db, id);
     const part = c && parts(db, id).find((p) => p.id === c.part.id);
@@ -5586,12 +5674,17 @@ export function createLoop(opts: LoopOptions) {
     changed(id);
   }
 
-  // spec.md section 6.18.3: the update row "U<n>" of a part, the clear of the reason update, and the update driver. The route and Continue
-  // on the reason update (part-session.md section 9.4) start it.
-  function beginUpdate(db: Database, id: number, partId: number, version: number) {
+  // The source of an update row, and of the update that a reason names.
+  const fromOf = (db: Database, row: number | null | undefined) => (row == null ? undefined : stepDetailOf(db, row).updateFrom);
+  const triedFrom = (db: Database, b: TaskBlocked | null) => (b?.kind === "update" ? fromOf(db, b.step) : undefined);
+  // spec.md section 6.18.3: the update row "U<n>" of a part, the clear of the reason update, and the update driver. The routes and Continue
+  // on the reason update (part-session.md section 9.4) start it. from: the row keeps it before the driver runs, so "Try again" knows it also
+  // after an app end.
+  function beginUpdate(db: Database, id: number, partId: number, version: number, from: UpdateFrom) {
     const row = db.transaction(() => {
       const n = (db.query(Q.sends).get({ task: id, kind: "update" }) as { n: number }).n + 1;
       const r = insertStep(db, { task: id, part: partId, kind: "update", item: `U${n}`, state: "running" }, now());
+      if (from) patchStep(db, r, { updateFrom: from });
       setBlocked(db, { task: id, version }, null, now());
       return r;
     })();
@@ -6113,7 +6206,7 @@ export function createLoop(opts: LoopOptions) {
         const part = partOf(db, b);
         const target = part === null ? { error: b.text } : updateTarget(db, t, part);
         if ("error" in target) return conflict(db, id, target.error);
-        beginUpdate(db, id, target.part.id, t.version);
+        beginUpdate(db, id, target.part.id, t.version, triedFrom(db, b));
         return { status: 200, task: dto(db, id) };
       }
       if (t.state === "ready" && !b) return conflict(db, id, TASK_STATE_TEXT.ready);
@@ -6857,8 +6950,10 @@ export function createLoop(opts: LoopOptions) {
       return { status: 200, task: dto(db, id) };
     },
 
-    // POST /api/tasks/:id/parts/:part/update (spec.md section 6.18.6): 409 when no base moved and no PR reports conflicts.
-    async update(db: Database, id: number, partId: number, input: { version: number }): Promise<TaskResult> {
+    // POST /api/tasks/:id/parts/:part/update (spec.md section 6.18.6): 409 when no base moved and no PR reports conflicts. want "branch":
+    // POST /api/tasks/:id/parts/:part/their-commits (get-commits.md), 409 when the server has no commit to get. "Try again" on the reason of
+    // such an update takes the first route.
+    async update(db: Database, id: number, partId: number, input: { version: number }, want?: UpdateFrom): Promise<TaskResult> {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       if (drivers.has(id)) return conflict(db, id, WORKING);
@@ -6867,10 +6962,15 @@ export function createLoop(opts: LoopOptions) {
       await checking.get(id);
       const target = updateTarget(db, t, partId);
       if ("error" in target) return conflict(db, id, target.error);
+      const from = want ?? triedFrom(db, blockedOf(t));
       const moves = (await refreshBases(db, id)).filter((m) => m.part === partId);
       const cur = taskRow(db, id) as TaskRow;
       const bases = taskDto(db, cur).parts.find((x) => x.id === partId)?.bases ?? [];
-      if (!moves.some((m) => m.newCommits > 0) && !bases.some((b) => b.conflicted || b.changed)) {
+      if (from) {
+        // refreshBases gives only the repositories before a failed read.
+        if (moves.length < bases.length) return conflict(db, id, "The app could not read the branches on the server. Try again.");
+        if (!moves.some((m) => m.theirs || m.rewritten)) return conflict(db, id, `${NOTHING_NEW}.`);
+      } else if (!moves.some((m) => m.newCommits > 0) && !bases.some((b) => b.conflicted || b.changed)) {
         const names = [...new Set(bases.map((b) => b.branch))];
         return conflict(db, id, names.length === 1 ? `${names[0]} has no new commits.` : "The base branches have no new commits.");
       }
@@ -6880,7 +6980,7 @@ export function createLoop(opts: LoopOptions) {
       if (opts.opening?.(id)) return conflict(db, id, OPENING);
       const ready = updateTarget(db, again, partId);
       if ("error" in ready) return conflict(db, id, ready.error);
-      beginUpdate(db, id, partId, again.version);
+      beginUpdate(db, id, partId, again.version, from);
       return { status: 202, task: dto(db, id) };
     },
 
@@ -6926,6 +7026,8 @@ export function createLoop(opts: LoopOptions) {
         if (drivers.get(id) === held) drivers.delete(id);
         changed(id);
       }
+      // AC-PRG109: the commits that the Undo took out are new again. The answer does not wait for the server.
+      if (!closing && !checking.has(id)) void check(db, id);
       return { status: 200, task: dto(db, id) };
     },
 

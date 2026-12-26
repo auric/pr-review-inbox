@@ -1373,6 +1373,7 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
   const keep = {
     instruct: prev.instruct,
     update: prev.update,
+    updateFrom: prev.updateFrom,
     resolve: prev.resolve,
     patch: prev.patch,
     findings: prev.findings,

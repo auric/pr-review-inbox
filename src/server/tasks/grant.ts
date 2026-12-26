@@ -46,7 +46,7 @@ const Q = {
   // TaskDto.needsBase (tasks.ts needsBaseOf) reads only the newest steps of the task, so this query reads all steps of the part.
   asked: `SELECT 1 FROM task_step s WHERE s.part = $part AND json_extract(s.detail_json, '$.needsBase') IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM task_step u WHERE u.part = s.part AND u.id >= s.id AND u.kind = 'update' AND u.state = 'ok'
-      AND COALESCE(json_extract(u.detail_json, '$.update.undone'), 0) = 0)`,
+      AND json_extract(u.detail_json, '$.updateFrom') IS NULL AND COALESCE(json_extract(u.detail_json, '$.update.undone'), 0) = 0)`,
   // The part below, whose branch is the target of the PR.
   lower: `SELECT 1 FROM task_part p JOIN task_part l ON l.id = p.after_part WHERE p.id = $part AND p.base_branch = l.branch
     AND l.state IN ('declined', 'abandoned')`,

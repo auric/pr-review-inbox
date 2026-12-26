@@ -2188,7 +2188,7 @@ export const taskSizeInput = z.object({ version, size: taskSize });
 export const specChangeInput = z.object({ version, accept: z.boolean() });
 // POST /api/tasks/:id/parts/:part/fix: "Fix all" or "Fix selected" of the own review points. points: the picked open points. Absent: all.
 export const taskFixInput = z.object({ version, points: z.array(z.number().int().positive()).min(1).max(500).optional() });
-// POST /api/tasks/:id/stop, /close, /parts/:part/update, /parts/:part/update/undo (spec.md section
+// POST /api/tasks/:id/stop, /close, /parts/:part/update, /parts/:part/their-commits, /parts/:part/update/undo (spec.md section
 // 6.18.6), and the other part actions.
 export const taskVersionInput = z.object({ version });
 // PUT /api/tasks/:id/note: the note of the user for the next Claude steps. An empty text removes the note.

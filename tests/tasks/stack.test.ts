@@ -431,6 +431,27 @@ describe("the commits of a colleague on the branches of a stack (get-commits.md,
     },
     SLOW,
   );
+
+  test(
+    "AC-PRG106, AC-PRG109: a colleague merged the newer lower branch into part B; the action moves the base commit of B only, and Undo restores it",
+    async () => {
+      const s = await setup();
+      const a2 = await newCommit(s, s.pA, 1, A, { "src/only-a.txt": "a2\n" });
+      expect((await s.prs.pushNow(s.db, s.task, s.pA, version(s))).status).toBe(202);
+      const tree = (await s.r.g(["merge-tree", "--write-tree", s.bHead, a2])).split("\n")[0] as string;
+      const merge = await s.r.g(["commit-tree", tree, "-p", s.bHead, "-p", a2, "-m", "Merge A"]);
+      await s.r.g(["update-ref", `refs/heads/${B}`, merge]);
+      const row = (id: number) => [s.part(id).head, s.part(id).pushed, s.part(id).base_commit];
+      const now = () => ({ a: row(s.pA), b: row(s.pB), base: s.t().base_commit });
+      const before = now();
+      expect((await s.loop.update(s.db, s.task, s.pB, version(s), "branch")).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(now()).toEqual({ ...before, b: [merge, merge, a2] });
+      expect((await s.loop.undoUpdate(s.db, s.task, s.pB, version(s))).status).toBe(200);
+      expect(now()).toEqual(before);
+    },
+    SLOW,
+  );
 });
 
 describe("the move after the lower part merged (spec.md section 6.20.10)", () => {

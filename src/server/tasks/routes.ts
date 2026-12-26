@@ -836,6 +836,14 @@ export function createTaskRoutes(opts: {
         await loop.settle(id);
         return answer(c, await loop.update(db, id, part, c.req.valid("json")));
       })
+      // get-commits.md: "Get their commits". It pushes nothing.
+      .post("/tasks/:id/parts/:part/their-commits", partParam, body(taskVersionInput, "Give the task version."), async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, part } = c.req.valid("param");
+        await loop.settle(id);
+        return answer(c, await loop.update(db, id, part, c.req.valid("json"), "branch"));
+      })
       .post("/tasks/:id/parts/:part/update/undo", partParam, body(taskVersionInput, "Give the task version."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);

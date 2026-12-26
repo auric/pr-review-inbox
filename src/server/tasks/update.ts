@@ -50,7 +50,17 @@ const MARKER_SIZE = 7;
 export class UpdateAbort extends Error {}
 
 // A moved base (spec.md section 6.18.5, Base check). newHead: the fetched base head; null when the base did not move. theirs: AC-PRG97.
-export type BaseMove = { taskRepo: number; branch: string; newCommits: number; newHead: string | null; theirs: TheirCommitsDto | null };
+// their: the fetched head of the task branch when the task does not hold it. rewritten: the number of pushed commits that their does not
+// hold (AC-PRG102).
+export type BaseMove = {
+  taskRepo: number;
+  branch: string;
+  newCommits: number;
+  newHead: string | null;
+  theirs: TheirCommitsDto | null;
+  their: string | null;
+  rewritten: number;
+};
 
 const cacheGit = (dataDir: string, cache: string, args: string[]) =>
   git([`--git-dir=${cache}`, ...args], { env: gitSetup(longPath(dataDir)).env });
@@ -76,6 +86,9 @@ const oneLine = (text: string, max: number) => {
   const all = Array.from(text.replace(CONTROL, " ").replace(/\s+/g, " ").trim());
   return all.length > max ? `${all.slice(0, max - 1).join("")}…` : all.join("");
 };
+
+const countOf = async (dataDir: string, cache: string, range: string[]) =>
+  Number((await cacheGit(dataDir, cache, ["rev-list", "--count", ...range])).trim()) || 0;
 
 // spec.md section 6.18.5, Base check. heads: the branches of the server (`git ls-remote --heads`), with the picked base and the task branch.
 // A base head that differs from base_commit is fetched into its ref (baseRef). The base moved when that head is no ancestor of the task
@@ -116,17 +129,20 @@ export async function checkBase(
 
   // A colleague can merge the base into the task branch, also an older head of it. Its commits are not the commits of the colleague.
   const known = async () => [baseAt ? await at(baseAt) : r.baseCommit, ...own()];
+  const their = theirsAt && (await at(theirsAt));
   const none = {
     taskRepo: r.row.id,
     branch: r.base,
     newCommits: 0,
     newHead: null,
-    theirs: r.theirs && theirsAt ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, await at(theirsAt), await known()) : null,
+    theirs: r.theirs && their ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, their, await known()) : null,
+    their,
+    rewritten: r.theirs && their ? await countOf(dataDir, cache, [`${their}..${r.theirs.pushed}`]) : 0,
   };
   if (!baseAt) return { ...none, fetched: base ?? null };
   const fetched = await at(baseAt);
   if (await baseIn(dataDir, r, fetched)) return { ...none, fetched };
-  const n = Number((await cacheGit(dataDir, cache, ["rev-list", "--count", `${r.baseCommit}..${fetched}`])).trim()) || 0;
+  const n = await countOf(dataDir, cache, [`${r.baseCommit}..${fetched}`]);
   return { ...none, newCommits: n, newHead: fetched, fetched };
 }
 
@@ -143,7 +159,7 @@ async function theirCommits(
   if (!(await isAncestor(dataDir, cache, pushed, theirs))) return null;
   // git-rev-list(1), --ignore-missing: a sent commit of another repository, or one that git pruned, is not in this cache.
   const range = ["--ignore-missing", theirs, "--not", head, ...known.filter((c) => HASH.test(c))];
-  const count = Number((await cacheGit(dataDir, cache, ["rev-list", "--count", ...range])).trim());
+  const count = await countOf(dataDir, cache, range);
   if (!count) return null;
   const f = (await cacheGit(dataDir, cache, ["log", "-z", `--max-count=${NEWEST}`, "--format=%H%x00%an%x00%s", ...range])).split("\0");
   const newest: TheirCommitsDto["newest"] = [];
@@ -266,16 +282,17 @@ export async function startUpdate(
   return run(wt, o.mode, o.full, args, who);
 }
 
-// One merge of an update after the lower part merged (spec.md section 6.20.10, steps 3a, 3c, and 3d). ours: `-s ours` records a commit
-// whose changes the branch already holds. Returns the first stop, or null when it ended clean.
+// One merge of an update after the lower part merged (spec.md section 6.20.10, steps 3a, 3c, and 3d), or of the task branch on the server
+// (AC-PRG99, AC-PRG100). ours: `-s ours` records a commit whose changes the branch already holds. ff: a head that holds HEAD needs no merge
+// commit. Returns the first stop, or null when it ended clean.
 export async function mergeInto(
   wt: Worktree,
-  o: { head: string; message: string; ours?: boolean; full: string },
+  o: { head: string; message: string; ours?: boolean; ff?: boolean; full: string },
   who: { name: string; email: string },
 ): Promise<Stop | null> {
   if (!HASH.test(o.head)) throw new UpdateAbort(`Invalid commit hash: ${o.head}`);
   if (!o.ours) await refuseWay(wt, o.head, o.full, true);
-  const args = ["merge", "--no-ff", "--no-verify", ...(o.ours ? ["-s", "ours"] : []), "-m", o.message, o.head];
+  const args = ["merge", o.ff ? "--ff" : "--no-ff", "--no-verify", ...(o.ours ? ["-s", "ours"] : []), "-m", o.message, o.head];
   return run(wt, "merge", o.full, args, who);
 }
 
@@ -285,6 +302,12 @@ export const holds = (wt: Worktree, commit: string, head = "HEAD") =>
     () => true,
     () => false,
   );
+
+// AC-PRG106: the base commit after a merge of the task branch, whose commits can hold a newer base. baseHead: the fetched base head.
+export async function baseAfter(wt: Worktree, baseCommit: string, head: string, baseHead: string | null): Promise<string> {
+  const at = baseHead && (await wtGit(wt, ["merge-base", head, baseHead]).catch(() => "")).trim();
+  return at && (await holds(wt, baseCommit, at)) ? at : baseCommit;
+}
 
 // spec.md section 6.20.10 step 3b, the squash check: S has one parent, S is an ancestor of M1, and `git merge-tree --write-tree S^1
 // A_final` prints the tree of S. Returns S^1, or null when any part fails. A git before 2.38 has no --write-tree, and a conflict exits 1:
@@ -610,7 +633,7 @@ export async function fetchSub(
 }
 
 // A submodule without commits of the task follows the gitlink of its parent after the update (its parent first). keep saves a commit by hand before the reset
-// (AC-PRG60). Returns the moved rows with their new commit.
+// (AC-PRG60). source: what moved the gitlink, for the error text. Returns the moved rows with their new commit.
 export async function followGitlinks(
   dataDir: string,
   task: number,
@@ -619,6 +642,7 @@ export async function followGitlinks(
   remote: (project: string, repo: string) => Promise<BranchRemote>,
   keep: (t: RepoTree, commit: string) => Promise<void>,
   say: Say,
+  source = "The new base",
 ): Promise<{ row: TaskRepoRow; commit: string }[]> {
   const moved: { row: TaskRepoRow; commit: string }[] = [];
   for (const t of [...trees].sort((a, b) => a.row.depth - b.row.depth)) {
@@ -628,7 +652,7 @@ export async function followGitlinks(
     const want = await gitlinkAt(parent.wt, "HEAD", t.row.path);
     if (!want || want === (await headOf(t.wt))) continue;
     if (!(await fetchSub(dataDir, task, trees, t, want, remote)))
-      throw new UpdateAbort(`The new base of the repository points ${t.full} at a commit that is on no branch of its server.`);
+      throw new UpdateAbort(`${source} of the repository points ${t.full} at a commit that is on no branch of its server.`);
     await refuseWay(t.wt, want, t.full);
     await keep(t, want);
     await resetWorktree(t.wt, want, [], say);

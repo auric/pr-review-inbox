@@ -108,6 +108,8 @@ const ROUTES: Route[] = [
   { name: "instructions", method: "POST", pattern: "instructions", body: { text: "Name the flag." } },
   { name: "update", method: "POST", pattern: "parts/:part/update", body: {} },
   { name: "undo", method: "POST", pattern: "parts/:part/update/undo", body: {} },
+  // get-commits.md: no seeded part has a commit on the server, so each state answers 409. get-commits.test.ts tests its 202.
+  { name: "their-commits", method: "POST", pattern: "parts/:part/their-commits", body: {} },
   { name: "fix", method: "POST", pattern: "parts/:part/fix", body: {} },
   // ps6-ps7-plan.md section 3: no seeded part has a PR of the app, so each state answers 409.
   { name: "comments", method: "POST", pattern: "parts/:part/comments", body: { prs: [{ pr: 1, threads: [101] }] } },
