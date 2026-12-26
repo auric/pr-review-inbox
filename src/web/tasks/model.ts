@@ -28,6 +28,7 @@ import {
   type TaskRepoDto,
   type TaskRowDto,
   type TaskStepDto,
+  type TheirCommitsDto,
 } from "../../shared/dto";
 import { marked } from "../../shared/mark";
 import { plural } from "../../shared/outcome";
@@ -84,6 +85,7 @@ import {
   rowPhase,
   sortRuns,
   takesChoice,
+  theirBases,
   toPost,
   unsorted,
 } from "../../shared/task-status";
@@ -161,6 +163,8 @@ export type ActionKind =
   | "go-pr"
   | "update"
   | "undo-update"
+  // get-commits.md section 5: "Get their commits".
+  | "get-commits"
   | "retry-prs"
   | "pointer"
   | "pick-base"
@@ -271,6 +275,8 @@ export type TaskView = {
   second?: Action;
   more: Action[];
   screen: Screen;
+  // The commits on the server that the task does not have.
+  theirs?: PartCommits;
   // jenkins-logs.md section 2. shown: the failed build that the status, the primary, and More name. others: the rest, each with its row.
   red?: { shown: RedRow | null; others: RedRow[] };
   // The user must act. The Tasks row and the page title say so.
@@ -695,6 +701,46 @@ export function baseLines(t: Pick<TaskDto, "bases" | "repos">): string[] {
     });
 }
 
+// get-commits.md section 5: the commits per repository. name: null when the part changes one repository. text: null when the status says it.
+export type PartCommits = {
+  text: string | null;
+  lists: { name: string | null; commits: TheirCommitsDto["newest"]; more: number }[];
+};
+const GET_COMMITS: Action = { kind: "get-commits", label: "Get their commits" };
+// The server takes no commits for a merged part or a PR outside the app.
+const partBases = (t: TaskDto, p: TaskPartDto) =>
+  p.adopted || closed(p) || !BUILT.has(p.state) ? [] : theirBases(partsPlan(t) ? p.bases : t.bases);
+function theirText(t: TaskDto, p: TaskPartDto): string {
+  const list = partBases(t, p);
+  const branch = partRows(t, p).find((r) => r.taskRepo === list[0]?.taskRepo)?.branch ?? p.branch;
+  const n = list.reduce((sum, b) => sum + b.theirs.count, 0);
+  return `${branch} has ${plural(n, "commit")} on the server that this task does not have.`;
+}
+// The list of the commits, and the button in More when no wait gave it the main place. The server refuses the click while a reason waits.
+function withTheirs(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView {
+  if (!part || v.running || t.blocked || part.blocked) return v;
+  if (t.state !== "implementing" && t.state !== "ready") return v;
+  const list = partBases(t, part);
+  if (!list.length) return v;
+  const text = theirText(t, part);
+  const named = list.length > 1 || partRows(t, part).length > 1;
+  const lists = list.map((b) => {
+    const r = t.repos.find((x) => x.id === b.taskRepo);
+    return {
+      name: named && r ? `${repoName(r)} · ${plural(b.theirs.count, "commit")}` : null,
+      commits: b.theirs.newest,
+      more: Math.max(0, b.theirs.count - b.theirs.newest.length),
+    };
+  });
+  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
+  const more = v.primary?.kind === "get-commits" ? v.more : v.more.toSpliced(at < 0 ? v.more.length : at, 0, GET_COMMITS);
+  return { ...v, more, theirs: { text: v.status.includes(text) ? null : text, lists } };
+}
+// While the reason of a stopped "Get their commits" waits, the server takes the source of its row for each update of the task
+// (loop.ts triedFrom). So no button "Update from <base>" may show then.
+const getStopped = (t: Pick<TaskDto, "blocked"> & Partial<Pick<TaskDto, "steps">>) =>
+  t.blocked?.kind === "update" && t.steps?.find((s) => s.id === t.blocked?.step)?.detail.updateFrom === "branch";
+
 // A send of the Tell box (an instruct step) with the steps that it ran. The loop gives the checks, fixes, and commit of a send the item of
 // its instruct step (I1, I2), and its own review the item "review" (loop.ts driveInstruct).
 export type SendGroup = { send: TaskStepDto; steps: TaskStepDto[] };
@@ -837,6 +883,9 @@ const leftNote = (t: Pick<TaskDto, "steps" | "parts">) => {
   const ended = new Set(t.parts.filter((p) => p.state === "merged" || p.state === "declined").map((p) => p.id));
   return t.steps.some((s) => s.part !== null && ended.has(s.part) && s.detail.notes.includes(LEFT_CHANGES)) ? LEFT_CHANGES : null;
 };
+// get-commits.md section 5: the name of the undo follows the newest update of the part.
+const undoLabel = (t: Pick<TaskDto, "steps">, p: Pick<TaskPartDto, "id"> | null) =>
+  t.steps.find((s) => s.kind === "update" && s.part === p?.id)?.detail.updateFrom ? "Leave their commits out" : "Undo the update";
 const hasForm = (t: TaskDto) => {
   const kind = t.blocked?.kind;
   return kind === "repo" || kind === "allow" || kind === "spec_change" || (kind === "question" && openQuestions(t, "loop").length > 0);
@@ -905,7 +954,7 @@ export type GitNote =
   | { kind: "current"; branch: string; base: string }
   | { kind: "refused"; text: string };
 export function gitNote(
-  t: Pick<TaskDto, "blocked">,
+  t: Pick<TaskDto, "blocked"> & Partial<Pick<TaskDto, "steps">>,
   part: Pick<TaskPartDto, "branch" | "baseBranch" | "state" | "bases"> | null,
   box: TellBox,
   text: string,
@@ -918,7 +967,7 @@ export function gitNote(
     kind: "refused",
     text: `${runner} does not run git. Update from ${base} cannot start now. ${why}`,
   });
-  if (t.blocked && t.blocked.kind !== "update") return no(t.blocked.text);
+  if (t.blocked && (t.blocked.kind !== "update" || getStopped(t))) return no(t.blocked.text);
   if (box !== "open") return no(`${runner} or the checks are working.`);
   if (!BUILT_PARTS.has(part.state)) return no("This part is not built yet.");
   return moved.length ? { kind: "offer", base } : { kind: "current", branch: part.branch, base };
@@ -932,6 +981,8 @@ function updateSentence(t: TaskDto, s: TaskStepDto, runner: string): string {
     return `${runner} resolves the conflicts in ${what}.`;
   }
   const repos = s.detail.update?.repos ?? [];
+  if (s.detail.updateFrom)
+    return `Getting the new commits of ${t.parts.find((p) => p.id === s.part)?.branch ?? "the branch"}${repos.length ? ": merging" : ""}.`;
   const bases = repos.length ? repos.map((r) => r.base) : movedBases(t).map((b) => b.branch);
   const label = bases.length ? baseLabel(bases) : t.targetBranch;
   const what = partText(t, s.part) ?? "your change";
@@ -1155,7 +1206,11 @@ const SPEC_ITEMS: Record<string, string> = {
 const doingOf = (s: TaskStepDto): string[] => {
   const d =
     (s.kind === "spec" && s.item ? SPEC_ITEMS[s.item] : undefined) ??
-    (s.kind === "fix" && s.item === "repair" ? "looking for why a command fails" : DOING[s.kind]);
+    (s.kind === "fix" && s.item === "repair"
+      ? "looking for why a command fails"
+      : s.detail.updateFrom
+        ? "the new commits of the branch"
+        : DOING[s.kind]);
   return d ? [d] : [];
 };
 
@@ -1561,7 +1616,7 @@ export function taskView(
         return blocked(go, [
           ...rerun,
           ...fix,
-          ...(t.canUndoUpdate ? [{ kind: "undo-update", label: "Undo the update" } as const] : []),
+          ...(t.canUndoUpdate ? [{ kind: "undo-update", label: undoLabel(t, owner) } as const] : []),
           ...again,
           ...why,
           STOP,
@@ -1616,7 +1671,8 @@ export function taskView(
         // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." Stop, then Continue, clears the
         // reason in implementing, where leaveReason answers 409.
         return blocked(
-          { kind: "update", label: "Try again" },
+          // The view of another part shows this reason too.
+          { kind: "update", label: "Try again", ...(getStopped(t) && { part: blockedPart(t) ?? undefined }) },
           [...(hasPr ? [goPr] : [{ kind: "show-diff", label: "Show the diff" } as const]), ...(leave.length ? leave : [STOP])],
           hasPr ? "pr" : "build",
         );
@@ -1648,6 +1704,10 @@ export function taskView(
   // spec.md section 6.16.8: the PR rows of a part that changes several repositories. A failed row comes first, then the pointer of a
   // merged submodule.
   const rows = partRows(t, part);
+  const pointAt = (parent: string, sub: TaskPrDto): Action => ({
+    kind: "pointer",
+    label: o.newest === sub.id ? `Point ${parent} at the newest ${sub.baseBranch} commit` : `Point ${parent} at the merged commit`,
+  });
   // The wait of the part decides the row below, and the Tasks row reads the same wait (shared/task-status.ts partWait).
   const wants = part && partWait({ ...partFacts(t, part, prBuild(t)), bases: t.bases })?.kind;
   const auto = part && grantOf(t, part, o.others);
@@ -1655,7 +1715,7 @@ export function taskView(
     const failed = failedPrs(rows);
     const opened = rows.filter((r) => r.remotePr !== null).length;
     // spec.md section 6.38: a refused opening marks the main row only. While no PR is open, the normal button sends every row.
-    const first = auto && !opened ? undefined : failed[0];
+    const first = wants === "theirs" || (auto && !opened) ? undefined : failed[0];
     // A push goes out only on a click that names its repository (BRIEF 3.6).
     const kids = (parents: TaskPrDto[]) => childPushes(rows, parents);
     if (first) {
@@ -1677,7 +1737,7 @@ export function taskView(
       };
     }
     const sub = pointerRow(rows);
-    if (sub) {
+    if (sub && wants !== "theirs") {
       const parent = `${t.project}/${t.repo}`;
       const also = kids(rows.filter((r) => r.role === "main"));
       return {
@@ -1686,10 +1746,7 @@ export function taskView(
           also.length ? ` The button pushes ${listText([...also.map(prName), parent])}.` : ""
         }`,
         detail: sub.error,
-        primary: {
-          kind: "pointer",
-          label: o.newest === sub.id ? `Point ${parent} at the newest ${sub.baseBranch} commit` : `Point ${parent} at the merged commit`,
-        },
+        primary: pointAt(parent, sub),
         more: [goPr],
         screen: "pr",
         needsYou: true,
@@ -1726,7 +1783,7 @@ export function taskView(
     needsYou,
   });
 
-  if (t.state === "implementing" && part) {
+  if (t.state === "implementing" && part && wants !== "theirs") {
     const n = prs.length;
     const more: Action[] = [
       { kind: "show-diff", label: "Show the diff" },
@@ -1763,7 +1820,7 @@ export function taskView(
   }
 
   const of = prs.length > 1 && last ? ` of part ${last.ord}` : "";
-  if (update && pickedStatus) return wait(pickedStatus, update, [goPr, CLOSE], "pr", true);
+  if (update && pickedStatus && wants !== "theirs") return wait(pickedStatus, update, [goPr, CLOSE], "pr", true);
   if (update && wants === "conflicts") {
     const pr = prs.length > 1 && last ? `the PR for part ${last.ord}` : "your PR";
     return wait(
@@ -1796,6 +1853,30 @@ export function taskView(
   const goPrs = many && cs.some((c) => c.groups.length || c.fresh.length) ? cs.map(goTo) : [goPr];
   const waits = (n: number) => `${plural(n, "reply", "replies")} ${n === 1 ? "waits" : "wait"}.`;
   const posts = replyPosts(cs, o.picks).length;
+  // get-commits.md section 5: the server refuses the push of each other button here.
+  if (part && wants === "theirs") {
+    const pr = hasPr || rows.some((r) => r.remotePr !== null);
+    const merged = rows.length > 1 ? pointerRow(rows) : undefined;
+    return {
+      ...wait(
+        theirText(t, part),
+        GET_COMMITS,
+        [
+          { kind: "show-diff", label: "Show the diff" },
+          ...(t.state === "implementing" && part.points.length
+            ? [{ kind: "fix-points" as const, label: fixPointsLabel(part.points.length) }]
+            : []),
+          ...(pr ? goPrs : []),
+          ...(merged ? [pointAt(`${t.project}/${t.repo}`, merged)] : []),
+          ...(update ? [update] : []),
+          CLOSE,
+        ],
+        pr ? "pr" : "ready",
+        true,
+      ),
+      ...second(WITH_PR.has(part.state) ? (sendFix ?? sortNew) : null),
+    };
+  }
   if (part && wants === "late-pr") {
     const late = latePrs(rows);
     const one = late.length === 1;
@@ -1896,6 +1977,9 @@ export function taskView(
   const allOpen = rows.length > 1 && rows.every((r) => r.state === "pr_open");
   const waiting = `${allOpen ? `All ${rows.length} PRs are open. ` : ""}Waiting for ${waitingFor(last?.waiting ?? [])}${of}.`;
   const ci = build?.state === "running" ? " The build runs." : build?.state === "passed" ? " The build passed." : "";
+  // A push of another person alone needs no act of the user.
+  if (part && !wants && partBases(t, part).length)
+    return wait(`${waiting}${ci} ${theirText(t, part)}`, GET_COMMITS, [goPr, ...(update ? [update] : []), CLOSE], "pr", false);
   if (update && moved) return wait(`${waiting}${ci} ${baseNews(t)}.`, goPr, [update, CLOSE], "pr", false);
   // AC-PRG122: the page asks the user to read the texts.
   const idle = rows.some((r) => r.appOpened) ? "" : " Nothing to do.";
@@ -1914,7 +1998,7 @@ export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
   const base = withAside(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o));
-  const view = withClose(t, withPosts(part, withSetup(t, part, base), o.picks));
+  const view = withClose(t, withTheirs(t, part, withPosts(part, withSetup(t, part, base), o.picks)));
   // A row with a finding stays below each other wait of the PR.
   if (part && !view.red && view.screen === "pr" && !view.running) {
     const others = redBuilds(t, part).list.flatMap((b) => (b.ci ? redRow(b, part.id, o.runner) : []));
@@ -2017,6 +2101,8 @@ function commentsAfter(t: TaskDto, part: TaskPartDto, v: TaskView): string | nul
       return "after you approve the changed plan";
     case "push":
       return "after the push";
+    case "get-commits":
+      return "after you get the new commits";
     case "push-post":
       return "after you push and post the replies";
     case "update":
@@ -2048,7 +2134,8 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
       return after ? `You can ${what} ${after}.` : `Act on ${status} first. Then you can ${what}.`;
     };
     // The groups show with their own buttons, so each choice moves the main button.
-    const sorted = !part.blocked && !t.blocked && !v.running && (!v.primary || ACTS_ON_GROUPS.has(v.primary.kind));
+    const sorted =
+      !part.blocked && !t.blocked && !v.running && (!v.primary || ACTS_ON_GROUPS.has(v.primary.kind) || v.second?.kind === "send-comments");
     // The line of a running sort names its comments.
     const fresh = unsorted(cs);
     const n = fresh.reduce((sum, c) => sum + c.fresh.length, 0);
@@ -2216,6 +2303,7 @@ function endText(t: TaskDto, parts: TaskPartDto[]): string {
 const LOOSE = {
   push: "They stay out of the PR.",
   update: "The update moves these files into a patch.",
+  theirs: "“Get their commits” moves these files into a patch.",
   close: "They stay on this computer.",
 };
 export const uncommittedText = (repos: readonly string[], next: readonly (keyof typeof LOOSE)[] = ["push"]) =>
@@ -2226,6 +2314,7 @@ export const uncommittedText = (repos: readonly string[], next: readonly (keyof 
     : null;
 const PUSHES: ReadonlySet<ActionKind> = new Set(["open-pr", "push", "push-post", "push-move"]);
 export const offersPush = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a && PUSHES.has(a.kind));
+export const offersCommits = (v: TaskView) => [v.primary, ...v.more].some((a) => a?.kind === "get-commits");
 export const offersUpdate = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a?.kind === "update");
 
 export { childPushes, latePrs, openGroups, pointerRow, unsorted };
@@ -2771,6 +2860,8 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
   const moved = spec ? reasonOf(t, p) : null;
   if (moved?.kind === "error" && moved.cause === "plan_parts")
     return { text: moved.text, actor: "You", action: withoutSpec(p) ?? (WITH_PR.has(p.state) ? goPr : null) };
+  if (!reasonOf(t, p) && partWait(partFacts(t, p, p.build))?.kind === "theirs")
+    return { text: theirText(t, p), actor: "You", action: GET_COMMITS };
   if (p.lower !== null && !FINAL.has(p.state) && p.state !== "planned")
     return {
       text: `${p.lower.key} merged. Move ${name} to ${t.targetBranch}.`,
@@ -2942,11 +3033,13 @@ export function withoutSpecConfirm(
 
 // spec.md section 6.20.10: what a part whose lower part merged needs next. A squash or another merge needs the update first. A pushed
 // update goes to the server with the move.
-export function lowerAction(t: TaskDto, p: TaskPartDto): { status: string; action: Action } | null {
+export function lowerAction(t: TaskDto, p: TaskPartDto): { status: string; action: Action | null } | null {
   const lower = p.lower;
   if (!lower) return null;
   const name = partName(t, p);
   const base = t.targetBranch;
+  if (lower.how !== "merge" && p.bases.some((b) => b.newCommits > 0) && getStopped(t))
+    return { status: `${lower.key} merged. Act on ${firstLabel(t)} first. Then update ${name} from ${base}.`, action: null };
   if (lower.how !== "merge" && p.bases.some((b) => b.newCommits > 0))
     return { status: `${lower.key} merged. Update ${name} from ${base} first.`, action: { kind: "update", label: `Update from ${base}` } };
   if (p.remotePr !== null && ahead(p))
@@ -3193,7 +3286,8 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         needsYou: true,
       };
   }
-  const lower = lowerAction(t, p);
+  const wants = partWait(partFacts(t, p, p.build))?.kind;
+  const lower = wants === "theirs" ? null : lowerAction(t, p);
   if (lower)
     return {
       ...base,
@@ -3206,7 +3300,6 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     };
   if (p.adopted) return { ...base, status: `${name}: ${partRow(t, p, o).text}`, primary: goPr, more: extra, screen: "pr" };
   // spec.md section 6.20.10: commits after the push go to the server only on this click.
-  const wants = partWait(partFacts(t, p, p.build))?.kind;
   // With several PRs, taskView adds the replies and the groups of each PR (build-record.md section 15.6).
   if (wants === "push" && (p.comments?.length ?? 0) < 2)
     return {
@@ -3228,7 +3321,8 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     };
   const v = withExtra(taskView({ ...narrow, state: WITH_PR.has(p.state) ? "ready" : t.state }, own));
   // A part that waits for colleagues says so in the words of its row.
-  return v.screen === "pr" && !v.needsYou && v.lines.length === 0 ? { ...v, status: `${name}: ${partRow(t, p, o).text}` } : v;
+  const their = v.primary?.kind === "get-commits" ? ` ${theirText(t, p)}` : "";
+  return v.screen === "pr" && !v.needsYou && v.lines.length === 0 ? { ...v, status: `${name}: ${partRow(t, p, o).text}${their}` } : v;
 }
 
 // ---------- The plan of a task with sub-tasks (spec.md section 6.20.5) ----------

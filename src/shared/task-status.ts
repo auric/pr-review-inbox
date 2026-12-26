@@ -61,7 +61,7 @@ export function phaseRow<T extends Pick<TaskStepDto, "kind" | "state" | "part">>
 
 // ---------- The wait of a part with a PR (spec.md section 6.12, the part wait table) ----------
 
-type PrFacts = Pick<TaskPrDto, "id" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same">;
+type PrFacts = Pick<TaskPrDto, "id" | "taskRepo" | "path" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same">;
 // The facts of one part. The Task view takes them from TaskPartDto, and the server from its rows (tasks.ts partWaits).
 export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "adopted" | "head" | "pushed" | "prState" | "bases"> & {
   // The part holds a reason, or a step of it waits or runs.
@@ -158,7 +158,12 @@ export const childPushes = <T extends PushRow>(rows: readonly T[], parents: read
 export const openSubPrs = <T extends Pick<TaskPrDto, "role" | "state" | "remotePr">>(rows: readonly T[]): T[] =>
   rows.filter((r) => r.role !== "main" && r.remotePr !== null && r.state !== "merged" && r.state !== "declined");
 
-// The first match of the table. The Task view shows its main button from the same result, so the row never contradicts it.
+// get-commits.md section 5: the repositories whose task branch on the server has commits that the task does not have.
+export const theirBases = <T extends Pick<TaskPartDto, "bases">["bases"][number]>(bases: readonly T[]) =>
+  bases.filter((b): b is T & { theirs: NonNullable<T["theirs"]> } => b.theirs !== undefined);
+
+// The first match of the table. The kind "theirs" takes the place of each wait whose push the server would refuse now. The Task view
+// shows its main button from the same result, so the row never contradicts it.
 export function partWait(p: PartFacts): PartWait | null {
   const wait = (kind: PartWaitKind, n: number | null = null, head: string | null = null): PartWait => ({ part: p.id, kind, n, head });
   if (p.busy || p.state === "planned" || p.state === "implementing" || p.state === "abandoned") return null;
@@ -169,18 +174,21 @@ export function partWait(p: PartFacts): PartWait | null {
   }
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
-  if (p.lower) return wait("lower");
+  const their = new Set(theirBases(p.bases).map((b) => b.taskRepo));
+  // A click on some rows pushes them and the changed submodules below them (childPushes).
+  const refused = (rows: readonly PrFacts[]) => [...rows, ...childPushes(p.prs, rows)].some((r) => their.has(r.taskRepo));
+  if (p.lower) return wait(their.size && unpushed(p) ? "theirs" : "lower");
   const failed = failedPrs(p.prs);
-  if (failed.length) return wait("open-failed", failed.length);
-  if (pointerRow(p.prs)) return wait("pointer");
+  if (failed.length) return refused(failed) ? wait("theirs") : wait("open-failed", failed.length);
+  if (pointerRow(p.prs)) return wait(refused(p.prs.filter((r) => r.role === "main")) ? "theirs" : "pointer");
   if (p.bases.some((b) => b.changed)) return wait("base");
-  if (p.state === "self_reviewed") return wait("open-pr");
+  if (p.state === "self_reviewed") return wait(their.size ? "theirs" : "open-pr");
   // The server reports the old conflict until the push of the update, so the push comes first.
-  if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait("conflicts");
+  if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait(their.size ? "theirs" : "conflicts");
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
   // Before the push: the main commit can move the pin of a late submodule.
-  if (late.length) return wait("late-pr", late.length);
-  if (unpushed(p)) return wait("push");
+  if (late.length) return refused(late) ? wait("theirs") : wait("late-pr", late.length);
+  if (unpushed(p)) return wait(their.size ? "theirs" : "push");
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);
   if (c.replies) return wait("replies", c.replies);
@@ -218,6 +226,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   asked: () => "update from the base branch",
   "late-pr": (n) => `push and open ${plural(n, "more PR")}`,
   push: () => "push the new commits",
+  theirs: () => "get the new commits of the branch",
   replies: (n) => `${plural(n, "reply", "replies")} to post`,
   sorted: (n) => plural(n, "comment group"),
   comments: (n) => plural(n, "comment"),

@@ -2678,6 +2678,7 @@ export type PartWaitKind =
   | "conflicts"
   | "asked"
   | "late-pr"
+  | "theirs"
   | "push"
   | "replies"
   | "sorted"

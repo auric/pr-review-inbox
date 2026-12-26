@@ -283,6 +283,13 @@ export function createTaskRoutes(opts: {
     if (lowerUnread(db, id))
       void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check after a merge failed: ${noUrl((e as Error).message)}`));
   };
+  // get-commits.md AC-PRG114: after a push that the server refused, the base check looks for the commits of other people. Each other refusal
+  // of a push click starts it too, because the result does not name its cause.
+  const checkRefused = (db: NonNullable<ReturnType<typeof openDb>>, id: number, r: TaskResult) => {
+    if (r.status === 409)
+      void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check after a push failed: ${noUrl((e as Error).message)}`));
+    return r;
+  };
   opts.sync?.onTaskPrs?.(async (prs) => {
     const db = openDb();
     if (!db) return;
@@ -650,7 +657,7 @@ export function createTaskRoutes(opts: {
           if (!db) return c.json(unconfigured, 409);
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, await prs.open(db, id, part, c.req.valid("json")));
+          return answer(c, checkRefused(db, id, await prs.open(db, id, part, c.req.valid("json"))));
         },
       )
       // spec.md section 6.16.8: "Push and open N PRs" and "Try again" of one row. The pushes and the creates run after the 202.
@@ -663,7 +670,7 @@ export function createTaskRoutes(opts: {
           if (!db) return c.json(unconfigured, 409);
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, await prs.openRows(db, id, part, c.req.valid("json")));
+          return answer(c, checkRefused(db, id, await prs.openRows(db, id, part, c.req.valid("json"))));
         },
       )
       // spec.md section 6.20.10: "Push to <branch>", a fast-forward push with the lease, only on this click.
@@ -672,7 +679,7 @@ export function createTaskRoutes(opts: {
         if (!db) return c.json(unconfigured, 409);
         const { id, part } = c.req.valid("param");
         await loop.settle(id);
-        return answer(c, await prs.pushNow(db, id, part, c.req.valid("json")));
+        return answer(c, checkRefused(db, id, await prs.pushNow(db, id, part, c.req.valid("json"))));
       })
       // spec.md section 6.20.10: "Move <key> to <base>" and "Push and move" after the lower part merged, only on this click.
       .post(
@@ -684,7 +691,7 @@ export function createTaskRoutes(opts: {
           if (!db) return c.json(unconfigured, 409);
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, await prs.move(db, id, part, c.req.valid("json")));
+          return answer(c, checkRefused(db, id, await prs.move(db, id, part, c.req.valid("json"))));
         },
       )
       // spec.md section 6.20.6: "Start <key> now" and "Wait for the merge". section 6.20.7: "Drop this sub-task".
@@ -781,7 +788,7 @@ export function createTaskRoutes(opts: {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id, taskPr } = c.req.valid("param");
-        return answer(c, await prs.pointer(db, id, taskPr, c.req.valid("json")));
+        return answer(c, checkRefused(db, id, await prs.pointer(db, id, taskPr, c.req.valid("json"))));
       })
       // spec.md section 6.16.5: Add or Skip of a proposed repository. Add writes the plan again (202).
       .post(

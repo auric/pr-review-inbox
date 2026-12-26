@@ -118,6 +118,19 @@ Run this part after part S. You need a clone of `<REPO>` of your own to move `<R
 14. Pick a base branch after a delete. In your own clone, push a new branch `<GONE>` from `<RELEASE>` with one commit that the task does not change. Start `<KEY7>` as in S1, pick `<GONE>` in "Base branch", and approve the plan. While "Claude builds your change: …" shows, click Stop in "More actions". Delete `<GONE>` on Bitbucket. Click "Continue". Expect "Needs you: `<GONE>` no longer exists in `<REPO>`. Pick another base branch." with the main button "Pick a base branch" and "Try again" in "More actions".
 15. Click "Pick a base branch". Expect the focus in "Base branch" under the status. Pick `<RELEASE>`. Expect the confirm "Build on `<RELEASE>`?" and click "Use `<RELEASE>`". Expect the build to go on, then "The base branch is now `<RELEASE>`. Update the branch before the PR." with the main button "Update from `<RELEASE>`" and no "Push and open the PR as is…". Click it. Expect "Your change is ready: `<n>` tasks, `<n>` lines, checks green." Click "Push and open the PR…", then "Push and open PR". Check Bitbucket: the PR into `<RELEASE>` has only the task commits, not the commit of `<GONE>`. Close the task.
 
+## GC. Get the commits of a colleague
+
+Run this part after part S. You need a clone of `<REPO>` of your own. The app never uses that clone. Another Git author name makes the list easier to read.
+
+1. Start `<KEY6>` as in S1, approve the plan, and open the PR. Expect "Waiting for the review of your PR. Nothing to do."
+2. In your own clone, add two commits to the task branch in a file that the task does not change. Push them. Reload the Task view after one minute. Expect "`<branch>` has 2 commits on the server that this task does not have." in the status, both commits with author and title, and the main button "Get their commits". Expect no "Needs you" in the Tasks list.
+3. Click "Get their commits". Expect no dialog. Expect "Getting the new commits of `<branch>`: merging.", then the checks, then the own review. Expect "Go to the PR" as the main button at the end. Check Bitbucket: the app pushed nothing.
+4. Tell Claude a small change and wait for "Push to `<branch>`". In your own clone, push one more commit. Click "Push to `<branch>`" within one minute and do not reload. Expect the message that the server refused the push, then the main button "Get their commits" without a reload. Expect "Needs you: get the new commits of the branch" in the Tasks list.
+5. Click "Get their commits", then Stop in "More actions" at once. Expect "The app did not get the commits of `<branch>`: you stopped it. The branch is as it was." with "Try again". Click it. Expect "Push to `<branch>`" at the end. Click it. Check Bitbucket: the branch has your commit and the commit of the task.
+6. In your own clone, push a commit that breaks a test. Get it. Expect "Needs you: the tests fail with the new commits of `<branch>`." Click "Leave their commits out" in "More actions". Expect the offer of step 2 again. Take the commit back in your clone with `git revert`, push, and get both commits.
+7. Tell Claude to change one line, and push another change of the same line from your clone. Get the commits. Expect a text that names the file and the folder. Follow it. Expect "Push to `<branch>`" after "Run the checks again".
+8. In your clone, remove the newest commit of the branch and force-push. Click "Push to `<branch>`" or reload the Task view. Record what the page says. The app must never push over the rewritten branch.
+
 ## PC. PR comments on a task PR (PS6)
 
 Run this part after part S. You need a second Bitbucket user who can comment on `<REPO>`, here called the reviewer.
@@ -398,6 +411,7 @@ Run this part with a task that has an open pull request in `<REPO>`, for example
 - From parts P, R, and D: each expected stop as seen, not seen, or not reached.
 - From part P, U111: the two `claude` versions, the days between the runs, the exit code, and the result of the resume. Copy them into the U111 row of integration-check.md.
 - From part U: the result line of each "Your instructions" group, the rebase result of step 9, the row of step 10 (conflict row or base row), and the case of step 11 with its reason.
+- From part GC: the time from the push to the offer, whether step 4 needed no reload, and the text of step 8.
 - From part N: the repository rows with their access and reason, the proposal (name or "none"), the order of the two creates, and whether Bitbucket named the merge commit.
 - From part T: the Jira deployment, the start and the reason of each plan row, the proposed open PR limit with its reason, the time of the status sync or "manual read", the move names of the dialog, the merge line of step 29, the sentence of ABC-17 after the approval, and whether "Close the task" needed "Stop" first.
 - From part LS: the count of parts, the time from the approval to the start of part 2, and the result of the move in run 1 and of the update in run 2.

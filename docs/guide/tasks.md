@@ -502,11 +502,22 @@ The replies to these comments have one place, the task. On the pull request, the
 
 ### Somebody else changed the task branch
 
-A colleague can push to the branch of your task. The next push then stops with "Someone else pushed to <branch>. Get their commits first." For a task with several repositories, the message also names the repository. The app never overwrites their commits, and it has no button that takes them in.
+A colleague can push to the branch of your task. The Task view then says how many commits your task does not have, and lists the author and the title of the newest five. The app checks this when you open the task, when a build or a send ends, and when the server refuses your push. It never overwrites these commits.
+
+Click "Get their commits". When your task has something to push, this is the main button. When the pull request only waits for its review, it is the main button too, but the task does not say "Needs you". In each other state, it is in More.
+
+- The app merges the commits into your task. It then runs the setup and the checks when the task has them, and Claude reviews the change again. "Stop" in More puts the branch back.
+- The app pushes nothing. When your task has commits of its own, click "Push to <branch>" after it.
+- When your tests fail with the new commits, the commits stay. Tell Claude what to fix, or click "Leave their commits out" in More. This works only before the next push.
+- When your files and their commits change the same lines, the app stops and the branch stays as it was. The text names the files. Merge by hand with the steps below.
+- When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay.
+- After such a stop, "Try again" gets the commits again. "Leave it" in More goes on without them. While the task still builds, click "Stop" in More, then "Continue".
+
+To merge by hand:
 
 1. Open the folder of the repository from "Folders on this computer".
 2. Fetch the branch from the server and merge it with git.
-3. In More, click "Run the checks again". A task without a check command does not have this item. Click "Run setup again" instead. Without a setup command too, first add a check command with "Commands of this task".
+3. When the task still shows why it stopped, click "Leave it" in More. Then click "Run the checks again" in More. A task without a check command does not have this item. Click "Run setup again" instead. Without a setup command too, first add a check command with "Commands of this task".
 4. Push again.
 
 When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. When that pull request merged the same commits, the app uses it. Otherwise, the message names the pull request and says what to do.
@@ -519,7 +530,7 @@ When a pull request with the same commits merged or was declined, the app opens 
 
 When a pull request from the same branch is open into another branch, the app opens no second one. Change its target on the server, then click again. If you want both, open the second one on the server, then click again. The app then uses the one into its target.
 
-When the message says that the app pushed a commit that the task does not have now, take that commit in with the steps above. If nobody needs it and no pull request is open from that branch, delete the branch on the server, then push again.
+When the message says that the app pushed a commit that the task does not have now, merge that commit by hand with the steps above. If nobody needs it and no pull request is open from that branch, delete the branch on the server, then push again.
 
 When somebody moved the branch back to an older commit, your next push sends the newer commits again. A line under the status then tells you. If a colleague took the commits back on purpose, ask them before you merge the pull request.
 

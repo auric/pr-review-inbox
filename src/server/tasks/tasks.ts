@@ -1473,7 +1473,7 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
   return list.map((p): PartFacts => {
     const built = BUILT_PARTS.has(p.state);
     const shown = many ? p : (last as RowPart);
-    const moved = moves.some((m) => m.part === p.id && m.newCommits > 0);
+    const moved = moves.some((m) => m.part === p.id && (m.newCommits > 0 || m.theirs));
     return {
       id: p.id,
       ord: p.ord,

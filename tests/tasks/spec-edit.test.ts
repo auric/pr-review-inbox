@@ -13,6 +13,7 @@ import { onlyText } from "../../src/server/tasks/implement";
 import { PLAN_MERGED_GO, PLAN_MOVED_GO, PLAN_PARTS, planMergedText, planMovedText, specEmpty } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { partDir } from "../../src/server/tasks/worktree";
+import type { TaskDto } from "../../src/shared/dto";
 import type { ReplyPayload } from "../../src/shared/review";
 import { staleText, stepDetail } from "../../src/shared/task";
 import { forgeMerge, key, type Reply } from "../support/fake-bitbucket";
@@ -347,7 +348,6 @@ describe("a plan edit of the spec part (spec-pr-path.md section 4.5)", () => {
       expect(opened.status).toBe(200);
       const theirs = (LARGE.tasks as string).replace("Goal: The two works.", "Goal: The two works for all.");
       await remoteCommit(s.r, SPEC_BRANCH, { [TASKS]: theirs }, "Colleague edit");
-      const remoteHead = await s.remote(["rev-parse", `refs/heads/${SPEC_BRANCH}`]);
       expect((await s.post("/instructions", { part: spec.id, text: MESSAGE })).status).toBe(202);
       const after = await s.settle();
       const head = partOf(after, 0).head as string;
@@ -355,9 +355,16 @@ describe("a plan edit of the spec part (spec-pr-path.md section 4.5)", () => {
       const docs = docsNow(s);
       expect(docs.tasks).toBe(`${await s.cacheGit(["show", `${head}:${TASKS}`])}\n`);
       expect(docs.tasks).not.toContain("for all");
+      // The base check at the end of the send can know the first commit. No check knows the second one before the push.
+      const remoteHead = await remoteCommit(s.r, SPEC_BRANCH, { "notes.md": "x\n" }, "Second edit");
       const spawned = spySpawn();
       const push = await s.post(`/parts/${spec.id}/push`);
       expect([push.status, push.body.error]).toEqual([409, staleText(SPEC_BRANCH)]);
+      // AC-PRG114: the refusal starts the base check, so the offer comes with no other request.
+      let offer: TaskDto["bases"][number]["theirs"];
+      for (const end = Date.now() + 15_000; offer?.count !== 2 && Date.now() < end; await Bun.sleep(50))
+        offer = partOf(await s.settle(), 0).bases[0]?.theirs;
+      expect([offer?.count, offer?.newest.map((c) => c.title)]).toEqual([2, ["Second edit", "Colleague edit"]]);
       expect(await s.remote(["rev-parse", `refs/heads/${SPEC_BRANCH}`])).toBe(remoteHead);
       for (const a of spawned.filter((x) => x.includes("push"))) {
         expect(a.filter((x) => x === "--force" || x === "-f" || x === "--mirror")).toEqual([]);

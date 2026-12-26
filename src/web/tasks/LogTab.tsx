@@ -328,13 +328,26 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   // fix-setup-checks.md section 7: the repair run is "Find a fix".
   const repair = s.kind === "fix" && s.item === "repair";
   const cause = lookOf(s);
+  // get-commits.md section 5: the update that takes the commits of the task branch from the server.
+  const theirs = s.kind === "update" && d.updateFrom === "branch";
+  const branch = [...new Set(d.update?.repos.map((r) => r.base))].join(", ");
   const patch = d.patch ? patchText(d.patch, false) : null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <Icon aria-hidden className={cn("size-4 shrink-0", st.className)} />
         <span className="font-semibold">
-          {critic ? "Quick review" : specItem ? SPEC_ITEM[specItem] : repair ? "Find a fix" : cause ? "Cause of a red build" : KIND[s.kind]}
+          {critic
+            ? "Quick review"
+            : specItem
+              ? SPEC_ITEM[specItem]
+              : repair
+                ? "Find a fix"
+                : cause
+                  ? "Cause of a red build"
+                  : theirs
+                    ? "Get their commits"
+                    : KIND[s.kind]}
         </span>
         {s.item && !critic && !specItem && !repair && !cause && (
           <code translate="no" className="font-mono text-xs text-ink-2">
@@ -361,6 +374,11 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
         )}
       </div>
       {session && <p className="m-0 text-xs text-ink-2">{session}</p>}
+      {theirs && (d.update?.result === "green" || d.update?.result === "red") && (
+        <p className="m-0 text-xs text-ink-2 [overflow-wrap:anywhere]">
+          {d.update?.undone ? `The new commits of ${branch} are out of the task again.` : `Got the new commits of ${branch}.`}
+        </p>
+      )}
       {repair && <RepairLines d={d} runner={runner} />}
       {cause && <LookLines look={cause} runner={runner} />}
       {d.baseline && (

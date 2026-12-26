@@ -1,6 +1,6 @@
 # Get their commits (WP-GC): design
 
-Status: designed on 2026-12-26. GC0 to GC2 are built. GC3 and GC4 are not built. The user answered the three questions of section 7 on 2026-12-26.
+Status: designed on 2026-12-26. GC0 to GC3 are built. GC4 is not built. The user answered the three questions of section 7 on 2026-12-26.
 
 Base: `c616c519`. I ran no test and no build. P is the last pushed commit (`pushed`), L is the local head, and S is the head of the task branch on the server.
 
@@ -127,8 +127,11 @@ The list shows the newest five commits, then "and 4 more". With several reposito
 | Running | "Getting the new commits of `<branch>`: merging." with Log and Stop |
 | Refused | "The app did not get the commits of `<branch>`: `<reason>`. The branch is as it was." |
 | Red | "Needs you: the tests fail with the new commits of `<branch>`." More has "Leave their commits out" |
-| Done, nothing to push | The PR wait again. The Log row says "Got 2 commits of `<branch>`." |
+| Done, nothing to push | The PR wait again. The Log row "Get their commits" says "Got the new commits of `<branch>`." The step row stores no count |
+| Undone | The offer again. The Log row says "The new commits of `<branch>` are out of the task again." |
 | Done, with local commits | "Push to `<branch>`" |
+
+**One rule for the list and the view.** `partWait` (`src/shared/task-status.ts`) gives the wait `theirs` in the place of each wait whose push the server would refuse. The Tasks row then says "Needs you: get the new commits of the branch". A push of a colleague alone gives no wait. A failed PR of one repository and the pointer of a merged submodule keep their button when the commits are in another repository.
 
 **Refresh.** The base check runs before the PR dialog already. A found foreign commit must also keep that dialog closed. The refused push starts a base check, as `routes.ts:284` does after a merge.
 
@@ -141,7 +144,7 @@ The packages run one after the other. GC1 and GC2 both change `loop.ts` and `tas
 | 1 | GC0 Spec (built) | S, `implementer` | `spec.md` 6.8 (lines 1690, 1892), 6.18, AC-PRG76, new criteria; `tasks.md` |
 | 2 | GC1 Find the commits (built) | S, `implementer` | `update.ts`, `repos.ts`, `loop.ts` (`refreshBases`), `tasks.ts`, `dto.ts`; `their-commits.test.ts`, `stack.test.ts` |
 | 3 | GC2 Get the commits (built) | L, `implementer-high` | `shared/task.ts`, `update.ts`, `loop.ts`, `tasks.ts`, `grant.ts`, `implement.ts`, `routes.ts`; `get-commits.test.ts`, `get-commits-repos.test.ts`, and one test each in the grant, stack, and spec part tests |
-| 4 | GC3 Page | M, `implementer` | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts`; web tests, e2e, guide (lines 503 to 513), screenshots, `CHANGELOG.md`, `smoke-task.md` |
+| 4 | GC3 Page (built) | M, `implementer` | `task-status.ts`, `model.ts`, `TaskView.tsx`, `data.ts`; web tests, e2e, guide (lines 503 to 513), screenshots, `CHANGELOG.md`, `smoke-task.md` |
 | 5 | GC4 Claude resolves conflicts | S, `implementer` | `update.ts` (`conflictsFile`), `loop.ts`; `their-commits.test.ts` |
 
 Write the tests of each package first, and see them fail. `remoteCommit` in `update-fixture.ts` can already add a commit to the task branch of the fake server. AC-PRG97 is the next free number at this commit.
@@ -164,8 +167,8 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | AC-PRG110 | The action pushes nothing. The PR grant holds the part with G16. | GC2, built |
 | AC-PRG111 | The action does not end "Claude asks for a newer base", and it does not clear a picked base. | GC2, built |
 | AC-PRG112 | An ignored file in the way stops the action and keeps its bytes. Each other uncommitted file goes into a patch first. | GC2, built |
-| AC-PRG113 | The page shows the commits before the click. One click starts, with Log and Stop. | GC3, open |
-| AC-PRG114 | After a push refused as stale, the button shows without a reload. | GC3, open |
+| AC-PRG113 | The page shows the commits before the click. One click starts, with Log and Stop. | GC3, built |
+| AC-PRG114 | After a push refused as stale, the button shows without a reload. | GC3, built |
 
 ## Invariants
 
@@ -187,8 +190,8 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 ## Open points (unverified)
 
 - Checked in GC2: a spec part takes the same path, with no checks and no review. `syncPlan` then writes the plan files of the colleague to the task, and changed parts wait with the reason plan_parts. The approval of the plan stays.
-- Open for GC3: "Try again" on the reason of a stopped action sends `/update`, and the server reads the source from the step. While that reason waits, `/update` does not take the base.
-- Open for GC3: the base check right after a push that the server refused (AC-PRG114).
+- Checked in GC3: "Try again" on the reason of a stopped action sends `/update` for the part of the reason, and the server reads the source from the step. While that reason waits, `/update` does not take the base, also for another part. So the page then shows no "Update from `<base>`", in the Tell box or for a part whose lower part merged.
+- Checked in GC3: each 409 of a push click (`/pr`, `/prs`, `/push`, `/move`, `/pointer`) starts a base check, because the result does not name its cause. A push of `/prs` that the server refuses after the 202 starts none. The pre-flight before the 202 reads the server first, so this needs a push of a colleague in the seconds between them.
 - Checked in GC1: a part from "Continue on `<branch>`" has `adopted` 0, so it gets the base check and the offer. `adopted` 1 is a PR that the app only tracks, and it gets no offer.
 
 Skipped: a notice at the moment of the colleague's push, and one button for "get and push". GC2 shares `driveUpdate` with every normal update, so all update tests must stay green.

@@ -79,6 +79,7 @@ import {
   NO_REVIEW,
   noReviewText,
   noteEditable,
+  offersCommits,
   offersPost,
   offersPush,
   offersUpdate,
@@ -141,6 +142,7 @@ import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
 import { TaskNote } from "./TaskNote";
 import { TellClaude } from "./TellClaude";
+import { TheirCommits } from "./TheirCommits";
 import { FindLine, TimeLimitDialog } from "./TimeLimitDialog";
 
 // The shell keys of the Task view (keys.ts): j and k move over the steps and parts, Enter runs the primary action, Esc closes the run log.
@@ -245,7 +247,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   useEffect(() => saveTaskPicks(t.id, groupPicks), [t.id, groupPicks]);
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
   const { focused, part, view } = shownView(t, focusId, opts);
-  const noteFor = [...(offersPush(view) ? ["push" as const] : []), ...(offersUpdate(view) ? ["update" as const] : [])];
+  const noteFor = [
+    ...(offersPush(view) ? ["push" as const] : []),
+    ...(offersCommits(view) ? ["theirs" as const] : []),
+    ...(offersUpdate(view) ? ["update" as const] : []),
+  ];
   // The PR comments of each PR of the part.
   const comments = part?.comments ?? [];
   const waiting = commentsLine(t, part, view, at && (!focused || focused.id === at.part) ? at.pr : null);
@@ -492,7 +498,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       });
     if (!r.part) return;
     setFocusId(r.part.id);
-    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update" || a.kind === "skip") return run(a.kind, r.part, a.pr);
+    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update" || a.kind === "get-commits" || a.kind === "skip")
+      return run(a.kind, r.part, a.pr);
     return partAction(a.kind, r.part);
   };
 
@@ -720,9 +727,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         setSent({});
         // spec.md section 6.18.5: the base check runs before the dialog. A base that moved now shows its row with "Open the PR as is".
         const moved = (x: TaskDto) => x.bases.some((b) => b.newCommits > 0);
+        // get-commits.md section 5: the server would refuse the push of this dialog.
+        const theirs = (x: TaskDto) => x.progress.waits.some((w) => w.part === target?.id && w.kind === "theirs");
         return act.mutate(
           { kind: "base-check" },
-          { onSuccess: (d) => (lateRows.length || moved(t) || !moved(d) ? setPrOpen(true) : undefined), onError: () => setPrOpen(true) },
+          {
+            onSuccess: (d) => (!theirs(d) && (lateRows.length || moved(t) || !moved(d)) ? setPrOpen(true) : undefined),
+            onError: () => setPrOpen(true),
+          },
         );
       }
       case "show-diff":
@@ -775,6 +787,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         );
       case "update":
         return target && send({ kind: "update", part: target.id });
+      case "get-commits":
+        return target && send({ kind: "their-commits", part: target.id });
       case "undo-update":
         return target && send({ kind: "undo", part: target.id });
       case "pick-base":
@@ -1073,6 +1087,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           {view.screen === "pr" && (
             <BuildLine b={subs ? (part?.remotePr != null ? part.build : null) : prBuild(t)} className="text-sm text-ink-2" />
           )}
+          {view.theirs && <TheirCommits of={view.theirs} />}
           {view.lines.length > 0 && (
             <ul aria-label="Repositories to update" className="m-0 grid list-none gap-0.5 p-0 text-sm text-ink-2">
               {view.lines.map((l) => (

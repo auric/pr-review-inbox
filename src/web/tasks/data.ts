@@ -408,7 +408,8 @@ export type TaskAction =
   // spec.md section 6.18.6: a send of the Tell box, "Update from <base>", and "Undo the update". part: the focused part of a task
   // with sub-tasks (spec.md section 6.20.12); absent takes the part of the current state.
   | { kind: "instruct"; text: string; part?: number }
-  | { kind: "update" | "undo"; part: number }
+  // their-commits: "Get their commits" (get-commits.md).
+  | { kind: "update" | "undo" | "their-commits"; part: number }
   // spec.md section 6.18.5: the base check before the PR dialog.
   | { kind: "base-check" }
   // spec.md section 6.20.12: "Ask the runner again" of the plan screen, the part routes, and "Read the tracker again".
@@ -570,6 +571,8 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.parts[":part"].update.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "undo":
       return read(await tasks.parts[":part"].update.undo.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
+    case "their-commits":
+      return read(await tasks.parts[":part"]["their-commits"].$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "base-check":
       return read(await tasks["base-check"].$post({ param }));
     case "plan-again":

@@ -394,6 +394,61 @@ describe("a task with several PRs (spec.md section 6.12, Several parts)", () => 
   });
 });
 
+// get-commits.md section 5: commits on the task branch of the server that the task does not have. look compares the row and the view.
+describe("commits of other people on the task branch", () => {
+  const GET = "Needs you: get the new commits of the branch";
+  const theirs = (h: ReturnType<typeof setup>, i = 0, repo = h.main) =>
+    setBaseMoves(
+      h.db,
+      h.id,
+      [
+        {
+          part: h.ids[i] as number,
+          taskRepo: repo,
+          newCommits: 0,
+          theirs: { count: 1, newest: [{ hash: NEW, author: "Anna", title: "Fix" }] },
+        },
+      ],
+      1,
+    );
+  const cases: [string, PartSpec, [string, boolean, string | null]][] = [
+    ["nothing to push: no Needs you", open({}), ["Waiting for review", false, "get-commits"]],
+    ["a push", open({ unpushed: true, comments: 2 }), [GET, true, "get-commits"]],
+    ["a push with replies", open({ unpushed: true, accepted: 1 }), [GET, true, "get-commits"]],
+    ["conflicts", open({ conflicted: true }), [GET, true, "get-commits"]],
+    ["comments first", open({ comments: 1 }), ["Needs you: 1 comment", true, "sort-comments"]],
+    ["a build", open({ build: "failed" }), ["Needs you: the PR build failed", true, "find-cause"]],
+    ["a merged part", { state: "merged", pr: {} }, ["Done", false, "close"]],
+  ];
+  test.each(cases)("%s", (_, p, want) => {
+    const h = setup("ready", "one", [p]);
+    theirs(h);
+    expect(h.look().slice(1)).toEqual(want.slice(1));
+    if (p.state !== "merged") expect(h.look()[0]).toBe(want[0]);
+  });
+
+  test("before the first PR, in a stack, and for a submodule", () => {
+    const one = setup("implementing", "one", [{ state: "self_reviewed", pr: null }]);
+    theirs(one);
+    expect(one.look()).toEqual([GET, true, "get-commits"]);
+    const stack = setup("implementing", "parts", [open({}), open({ unpushed: true })]);
+    theirs(stack, 1);
+    expect(stack.look()).toEqual([GET, true, "get-commits"]);
+    const multi = setup("ready", "one", [open({})]);
+    multi.lib({ unpushed: true });
+    theirs(multi, 0, multi.one("SELECT id FROM task_repo WHERE role = 'submodule'", {}).id);
+    expect(multi.look()).toEqual([GET, true, "get-commits"]);
+  });
+
+  test("the lower part merged and this part has new commits", () => {
+    const h = setup("ready", "parts", [{ state: "merged", pr: {} }, open({ unpushed: true }, { after: 0 })]);
+    h.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: h.prs[0] as number });
+    setLowerHow(h.db, h.ids[1] as number, "merge");
+    theirs(h, 1);
+    expect(h.look()).toEqual([GET, true, "get-commits"]);
+  });
+});
+
 // A repository that changes for the first time after the main PR opened (add-repo.md, WAR-4): commits and no PR.
 describe("a late repository without a PR", () => {
   type Late = { role?: "submodule" | "added"; state?: string; pushed?: string | null; head?: string; part?: number };
