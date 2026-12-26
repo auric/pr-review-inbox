@@ -2596,6 +2596,8 @@ export type TaskPrDto = {
   // spec.md AC-PRG84: the branch was at an older commit than the pushed one, and the click of the user sent the newer commits again. The
   // next push ends the line.
   movedBack?: string;
+  // spec.md AC-PRG122: the app opened this PR by itself, and the user did not open its page in the app since then.
+  appOpened?: true;
   id: number | null;
   part: number;
   taskRepo: number;

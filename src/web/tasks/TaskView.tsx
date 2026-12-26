@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { useFocusBack } from "@/lib/focus";
 import { cn } from "@/lib/utils";
-import type { MetaDto, PartCommentsDto, TaskDto, TaskPartDto } from "../../shared/dto";
+import type { MetaDto, PartCommentsDto, TaskDto, TaskPartDto, TaskPrDto } from "../../shared/dto";
 import { taskUrl } from "../../shared/links";
 import { type TaskDoc, taskProfileId } from "../../shared/task";
 import type { Layer } from "../keys";
@@ -1034,6 +1034,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                 ),
             ),
           )}
+          <AppOpened rows={(subs ? rows : t.prs).filter((r) => r.appOpened)} onPr={onPr} />
           {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
           {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
           {waiting && (
@@ -1491,6 +1492,43 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   );
 });
 
+// The link opens the PR in My PRs, as "Go to the PR" does. A click with a modifier key keeps the browser default.
+function PrLink(props: { pr: PrRef; onPr: (ref: PrRef) => void; children: ReactNode }) {
+  return (
+    <a
+      href={formatRoute({ ...listRoute("mine"), pr: props.pr })}
+      className="text-ink-2 underline underline-offset-2 hover:text-foreground"
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        props.onPr(props.pr);
+      }}
+    >
+      {props.children}
+    </a>
+  );
+}
+
+// spec.md AC-PRG122: the PRs that the app opened by itself and whose pages the user did not open since then.
+function AppOpened({ rows, onPr }: { rows: readonly TaskPrDto[]; onPr: (ref: PrRef) => void }) {
+  const prs = rows.flatMap((r) => (r.remotePr === null ? [] : [{ project: r.project, repo: r.repo, id: r.remotePr }]));
+  if (!prs.length) return null;
+  return (
+    <p data-app-opened className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+      {prs.length > 1 ? "The app opened these PRs. Read their texts: " : "The app opened this PR. Read its text: "}
+      {prs.map((pr, i) => (
+        <span key={`${pr.project}/${pr.repo}`} translate="no">
+          {i > 0 && ", "}
+          <PrLink pr={pr} onPr={onPr}>
+            {pr.project}/{pr.repo} #{pr.id}
+          </PrLink>
+        </span>
+      ))}
+      .
+    </p>
+  );
+}
+
 // The content of the current step (spec.md section 6.12: "then the content of the current step").
 export function Content(props: {
   t: TaskDto;
@@ -1852,18 +1890,9 @@ export function Content(props: {
                   {prName(r)}
                 </span>
                 {id !== null ? (
-                  // The link opens the PR in My PRs, as "Go to the PR" does. A click with a modifier key keeps the browser default.
-                  <a
-                    href={formatRoute({ ...listRoute("mine"), pr: { project: r.project, repo: r.repo, id } })}
-                    className="text-ink-2 underline underline-offset-2 hover:text-foreground"
-                    onClick={(e) => {
-                      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                      e.preventDefault();
-                      props.onPr({ project: r.project, repo: r.repo, id });
-                    }}
-                  >
+                  <PrLink pr={{ project: r.project, repo: r.repo, id }} onPr={props.onPr}>
                     {look.text}
-                  </a>
+                  </PrLink>
                 ) : (
                   <span className={look.state === "failed" ? "text-destructive" : "text-ink-2"}>{look.text}</span>
                 )}

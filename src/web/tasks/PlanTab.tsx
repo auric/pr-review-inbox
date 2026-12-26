@@ -287,7 +287,13 @@ export function PlanApproval(
       }}
     >
       {plan.grant && (
-        <GrantBox reviewers={plan.grant.reviewers} on={autoOpen} disabled={props.busy} onChange={(on) => set(() => ({ autoOpen: on }))} />
+        <GrantBox
+          reviewers={plan.grant.reviewers}
+          spec={reviewChoice(t, size) && review === "spec-pr"}
+          on={autoOpen}
+          disabled={props.busy}
+          onChange={(on) => set(() => ({ autoOpen: on }))}
+        />
       )}
       {sub && (
         <SubtaskPlan
@@ -453,6 +459,7 @@ export function PlanApproval(
 // spec.md section 6.38: the tick of the PR grant. It stands first, near "Approve the plan", because the user gives a consent here.
 function GrantBox(props: {
   reviewers: NonNullable<NonNullable<TaskDto["plan"]>["grant"]>["reviewers"];
+  spec: boolean;
   on: boolean;
   disabled: boolean;
   onChange: (on: boolean) => void;
@@ -475,6 +482,7 @@ function GrantBox(props: {
       <div id={`${GRANT}-help`} className="grid gap-1 pl-6 text-sm text-ink-2 [overflow-wrap:anywhere]">
         <p className="m-0">
           The app pushes each part and opens its first PRs by itself, after the checks and its own review pass.{" "}
+          {props.spec && "The spec PR opens first, without checks and without an own review. "}
           <span className="font-medium text-foreground">A PR can go out with a text that you did not read.</span>
         </p>
         <p className="m-0">

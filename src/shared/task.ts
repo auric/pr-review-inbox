@@ -1147,6 +1147,8 @@ export const stepDetail = z.object({
   ownCommits: z.array(z.string()).default([]),
   // spec.md AC-PRG69: a pr or retarget row. The line of TaskPrDto.otherHead. It is in notes too.
   otherHead: z.string().optional(),
+  // spec.md AC-PRG122: a pr row. The PR grant opened this PR, not a click.
+  byApp: z.boolean().optional(),
   // spec.md AC-PRG83: a push row. The commit that the app sent, also when the push looked failed.
   sent: z.string().optional(),
   // spec.md AC-PRG118: a push row. The app got no answer, so nobody knows if sent is on the server. An answer removes it.

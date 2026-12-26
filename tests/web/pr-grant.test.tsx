@@ -287,6 +287,14 @@ describe("the Task view with the PR grant", () => {
     const text = "The app opens the PR by itself when your change is ready.";
     expect(grantLine(ready(waits(), { state: "implementing" }))).toBe(text);
     expect(grantLine(ready({ working: true, ...waits() }))).toBe(text);
+    // Two repositories can change, so the line does not promise one PR.
+    const repo = (id: number, role: "main" | "submodule") => ({
+      ...{ id, role, project: "PROJ", repo: `r${id}`, path: null, depth: 0, access: "edit" as const, reason: null },
+      ...{ baseBranch: "main", proposal: null, proposalReason: null },
+    });
+    const repos = [repo(1, "main"), repo(2, "submodule")];
+    const each = "The app opens the PR of each changed repository by itself when your change is ready.";
+    expect(grantLine(ready({ repos, ...waits() }, { state: "implementing" }))).toBe(each);
     // The status says it now, so only the button shows.
     expect(grantLine(ready())).toBe("");
     expect(grantLine(ready({ settings: {} }))).toBeNull();
@@ -348,33 +356,35 @@ describe("no complete own review", () => {
   });
 });
 
-// spec.md AC-PRG69. tests/tasks/grant-remote.test.ts covers when the server sends the line.
-test("a PR at another commit than the pushed one: one line under the status, for one and for several repositories", () => {
-  const line = "PR #5 of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.";
-  const main = prRow({ taskRepo: 1, repo: "repo", state: "pr_open", remotePr: 5, otherHead: line });
-  const lib = prRow({ taskRepo: 2, repo: "lib", state: "pr_open", remotePr: 4 });
-  const p = { state: "pr_open" as const, remotePr: 5 };
-  const detail = stepDetail.parse({
-    notes: ["Opened PR #5 into main.", "Bitbucket did not add these reviewers: x.", line],
-    otherHead: line,
-  });
-  const steps = [step({ id: 9, kind: "pr", state: "ok", part: 7, detail })];
+// The whole Task view of a task whose main PR #5 is open.
+function whole(prs: TaskPrDto[], steps: TaskStepDto[] = [check()]) {
   const meta = {
     runner: { short: R },
     forge: { name: "Forge" },
     context: [],
     profiles: [{ id: "general", name: "General", kind: "review" }],
   } as unknown as MetaDto;
-  const html = (prs: TaskPrDto[]) => {
-    const client = new QueryClient();
-    const t = ready({ state: "ready", settings: {}, steps }, p, prs);
-    client.setQueryData(["task", t.id], t);
-    return renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <TaskView id={t.id} meta={meta} at={null} onPr={() => {}} onSection={() => {}} />
-      </QueryClientProvider>,
-    );
-  };
+  const client = new QueryClient();
+  const t = ready({ state: "ready", settings: {}, steps }, { state: "pr_open", remotePr: 5 }, prs);
+  client.setQueryData(["task", t.id], t);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <TaskView id={t.id} meta={meta} at={null} onPr={() => {}} onSection={() => {}} />
+    </QueryClientProvider>,
+  ).replaceAll("<!-- -->", "");
+}
+
+// spec.md AC-PRG69. tests/tasks/grant-remote.test.ts covers when the server sends the line.
+test("a PR at another commit than the pushed one: one line under the status, for one and for several repositories", () => {
+  const line = "PR #5 of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.";
+  const main = prRow({ taskRepo: 1, repo: "repo", state: "pr_open", remotePr: 5, otherHead: line });
+  const lib = prRow({ taskRepo: 2, repo: "lib", state: "pr_open", remotePr: 4 });
+  const detail = stepDetail.parse({
+    notes: ["Opened PR #5 into main.", "Bitbucket did not add these reviewers: x.", line],
+    otherHead: line,
+  });
+  const steps = [step({ id: 9, kind: "pr", state: "ok", part: 7, detail })];
+  const html = (prs: TaskPrDto[]) => whole(prs, steps);
   // The Log tab holds the note too, so the count is that of the page above it.
   const above = (h: string) => h.slice(0, h.indexOf('role="tablist"'));
   for (const prs of [[main], [lib, main]]) expect(above(html(prs)).split(line)).toHaveLength(2);
@@ -384,6 +394,24 @@ test("a PR at another commit than the pushed one: one line under the status, for
   const sent = "The branch feature/x of PROJ/lib was at the older commit 0123456789ab on the server.";
   const both = above(html([{ ...lib, movedBack: sent }, main]));
   expect([both.split(line).length, both.split(sent).length]).toEqual([2, 2]);
+});
+
+// tests/tasks/grant-texts.test.ts covers when the server sends appOpened.
+test("AC-PRG122: the app opened the PRs by itself: one line under the status with a link to each PR", () => {
+  const main = prRow({ taskRepo: 1, repo: "repo", state: "pr_open", remotePr: 5, appOpened: true });
+  const lib = prRow({ taskRepo: 2, repo: "lib", state: "pr_open", remotePr: 4, appOpened: true });
+  const line = (prs: TaskPrDto[]) => /<p data-app-opened[^>]*>(.*?)<\/p>/.exec(whole(prs))?.[1] ?? null;
+  const words = (prs: TaskPrDto[]) => line(prs)?.replace(/<[^>]+>/g, "") ?? null;
+  expect([words([main]), words([lib, main]), words([{ ...lib, appOpened: undefined }, main])]).toEqual([
+    "The app opened this PR. Read its text: PROJ/repo #5.",
+    "The app opened these PRs. Read their texts: PROJ/lib #4, PROJ/repo #5.",
+    "The app opened this PR. Read its text: PROJ/repo #5.",
+  ]);
+  // The status does not say that nothing is to do while a text waits for the user.
+  const idle = (prs: TaskPrDto[]) => whole(prs).includes("Nothing to do.");
+  expect([idle([main]), idle([{ ...main, appOpened: undefined }])]).toEqual([false, true]);
+  expect(line([lib, main])?.match(/href="[^"]+"/g)).toHaveLength(2);
+  expect(words([lib, main].map((r) => ({ ...r, appOpened: undefined })))).toBeNull();
 });
 
 describe("the tick of the plan page", () => {
@@ -411,6 +439,17 @@ describe("the tick of the plan page", () => {
       "Sometimes a PR still waits for your click. The task then says why.",
     ])
       expect(h).toContain(text);
+  });
+
+  test("AC-PRG125: with a spec PR, the tick says that it has no checks and no own review", () => {
+    const t = { ...draft(true), size: "medium" as const };
+    const text = "The spec PR opens first, without checks and without an own review.";
+    keepPlanForm(t, { ...loadPlanForm(t), review: "spec-pr" });
+    expect(page(t)).toContain(text);
+    // A small task has no spec PR.
+    expect(page({ ...t, size: "small" })).not.toContain(text);
+    keepPlanForm(t, { ...loadPlanForm(t), review: "self" });
+    expect(page(t)).not.toContain(text);
   });
 
   test("AC-PRG65: without a grant from the server, the page has no tick and sends none", () => {

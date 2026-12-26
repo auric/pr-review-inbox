@@ -149,7 +149,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await w.rest(() => held(s) !== undefined);
       expect([opening(s), held(s)]).toEqual([
         [],
-        "The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR.",
+        "The own review of the newest commit was stopped. Click Run the checks again in More to start it, or open the PR.",
       ]);
       s.scenario({ review: [{ review: review([]) }] });
       expect(s.loop.resume(s.db, s.task, { ...version(s), option: "checks", part: s.part().id }).status).toBe(202);
@@ -258,7 +258,10 @@ describe("the PR grant (spec.md section 6.38)", () => {
         setGrant(s, true);
         poke(s);
         await w.rest(() => held(s) !== undefined);
-        expect([opening(s), held(s)]).toEqual([[], "No own review covers the newest commit. Look at the change, then open the PR."]);
+        expect([opening(s), held(s)]).toEqual([
+          [],
+          `The own review of ${name} failed. The result has no structured output. Look at the change, then open the PR.`,
+        ]);
       }
     },
     SLOW,

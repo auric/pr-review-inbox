@@ -433,7 +433,9 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect([s.t().state, s.part().state]).toEqual(["ready", "pr_open"]);
       // AC-PRG3 and AC-PRG28: one notice for the PR, and none that the part waits for its PR.
       expect(events(s.db)).toEqual([{ kind: "part_ready", ref: `opened|${s.part().id}` }]);
-      expect(claimTaskEvents(s.db, Date.now(), null).map((e) => e.text)).toEqual(["The app opened the PR of part 1 of 1."]);
+      expect(claimTaskEvents(s.db, Date.now(), null).map((e) => e.text)).toEqual([
+        "The app opened the 2 PRs of part 1 of 1. Read their texts.",
+      ]);
 
       // Off by default for all later work: a new commit is not pushed, and nothing opens again.
       const head = s.part().head;
@@ -448,7 +450,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
   test(
     "AC-PRG66: while the switch is off, a stored grant opens nothing, also after a restart, and the part waits for the click",
     async () => {
-      expect(PR_GRANT).toBe(false);
+      expect(PR_GRANT).toBe(true);
       const s = await reviewed(await multiTask({ forge: true }));
       const w = wire(s);
       setPrGrant(s.db, false);

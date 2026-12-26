@@ -134,17 +134,18 @@ Two points of the old row are out of date:
 | G5, checks, or a commit that the rows do not hold | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
 | G5, a folder that is not on its branch | The folder of <repo> is not on the branch <branch>. End your work there, then click Run the checks again in More, or open the PR. |
 | G16 | Something other than the app changed the commits of <repo>. Look at them, then open the PR. |
-| G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. |
+| G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. After a Stop of the review, it says "was stopped". |
 | G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
 | G8, no own commit | A repository of this part has no change to push. Look at the change, then open the PR. |
 | `openRows` refused without a step | The app did not open the PR. <sentence of the refusal> |
 | The check of the grant failed | The app could not check this part. Look at the change, then open the PR. |
-| G6 | Claude made a decision during the build. Look at it, then open the PR. |
+| G6 | Claude made a decision during the build. Look at it, then open the PR. With several: Claude made <n> decisions during the build. Look at them, then open the PR. |
 | G7 | Claude asked for a newer base. Update from the base branch, or open the PR. The page shows another text when the base has no new commits: Claude asked for a newer base, but the base has no new commits. Look at the change, then open the PR. |
 | G10 | No checks ran in <repo>. Look at the change, then open the PR. |
 | G11 | Claude moved a plan task to your checklist. Look at it, then open the PR. |
 | G12, no review at the commit | No own review covers the newest commit. Look at the change, then open the PR. |
-| G12, incomplete | The own review of this part is not complete. Look at the change, then open the PR. |
+| G12, the review failed | The own review of <repo> failed. <error> Look at the change, then open the PR. |
+| G12, incomplete | The own review of this part is not complete. <causes: MCP server <name>: <status>. Its check did not finish. <error>> Look at the change, then open the PR. |
 | G12, unsettled blocker | The own review has a possible blocker that it could not confirm. Look at it, or open the PR. |
 | G12, unsettled major point | The own review has a possible problem that it could not confirm. Look at it, or open the PR. |
 | G12, open question | The own review has an open question. Answer it in Tell Claude, or open the PR. |

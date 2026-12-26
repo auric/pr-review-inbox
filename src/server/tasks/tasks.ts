@@ -217,6 +217,7 @@ import {
   editRows,
   fullPath,
   liveState,
+  type PrRow,
   prRows,
   type RepoDeps,
   repoAskLines,
@@ -331,6 +332,10 @@ const SQL = {
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'fix' AND item = 'repair' AND state = 'waiting'`,
   cancelFixes: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'fix' AND item IN ('points', 'pushback') AND state = 'waiting'`,
+  // spec.md AC-PRG122. The one-PR route names the branch.
+  appOpened: `SELECT 1 FROM task_step s JOIN pull_request p ON p.id = $pr
+    WHERE s.id = (SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'pr' AND state = 'ok' AND item IN ($name, $branch))
+      AND json_extract(s.detail_json, '$.byApp') = 1 AND (p.seen_at IS NULL OR p.seen_at < s.ended_at)`,
   mergedMulti: `SELECT * FROM task_part p WHERE task = $task AND state = 'merged' AND adopted = 0
     AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id)`,
 };
@@ -354,6 +359,11 @@ export function reviewGivenUp(db: Database, part: number, key: string): number |
   const at = { part, key: `${key}%` };
   const r = db.query(SQL.reviewFails).get(at) as { id: number | null; n: number };
   return r.n >= REVIEW_TRIES && !db.query(SQL.reviewOk).get(at) ? r.id : null;
+}
+
+function appOpened(db: Database, r: Pick<PrRow, "project" | "repo" | "role" | "branch" | "part" | "pr">): boolean {
+  const name = `${r.project}/${r.repo}`;
+  return !!db.query(SQL.appOpened).get({ pr: r.pr, part: r.part, name, branch: r.role === "main" ? r.branch : name });
 }
 
 // ps4-plan.md WP-7: a Stop of the task, a Skip, or a Start again of the part ends each message that waits for the next GO. part null:
@@ -2336,6 +2346,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
             reviewGivenUp(db, p.id, ownReviewKey(t.id, p.id, r.role === "main" ? null : r.taskRepo, r.head)) !== null && {
               noReview: true as const,
             }),
+          ...(r.state === "pr_open" && appOpened(db, r) && { appOpened: true as const }),
         })),
       ),
     questions: asks.filter((q) => q.blocking === 1).map((q) => questionDto(db, q)),

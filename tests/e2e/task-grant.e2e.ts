@@ -154,10 +154,20 @@ test("the tick opens the PR without a click", async ({ page }) => {
   await toPlan(page, claude());
   await approve(page);
   await expect(page.locator("[data-task-grant]")).toContainText("The app opens the PR by itself when your change is ready.");
-  await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.", { timeout: 240_000 });
+  await expect(status(page)).toHaveText("Waiting for the review of your PR.", { timeout: 240_000 });
   expect((await taskRemote()).creates).toHaveLength(1);
   // Nothing is left to open, so the stop is gone.
   await expect(stop(page)).toHaveCount(0);
+  // AC-PRG122: the link opens the PR in My PRs, and the visit ends the line.
+  const opened = page.locator("[data-app-opened]");
+  await expect(opened).toContainText("The app opened this PR. Read its text:");
+  const task = page.url();
+  await opened.getByRole("link").click();
+  await expect(page).not.toHaveURL(task);
+  await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
+  await page.goto(task);
+  await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.");
+  await expect(opened).toHaveCount(0);
 });
 
 test("another commit on the branch: the reason, the normal button, no PR, and no second try", async ({ page }) => {

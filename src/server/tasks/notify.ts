@@ -37,7 +37,8 @@ const SQL = {
     AND NOT EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')) ORDER BY p.ord`,
   // spec-pr-path.md section 4.4: the spec part after the spec gate passed.
   spec: "SELECT head FROM task_part WHERE task = $task AND kind = 'spec' AND state = 'approved' ORDER BY ord LIMIT 1",
-  opened: "SELECT ord, kind FROM task_part WHERE id = $part AND remote_pr IS NOT NULL",
+  opened: `SELECT ord, kind, 1 + (SELECT COUNT(*) FROM task_pr x WHERE x.part = p.id AND x.remote_pr IS NOT NULL) AS prs
+    FROM task_part p WHERE id = $part AND remote_pr IS NOT NULL`,
   part: "SELECT id, ord, head, kind, state FROM task_part WHERE id = $part",
   told: "SELECT 1 FROM task_event WHERE task = $task AND kind = 'part_ready' AND ref = $ref",
   // An opening after the newest commit of the part.
@@ -203,11 +204,13 @@ function eventText(db: Database, t: TaskRow, r: EventRow, me: string | null): st
   if (t.closed_at !== null) return null;
   if (r.kind === "spec_approved") return approvedSpec(db, t.id) ? specApprovedText(t.key) : null;
   if (r.ref.startsWith(OPENED)) {
-    const p = db.query(SQL.opened).get({ part: Number(r.ref.slice(OPENED.length)) }) as Pick<Ready, "ord" | "kind"> | null;
+    const p = db.query(SQL.opened).get({ part: Number(r.ref.slice(OPENED.length)) }) as
+      | (Pick<Ready, "ord" | "kind"> & { prs: number })
+      | null;
     if (!p) return null;
-    return p.kind === "spec"
-      ? `The app opened the spec PR of ${t.key}.`
-      : `The app opened the PR of part ${p.ord} of ${rowDto(db, t, me).progress.parts}.`;
+    if (p.kind === "spec") return `The app opened the spec PR of ${t.key}. Read its text.`;
+    const part = `part ${p.ord} of ${rowDto(db, t, me).progress.parts}`;
+    return p.prs > 1 ? `The app opened the ${p.prs} PRs of ${part}. Read their texts.` : `The app opened the PR of ${part}. Read its text.`;
   }
   if (r.ref.startsWith(UNOPENED)) {
     const part = Number(r.ref.slice(UNOPENED.length, r.ref.indexOf("@")));

@@ -1892,7 +1892,9 @@ export function taskView(
   const waiting = `${allOpen ? `All ${rows.length} PRs are open. ` : ""}Waiting for ${waitingFor(last?.waiting ?? [])}${of}.`;
   const ci = build?.state === "running" ? " The build runs." : build?.state === "passed" ? " The build passed." : "";
   if (update && moved) return wait(`${waiting}${ci} ${baseNews(t)}.`, goPr, [update, CLOSE], "pr", false);
-  return wait(`${waiting}${ci || " Nothing to do."}`, goPr, [CLOSE], "pr", false);
+  // AC-PRG122: the page asks the user to read the texts.
+  const idle = rows.some((r) => r.appOpened) ? "" : " Nothing to do.";
+  return wait(`${waiting}${ci || idle}`, goPr, [CLOSE], "pr", false);
 }
 
 // ---------- The comments line (build-record.md section 15.8) ----------
@@ -2231,14 +2233,17 @@ export function grantLine(t: TaskDto, part: TaskPartDto | null): string | null {
       (left.includes(p) && partRows(t, p).some((r) => r.noReview)),
   );
   if (left.every((p) => held.includes(p) || needsUser(p.blocked)) && !t.plan?.adding) return "";
+  // How many repositories change is not known before the end of the build.
+  const several = inTask(t).filter((r) => r.access === "edit").length > 1;
+  const first = several ? "first PRs" : "first PR";
   if (!held.length)
     return t.parts.length > 1
-      ? "The app opens the first PR of each part by itself when the part is ready."
-      : "The app opens the PR by itself when your change is ready.";
+      ? `The app opens the ${first} of each part by itself when the part is ready.`
+      : `The app opens the PR${several ? " of each changed repository" : ""} by itself when your change is ready.`;
   // The status already says that the shown part waits.
   const named = held.filter((p) => p.id !== part?.id).map((p) => partRef(t, p));
   const wait = named.length ? `${upper(listText(named))} ${named.length === 1 ? "waits" : "wait"} for your click. ` : "";
-  return `${wait}The app opens the first PR of each other part by itself when the part is ready.`;
+  return `${wait}The app opens the ${first} of each other part by itself when the part is ready.`;
 }
 
 // The state of one row in "Push and open PRs". sentAt: the newest step ID when the user sent this row in the open dialog, else null. A
