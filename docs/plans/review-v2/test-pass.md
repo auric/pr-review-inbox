@@ -1,6 +1,6 @@
 # Test pass: a cheap extra review of changed tests
 
-Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 is not approved. No gain is proven.
+Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 ran its steps 1a and 1b on 2026-12-26 (section 5). Step 2 waits for the user. No gain is proven yet.
 
 - **What it is:** one short extra run after the normal review. It reads only the changed tests and the code that they call.
 - **What it can bring:** the pilot found 5 more of 34 known test bugs, with no wrong finding. An ordinary second review found 3 more, so the proof is thin.
@@ -125,6 +125,18 @@ The rules of these counts:
 | 1a. Normal review of 15 changes | $54 to $67 | It finds more than 80% of their test bugs: no room for a gain |
 | 1b. Test pass on these 15 | $29 to $38 | No new test bug, 3 or more wrong findings, or more than half the cost of a normal review |
 | 2. Both on the other 14 | $78 to $98 | End |
+
+**Result of steps 1a and 1b (2026-12-26, 15 changes in 15 PR groups):**
+
+| Question | Result | Limit |
+|---|---|---|
+| Test bugs that the review shows | 4 of 14 without the pass, 7 of 14 with it | 1a stops above 80% |
+| New test bugs from the pass | 3, in 3 PR groups | At least 1 to go on |
+| Wrong findings of the pass | 0 | 1b stops at 3 |
+| Added cost per change | $1.37 (37.6%) | 1b stops above half. A pass needs at most one third |
+| Judge false positives per run (j) | +0.067 | +0.07 |
+
+No stop rule of 1b holds, so step 2 can run. The verdict is inconclusive, because a pass needs 17 PR groups. With this cost, step 2 would miss the cost limit of a pass. The user decides on that limit before step 2 starts.
 
 **Passed, when all hold:**
 
