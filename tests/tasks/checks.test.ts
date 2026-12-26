@@ -743,7 +743,8 @@ describe("the error excerpt, the same failure on the part base, the quote, and t
     dirs.push(dir);
     mkdirSync(join(dir, "repo"));
     writeFileSync(join(dir, "log.txt"), bigLog(LOCKED));
-    const code = `process.stdout.write(require("node:fs").readFileSync(${JSON.stringify(join(dir, "log.txt"))}, "utf8")); process.exit(1)`;
+    // process.exit can drop output that the pipe did not take yet.
+    const code = `process.stdout.write(require("node:fs").readFileSync(${JSON.stringify(join(dir, "log.txt"))}, "utf8")); process.exitCode = 1`;
     const r = await runCommand({ name: "build", argv: [BUN, "-e", code], timeoutSec: 30 }, { cwd: join(dir, "repo"), env: checkEnv(null) });
     expect(r.exit).toBe(1);
     expect(r.tail).not.toContain("PermissionError");
@@ -769,7 +770,7 @@ describe("the error excerpt, the same failure on the part base, the quote, and t
     expect(small.excerpt).toBeUndefined();
     // A progress bar with CR and no LF is one long line: the excerpt keeps at most EXCERPT_MAX bytes of it.
     writeFileSync(join(dir, "bar.txt"), `${"#".repeat(300_000)}\r\nerror: late\n${noise(4000, "c").join("\n")}\n`);
-    const barCode = `process.stdout.write(require("node:fs").readFileSync(${JSON.stringify(join(dir, "bar.txt"))}, "utf8")); process.exit(1)`;
+    const barCode = `process.stdout.write(require("node:fs").readFileSync(${JSON.stringify(join(dir, "bar.txt"))}, "utf8")); process.exitCode = 1`;
     const bar = await runCommand(
       { name: "bar", argv: [BUN, "-e", barCode], timeoutSec: 30 },
       { cwd: join(dir, "repo"), env: checkEnv(null) },
