@@ -144,6 +144,19 @@ describe("createPullRequest", () => {
     );
   });
 
+  test("AC-PRG134: a 409 never links a PR of the same branches into another repository, and the case of the names does not matter", async () => {
+    const { provider, repo } = setup();
+    await provider.createPullRequest("PROJ", "repo", input());
+    const pr = repo.prs.get(101) as unknown as { toRef: { repository: object } };
+    pr.toRef.repository = { slug: "repo", project: { key: "UP" } };
+    expect(await caught(provider.createPullRequest("PROJ", "repo", input()))).toMatchObject({ status: 409 });
+    expect((await provider.listOpenPullRequests("PROJ", "repo", input().from)).items).toEqual([]);
+    expect(await provider.pullRequestsFrom("PROJ", "repo", input().from)).toEqual([]);
+    pr.toRef.repository = { slug: "Repo", project: { key: "proj" } };
+    expect((await provider.createPullRequest("PROJ", "repo", input())).status).toBe("exists");
+    expect((await provider.pullRequestsFrom("PROJ", "repo", input().from)).map((p) => p.ref.id)).toEqual([101]);
+  });
+
   test("a 409 without a matching open PR throws", async () => {
     const { provider, repo } = setup();
     fake.routes[key("POST", `${repo.path}/pull-requests`)] = { status: 409, body: { errors: [{ message: "Conflict." }] } };

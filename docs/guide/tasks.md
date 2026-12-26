@@ -524,6 +524,8 @@ To merge by hand:
 
 When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. When that pull request merged the same commits, the app uses it. Otherwise, the message names the pull request and says what to do.
 
+The app opens no pull request without a change. When the target branch has the change already, for example after a squash merge, the message says so. When the change is complete, click "Close the task" in More. For a part of a task with several pull requests, click "Skip this part" in More.
+
 When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
 
 When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again.
@@ -576,7 +578,7 @@ How the update works:
 
 The base branch of a task can be deleted on the server. Then the build stops with "Needs you: develop no longer exists in PROJ/repo." and "Pick a base branch".
 
-1. Pick another branch in the field under the status. This works until the first push or PR of that repository.
+1. Pick another branch in the field under the status. This works until the first push or PR of that repository. When an earlier push failed but its branch is on the server, the message names that branch. If nobody needs it, delete it on the server, then pick again.
 2. Before the first part, the build starts from the new branch.
 3. After that, the view says "The base branch is now main." and the PR waits for "Update from main".
 

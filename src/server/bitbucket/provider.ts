@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { BuildCounts, BuildStatus } from "../../shared/build";
 import { isMe } from "../../shared/me";
+import { sameRepo } from "../../shared/noted-pr";
 import { BRANCH_PAGE, REPO_LIST_MAX, REPO_PAGE } from "../../shared/task";
 import {
   anchorSpan,
@@ -311,7 +312,8 @@ export function createBitbucketProvider(opts: ClientOptions) {
     return { items: items.slice(0, REPO_LIST_MAX), complete: false };
   }
 
-  // One page of OPEN PRs of a repository. branch: only the PRs from this branch (OUTGOING) or into it (INCOMING).
+  // One page of OPEN PRs of a repository. branch: only the PRs from this branch (OUTGOING) or into it (INCOMING). AC-PRG134: OUTGOING also
+  // lists the PRs of a fork into its upstream repository, and their numbers are of that repository.
   // Pending Gates G9 and G20: the open-PR list of a repository and the direction filter are checked only by the gate fake (spec.md section
   // 2.8, docs/plans/review-v2/stacked-prs.md section 11).
   async function listOpenPullRequests(
@@ -323,7 +325,7 @@ export function createBitbucketProvider(opts: ClientOptions) {
     const at = branch === undefined ? "" : `&at=${encodeURIComponent(`refs/heads/${branch}`)}&direction=${direction}`;
     const path = `${repoPath(project, repo)}/pull-requests?state=OPEN${at}&limit=${OPEN_PR_LIMIT}`;
     const { data } = await client.get(path, page(pullRequest));
-    const items = data.values.map(toPr);
+    const items = data.values.map(toPr).filter((p) => sameRepo(p.ref, { project, repo }));
     return data.isLastPage ? { items, complete: true } : { items, complete: false, reason: "page_limit" };
   }
 
@@ -414,13 +416,13 @@ export function createBitbucketProvider(opts: ClientOptions) {
       };
     },
 
-    // spec.md AC-PRG82: one page of the PRs from a branch in any state, the newest first, also when the branch is gone. Not checked on a real
-    // server: the filter at for a branch that is gone (Gates G9 and G20 cover only open PRs).
+    // spec.md AC-PRG82: one page of the PRs from a branch into the same repository in any state, the newest first, also when the branch is gone.
+    // Not checked on a real server: the filter at for a branch that is gone (Gates G9 and G20 cover only open PRs).
     async pullRequestsFrom(project: string, repo: string, branch: string): Promise<PullRequest[]> {
       const at = encodeURIComponent(`refs/heads/${branch}`);
       const path = `${repoPath(project, repo)}/pull-requests?state=ALL&order=NEWEST&at=${at}&direction=OUTGOING&limit=${OPEN_PR_LIMIT}`;
       const { data } = await client.get(path, page(pullRequest));
-      return data.values.map(toPr).filter((p) => p.sourceBranch === branch);
+      return data.values.map(toPr).filter((p) => p.sourceBranch === branch && sameRepo(p.ref, { project, repo }));
     },
 
     // spec.md section 6.20.4: one page of the newest merged PRs of a repository, for the review times of context/pr-history.md.

@@ -551,8 +551,9 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
 // One repository that "Update from <base>" can change (spec.md section 6.18.3, Repositories): the main repository, or a submodule or an
 // added repository with access edit and commits of the part. baseCommit: task.base_commit or task_pr.base_commit. head: the task
 // branch head. published: the task branch exists on the server (task_part.pushed or task_pr.pushed; Continue sets it at the start,
-// spec.md section 6.16.4). theirs: the task branch of the repository and its last pushed commit, when the task can take new commits of
-// that branch (AC-PRG97). null: nothing was pushed, or its PR ended and the task has nothing to push.
+// spec.md section 6.16.4). sent: the task branch, when a push without a stored result can have made it on the server (AC-PRG133). theirs:
+// the task branch of the repository and its last pushed commit, when the task can take new commits of that branch (AC-PRG97). null: nothing
+// was pushed, or its PR ended and the task has nothing to push.
 export type UpdateRepo = {
   row: TaskRepoRow;
   project: string;
@@ -561,10 +562,12 @@ export type UpdateRepo = {
   baseCommit: string;
   head: string;
   published: boolean;
+  sent?: string;
   theirs: { branch: string; pushed: string } | null;
 };
 
-// AC-PRG118, AC-PRG127: a push of the repository got no answer, or it failed and can still arrive. So its commits can be on the server.
+// AC-PRG118, AC-PRG127, AC-PRG133: a push of the repository got no answer, or it failed and can still arrive. So its commits can be on the
+// server, and only the server knows it.
 const sentPush = (db: Database, part: number, r: { project: string | null; repo: string | null }, main = false): boolean =>
   !!db
     .query(
@@ -573,6 +576,15 @@ const sentPush = (db: Database, part: number, r: { project: string | null; repo:
       AND (item = $name OR ($main AND item = (SELECT branch FROM task_part WHERE id = $part))) LIMIT 1`,
     )
     .get({ part, name: `${r.project}/${r.repo}`, main });
+
+// AC-PRG133: the branches of a task that such a push can have made in one repository.
+export const sentBranches = (db: Database, task: number, r: { project: string; repo: string }, main: boolean): string[] =>
+  (db.query("SELECT id, branch FROM task_part WHERE task = $task").all({ task }) as { id: number; branch: string }[])
+    .filter((p) => sentPush(db, p.id, r, main))
+    .map((p) => p.branch);
+// Why the commits of such a branch do not move to a picked base. then: what the user does again.
+export const sentText = (branch: string, repo: string, then: string) =>
+  `The branch ${branch} of ${repo} is on the server from an earlier push of the app, and it starts from the old base branch. If nobody needs it, delete that branch on the server. Then ${then} again.`;
 
 // The commits that the pushes of a part and of the parts below it sent, also a push whose answer the app did not get (AC-PRG83). A part
 // above can hold commits of a colleague that this part does not have, so it is not in the list. Of all repositories of the parts.
@@ -627,7 +639,8 @@ export function updateRepos(
       base: row.base_branch,
       baseCommit: pr.base_commit,
       head: pr.head,
-      published: pr.pushed !== null || sentPush(db, part.id, row),
+      published: pr.pushed !== null,
+      ...(pr.pushed === null && sentPush(db, part.id, row) && { sent: pr.branch }),
       theirs: theirs(pr.branch, pr.pushed, pr.state === "declined" && pr.pushed === pr.head),
     });
   }
@@ -642,7 +655,8 @@ export function updateRepos(
       base: own?.base ?? t.target_branch,
       baseCommit,
       head: part.head,
-      published: part.pushed !== null || sentPush(db, part.id, t, true),
+      published: part.pushed !== null,
+      ...(part.pushed === null && sentPush(db, part.id, t, true) && { sent: part.branch }),
       theirs: theirs(part.branch, part.pushed, PART_PR[part.state] !== undefined),
     });
   return out;

@@ -334,7 +334,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
         return real(p, r);
       }) as typeof real;
       await click(s, w);
-      expect(reads).toBe(2);
+      // One failed comparison per PR (AC-PRG132).
+      expect(reads).toBe(4);
     },
     SLOW,
   );

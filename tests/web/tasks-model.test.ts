@@ -3254,6 +3254,23 @@ describe("ps5-plan.md section 4.2: Hold, On hold, Skip, and Start again", () => 
     expect(subtaskView(other, p, SUB_OPTS).status).toBe("ABC-13 (2 of 3) is on hold. Its work is kept.");
   });
 
+  test("AC-PRG132: a part of a task with several PRs offers Skip this part when its PR did not open, and not before", () => {
+    const p = p13({ state: "self_reviewed" });
+    const labels = (row: Partial<TaskPrDto>) =>
+      subtaskView(
+        subTask([p12(), p], { prs: [{ ...prRow({ taskRepo: 1, repo: "repo", role: "main" }), part: 13, ...row }] }),
+        p,
+        SUB_OPTS,
+      ).more.map((a) => a.label);
+    expect(labels({ state: "changed" })).not.toContain("Skip this part");
+    expect(labels({ state: "failed", error: "x" })).toContain("Skip this part");
+    expect(
+      view(
+        building({ parts: [part({ state: "self_reviewed" })], prs: [prRow({ taskRepo: 1, repo: "repo", role: "main", state: "failed" })] }),
+      ).more.map((a) => a.kind),
+    ).not.toContain("skip");
+  });
+
   test("AC-B369: On hold in a stopped task: Continue resumes the part and the task, and Close the task, because Stop is refused there", () => {
     const t = building({ state: "stopped", stoppedFrom: "implementing", parts: [part({ blocked: HELD })] });
     expect(shape(view(t))).toEqual({

@@ -3321,7 +3321,12 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       screen: "pr",
       needsYou: true,
     };
-  const v = withExtra(taskView({ ...narrow, state: WITH_PR.has(p.state) ? "ready" : t.state }, own));
+  const view = taskView({ ...narrow, state: WITH_PR.has(p.state) ? "ready" : t.state }, own);
+  // AC-PRG132: a part whose change is in the target already gets no PR, so the user can end it here.
+  const ends = p.state === "self_reviewed" && p.kind !== "spec" && narrow.prs.some((r) => r.role === "main" && r.state === "failed");
+  const v = withExtra(
+    ends && !view.running ? { ...view, more: [...view.more, { kind: "skip", label: "Skip this part", part: p.id }] } : view,
+  );
   // A part that waits for colleagues says so in the words of its row.
   const their = v.primary?.kind === "get-commits" ? ` ${theirText(t, p)}` : "";
   return v.screen === "pr" && !v.needsYou && v.lines.length === 0 ? { ...v, status: `${name}: ${partRow(t, p, o).text}${their}` } : v;

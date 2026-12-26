@@ -206,6 +206,8 @@ import {
   repoAskCount,
   repoAskLines,
   saveMainRepo,
+  sentBranches,
+  sentText,
   sourceOf,
   type TaskRepoRow,
   taskRepos,
@@ -5020,11 +5022,16 @@ export function createLoop(opts: LoopOptions) {
       }
       for (const r of theirs ? [] : repos) {
         guard(ctx);
-        const head = await fetchBase(dataDir, id, r, await review.taskRemote(r.project, r.repo));
+        const remote = await review.taskRemote(r.project, r.repo);
+        const head = await fetchBase(dataDir, id, r, remote);
         // spec.md section 6.16.7: a picked base can be behind the old one, so its head is in the branch. The rebase still drops the
         // commits of the old base.
-        if ((head !== r.baseCommit && !(await baseIn(dataDir, r, head))) || conflicted.has(r.row.id) || r.row.base_changed === 1)
-          plan.set(r.row.id, { newBaseHead: head, mode: r.published ? "merge" : "rebase" });
+        if ((head !== r.baseCommit && !(await baseIn(dataDir, r, head))) || conflicted.has(r.row.id) || r.row.base_changed === 1) {
+          // AC-PRG133: a rebase needs a branch that the server does not have, because the app never force-pushes.
+          const late = r.sent !== undefined && (await remoteBranches(dataDir, remote, r.sent)).has(r.sent);
+          if (late && r.row.base_changed === 1) throw new UpdateAbort(sentText(r.sent as string, `${r.project}/${r.repo}`, "update"));
+          plan.set(r.row.id, { newBaseHead: head, mode: r.published || late ? "merge" : "rebase" });
+        }
       }
       if (!plan.size) throw new UpdateAbort(theirs ? NOTHING_NEW : `${label} has no new commits`);
       if (!theirs) label = baseLabel(repos.filter((r) => plan.has(r.row.id)).map((r) => r.base));
@@ -6932,8 +6939,11 @@ export function createLoop(opts: LoopOptions) {
       let head: string | null = null;
       try {
         const remote = await review.taskRemote(project, repo);
-        if ((await remoteBranches(dataDir, remote, input.branch)).has(input.branch))
-          head = await fetchBase(dataDir, id, { row, project, repo, base: input.branch } as UpdateRepo, remote);
+        const sent = sentBranches(db, id, { project, repo }, main);
+        const there = await remoteBranches(dataDir, remote, [input.branch, ...sent]);
+        const late = sent.find((x) => there.has(x));
+        if (late) return conflict(db, id, sentText(late, name, "pick the base branch"));
+        if (there.has(input.branch)) head = await fetchBase(dataDir, id, { row, project, repo, base: input.branch } as UpdateRepo, remote);
       } catch (e) {
         return conflict(db, id, `Cannot read the branches of ${name}. ${noUrl((e as Error).message)}`);
       }

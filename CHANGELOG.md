@@ -12,6 +12,10 @@
 - Builds: when one build gets green and another one fails at nearly the same time, the page names the build that is red now. Before, it could name the old one.
 - Builds: when more builds failed than the app lists, the text says how many are not listed. The app now also finds a failed build among up to 100 builds of a commit. Before, it read 25.
 - Build a Jira task: a failed build that you start again and that fails again no longer notifies you a second time.
+- Build a Jira task: the app opens no empty pull request when the target branch has the change already, for example after a squash merge and "Update from <base>". The message says so. A part of a task with several pull requests then has "Skip this part" in More.
+- Build a Jira task: a pull request from a fork into its upstream repository no longer counts as the pull request of the task.
+- Build a Jira task: when the first push failed and you picked another base branch, the pull request no longer holds commits of the old base branch.
+- Build a Jira task: when a pull request merged the pushed commit, your click uses it, also when a newer pull request of the same commit was declined.
 - Build a Jira task: the app opens no second pull request beside an open one from the same branch into another branch. The message says how to go on.
 - Build a Jira task: the app opens no empty pull request after a colleague added a commit and merged the branch. A merge into another branch no longer stops the pull request.
 - Build a Jira task: after a lost answer of the server, "Push and move" takes the pull request that it opened and leaves no second one.

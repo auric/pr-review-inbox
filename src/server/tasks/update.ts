@@ -14,7 +14,7 @@ import type { UpdateDetail } from "../../shared/task";
 import { removePath } from "../remove";
 import { CONTROL } from "../review/connectors";
 import { deniedPath } from "../review/edits";
-import { git } from "../review/git";
+import { GitError, git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
 import { listOf, outsideRepo, type PathProblem, sparseHidden } from "./implement";
 import { inTheReplay, inTheWay, moveText } from "./move";
@@ -322,6 +322,16 @@ export async function squashCheck(dataDir: string, cache: string, s: string, aFi
   } catch {
     return null;
   }
+}
+
+// AC-PRG132: true when a merge of head into target changes no file, also after a squash merge. git-merge-tree(1): exit 1 is a conflict, so
+// there is a change. Another failure throws: a git before 2.38 has no --write-tree.
+export async function addsNothing(dataDir: string, cache: string, target: string, head: string): Promise<boolean> {
+  const tree = await cacheGit(dataDir, cache, ["merge-tree", "--write-tree", "--no-messages", target, head]).catch((e) => {
+    if (e instanceof GitError && e.message.includes("(exit 1)")) return "";
+    throw e;
+  });
+  return tree.trim() === (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${target}^{tree}`])).trim();
 }
 
 export type LowerMerge = { how: "merge" | "squash" | "other"; s: string | null; parent: string | null };

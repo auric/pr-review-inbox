@@ -798,6 +798,57 @@ describe("Push and move when the PR on the server is not as the app shows it", (
     SLOW,
   );
 
+  test(
+    "AC-PRG135: the PR that merged the pushed commit wins over a newer declined PR of the same commit",
+    async () => {
+      const s = await setup({ openA: false });
+      const url = key("POST", `${s.w.path}/pull-requests`);
+      const list = key("GET", `${s.w.path}/pull-requests`);
+      const post = s.fake.routes[url] as NonNullable<(typeof s.fake.routes)[string]>;
+      s.fake.routes[url] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+      expect((await s.prs.open(s.db, s.task, s.pA, { ...version(s), reviewers: [] })).status).toBe(502);
+      s.fake.routes[url] = post;
+      const one = await byHand(s, A, "main");
+      const m = await forgeMerge(s.r, { target: "main", source: A, squash: true });
+      s.w.merge(one.id, { activity: m.commit, parents: m.parents });
+      (await byHand(s, A, "main")).state = "DECLINED";
+      // The server lists the newest first.
+      const get = s.fake.routes[list] as (req: Request) => { body: { values: unknown[] } };
+      s.fake.routes[list] = (req) => {
+        const r = get(req);
+        r.body.values.reverse();
+        return r as unknown as Reply;
+      };
+      expect((await s.prs.open(s.db, s.task, s.pA, { ...version(s), reviewers: [] })).status).toBe(200);
+      expect(s.part(s.pA).remote_pr).toBe(one.id);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG132: a part whose change is in main already opens no PR, and Skip this part ends it",
+    async () => {
+      const s = await setup({ openA: false });
+      s.db.query("DELETE FROM task_part WHERE id IN ($b, $c)").run({ b: s.pB, c: s.pC });
+      // A colleague merges the commit of the part by hand, without a PR of the task branch.
+      await git([`--git-dir=${(await s.wt(1, A, s.base)).admin}`, "push", "-q", s.r.remote, `${s.aHead}:refs/heads/theirs`], {
+        env: s.r.env,
+      });
+      const m = await forgeMerge(s.r, { target: "main", source: "theirs", squash: true });
+      expect((await s.update(s.pA)).status).toBe(202);
+      expect(s.part(s.pA).base_commit).toBe(m.commit);
+      const n = s.w.prs.size;
+      expect(await s.prs.open(s.db, s.task, s.pA, { ...version(s), reviewers: [] })).toMatchObject({
+        status: 409,
+        error: `main of PROJ/repo has the change of ${A} already, so a new PR would be empty. If the change is complete, skip this part. If not, add a commit, then try again.`,
+      });
+      expect(s.w.prs.size).toBe(n);
+      expect((await s.loop.skip(s.db, s.task, s.pA, version(s))).status).toBe(200);
+      expect(s.part(s.pA).state).toBe("abandoned");
+    },
+    SLOW,
+  );
+
   for (const who of ["the app", "a person", "a person, who deleted the branch,"])
     test(
       `AC-PRG119: the PR that ${who} opened merged the pushed commit before the click: the click links it, the sync ends the part, and part 2 starts`,
