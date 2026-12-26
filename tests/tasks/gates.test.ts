@@ -288,6 +288,17 @@ describe("syncParts (spec.md sections 6.20.7 and 6.20.11)", () => {
     expect(taskRow(db, u.id)?.state).toBe("done");
   });
 
+  test("add-repo.md section 12.4: each cycle ends the ready tasks whose parts all ended, also without a changed PR", () => {
+    const ended = task([{ state: "merged" }, { state: "abandoned" }]);
+    const building = task([{ state: "merged" }]);
+    const left = task([{ state: "merged" }, { state: "declined" }]);
+    const none = task([]);
+    for (const { id } of [ended, left, none]) db.query("UPDATE task SET state = 'ready' WHERE id = $id").run({ id });
+    expect(syncParts(db, [], 5)).toEqual([ended.id]);
+    expect([ended, building, left, none].map((t) => taskRow(db, t.id)?.state)).toEqual(["done", "implementing", "ready", "ready"]);
+    expect(syncParts(db, [], 6)).toEqual([]);
+  });
+
   test("AC-PRG116: a declined PR that somebody opened again moves its part to pr_open, and a merge of it ends the part", () => {
     const open = pr("OPEN");
     const approved = pr("OPEN", [["Anna", "APPROVED"]]);

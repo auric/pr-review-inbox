@@ -13,7 +13,7 @@ import type { PointerLeave, TaskDiffDto } from "../../shared/dto";
 import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
 import { MAX_PR_TITLE } from "../../shared/review";
 import { BUILT_PARTS, type PartKind, type PartState, type StepDetail, staleText, TASK_STATE_TEXT } from "../../shared/task";
-import { childPushes, takesPr } from "../../shared/task-status";
+import { childPushes, otherState, takesPr } from "../../shared/task-status";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { unknownOutcome, writeProblem } from "../bitbucket/errors";
@@ -69,6 +69,8 @@ const RELATED = "Related PRs:";
 const BUSY = "Claude is still working on this task. Wait for the step to end.";
 // spec.md section 6.20.10: a lower branch deleted at its merge declines the PR on top of it (Gate G5), and the move opens it again.
 const MOVABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "declined"]);
+// add-repo.md section 12.4: the other repositories of a merged part still push. Its main branch never does.
+const PUSHABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "merged"]);
 
 // A PR that the app created. head: the pushed commit that its description was written for, null for a PR that existed before. other: the
 // line of otherHead.
@@ -139,7 +141,9 @@ const Q = {
     AND json_extract(detail_json, '$.byApp') = 1`,
   pushed: "UPDATE task_part SET pushed = $commit, updated_at = $now WHERE id = $id",
   linked: "UPDATE task_part SET pr = $pr, remote_pr = $remote, updated_at = $now WHERE id = $id",
-  live: "SELECT 1 FROM task_part WHERE task = $task AND state NOT IN ('merged', 'abandoned')",
+  // The part state follows the PR state one step later.
+  mainMerged: `SELECT 1 FROM task_part p LEFT JOIN pull_request r ON r.id = p.pr
+    WHERE p.id = $part AND (p.state = 'merged' OR r.state = 'MERGED')`,
   busy: "SELECT 1 FROM task_step WHERE task = $id AND state IN ('waiting', 'running')",
   // spec.md section 6.16.9: the task_pr row of a repository other than the main one.
   // A row with a PR keeps the state of its PR (sync/engine.ts taskPrs).
@@ -379,6 +383,9 @@ function splitRelated(description: string): { body: string; related: string } {
   return at >= 0 ? { body: text.slice(0, at).trimEnd(), related: text.slice(at).trimEnd() } : { body: text.trimEnd(), related: "" };
 }
 
+const endedMain = (at: { project: string; repo: string }, state: string) =>
+  `The PR of ${nameOf(at)} is ${state}, so its branch takes no new commit.`;
+
 // The sentence of a push that did not happen, or null after the push.
 function pushSentence(r: Exclude<PushResult, { status: "stale" }>, branch: string): string | null {
   if (r.status === "refused") return r.reason;
@@ -542,9 +549,14 @@ export function createPrOpener(deps: OpenPrDeps) {
     remote: (project, repo) => deps.review.taskRemote(project, repo),
     now,
   };
-  // spec.md section 6.16.7: after "Pick a base branch" the commits stand on the old base until the update rebases them.
-  const baseChanged = (db: Database, t: TaskRow, part: PartRow) => {
-    const list = updateRepos(db, t, part).filter((r) => r.row.base_changed === 1 && (part.state !== "merged" || r.row.role !== "main"));
+  // spec.md section 6.16.7: after "Pick a base branch" the commits stand on the old base until the update rebases them. A merged part takes
+  // no update, so there only the repositories of the click (ids) count.
+  const baseChanged = (db: Database, t: TaskRow, part: PartRow, ids: readonly number[] = []) => {
+    const merged = part.state === "merged";
+    const list = updateRepos(db, t, part).filter((r) => r.row.base_changed === 1 && (!merged || ids.includes(r.row.id)));
+    const [first] = list;
+    if (merged && first)
+      return `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Merge ${first.base} in the folder of ${nameOf(first)}, push the branch, and open its PR in Bitbucket. Then close the task.`;
     return list.length
       ? `The base branch is now ${[...new Set(list.map((r) => r.base))].join(", ")}. Update from it first, so the PR has only your commits.`
       : null;
@@ -716,19 +728,21 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (!part) return { status: 404, error: "Part not found." };
     const all = prRows(db, t, part);
     const ids = input.rows.map((r) => r.taskRepo);
-    // add-repo.md section 4.5: the main PR merged. The part opens the PR of an added repository only, and its main branch takes no update.
+    // add-repo.md section 12.2: the main PR merged. The part opens only the PRs of its other repositories.
     const merged = part.state === "merged";
     const at = { state: part.state as PartState };
     if ((!merged && !BUILT_PARTS.has(at.state)) || !part.head || all.some((r) => ids.includes(r.taskRepo) && !takesPr(at, r)))
       return conflict(db, id, "This part is not ready for its PR.");
     if (!docsOf(t)) return conflict(db, id, "The task has no approved plan.");
-    const moved = baseChanged(db, t, part) ?? (merged ? null : movedFirst(db, t, part));
+    const moved = baseChanged(db, t, part, ids) ?? (merged ? null : movedFirst(db, t, part));
     if (moved) return conflict(db, id, moved);
     if (new Set(ids).size !== ids.length) return { status: 400, error: "Each repository is listed once." };
     for (const x of ids)
       if (!all.some((r) => r.taskRepo === x)) return { status: 400, error: `Repository ${x} has no change in this part.` };
-    const want = all.filter((r) => ids.includes(r.taskRepo) && r.remotePr === null).map((r) => r.taskRepo);
-    if (!want.length) return { status: 200, task: taskDto(db, t) };
+    const want = all
+      .filter((r) => ids.includes(r.taskRepo) && (merged ? otherState(r) === "late" : r.remotePr === null))
+      .map((r) => r.taskRepo);
+    if (!want.length) return merged ? conflict(db, id, `${part.branch} has no new commits.`) : { status: 200, task: taskDto(db, t) };
     opening.add(id);
     if (grant) yields.add(id);
     let pf: Awaited<ReturnType<typeof preflight>>;
@@ -1168,9 +1182,6 @@ export function createPrOpener(deps: OpenPrDeps) {
       db.query(Q.subLinked).run({ part: r.part, repo: r.taskRepo, pr: row.id, remote: created.prId });
       if (created.head) recordDescriptionHead(db, row.id, created.head);
       endStep(db, step, "ok", openedDetail(created, `${r.baseBranch} of ${nameOf(r)}`), now());
-      // add-repo.md section 4.5: the last late PR ends the task. The guard refuses while another late repository or a checklist row is left.
-      const version = (taskRow(db, id) as TaskRow).version;
-      if (!db.query(Q.live).get({ task: id })) advance(db, { task: id, version }, { type: "ALL_MERGED" }, {}, now());
     })();
     deps.live.broadcast("changed", { prs: [row.id], tasks: [id] });
   }
@@ -1219,7 +1230,11 @@ export function createPrOpener(deps: OpenPrDeps) {
       branch: r.branch,
       lease: r.pushed,
       task: pushTask(db, t, part, targetBranch(t, r)),
-      halted: () => (stop() ? stoppedPush(nameOf(r)) : null),
+      // Every push of the app comes through here, and the main PR can merge while the app prepares the push.
+      halted: () => {
+        if (stop()) return stoppedPush(nameOf(r));
+        return r.role === "main" && db.query(Q.mainMerged).get({ part: part.id }) ? endedMain(r, "merged") : null;
+      },
     });
     if (res.status === "failed") {
       const at = await remoteBranches(deps.review.dataDir, remote, r.branch).then(
@@ -1289,7 +1304,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (!row && !provider) throw new Error("Configure the Bitbucket URL and token first.");
     const ref = { project: t.project, repo: t.repo, id: part.remote_pr as number };
     const state = row ?? (await provider?.getPullRequest(ref))?.state.toLowerCase();
-    return state === "open" ? null : `The PR of ${t.project}/${t.repo} is ${state}, so its branch takes no new commit.`;
+    return state === "open" ? null : endedMain(t, String(state));
   }
 
   // POST /api/tasks/:id/prs/:taskPr/pointer (spec.md section 6.16.8, Pointer after a submodule merge). The merge commit comes from the
@@ -1514,27 +1529,31 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // After the pointer move, the head of a merged submodule is the merge commit, which is on the server already.
   const unsent = (r: PrRow) => !!r.head && r.pushed !== r.head && !(r.state === "merged" && r.same);
-  // A declined PR takes no push. Only the main row can be declined here: "Push and move" opens its PR again after the push.
-  const goes = (r: PrRow) => unsent(r) && (r.role === "main" || r.state !== "declined");
+  // A declined PR takes no push. Only the main row can be declined here: "Push and move" opens its PR again after the push. A merged part
+  // sends only new commits of the open PRs of its other repositories.
+  const goes = (part: PartRow) => (r: PrRow) =>
+    part.state === "merged" ? r.role !== "main" && otherState(r) === "ahead" : unsent(r) && (r.role === "main" || r.state !== "declined");
 
   // The pushes of every row of the part with commits that are not on the server, after the pre-flight.
   async function pushChanged(db: Database, t: TaskRow, before: PartRow): Promise<TaskResult | null> {
-    await matchBase(db, t.id, before.id);
+    // The repair can commit in the main repository, whose merged PR takes no commit.
+    if (before.state !== "merged") await matchBase(db, t.id, before.id);
     const part = db.query(Q.part).get({ part: before.id, task: t.id }) as PartRow;
     const rows = prRows(db, t, part);
-    if (!rows.some(goes)) return null;
+    const out = goes(part);
+    if (!rows.some(out)) return null;
     // AC-PRG120: the branch of an ended submodule PR takes no push, so its state on the server does not matter.
-    const open = (r: PrRow) => r.role === "main" || (r.state !== "merged" && r.state !== "declined");
+    const open = (r: PrRow) => part.state !== "merged" && (r.role === "main" || (r.state !== "merged" && r.state !== "declined"));
     const pf = await beforePush(
       db,
       t,
       part,
-      rows.filter((r) => open(r) || goes(r)),
+      rows.filter((r) => open(r) || out(r)),
     );
     if (pf) return conflict(db, t.id, pf.text);
     // AC-PRG85: the pre-flight can find that a row has to go out again.
     const want = prRows(db, t, fresh(db, t.id, part.id).part)
-      .filter(goes)
+      .filter(out)
       .map((r) => r.taskRepo);
     const stray = await strayPointer(db, t.id, part.id, want);
     if (stray) return conflict(db, t.id, stray.text);
@@ -1559,18 +1578,21 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // POST /api/tasks/:id/parts/:part/push (spec.md section 6.20.10): "Push to <branch>" of the commits that are not on the server yet, as a
-  // fast-forward with the lease of the last push. 409 for a tracked PR, a push that needs force, or a lease failure.
+  // fast-forward with the lease of the last push. 409 for a tracked PR, a push that needs force, or a lease failure. After the main PR
+  // merged, only the commits of the other open PRs go out (add-repo.md section 12.4).
   async function pushNow(db: Database, id: number, partId: number, input: { version: number }): Promise<TaskResult> {
     const t = ready(db, id, input.version);
     if ("status" in t) return t;
-    const part = partOf(db, t, partId, BUILT_PARTS);
+    const part = partOf(db, t, partId, PUSHABLE);
     if ("status" in part) return part;
-    const moved = movedFirst(db, t, part);
+    const merged = part.state === "merged";
+    const moved = merged ? null : movedFirst(db, t, part);
     if (moved) return conflict(db, id, moved);
+    if (merged && !prRows(db, t, part).some(goes(part))) return conflict(db, id, `${part.branch} has no new commits.`);
     opening.add(id);
     try {
       // AC-PRG84: without a new commit, the server can still be behind the last push.
-      if (!prRows(db, t, part).some(unsent)) {
+      if (!merged && !prRows(db, t, part).some(unsent)) {
         const pf = await beforePush(db, t, part, prRows(db, t, part), false);
         if (pf) return conflict(db, id, pf.text);
         if (!fresh(db, id, partId).rows.some(unsent)) return conflict(db, id, `${part.branch} has no new commits.`);

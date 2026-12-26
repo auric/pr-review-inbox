@@ -26,6 +26,7 @@ import type {
   CloneDto,
   FixCommitDto,
   FixDto,
+  PrDetail,
   ReviewItemDto,
   RunConflict,
   RunDetail,
@@ -1291,6 +1292,36 @@ describe("task PR (AC-B386, AC-B396)", () => {
       const adopted = await h.start();
       expect(adopted.status).toBe(202);
       await h.finish(adopted.body.id);
+    },
+    SLOW,
+  );
+
+  test(
+    "add-repo.md section 12.3: the main PR ended, so the PR page of another repository takes Fix, Judge, and Apply",
+    async () => {
+      const h = await setup();
+      h.draft(101, 103, "valid");
+      const { id: main } = h.db
+        .query("INSERT INTO pull_request (project, repo, pr_id, title, state) VALUES ('PROJ', 'app', 7, 'M', 'OPEN') RETURNING id")
+        .get() as { id: number };
+      h.taskPart({ main });
+      const judge = () => h.json<RunDto>(`/api/prs/${h.pr}/reply-run`, { body: { threads: [101], judge: { fix: true } } });
+      const task = async () => (await h.json<PrDetail>(`/api/prs/${h.pr}`)).body.task;
+      const refused = { status: 409, body: { error: TASK_TEXT } as never };
+      expect([await h.start(), await judge()]).toEqual([refused, refused]);
+      expect(await task()).not.toBeNull();
+
+      h.db.query("UPDATE task_part SET state = 'merged'").run();
+      // The web page hides Fix while the detail names a task.
+      expect(await task()).toBeNull();
+      const fix = await h.start();
+      expect(fix.status).toBe(202);
+      await h.finish(fix.body.id);
+      const apply = await h.json<ApiError>(`/api/fix-runs/${fix.body.id}/commit`, { body: { edits: [999], message: "m", mode: "cache" } });
+      expect(apply.body).toEqual({ error: "Fix edit not found." });
+      const judged = await judge();
+      expect(judged.status).toBe(202);
+      await h.finish(judged.body.id);
     },
     SLOW,
   );

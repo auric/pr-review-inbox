@@ -73,6 +73,7 @@ import {
   latePrs,
   openGroups,
   openSubPrs,
+  otherOpen,
   type PartFacts,
   partWait,
   partWaits,
@@ -482,16 +483,16 @@ export function questionsMarkdown(
 }
 
 // The part that the build works on or that waits for its PR: the first code part that did not merge or drop out. Then the merged part with
-// an added repository that has no PR yet (add-repo.md section 4.5).
+// another repository that goes on (add-repo.md section 12.2).
 export function currentPart(t: Pick<TaskDto, "parts" | "prs">): TaskPartDto | null {
   const parts = codeParts(t);
   return (
     parts.find((p) => p.state !== "merged" && p.state !== "abandoned" && p.state !== "declined") ??
-    parts.findLast((p) => mergedLate(t, p).length > 0) ??
+    parts.findLast((p) => goesOn(t, p)) ??
     null
   );
 }
-const mergedLate = (t: Pick<TaskDto, "prs">, p: TaskPartDto | null) => (p?.state === "merged" ? latePrs(partRows(t, p)) : []);
+const goesOn = (t: Pick<TaskDto, "prs">, p: TaskPartDto | null) => p?.state === "merged" && otherOpen(partRows(t, p));
 
 // The words for the part of a step: "ABC-10 (plan)" for the spec part, "part 2" when the task has more than one code part, else null.
 // part: a task_part ID.
@@ -1487,9 +1488,9 @@ export function taskView(
   const part = o.part ?? currentPart(t);
   const prs = o.part ? [o.part] : codeParts(t);
   const last = prs.at(-1);
-  const after = mergedLate(t, part);
+  const others = goesOn(t, part);
   // A reason with its own form keeps it after a merge or a decline, because only the form ends the reason.
-  if (t.state === "ready" && !after.length && !hasForm(t)) {
+  if (t.state === "ready" && !others && !hasForm(t)) {
     const open = t.external.filter((x) => x.state === "open").length;
     const merged = prs.length > 0 && prs.every((p) => p.prState === "MERGED" || p.state === "merged" || p.state === "abandoned");
     // docs/plans/task-builder-v2.md section 11.1: a merged task waits for its checklist. Each row has its own Done and Waive.
@@ -1630,6 +1631,7 @@ export function taskView(
   if (run) return working(stepSentence(t, run, R, o.name), stopOnly || !HOLD_AT.has(rowPhase(run)) ? [STOP] : [...holdOf(run.part), STOP]);
   if (t.working || (t.state === "implementing" && part?.state !== "self_reviewed"))
     return working(t.working ? "The app prepares the next step." : `${R} is building your change.`, [STOP]);
+  const after = others ? latePrs(partRows(t, part)) : [];
   if (after.length)
     return {
       ...base,
@@ -1640,6 +1642,18 @@ export function taskView(
       screen: "pr",
       needsYou: true,
     };
+  // The server takes no pointer move and no update for a merged part, so none of the rows below fits it.
+  if (others && part) {
+    const push = partWait(partFacts(t, part, null))?.kind === "push";
+    return {
+      ...base,
+      status: push ? `${o.name ?? "Your change"} has new commits that are not on the server yet.` : `Waiting for ${waitingFor([])}.`,
+      primary: push ? { kind: "push", label: `Push to ${part.branch}` } : goPr,
+      more: [{ kind: "show-diff", label: "Show the diff" }, ...(push ? [goPr] : []), CLOSE],
+      screen: "pr",
+      needsYou: push,
+    };
+  }
 
   // spec.md section 6.16.8: the PR rows of a part that changes several repositories. A failed row comes first, then the pointer of a
   // merged submodule.
@@ -3089,7 +3103,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     }
     case "merged":
     case "abandoned":
-      if (mergedLate(t, p).length) return withExtra(taskView({ ...narrow, state: "ready" }, own));
+      if (goesOn(t, p)) return withExtra(taskView({ ...narrow, state: "ready" }, own));
       return { ...base, status: `${name}: ${p.state === "merged" ? "merged" : "dropped"}.`, primary: null, more: extra, screen: "pr" };
     case "declined":
       return {

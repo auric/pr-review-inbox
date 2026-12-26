@@ -50,7 +50,7 @@ import { openFolder } from "../context/attachments";
 import type { Live } from "../live";
 import { log } from "../log";
 import type { Settings } from "../settings";
-import { liveTaskPart, taskPrText } from "../tasks/task-pr";
+import { commentPart, taskPrText } from "../tasks/task-pr";
 import {
   applyCheck,
   applyIndex,
@@ -638,7 +638,7 @@ export function createFixRoutes(opts: {
     const run = db.query(SQL.run).get({ id: runId }) as RunRow | null;
     if (run?.kind !== "fix") return { status: 404, body: notFound("Fix run") };
     // AC-B396: an older fix run of a PR that became a live task PR. Undo stays open.
-    const live = liveTaskPart(db, run.pr);
+    const live = commentPart(db, run.pr);
     if (live) return conflict(taskPrText(live.key));
     const ids = [...new Set(input.edits)].sort((a, b) => a - b);
     const edits = (db.query(SQL.edits).all({ run: runId }) as EditRow[]).filter((e) => ids.includes(e.id));

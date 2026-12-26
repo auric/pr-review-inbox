@@ -1245,7 +1245,7 @@ Main transitions:
 | spec_draft | the user approves the plan (size set) | implementing, part 1 starts; with plan review spec-pr, the spec part starts first and code part 1 waits for its gate (section 6.36) |
 | implementing | a part becomes self_reviewed | blocked null, primary "Open PR for part k of n" |
 | implementing | the last part PR opens | ready |
-| ready | all task PRs merge, no checklist row is open, and no added repository waits for its PR (add-repo.md section 4.5) | done |
+| ready | all task PRs merge, no checklist row is open, and the PR of each other repository merged or is declined (add-repo.md section 12.2) | done |
 | any | Stop | stopped |
 | interview, spec_draft | a restart or a usage limit during a Claude step | stopped |
 | stopped | Resume | the state before, from the stopped step |
@@ -2721,7 +2721,7 @@ When the diff is not clean, or the update needs Claude:
 #### 6.20.11 Sync, gate, and loop start
 
 - New src/server/tasks/gates.ts: `partGate(db, part, approvals)` reads pull_request.reviewers_json (the APPROVED count, any NEEDS_WORK), properties.openTaskCount when the sync stores it (else no task rule), and the pr_build row of the head (failed 0 and inProgress 0; no build counts as green). It returns {pass, why}.
-- `syncParts(db, prIds)` runs after each sync cycle for the task parts linked to the changed PRs. It sends MERGED, DECLINED, CHANGES_REQUESTED, GATE_PASSED, and GATE_FAILED through advancePart, then LAST_PR_OPEN or ALL_MERGED through advance. It returns the IDs of the changed tasks.
+- `syncParts(db, prIds)` runs after each sync cycle for the task parts linked to the changed PRs. It sends MERGED, DECLINED, CHANGES_REQUESTED, GATE_PASSED, and GATE_FAILED through advancePart, then LAST_PR_OPEN through advance. Each cycle also sends ALL_MERGED to each ready task whose parts all merged or were dropped, and the guard decides (add-repo.md section 12.4). It returns the IDs of the changed tasks.
 - The sync engine gets one callback `onTaskPrs(fn)`, called after the cycle commits, with the changed PR IDs (the pattern of settings.onTasksChanged). createTaskRoutes registers it: the gates, then `loop.kick(id)` for a task in implementing with a startable part, then the Jira status read for due tasks.
 - The Jira status read runs during the sync, at most every JIRA_STATUS_AGE_MS per open sub-task task. A PR that the app opens makes the read of its task due in the sync cycle after it. A task in done or failed gets no read.
 - The loop never pushes or posts. A kick only starts Claude steps of the plan that the user approved.
@@ -3428,6 +3428,12 @@ The design file holds the transition tables, the checks of the add, and the cont
 - AC-WAR10. Both PRs open from one dialog. An added repository without a change gets no push and no PR.
 - AC-WAR11. A message, a comment run, and a build fix of a part with an open PR can ask. After the add, the run starts again, and the new repository gets its PR with one click.
 - AC-WAR12. After a merge or a decline, the add writes nothing, and "Go on without it" starts no run.
+- AC-WAR13. After the main PR merged, each added repository and each submodule with commits and no PR has its button. The task waits until the PR of each one merges or is declined. An open checklist row still holds the task (`multi-pr.test.ts`, `row-waits.test.ts`, `machine.test.ts`).
+- AC-WAR14. After the main PR merged, "Push to <branch>" sends only the new commits of the other open PRs. It gives 409 when there are none.
+- AC-WAR15. No route pushes the main branch of a merged part. A request that names the main repository gives 409 (`multi-pr.test.ts`).
+- AC-WAR16. The merge of the last PR ends the task in the next sync cycle, also after an app stop (`gates.test.ts`).
+- AC-WAR17. After the main PR merged, the PR page of another repository takes Fix, Judge, and Apply (`fix.test.ts`).
+- AC-WAR18. After the main PR merged, a click for a repository with another base branch gives 409 with the steps by hand. It pushes nothing.
 
 ### 6.25 Reasons of parts that build at the same time (docs/plans/review-v2/queued-reasons.md, audit fix 6)
 
@@ -3706,7 +3712,7 @@ PS6-C: the Task view of PR comments (ps6-ps7-plan.md section 4; part-session.md 
 - An objection is new proof against a fix, with a cite and a quote that the app checks (task-comments.md section 3.7). The row then offers "Fix anyway" and "Use the reply". After Fix anyway, an objection counts as cannot, until the thread has a new message.
 - A send whose push-back rests on the plan, an answer, or an open decision stores one plan change in task_question, with cause plan (verdict-talk.md sections 3 and 4.2). answers.md and each task.md with the plan show the changes in force first. The change is in force while the send works on one of its threads, or fixed one, or when the plan file of the branch holds its text (section 4.3).
 - POST /tasks/:id/plan-changes takes the verdict of a talk with its plan change. DELETE /tasks/:id/plan-changes/:ask removes the change until a run starts with it.
-- On a live task PR (PrDetail.task), each Fix entry of the PR view opens the Task view (AC-B397). When the Task view offers the sort of this PR (`sortOffered`), the header button is "Judge comments · N". Its click opens the task and starts the sort of "Sort the comments". Else the button is "Comments in the task · N", and the click only opens the task. N counts the threads that wait for the user. The task opens at the part of the PR. After Fix, the focus is on "Sort the comments", else on the status. Fix on a finding also shows a toast that names "Tell Claude".
+- On a live task PR (PrDetail.task, null after the main PR of the part ended), each Fix entry of the PR view opens the Task view (AC-B397). When the Task view offers the sort of this PR (`sortOffered`), the header button is "Judge comments · N". Its click opens the task and starts the sort of "Sort the comments". Else the button is "Comments in the task · N", and the click only opens the task. N counts the threads that wait for the user. The task opens at the part of the PR. After Fix, the focus is on "Sort the comments", else on the status. Fix on a finding also shows a toast that names "Tell Claude".
 - While comments wait and the view does not offer "Sort the comments", one line under the status names the count and the next step (build-record.md section 15.8). An example is "3 comments on the PR wait for you. You can sort them after the push."
 
 JL-1: a red build from a pasted log, first the cause (jenkins-logs.md sections 2 to 5). It replaces PS7a-A and PS7a-B. The log comes from the user's paste, or since JL-3 from the CI server. The app and Claude read a log only on a click, and it changes code only on a second click.
@@ -3992,7 +3998,7 @@ The rows of the task machine that this section adds or changes. The other rows o
 | done | REOPEN | closedFrom stopped | stopped | route reopen | as above; stopped_from stays, so Continue resumes as before Close |
 | done | REOPEN | closedFrom null | refused | route reopen | 409 with REOPEN_MERGED (tasks) |
 | interview, spec_draft, implementing, ready, stopped, failed | REOPEN | none | refused | route reopen | 409 with the sentence of the state |
-| ready | ALL_MERGED | nothingLeft | done | sync, route drop, create of the last late PR | closed_from stays NULL; the held part rows go |
+| ready | ALL_MERGED | nothingLeft | done | each sync cycle, route drop | closed_from stays NULL; the held part rows go |
 
 done now has edges to other states, so failed is the only terminal of the task machine.
 

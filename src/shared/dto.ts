@@ -582,7 +582,7 @@ export type CommentDto = {
 };
 
 // sourceHead: the source head of the last sync. null before the first sync. task: the live task part of the PR (AC-B397), with the
-// task_part ID as part. null: no live task part. takes: the threads whose replies only the Task view edits and posts, and the count that
+// task_part ID as part. null: no live task part, or the main PR of the part ended (server/tasks/task-pr.ts commentPart). takes: the threads whose replies only the Task view edits and posts, and the count that
 // waits for you there (server/tasks/task-pr.ts takenThreads). null: the task takes no comment of this PR. read: the linked repositories (linked-repos.md section 8).
 // reviewedHead: the source head of your last review, from your posted review comments and your verdict (docs/plans/diff-since-review.md
 // section 3). null: an own PR, or no such review. The value can equal sourceHead.

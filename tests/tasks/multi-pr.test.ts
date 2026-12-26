@@ -66,6 +66,17 @@ const spyGit = () => {
 
 const OPTS = { runner: "Claude", forge: "Bitbucket", now: 1 };
 
+// The sync after Bitbucket merged the main PR.
+const mergeMain = (db: S["db"]) => {
+  const { pr } = db.query("SELECT pr FROM task_part").get() as { pr: number };
+  db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $pr").run({ pr });
+  syncParts(db, [pr]);
+};
+
+// The sync stored the end of another PR of the part (engine.ts taskPrs).
+const endPr = (db: S["db"], repo: string, state: "merged" | "declined" | "pr_open") =>
+  db.query("UPDATE task_pr SET state = $state WHERE task_repo = (SELECT id FROM task_repo WHERE repo = $repo)").run({ state, repo });
+
 // The rows of every changed repository with their reviewers.
 const allRows = (t: TaskDto) => t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] as string[] }));
 
@@ -757,6 +768,37 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     SLOW,
   );
 
+  test(
+    "after the main PR merged, a click links the PR that merged exactly the pushed commit of a late submodule, and the next sync ends the task",
+    async () => {
+      const s = await multiTask({ forge: true, other: "late" });
+      const { op } = opener(s);
+      const t = dto(s);
+      expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) })).status).toBe(202);
+      await op.idle(s.task);
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      mergeMain(s.db);
+      const click = async () => {
+        const rows = [{ taskRepo: rowOf(dto(s), "other").taskRepo, reviewers: [] }];
+        expect((await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      const free = block(s, "other");
+      await click();
+      free();
+      expect(rowOf(dto(s), "other")).toMatchObject({ remotePr: null, pushed: rowOf(dto(s), "other").head });
+      const theirs = await byHand(s, "other");
+      theirs.state = "MERGED";
+      await click();
+      expect([rowOf(dto(s), "other").remotePr, openPrs(s, "other"), s.t().state]).toEqual([theirs.id, 0, "ready"]);
+      endPr(s.db, "other", "merged");
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[], "ready"]);
+      endPr(s.db, "lib", "merged");
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[s.task], "done"]);
+    },
+    SLOW,
+  );
+
   // Each push fails before the server takes it. The returned function brings the pushes to the server.
   const holdPush = () => {
     const spawn = Bun.spawn;
@@ -1110,12 +1152,10 @@ describe("a repository that changes for the first time after the main PR opened 
     await op.idle(s.task);
   };
 
-  // The sync after Bitbucket merged the main PR.
-  const mergeMain = (db: S["db"]) => {
-    const { pr } = db.query("SELECT pr FROM task_part").get() as { pr: number };
-    db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $pr").run({ pr });
-    syncParts(db, [pr]);
-  };
+  // The remotes of the pushes that git did.
+  const pushed = (calls: string[][], s: S) =>
+    calls.filter((a) => a.includes("push")).map((a) => Object.keys(s.m.remotes).find((k) => a.includes(s.m.remotes[k] as string)) ?? "?");
+  const refusal = (r: object) => ("error" in r ? r.error : null);
 
   test(
     "the button opens its PR first, and the push of the main repository then moves the pin",
@@ -1176,7 +1216,7 @@ describe("a repository that changes for the first time after the main PR opened 
   );
 
   test(
-    "after the main PR merged, an added repository with commits keeps the task in ready; its PR ends the task",
+    "after the main PR merged, an added repository with commits keeps the task in ready until its own PR merges",
     async () => {
       const s = await addedTask({ built: true });
       const { op } = opener(s as unknown as S);
@@ -1216,31 +1256,163 @@ describe("a repository that changes for the first time after the main PR opened 
       expect(await click("lib")).toBe(202);
       expect(s.flow().slice(flow)).toEqual(["pr:PROJ/lib:ok"]);
       expect(await remoteHead(s.lib.remote, s.lib.env)).toBe(lib.head);
-      expect([rowOf(now(), "lib").state, s.t().state, s.t().closed_from]).toEqual(["pr_open", "done", null]);
+      expect([rowOf(now(), "lib").state, s.t().state]).toEqual(["pr_open", "ready"]);
+      expect(await remoteHead(remote, env)).toBe(base);
+      endPr(s.db, "lib", "merged");
+      expect(syncParts(s.db, [])).toEqual([s.task]);
+      expect([s.t().state, s.t().closed_from]).toEqual(["done", null]);
     },
     SLOW,
   );
 
   test(
-    "after the main PR merged, a late submodule gets no button: the merged main PR cannot take its new pin",
+    "after the main PR merged, a late submodule opens its PR, and the merged main branch gets no push from any route",
+    async () => {
+      const s = await multiTask({ forge: true, other: "late" });
+      const { op } = opener(s);
+      await openAll(s, op);
+      const app = await remoteHead(s.m.app.remote, s.m.app.env);
+      await s.commitMore({ "other/other.c": "int other = 3;\n" });
+      mergeMain(s.db);
+      expect([s.part().state, s.t().state]).toEqual(["merged", "ready"]);
+      const t = dto(s);
+      expect(rowOf(t, "app").head).not.toBe(app);
+      expect(taskView(t, OPTS).primary).toEqual({ kind: "open-pr", label: "Push and open the PR for PROJ/other…" });
+      const [part, version] = [s.part().id, t.version];
+      const open = (...repos: string[]) =>
+        op.openRows(s.db, s.task, part, {
+          version: s.t().version,
+          rows: repos.map((r) => ({ taskRepo: rowOf(t, r).taskRepo, reviewers: [] })),
+        });
+      const spy = spyGit();
+      try {
+        // A request can name the main repository, or skip the button.
+        for (const r of [await open("app"), await open("other", "app")])
+          expect([r.status, refusal(r)]).toEqual([409, "This part is not ready for its PR."]);
+        for (const r of [await op.pushNow(s.db, s.task, part, { version }), await open("lib")])
+          expect([r.status, refusal(r)]).toEqual([409, `${BRANCH} has no new commits.`]);
+        for (const push of [undefined, true as const]) expect((await op.move(s.db, s.task, part, { version, push })).status).toBe(409);
+        expect((await op.open(s.db, s.task, part, { version, reviewers: [] })).status).toBe(200);
+        expect(pushed(spy.calls, s)).toEqual([]);
+
+        expect((await open("other")).status).toBe(202);
+        await op.idle(s.task);
+        expect(pushed(spy.calls, s)).toEqual(["other"]);
+        expect(rowOf(dto(s), "other")).toMatchObject({ state: "pr_open", remotePr: 101, head: rowOf(t, "other").head });
+        // Each PR opened, so no route has a push.
+        const again = { version: s.t().version };
+        for (const r of [await op.pushNow(s.db, s.task, part, again), await open("other")]) expect(r.status).toBe(409);
+
+        // The submodule merges after the main PR. A request to move its pin makes no commit and no push.
+        endPr(s.db, "lib", "merged");
+        const flow = s.flow();
+        const r = await op.pointer(s.db, s.task, rowOf(dto(s), "lib").id as number, { version: s.t().version, newest: true });
+        await op.idle(s.task);
+        expect([r.status, refusal(r)]).toEqual([409, "The PR of PROJ/app is merged, so its branch takes no new commit."]);
+        expect([s.flow(), pushed(spy.calls, s)]).toEqual([flow, ["other"]]);
+      } finally {
+        spy.restore();
+      }
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(app);
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[], "ready"]);
+      endPr(s.db, "other", "merged");
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[s.task], "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "after the main PR merged, the new commits of an open submodule PR go out alone, and its decline ends the task",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      await openAll(s, op);
+      const app = await remoteHead(s.m.app.remote, s.m.app.env);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      mergeMain(s.db);
+      const t = dto(s);
+      const v = taskView(t, OPTS);
+      expect([v.primary?.kind, v.needsYou]).toEqual(["push", true]);
+      const push = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+
+      // The branch rules of a push hold: no overwrite of the commit of somebody else.
+      const theirs = (
+        await git(["--git-dir", s.m.lib.remote, "commit-tree", `${BRANCH}^{tree}`, "-p", BRANCH, "-m", "x"], { env: s.m.lib.env })
+      ).trim();
+      const old = await remoteHead(s.m.lib.remote, s.m.lib.env);
+      const put = (to: string) => git(["--git-dir", s.m.lib.remote, "update-ref", `refs/heads/${BRANCH}`, to], { env: s.m.lib.env });
+      await put(theirs);
+      const refused = await push();
+      expect([refused.status, refusal(refused)]).toEqual([409, STALE("lib")]);
+      expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(theirs);
+      await put(old as string);
+
+      const spy = spyGit();
+      try {
+        expect((await push()).status).toBe(202);
+        expect(pushed(spy.calls, s)).toEqual(["lib"]);
+        expect((await push()).status).toBe(409);
+        expect(pushed(spy.calls, s)).toEqual(["lib"]);
+      } finally {
+        spy.restore();
+      }
+      expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(rowOf(t, "lib").head);
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(app);
+      expect(taskView(dto(s), OPTS).needsYou).toBe(false);
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[], "ready"]);
+      endPr(s.db, "lib", "declined");
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[s.task], "done"]);
+      // The task is done, so an open again changes nothing.
+      endPr(s.db, "lib", "pr_open");
+      expect([syncParts(s.db, []), s.t().state]).toEqual([[], "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the main PR merges while the app prepares the push: the other repository goes out, and the main branch does not",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      await openAll(s, op);
+      const app = await remoteHead(s.m.app.remote, s.m.app.env);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      // The sync stored the merge, and the part follows after this push.
+      s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = (SELECT pr FROM task_part)").run();
+      expect(s.part().state).toBe("pr_open");
+      const r = await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      expect([r.status, refusal(r)]).toEqual([409, "The PR of PROJ/app is merged, so its branch takes no new commit."]);
+      expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(rowOf(dto(s), "lib").head);
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(app);
+    },
+    SLOW,
+  );
+
+  test(
+    "after the main PR merged, another base branch of a late submodule gives the way on, and nothing goes out",
     async () => {
       const s = await multiTask({ forge: true, other: "late" });
       const { op } = opener(s);
       await openAll(s, op);
       await s.commitMore({ "other/other.c": "int other = 3;\n" });
-      const { taskRepo } = rowOf(dto(s), "other");
-      // An open checklist row keeps the task in ready.
-      s.db
-        .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($id, 1, 'other', 'Tell QA', 1)")
-        .run({ id: s.task });
       mergeMain(s.db);
-      expect([s.part().state, s.t().state]).toEqual(["merged", "ready"]);
-      const flow = s.flow();
-      const r = await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: [{ taskRepo, reviewers: [] }] });
-      expect([r.status, "error" in r && r.error]).toEqual([409, "This part is not ready for its PR."]);
-      expect(s.flow()).toEqual(flow);
-      expect(taskView(dto(s), OPTS).primary).toBeNull();
-      expect(closeConfirm(dto(s), OPTS)?.text).toContain(`The work on ${BRANCH} in PROJ/other and PROJ/app is not on the server.`);
+      const t = dto(s);
+      // A changed base of a repository whose PR is open already stops no other one.
+      const change = (repo: string) => s.db.query("UPDATE task_repo SET base_changed = 1 WHERE repo = $repo").run({ repo });
+      change("lib");
+      change("other");
+      const rows = [{ taskRepo: rowOf(t, "other").taskRepo, reviewers: [] }];
+      const click = () => op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows });
+      const r = await click();
+      expect([r.status, refusal(r)]).toEqual([
+        409,
+        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Merge main in the folder of PROJ/other, push the branch, and open its PR in Bitbucket. Then close the task.`,
+      ]);
+      expect(await remoteHead(s.m.remotes.other as string, s.m.app.env)).toBeNull();
+      s.db.query("UPDATE task_repo SET base_changed = 0 WHERE repo = 'other'").run();
+      expect((await click()).status).toBe(202);
+      await op.idle(s.task);
+      expect(rowOf(dto(s), "other").state).toBe("pr_open");
     },
     SLOW,
   );

@@ -15,7 +15,7 @@ import { partComments } from "../../src/server/tasks/task-pr";
 import { rowDto, rowDtos, setBaseMoves, setLowerHow, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
 import type { PartKind, PartState, TaskState } from "../../src/shared/task";
-import { rowStatus } from "../../src/shared/task-status";
+import { otherOpen, otherState, rowStatus } from "../../src/shared/task-status";
 import { partsPlan, subtaskView, taskView } from "../../src/web/tasks/model";
 
 for (const m of ["server/tasks/tasks", "shared/task-status", "web/tasks/model"])
@@ -476,19 +476,60 @@ describe("a late repository without a PR", () => {
     expect(h.look()).toEqual(ONE);
   });
 
-  test("after the main PR merged, an added repository still waits, also a failed one; a submodule and a declined main PR take no late PR", () => {
-    for (const plan of ["one", "parts"] as const) {
-      const m = setup("ready", plan, [{ state: "merged", pr: {} }]);
-      m.db.query("UPDATE pull_request SET state = 'MERGED'").run();
-      late(m, "lib");
-      expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
-      expect(label(m) ?? "").not.toContain("PROJ/lib");
-      late(m, "tools", { role: "added", state: "failed" });
-      expect(m.look()).toEqual(ONE);
-      expect(label(m)).toBe("Push and open the PR for PROJ/tools…");
-      m.db.query("UPDATE task_pr SET state = 'pr_open', remote_pr = 9 WHERE state = 'failed'").run();
-      expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+  test("otherState: the state of another repository from its stored row (add-repo.md section 12.4)", () => {
+    const row = {
+      role: "submodule",
+      id: 1,
+      pointer: null,
+      state: "changed",
+      remotePr: null,
+      head: NEW,
+      pushed: null,
+      same: false,
+    } as const;
+    const cases: [Partial<Record<keyof typeof row, unknown>>, ReturnType<typeof otherState>, boolean][] = [
+      [{ head: null }, "none", false],
+      [{ same: true }, "none", false],
+      [{}, "late", true],
+      [{ state: "failed" }, "late", true],
+      [{ state: "pushed", pushed: NEW }, "late", true],
+      [{ state: "pr_open", remotePr: 9, pushed: HEAD }, "ahead", true],
+      [{ state: "failed", remotePr: 9, pushed: HEAD }, "ahead", true],
+      [{ state: "pr_open", remotePr: 9, pushed: NEW }, "open", true],
+      [{ state: "merged", remotePr: 9, pushed: HEAD }, "merged", false],
+      [{ state: "declined", remotePr: 9, pushed: HEAD }, "declined", false],
+    ];
+    for (const [o, want, on] of cases) {
+      const r = { ...row, ...o } as Parameters<typeof otherOpen>[0][number];
+      expect([o, otherState(r), otherOpen([r])]).toEqual([o, want, on]);
+      expect(otherOpen([{ ...r, role: "added" }])).toBe(on);
+      // The merged main row never goes on.
+      expect(otherOpen([{ ...r, role: "main" }])).toBe(false);
     }
+  });
+
+  test("after the main PR merged, each other repository waits until its own PR ends; a declined main PR takes no late PR", () => {
+    for (const plan of ["one", "parts"] as const)
+      for (const role of ["submodule", "added"] as const) {
+        const m = setup("ready", plan, [{ state: "merged", pr: { unpushed: true } }]);
+        m.db.query("UPDATE pull_request SET state = 'MERGED'").run();
+        expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+        const tools = late(m, "tools", { role, state: "failed" });
+        expect(m.look()).toEqual(ONE);
+        expect(label(m)).toBe("Push and open the PR for PROJ/tools…");
+        const set = (state: string, pushed = NEW) =>
+          m.db
+            .query("UPDATE task_pr SET state = $state, pushed = $pushed, remote_pr = 9 WHERE task_repo = $tools")
+            .run({ state, pushed, tools });
+        set("pr_open", HEAD);
+        expect(m.look()).toEqual(["Needs you: push the new commits", true, "push"]);
+        set("pr_open");
+        expect(m.look()).toEqual(["Waiting for review", false, "go-pr"]);
+        for (const end of ["merged", "declined"]) {
+          set(end);
+          expect(m.look().slice(0, 2)).toEqual(["Merged", false]);
+        }
+      }
     // The next part builds, and the added repository of the merged part still has its button.
     const next = setup("implementing", "parts", [{ state: "merged", pr: {} }, { state: "implementing" }]);
     late(next, "lib", { role: "added" });

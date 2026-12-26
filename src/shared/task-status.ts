@@ -114,18 +114,27 @@ export const pointerRow = <T extends PrFacts>(rows: readonly T[]): T | null =>
     ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
-// The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4). A merged main PR cannot take
-// the new pin of a submodule, so after that merge only an added repository counts.
-export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] => {
-  const main = rows.find((r) => r.role === "main" && r.remotePr !== null);
-  if (!main) return [];
-  return rows.filter((r) => r.remotePr === null && r.head !== null && !r.same && (main.state !== "merged" || r.role === "added"));
-};
-// The part can open a PR for this row.
-export const takesPr = (part: Pick<TaskPartDto, "state">, r: Pick<TaskPrDto, "role">) =>
-  BUILT_PARTS.has(part.state) || (part.state === "merged" && r.role === "added");
-
 export const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
+
+// add-repo.md section 12.4: another repository of a part, from its stored row. late: commits and no PR. ahead: the PR is open, and commits
+// are not on the server.
+export type OtherState = "none" | "late" | "ahead" | "open" | "merged" | "declined";
+export function otherState(r: Pick<TaskPrDto, "state" | "remotePr" | "head" | "pushed" | "same">): OtherState {
+  if (r.state === "merged" || r.state === "declined") return r.state;
+  if (r.remotePr === null) return r.head !== null && !r.same ? "late" : "none";
+  return ahead(r) ? "ahead" : "open";
+}
+// add-repo.md section 12.2: after the main PR merged, these repositories keep the task open.
+const GOES_ON: ReadonlySet<OtherState> = new Set<OtherState>(["late", "ahead", "open"]);
+export const otherOpen = (rows: readonly PrFacts[]): boolean => rows.some((r) => r.role !== "main" && GOES_ON.has(otherState(r)));
+
+// The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4).
+export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
+  rows.some((r) => r.role === "main" && r.remotePr !== null) ? rows.filter((r) => r.role !== "main" && otherState(r) === "late") : [];
+// The part can open a PR for this row. A merged part takes nothing for its main repository.
+export const takesPr = (part: Pick<TaskPartDto, "state">, r: Pick<TaskPrDto, "role">) =>
+  BUILT_PARTS.has(part.state) || (part.state === "merged" && r.role !== "main");
+
 // A commit of an added repository moves no head of the main repository, so each row with a live PR counts.
 const unpushed = (p: Pick<PartFacts, "head" | "pushed" | "prs">) =>
   ahead(p) || (p.prs.length > 1 && p.prs.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"));
@@ -154,7 +163,10 @@ export function partWait(p: PartFacts): PartWait | null {
   const wait = (kind: PartWaitKind, n: number | null = null, head: string | null = null): PartWait => ({ part: p.id, kind, n, head });
   if (p.busy || p.state === "planned" || p.state === "implementing" || p.state === "abandoned") return null;
   const late = latePrs(p.prs);
-  if (p.state === "merged") return late.length ? wait("late-pr", late.length) : null;
+  if (p.state === "merged") {
+    if (late.length) return wait("late-pr", late.length);
+    return p.prs.some((r) => r.role !== "main" && otherState(r) === "ahead") ? wait("push") : null;
+  }
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
   if (p.lower) return wait("lower");

@@ -361,13 +361,20 @@ const PART_ENDED = `SELECT 1 FROM task_part p LEFT JOIN pull_request r ON r.id =
   WHERE p.id = $part AND (p.state IN ('merged', 'abandoned', 'declined') OR r.state IN ('MERGED', 'DECLINED'))`;
 const NO_WAIT: ReadonlySet<CommentState> = new Set(["none", "posting", "claude"]);
 
+// AC-B396: the live task part whose Task view handles the comments of the PR. After the main PR ended, another repository of the part can
+// still have an open PR, and then that PR page handles them (add-repo.md section 12.3). null: no such part.
+export function commentPart(db: Database, pr: number): LiveTaskPart | null {
+  const live = liveTaskPart(db, pr);
+  return live && !db.query(PART_ENDED).get({ part: live.part }) ? live : null;
+}
+
 // docs/plans/review-v2/task-comments.md section 3.8: the threads whose replies only the task edits and posts, and the count of them that
 // waits for the user. They are the threads that the Task view lists or sorts, so each draft has exactly one place. null: the task takes no
 // comment of this PR.
 export type TakenThreads = { key: string; threads: ReadonlySet<number>; waits: number };
 export function takenThreads(db: Database, pr: number, me: string | null): TakenThreads | null {
-  const live = liveTaskPart(db, pr);
-  if (!live || db.query(PART_ENDED).get({ part: live.part }) || !partPrs(db, live.part, true).some((p) => p.pr === pr)) return null;
+  const live = commentPart(db, pr);
+  if (!live || !partPrs(db, live.part, true).some((p) => p.pr === pr)) return null;
   const { fresh, rows } = prThreads(db, sentRuns(db, live.part), pr, me);
   const waits = new Set([...fresh, ...rows.flatMap((r) => (NO_WAIT.has(r.state) ? [] : [r.thread]))]);
   return { key: live.key, threads: new Set([...fresh, ...rows.map((r) => r.thread)]), waits: waits.size };

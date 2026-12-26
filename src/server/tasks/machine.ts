@@ -9,14 +9,14 @@ import type { TaskSize, TaskState } from "../../shared/task";
 
 // The facts that the guards read. The app passes them; the machine stores nothing. openChecklist: a task_external row is open
 // (task-builder-v2.md section 11.1, the FINISHED guard). Absent counts as false. closedFrom: task.closed_from (spec.md section 6.35).
-// Absent counts as null. lateRepo: a merged part has an added repository with commits and no PR (add-repo.md section 4.5). Absent counts
-// as false. spec-pr-path.md section 3.2: the plan review choice is no machine fact.
+// Absent counts as null. otherOpen: another repository of a merged part has an open PR, or commits and no PR (add-repo.md section 12.4).
+// Absent counts as false. spec-pr-path.md section 3.2: the plan review choice is no machine fact.
 export type TaskContext = {
   size: TaskSize | null;
   stoppedFrom: TaskState | null;
   openChecklist?: boolean;
   closedFrom?: TaskState | null;
-  lateRepo?: boolean;
+  otherOpen?: boolean;
 };
 // gate: the part PR passed its review rules. unpushed: task_part.pushed is NULL. A continued branch holds the remote head there, so
 // RESTART never needs a force push. Absent counts as false.
@@ -73,7 +73,7 @@ export const taskMachine = setup({
     sized: ({ context }) => context.size !== null,
     stoppedFrom: ({ context }, params: { state: TaskState }) => context.stoppedFrom === params.state,
     closedFrom: ({ context }, params: { state: TaskState }) => context.closedFrom === params.state,
-    nothingLeft: ({ context }) => context.openChecklist !== true && context.lateRepo !== true,
+    nothingLeft: ({ context }) => context.openChecklist !== true && context.otherOpen !== true,
   },
 }).createMachine({
   id: "task",

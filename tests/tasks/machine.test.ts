@@ -282,15 +282,15 @@ describe("task machine", () => {
   });
 
   // add-repo.md section 4.5: a merged part with an added repository that has commits and no PR.
-  test("WAR-4: ALL_MERGED waits for the PR of a late added repository; every other event ignores the fact", () => {
+  test("WAR-7: ALL_MERGED waits for each other repository that goes on; every other event ignores the fact", () => {
     for (const openChecklist of [false, true])
-      for (const lateRepo of [undefined, false, true])
-        expectTask("ready", "ALL_MERGED", openChecklist || lateRepo ? null : "done", { ...BASE, openChecklist, lateRepo });
+      for (const otherOpen of [undefined, false, true])
+        expectTask("ready", "ALL_MERGED", openChecklist || otherOpen ? null : "done", { ...BASE, openChecklist, otherOpen });
     for (const state of TASK_STATES)
       for (const event of TASK_EVENTS) {
         const context = { ...BASE, stoppedFrom: "ready", closedFrom: "ready" } as const;
         const free = taskStep(state, event, context);
-        const late = taskStep(state, event, { ...context, lateRepo: true });
+        const late = taskStep(state, event, { ...context, otherOpen: true });
         if (event === "ALL_MERGED") expect([state, late.can]).toEqual([state, false]);
         else expect([state, event, late]).toEqual([state, event, free]);
       }

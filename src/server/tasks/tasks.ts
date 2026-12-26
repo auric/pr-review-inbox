@@ -113,7 +113,7 @@ import {
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
-import { latePrs, type PartFacts, partWaits, sortRuns } from "../../shared/task-status";
+import { otherOpen, type PartFacts, partWaits, sortRuns } from "../../shared/task-status";
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
@@ -396,11 +396,11 @@ function write(db: Database, sql: string, params: Record<string, string | number
   if (db.query(sql).run(params).changes !== 1) throw new Error(TASK_CHANGED);
 }
 
-// add-repo.md section 4.5: a merged part has an added repository with commits and no PR.
-function lateRepo(db: Database, task: number): boolean {
+// add-repo.md section 12.4: another repository of a merged part goes on.
+function otherGoesOn(db: Database, task: number): boolean {
   const merged = db.query(SQL.mergedMulti).all({ task }) as PartRow[];
   const t = merged.length ? taskRow(db, task) : null;
-  return t !== null && merged.some((p) => latePrs(prRows(db, t, p)).length > 0);
+  return t !== null && merged.some((p) => otherOpen(prRows(db, t, p)));
 }
 
 // _facts: the task machine reads no fact of the caller (spec-pr-path.md section 3.2). The callers keep the argument of advancePart.
@@ -416,7 +416,7 @@ export function advance(db: Database, ref: TaskRef, event: TaskEvent, _facts: Fa
         stoppedFrom: row.stopped_from,
         openChecklist: openChecklist(db, ref.task),
         closedFrom: row.closed_from,
-        lateRepo: lateRepo(db, ref.task),
+        otherOpen: otherGoesOn(db, ref.task),
       },
     });
     if (!snapshot.can(event)) return { status: 409, error: TASK_STATE_TEXT[row.state], state: row.state, version: row.version };
@@ -1553,7 +1553,10 @@ export function rowDtos(
           w.kind === "open-pr" && all.some((p) => p.id === w.part && opensItself(db, t, p)) ? { ...w, auto: true as const } : w,
         ),
         working: all.some((p) => p.working === 1) || on(t.id) || facts.some((f) => sortRuns(f.comments ?? [])),
-        merged: code.length > 0 && code.every((p) => merged(p) || p.state === "abandoned"),
+        merged:
+          code.length > 0 &&
+          code.every((p) => merged(p) || p.state === "abandoned") &&
+          !code.some((p) => merged(p) && p.multi && otherOpen(prRows(db, t, p))),
         building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
         held: reasons.filter((k) => k === "held").length,
         checklist: open.get(t.id) ?? 0,

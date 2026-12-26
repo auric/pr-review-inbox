@@ -107,7 +107,7 @@ import { keepTaskLines } from "../tasks/pr";
 import { prRecord } from "../tasks/record";
 import { taskRepos } from "../tasks/repos";
 import { originsOf, type StepShell } from "../tasks/shell";
-import { liveCard, liveTaskPart, storedPlan, taskPrText } from "../tasks/task-pr";
+import { commentPart, liveCard, liveTaskPart, storedPlan, taskPrText } from "../tasks/task-pr";
 import { recoverTasks, setPrGrant, stepAnswers, taskRow } from "../tasks/tasks";
 import { CARD, inside, tasksRoot } from "../tasks/worktree";
 import {
@@ -412,11 +412,7 @@ const NOTED: ReadonlySet<RunKind> = new Set(["review", "explain", "reply", "fix"
 // A chain step gives none: advance tells of the chain. A reply run on the PR of a live task gives none when it ends with a result: the task
 // tells of its sorted comments (src/server/tasks/notify.ts).
 const runNoted = (j: Job, e: Ending) =>
-  NOTED.has(j.kind) &&
-  !j.chain &&
-  e.status !== "cancelled" &&
-  !j.cancelled &&
-  !(j.kind === "reply" && e.result && liveTaskPart(j.db, j.pr));
+  NOTED.has(j.kind) && !j.chain && e.status !== "cancelled" && !j.cancelled && !(j.kind === "reply" && e.result && commentPart(j.db, j.pr));
 // The stdin lines of an implement run about the git MCP server and the trust of every MCP tool result.
 export const IMPLEMENT_MCP_LINES = [
   `The ${GIT_SERVER} MCP tools read the git history of the main repository. HEAD is the commit before this step. BASE is the base commit of the task. They do not show the changes of this step.`,
@@ -3707,7 +3703,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
     if (judge && "fix" in judge) {
       if (pr.my_role !== "AUTHOR") return { status: 409, error: "Judge comments works only on your own pull requests." };
-      const live = liveTaskPart(db, id);
+      const live = commentPart(db, id);
       if (live) return { status: 409, error: taskPrText(live.key) };
       if (judge.fix && profile.explain)
         return { status: 409, error: "The Explain profile proposes no fixes. Pick a review profile first." };
@@ -3761,7 +3757,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
     if (pr.my_role !== "AUTHOR") return { status: 409, error: "Fix works only on your own pull requests." };
     // AC-B396: the task loop is the only writer of a live task PR. An adopted part keeps Fix.
-    const live = liveTaskPart(db, id);
+    const live = commentPart(db, id);
     if (live) return { status: 409, error: taskPrText(live.key) };
     const brief = briefOf(db, id);
     const profile = profileOf(settings.profiles(), profileId ?? brief.profile);

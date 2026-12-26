@@ -28,7 +28,7 @@ import { byArchive, byInbox } from "../../shared/views";
 import { DESCRIPTION_COLUMNS, type DescriptionRow, descriptionStale } from "../review/description-head";
 import { prReadRepos } from "../review/instructions";
 import { OPEN_FINDINGS } from "../review/run-rows";
-import { liveTaskPart, takenThreads } from "../tasks/task-pr";
+import { commentPart, liveTaskPart, takenThreads } from "../tasks/task-pr";
 import { rowDto, type TaskRow, taskRow } from "../tasks/tasks";
 import { BUILD_COLUMNS, type RawBuild, toBuild } from "./builds";
 import { openDrafts, staleCount } from "./stale";
@@ -452,7 +452,7 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
   const d = db.query(SQL.description).get({ id }) as DescriptionRow & { description: string | null };
   const commits = db.query(SQL.commits).all({ pr: id }) as CommitDto[];
   const files = db.query(SQL.files).all({ pr: id }) as ChangedFile[];
-  const live = liveTaskPart(db, id);
+  const live = commentPart(db, id);
   const taken = live && takenThreads(db, id, me);
   const takes = taken && { threads: [...taken.threads], waits: taken.waits };
   const task = live && { id: live.task, key: live.key, part: live.part, takes };

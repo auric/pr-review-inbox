@@ -30,6 +30,8 @@ const SQL = {
     WHERE p.pr IN (SELECT value FROM json_each($prs)) AND t.state NOT IN ('done', 'failed') ORDER BY p.task, p.ord`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   states: "SELECT state FROM task_part WHERE task = $id",
+  ended: `SELECT id, version FROM task t WHERE state = 'ready' AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id)
+    AND NOT EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id AND p.state NOT IN ('merged', 'abandoned'))`,
 };
 
 const WAITS_PR = new Set<PartState>(["planned", "implementing", "self_reviewed"]);
@@ -76,10 +78,10 @@ function eventOf(db: Database, part: { pr: number; kind: PartKind; pr_state: str
   return gate === null ? null : gate.pass ? "GATE_PASSED" : "GATE_FAILED";
 }
 
-// spec.md section 6.20.11: after a sync cycle, the part events of the parts that follow the changed PRs, then LAST_PR_OPEN or
-// ALL_MERGED of their tasks. Returns the IDs of the changed tasks.
+// spec.md section 6.20.11: after a sync cycle, the part events of the parts that follow the changed PRs, then LAST_PR_OPEN of their tasks.
+// add-repo.md section 12.4: then ALL_MERGED of each ready task whose parts all ended, also without a changed PR, because an app stop can
+// lose the change. Returns the IDs of the changed tasks.
 export function syncParts(db: Database, prIds: readonly number[], now = Date.now()): number[] {
-  if (!prIds.length) return [];
   const rows = db.query(SQL.linked).all({ prs: JSON.stringify(prIds) }) as {
     id: number;
     task: number;
@@ -108,13 +110,11 @@ export function syncParts(db: Database, prIds: readonly number[], now = Date.now
       const t = taskRow(db, id);
       if (!t) return;
       const states = (db.query(SQL.states).all({ id }) as { state: PartState }[]).map((p) => p.state);
-      let version = t.version;
-      if (t.state === "implementing" && !states.some((s) => WAITS_PR.has(s))) {
-        const a = advance(db, { task: id, version }, { type: "LAST_PR_OPEN" }, {}, now);
-        if (a.status === 200) version = a.version;
-      }
-      if (states.every((s) => s === "merged" || s === "abandoned")) advance(db, { task: id, version }, { type: "ALL_MERGED" }, {}, now);
+      if (t.state === "implementing" && !states.some((s) => WAITS_PR.has(s)))
+        advance(db, { task: id, version: t.version }, { type: "LAST_PR_OPEN" }, {}, now);
     })();
+  for (const t of db.query(SQL.ended).all() as { id: number; version: number }[])
+    if (advance(db, { task: t.id, version: t.version }, { type: "ALL_MERGED" }, {}, now).status === 200) changed.add(t.id);
   return [...changed];
 }
 
