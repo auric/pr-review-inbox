@@ -635,7 +635,7 @@ test(
     expect(step?.detail.deniedPaths).toEqual(["../notes.txt", "../repo - Copy/"]);
     expect(detail(s)).toContain(`The app moved notes.txt, repo - Copy/ from the folder "${w.dir}" to the folder "${files}".`);
     expect(readFileSync(join(files, "notes.txt"), "utf8")).toBe("my notes\n");
-    expect(readdirSync(join(files, "repo - Copy", "node_modules", "pkg"))).toEqual(["a.js", "b.js", "c.js"]);
+    expect(readdirSync(join(files, "repo - Copy", "node_modules", "pkg")).sort()).toEqual(["a.js", "b.js", "c.js"]);
     expect([existsSync(join(w.dir, "notes.txt")), existsSync(join(w.dir, "repo - Copy")), existsSync(join(w.dir, "empty"))]).toEqual([
       false,
       false,

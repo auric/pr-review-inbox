@@ -967,7 +967,7 @@ for (const when of ["before", "during"])
       const mine = when === "before" ? "b\n" : "work of the part\n";
       expect([readFileSync(join(own, "a.md"), "utf8"), readFileSync(join(own, "b.md"), "utf8")]).toEqual(["my edit\n", mine]);
       // The folder is a real one again, with every file.
-      expect([lstatSync(join(repo, "docs")).isSymbolicLink(), readdirSync(join(repo, "docs"))]).toEqual([false, ["a.md", "b.md"]]);
+      expect([lstatSync(join(repo, "docs")).isSymbolicLink(), readdirSync(join(repo, "docs")).sort()]).toEqual([false, ["a.md", "b.md"]]);
       expect([readFileSync(join(repo, "docs", "a.md"), "utf8"), readFileSync(join(repo, "docs", "b.md"), "utf8")]).toEqual(["a\n", mine]);
       expect(detail(repairs(s)[0] as Step).notes.join(" ")).toContain(`It points to "${own}", and the files there stay.`);
     },

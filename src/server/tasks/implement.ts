@@ -220,7 +220,7 @@ export function outsideRepo(wt: Worktree, context: ReadonlyMap<string, string | 
     }
   };
   walk(wt.dir);
-  return out;
+  return out.sort();
 }
 
 // task-builder-v2.md section 7.6: copies the regular files under from (./out of a run) to <task dir>/files/claude/<name>, sorted by path, at most
