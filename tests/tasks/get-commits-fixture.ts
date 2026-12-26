@@ -64,13 +64,13 @@ export const THEIRS = { "src/feature.ts": "export const feature = 'their feature
 export const BOTH = { path: "repo/src/feature.ts", text: "export const feature = 'works for me';\nexport const more = 'their feature';\n" };
 export const byHand = (repo: string, commit: string) =>
   `To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${repo}, solve the conflicts, and commit. Then click "Stop" in More, then "Continue", then "Run the checks again" in More`;
-export const commitHand = async (w: Worktree, files: Record<string, string>, message = "by hand") => {
+export const commitHand = async (w: Worktree, files: Record<string, string | null>, message = "by hand") => {
   await write(w, files);
   await wtGit(w, ["add", "-A"]);
   await wtGit(w, ["-c", `user.name=${WHO.name}`, "-c", `user.email=${WHO.email}`, "commit", "-q", "-m", message]);
   return headOf(w);
 };
-export const commitMine = async (s: S, files: Record<string, string>) => {
+export const commitMine = async (s: S, files: Record<string, string | null>) => {
   const head = await commitHand(await s.wt(), files, `${KEY}: mine`);
   s.db.query("UPDATE task_part SET head = $head").run({ head });
   return head;

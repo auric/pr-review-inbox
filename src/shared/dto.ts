@@ -2940,7 +2940,7 @@ export type TaskPlanChangeInput = z.infer<typeof taskPlanChangeInput>;
 
 // taskRepo: task_repo.id. branch: the base branch that the user picked for the repository. changed: "Pick a base branch" set the branch
 // after commits on the old base, so the update must run before the PR (spec.md section 6.16.7). theirs: absent when the task branch on the
-// server has no commit that the task can get.
+// server has no commit that the task can get. rewrote: what the user does by hand after somebody rewrote that branch (AC-PRG178).
 export type TaskBaseDto = {
   taskRepo: number;
   branch: string;
@@ -2948,6 +2948,7 @@ export type TaskBaseDto = {
   conflicted: boolean;
   changed: boolean;
   theirs?: TheirCommitsDto;
+  rewrote?: string;
 };
 // spec.md AC-PRG97: the commits on the task branch of the server that the task does not have. newest: at most five, the newest first. hash:
 // the first 12 characters. author and title: free text of other people, as one short line without control characters.

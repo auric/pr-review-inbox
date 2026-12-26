@@ -510,9 +510,14 @@ Click "Get their commits". When your task has something to push, this is the mai
 
 - The app merges the commits into your task. It then runs the setup and the checks when the task has them, and Claude reviews the change again. "Stop" in More puts the branch back.
 - The app pushes nothing. When your task has commits of its own, click "Push to <branch>" after it.
-- When your tests fail with the new commits, the commits stay. Tell Claude what to fix, or click "Leave their commits out" in More. This works only before the next push.
+- When your tests fail with the new commits, the commits stay. Tell Claude what to fix, or click "Leave their commits out" in More. This works only before the next push. When your colleague pushes a fix in the meantime, click "Leave their commits out" and then "Get their commits". You then get all their commits.
 - When your files and their commits change the same lines, Claude resolves the conflicts and keeps the intent of both sides. The view names the files, and "Stop" in More works. Read the result before you push. When Claude cannot resolve a file, the branch stays as it was and the text says why. Click "Try again", or merge by hand with the steps below.
-- When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay.
+- Some conflicts have no lines to merge: an image, a file that one side deleted, or a file that got two new names. When the result would drop the change of your colleague, the app stops and names the file. Merge it by hand.
+- Sometimes the result of a text file has only your version. The task then says "In <file>, the result has the version of this task. It has none of the changes of a colleague." Look at that file before you push. "Update from <base>" does the same for the changes of the base branch.
+- When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay, and click "Run the checks again" in More.
+- When you already merged the commits in the folder, the app says so. Follow the clicks that it names, and the task takes your merge.
+- When a colleague removed a submodule that your task changed, the app stops and changes nothing. Decide together which one stays.
+- After the main pull request merged, the app cannot merge commits into the pull request of another repository. The message names the folder. Merge the branch there and push it with git. Then click "Push to <branch>" again.
 - After such a stop, "Try again" gets the commits again. "Leave it" in More goes on without them. While the task still builds, click "Stop" in More, then "Continue".
 
 To merge by hand:

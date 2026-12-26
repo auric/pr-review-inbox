@@ -30,7 +30,9 @@ The offer needs three facts: P exists, L holds P, and S is not P. Without them, 
 | Server is ahead | S holds L | Fast-forward to S. No merge commit |
 | Both have commits | S holds P, and neither head holds the other | One merge commit with the app's message |
 | Conflict | The merge stops on files | Claude resolves the files, and the app makes the merge commit. When Claude cannot, abort all repositories. The reason says why and gives the way by hand |
-| Rewritten branch | S does not hold P, and P does not hold S | Refuse before the first git change. Name the repository |
+| Rewritten branch | S does not hold P, and P does not hold S | Refuse before the first git change. Name the repository. The base check finds it too, and the page then says what to do (AC-PRG178) |
+| Conflict without markers: a binary file, a delete, a new name | The index stages | Claude gets the kind. A result that loses the other side aborts (AC-PRG174) |
+| Removed submodule | S has no pointer, and the task changed the submodule | Abort with a sentence (AC-PRG182) |
 | Submodule branch | The same tests per repository | Deepest first, all or nothing |
 | Parent must point at the new submodule commit | The submodule head changed | The present `commitPointer` step makes the pointer commit. It does nothing when the colleague already moved the pointer |
 | Colleague's pointer names a commit that the submodule branch does not hold | `pointerBack` finds it | Abort. Without this check, the app would take the colleague's pointer back |
@@ -39,7 +41,7 @@ The offer needs three facts: P exists, L holds P, and S is not P. Without them, 
 - **Merge, not rebase.** Section 6.18.7 says merge, because a rebase drops the merge commits of earlier updates. Lines 1690 and 1892 of `spec.md` say rebase and must change.
 - **One command.** `git merge --ff --no-verify -m <text> S` covers the first two actions. `mergeInto` has a fixed `--no-ff`, so it needs one flag.
 - **Lease.** After the merge, `pushed` becomes S. The next push is a fast-forward with S as its lease, so no force is necessary. "Continue on `<branch>`" already sets `pushed` this way.
-- **Base commit.** A colleague can merge the base into the branch. The base commit then moves to the merge base of the new head and the fetched base head. It moves only when that commit holds the old base commit. Otherwise the line count and the own review would include base commits.
+- **Base commit.** A colleague can merge the base into the branch. The base commit then moves to the merge base of the new head and the fetched base head. It moves only when that commit holds the old base commit. Otherwise the line count and the own review would include base commits. A merge by hand moves it the same way when the app records it (AC-PRG179).
 - **Base commits are not their commits.** The base check leaves out each commit that the fetched base head holds, or the base commit when the base did not move. This covers a colleague who merged an older base head. When only base commits are left, there is no offer: "Update from `<base>`" brings them.
 - **Rewritten branch.** A merge brings back commits that the colleague removed. A rebase breaks on update merges. The app cannot know which result the user wants, so it refuses.
 
@@ -90,9 +92,9 @@ The phase machine in `machine.ts` stays the same. "Offered" is data of the base 
 | Offered | Close | As today. Nothing changes on the server. Reopen checks again | Closed |
 | Updating | All merges and pointers are done | One transaction: heads, base commits, `pushed = S` | Checking |
 | Updating | Conflict in files | A resolve run in the phase `resolving`, with its log and Stop | Resolving |
-| Resolving | The files have no markers | The merge commit, with both parents | Updating |
-| Resolving | A question, a marker, a changed path without a conflict, a failed run, Stop, or app end | All repositories go back to `preHeads` | Refused |
-| Updating | Rewritten branch, wrong pointer, file in the way, failed fetch | All repositories go back to `preHeads` | Refused |
+| Resolving | The files have no markers, and no file without markers lost the other side | The merge commit, with both parents. A text file with only the task side gets a note (AC-PRG175) | Updating |
+| Resolving | A question, a marker, a lost side, a changed path without a conflict, a failed run, Stop, or app end | All repositories go back to `preHeads` | Refused |
+| Updating | Rewritten branch, wrong pointer, removed submodule, file in the way, commits that the folder has already, failed fetch | All repositories go back to `preHeads` | Refused |
 | Updating | Stop | The same reset. Reason: "you stopped it" | Refused |
 | Updating | App end | The next start resets with `recoverUpdates` | Refused |
 | Checking | Green | Update row ends as green | Own review |
@@ -132,6 +134,8 @@ The list shows the newest five commits, then "and 4 more". With several reposito
 | Refused | "The app did not get the commits of `<branch>`: `<reason>`. The branch is as it was." |
 | Red | "Needs you: the tests fail with the new commits of `<branch>`." More has "Leave their commits out" |
 | Done, nothing to push | The PR wait again. The Log row "Get their commits" says "Got the new commits of `<branch>`." The step row stores no count |
+| Rewritten branch, before a click | "Somebody rewrote `<branch>` of `<repository>`. It lost 1 commit that this task has. Open the folder `<folder>` and choose which commits stay. Then click "Run the checks again" in More." No button |
+| A file has only one side | The sentence of AC-PRG175 after the status, until the part gets new work |
 | Undone | The offer again. The Log row says "The new commits of `<branch>` are out of the task again." |
 | Done, with local commits | "Push to `<branch>`" |
 
@@ -175,6 +179,14 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | AC-PRG114 | After a push refused as stale, the button shows without a reload. | GC3, built |
 | AC-PRG171 | The resolve run names the task side and the server side, never a base side. The commits are untrusted data. | GC4, built |
 | AC-PRG172 | The merge commit of a resolve run has both parents and only the message of the app. | GC4, built |
+| AC-PRG173 to AC-PRG176 | The kind of each conflict, the abort of a lost side, the note, and the file mode. | Attack fixes, built |
+| AC-PRG177 | The first push of a submodule whose server head came in through this action. | Attack fixes, built |
+| AC-PRG178 | A branch that somebody rewrote before any offer. | Attack fixes, built |
+| AC-PRG179 to AC-PRG181 | The ways by hand: the base commit, a merge before the click, and a merged main PR. | Attack fixes, built |
+| AC-PRG182 | The colleague removed a submodule that the task changed. | Attack fixes, built |
+| AC-PRG183 | Red checks, a fix of the colleague, Undo, and a second get. | Attack fixes, a test only |
+
+The tests of the attack fixes are in `update-lost.test.ts`, `get-commits-hand.test.ts`, `get-commits-repos.test.ts`, and `tests/web/get-commits.test.ts`.
 
 ## Invariants
 

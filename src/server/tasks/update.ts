@@ -48,6 +48,8 @@ const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MARKER_SIZE = 7;
 
 export class UpdateAbort extends Error {}
+// A conflict without markers that would end with the version of the task only. The way by hand goes on (AC-PRG174).
+export class SideLost extends UpdateAbort {}
 
 // A moved base (spec.md section 6.18.5, Base check). newHead: the fetched base head; null when the base did not move. theirs: AC-PRG97.
 // their: the fetched head of the task branch when the task does not hold it. rewritten: the number of pushed commits that their does not
@@ -90,6 +92,14 @@ const oneLine = (text: string, max: number) => {
 const countOf = async (dataDir: string, cache: string, range: string[]) =>
   Number((await cacheGit(dataDir, cache, ["rev-list", "--count", ...range])).trim()) || 0;
 
+const refHead = (dataDir: string, cache: string, ref: string) =>
+  cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(
+    (x) => x.trim(),
+    () => "",
+  );
+// The base head of the last fetch, or "".
+export const fetchedBase = (dataDir: string, task: number, r: UpdateRepo) => refHead(dataDir, repoCache(dataDir, r), baseRef(task, r));
+
 // spec.md section 6.18.5, Base check. heads: the branches of the server (`git ls-remote --heads`), with the picked base and the task branch.
 // A base head that differs from base_commit is fetched into its ref (baseRef). The base moved when that head is no ancestor of the task
 // head. A base that is gone gives no move: the pre-flight blocks it (spec.md section 6.18.7). AC-PRG97 and AC-PRG98: a head of the task
@@ -104,11 +114,7 @@ export async function checkBase(
   own: () => string[],
 ): Promise<BaseMove & { fetched: string | null }> {
   const cache = repoCache(dataDir, r);
-  const at = (ref: string) =>
-    cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(
-      (x) => x.trim(),
-      () => "",
-    );
+  const at = (ref: string) => refHead(dataDir, cache, ref);
   const base = heads.get(r.base);
   const theirs = r.theirs && heads.get(r.theirs.branch);
   const want: { branch: string; ref: string; head: string }[] = [];
@@ -208,38 +214,89 @@ export async function unmergedPaths(wt: Worktree): Promise<string[]> {
   return (await wtGit(wt, ["diff", "--name-only", "-z", "--diff-filter=U"])).split("\0").filter(Boolean);
 }
 
-// The modes of the unmerged index entries by path (git-ls-files(1), --unmerged: "<mode> <object> <stage>\t<path>").
-async function unmergedModes(wt: Worktree): Promise<Map<string, Set<string>>> {
-  const out = new Map<string, Set<string>>();
-  for (const rec of (await wtGit(wt, ["ls-files", "-u", "-z"])).split("\0")) {
-    const m = /^(\d{6}) [0-9a-f]+ \d\t([\s\S]+)$/.exec(rec);
+type Entry = { mode: string; oid: string };
+// The index entries by path and stage (git-ls-files(1), --stage: "<mode> <object> <stage>\t<path>").
+async function indexEntries(wt: Worktree, args: string[]): Promise<Map<string, Entry[]>> {
+  const out = new Map<string, Entry[]>();
+  for (const rec of (await wtGit(wt, ["ls-files", "-z", ...args])).split("\0")) {
+    const m = /^(\d{6}) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(rec);
     if (!m) continue;
-    const set = out.get(m[2] as string) ?? new Set<string>();
-    set.add(m[1] as string);
-    out.set(m[2] as string, set);
+    const list = out.get(m[4] as string) ?? [];
+    list[Number(m[3])] = { mode: m[1] as string, oid: m[2] as string };
+    out.set(m[4] as string, list);
   }
   return out;
 }
 
+// One file with a conflict, before the resolve step: its entry in the merge base (from), on the task side, and on the other side. An absent
+// entry: that side has no file at this path. git-merge(1): stage 1 is the merge base, 2 is HEAD, and 3 is the merged commit. A rebase
+// replays the task commits on the base, so there stage 3 is the task side. marked: git wrote conflict markers into the file.
+export type Conflict = { path: string; marked: boolean; from?: Entry | undefined; task?: Entry | undefined; other?: Entry | undefined };
+
 // A stop of a rebase or a merge: the unmerged paths, split into gitlinks (the pointer rule) and files (a resolve step). null: the
 // operation did not stop for a conflict.
-export type Stop = { gitlinks: string[]; files: string[] };
+export type Stop = { gitlinks: string[]; files: Conflict[] };
 
 async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Promise<Stop | null> {
   if (!(mode === "rebase" ? await inRebase(wt) : await inMerge(wt))) return null;
   const paths = await unmergedPaths(wt);
   if (!paths.length) return null;
-  const modes = await unmergedModes(wt);
+  const entries = await indexEntries(wt, ["-u"]);
   const out: Stop = { gitlinks: [], files: [] };
   for (const p of paths) {
-    const m = modes.get(p) ?? new Set<string>();
-    if (m.has("160000")) out.gitlinks.push(p);
+    const [, from, ours, merged] = entries.get(p) ?? [];
+    const has = (mode: string) => [from, ours, merged].some((e) => e?.mode === mode);
+    if (has("160000")) out.gitlinks.push(p);
     // spec.md section 6.18.4: a path outside the sparse patterns, a link, or a denied path never goes to Claude.
-    else if (m.has("120000") || deniedPath(p) || sparseHidden(p) || linksOn(wt.repo, p).length)
+    else if (has("120000") || deniedPath(p) || sparseHidden(p) || linksOn(wt.repo, p).length)
       throw new UpdateAbort(`The update changes ${full ? `${full}/${p}` : p}, which the task cannot edit.`);
-    else out.files.push(p);
+    else {
+      const [task, other] = mode === "rebase" ? [merged, ours] : [ours, merged];
+      out.files.push({ path: p, marked: (await markerLeft(wt, [p])) !== null, from, task, other });
+    }
   }
   return out;
+}
+
+const ofVersion = (side: string) => `, the result has the version of ${side}. `;
+// The two sentences of stageResolved. The Undo takes them out of the Task view.
+export const isVersionNote = (note: string) => /^In .+, the result has the version of /.test(note);
+
+// spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
+// `git rm -- <path>` for a deleted path. It throws SideLost when a file without markers ends as the task side had it, and the other side
+// changed it (AC-PRG174). who: the other side. at: the path for the user. Returns the notes about a side whose changes are gone (AC-PRG175).
+export async function stageResolved(wt: Worktree, files: Conflict[], who: string, at: (path: string) => string): Promise<string[]> {
+  const paths = files.map((f) => f.path);
+  await matchEol(wt, [], paths);
+  for (const f of files) {
+    if (!statOf(join(wt.repo, ...f.path.split("/")))) {
+      await wtGit(wt, ["rm", "-q", "--", f.path]);
+      continue;
+    }
+    // git-config(1), core.fileMode: without it, git add takes the mode of HEAD or of the merge base. The side that changed the mode gives it.
+    // Two new files have no merge base, and git then takes the mode of HEAD.
+    const { from, task, other } = f;
+    const mode = (task && other ? from && (task.mode === from.mode ? other : task) : (task ?? other))?.mode;
+    await wtGit(wt, ["add", ...(mode ? [`--chmod=${mode === "100755" ? "+x" : "-x"}`] : []), "--", f.path]);
+  }
+  const now = await indexEntries(wt, ["-s", "--", ...paths]);
+  const result = (f: Conflict) => now.get(f.path)?.[0]?.oid;
+  const notes: string[] = [];
+  for (const f of files) {
+    const [from, task, other, end] = [f.from?.oid, f.task?.oid, f.other?.oid, result(f)];
+    // git-merge-tree(1), CONFLICT (rename/rename): one file with two new names has one entry per name, with the same merged object.
+    const twin = !from && !other && end && files.find((x) => !x.from && !x.task && x.other?.oid === task && result(x));
+    if (twin && files.some((x) => x.from && !x.task && !x.other))
+      throw new SideLost(`${at(f.path)} and ${at(twin.path)} are one file with two new names, one from this task and one from ${who}`);
+    // A path that only one side has is a new name or a new file. Its other name tells what is lost.
+    if (task === other || (!from && !(task && other))) continue;
+    if (end === task && other !== from) {
+      if (!f.marked) throw new SideLost(`${at(f.path)} is still as this task has it, but ${who} ${other ? "changed" : "deleted"} it`);
+      notes.push(`In ${at(f.path)}${ofVersion("this task")}It has none of the changes of ${who}.`);
+    } else if (!f.marked && end && end === other && task !== from)
+      notes.push(`In ${at(f.path)}${ofVersion(who)}A change of this task is not in it.`);
+  }
+  return notes;
 }
 
 // Stops the update before git replaces files that no commit holds. git-merge(1) and git-reset(1) --hard replace an ignored file without a
@@ -370,24 +427,17 @@ async function run(wt: Worktree, mode: "rebase" | "merge", full: string, args: s
   }
 }
 
-// spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
-// `git rm -- <path>` for a deleted path, the gitlinks at their commits (`git update-index --cacheinfo`), then `git rebase --continue` or
-// `git commit --no-edit`. base: the base commit of the rebase. A file can come into its way during a resolve step. Returns the next stop of
+// spec.md section 6.18.4, Continue: after stageResolved, the gitlinks at their commits (`git update-index --cacheinfo`), then
+// `git rebase --continue` or `git commit --no-edit`. base: the base commit of the rebase. A file can come into its way during a resolve step. Returns the next stop of
 // a rebase, or null.
 export async function continueUpdate(
   wt: Worktree,
   mode: "rebase" | "merge",
   full: string,
-  files: string[],
   gitlinks: Map<string, string>,
   who: { name: string; email: string },
   base: string,
 ): Promise<Stop | null> {
-  await matchEol(wt, [], files);
-  for (const p of files) {
-    if (statOf(join(wt.repo, ...p.split("/")))) await wtGit(wt, ["add", "--", p]);
-    else await wtGit(wt, ["rm", "-q", "--", p]);
-  }
   for (const [p, commit] of gitlinks) await setGitlink(wt, p, commit);
   if (mode === "rebase") await refuseReplay(wt, base, full);
   // git-merge(1): MERGE_MSG lists the conflicts in # lines, and --no-edit alone keeps them.
@@ -483,7 +533,7 @@ export function conflictsFile(o: {
   base: string;
   newBaseHead: string;
   mode: "rebase" | "merge";
-  paths: string[];
+  files: Conflict[];
   theirs?: TheirCommitsDto;
 }): ContextFile {
   const sides = o.theirs
@@ -492,6 +542,18 @@ export function conflictsFile(o: {
       ? 'The app replays the task commits on the newest base. In each conflict, the lines between "<<<<<<<" and "=======" are the base side, and the lines between "=======" and ">>>>>>>" are the task side.'
       : 'The app merges the newest base into the task branch. In each conflict, the lines between "<<<<<<<" and "=======" are the task side, and the lines between "=======" and ">>>>>>>" are the base side.';
   const at = (p: string) => (o.full ? `${o.full}/${p}` : p);
+  const side = o.theirs ? "server side" : "base side";
+  // The entries tell a delete and a new name. A file that both sides have and that has no markers is binary, or its attributes stop the merge
+  // of its lines (gitattributes(5), merge).
+  const kind = (f: Conflict) => {
+    if (f.marked) return "text with conflict markers";
+    if (f.task && f.other)
+      return `binary: both sides changed it. The file on disk is the version of the ${o.mode === "rebase" ? side : "task side"}`;
+    if (f.from && f.task) return `changed or renamed on the task side, deleted on the ${side}`;
+    if (f.from && f.other) return `changed or renamed on the ${side}, deleted on the task side`;
+    if (f.from) return "renamed: each side gave this file another name";
+    return `a new name or a new file of the ${f.task ? "task side" : side}`;
+  };
   return {
     name: "conflicts.md",
     text: [
@@ -514,7 +576,7 @@ export function conflictsFile(o: {
         : []),
       "## Files with conflicts (paths from ./repo)",
       "",
-      ...o.paths.map((p) => `- ${at(p)}`),
+      ...o.files.map((f) => `- ${at(f.path)} (${kind(f)})`),
       "",
     ].join("\n"),
   };

@@ -32,7 +32,7 @@ import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
 import { inTheReplay, moveFiles } from "../../src/server/tasks/move";
 import { shellEnv } from "../../src/server/tasks/shell";
-import { commitPointer, continueUpdate, mergeInto, startUpdate } from "../../src/server/tasks/update";
+import { commitPointer, continueUpdate, mergeInto, stageResolved, startUpdate } from "../../src/server/tasks/update";
 import {
   backNote,
   branchName,
@@ -661,9 +661,10 @@ describe("line endings (spec.md section 6.7, AC-B170)", () => {
       writeFileSync(join(wt.repo, "lf.txt"), "a\nX\nc\n");
       await commitStep(wt, "K-1 T1.1: Edit", WHO, []);
       const stop = await mergeInto(wt, { head: side, message: "K-1: merge", full: "" }, WHO);
-      expect(stop?.files).toEqual(["lf.txt"]);
+      expect(stop?.files).toMatchObject([{ path: "lf.txt", marked: true }]);
       writeFileSync(join(wt.repo, "lf.txt"), "a\r\nY\r\nc\r\n");
-      expect(await continueUpdate(wt, "merge", "", ["lf.txt"], new Map(), WHO, s.base)).toBeNull();
+      expect(await stageResolved(wt, stop?.files ?? [], "main", (p) => p)).toEqual([]);
+      expect(await continueUpdate(wt, "merge", "", new Map(), WHO, s.base)).toBeNull();
       expect(await blob(wt, "HEAD", "lf.txt")).toBe("a\nY\nc\n");
     },
     SLOW,

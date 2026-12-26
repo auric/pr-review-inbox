@@ -113,6 +113,7 @@ import { buildShell, manifest, partRepoLines } from "./capabilities";
 import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, errorLines, excerptOf } from "./checks";
 import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
+import { partFolders } from "./folders";
 import { startable } from "./gates";
 import { keptLine, movedReason } from "./gitstate";
 import {
@@ -296,17 +297,20 @@ import {
   type BaseMove,
   baseAfter,
   baseIn,
+  type Conflict,
   checkBase,
   commitPointer,
   conflictsFile,
   continueUpdate,
   fetchBase,
+  fetchedBase,
   fetchSub,
   followGitlinks,
   headsOf,
   holds,
   inMerge,
   inRebase,
+  isVersionNote,
   lowerMerge,
   markerLeft,
   mergeInto,
@@ -315,6 +319,8 @@ import {
   resetToPre,
   resolveProblems,
   resolveSnapshot,
+  SideLost,
+  stageResolved,
   startUpdate,
   UpdateAbort,
   unmergedPaths,
@@ -2523,9 +2529,32 @@ export function createLoop(opts: LoopOptions) {
     const step = r.status === "committed" ? r.step : null;
     // ps5-plan.md D5: the ticks of the commit body.
     if (step !== null && ticks?.length) patchStep(c.db, step, { ticked: ticks });
+    if (step !== null && stepDetailOf(c.db, step).foreign.length) await followBase(c);
     await sizeNote(c, step);
     if (step !== null) moveHeads(c.db, c.part.id, await headsNow(c), now());
     return { step, tips: r.tips };
+  }
+  // AC-PRG179: a merge by hand can bring a newer base, as "Get their commits" can (AC-PRG106).
+  async function followBase(c: Ctx) {
+    const part = parts(c.db, c.id).find((p) => p.id === c.part.id) as PartRow;
+    const t = taskRow(c.db, c.id) as TaskRow;
+    for (const r of updateRepos(c.db, t, updateBase(c.db, t, part))) {
+      const wt = c.trees.find((x) => x.row.id === r.row.id)?.wt;
+      const base = wt && (await baseAfter(wt, r.baseCommit, r.head, await fetchedBase(dataDir, c.id, r)));
+      if (!base || base === r.baseCommit) continue;
+      c.db.transaction(() => setBase(c.db, c.id, part, r, base, r.head))();
+      if (r.row.role === "main") c.base = base;
+    }
+  }
+  function setBase(db: Database, id: number, part: PartRow, r: UpdateRepo, base: string, head: string) {
+    if (r.row.role !== "main") {
+      db.query(Q.repoBase).run({ id: r.row.id, base });
+      db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base, head });
+    } else if (part.base_commit !== null) db.query(Q.partBase).run({ id: part.id, base, now: now() });
+    else {
+      db.query(Q.baseCommit).run({ id, base });
+      if (r.row.id) db.query(Q.repoBase).run({ id: r.row.id, base });
+    }
   }
   const blockBack = (c: Ctx, e: PointerBack) =>
     block(c, { kind: "error", cause: "app", step: null, part: c.part.id, text: `Needs you: ${e.message}` });
@@ -4665,6 +4694,10 @@ export function createLoop(opts: LoopOptions) {
     if (cur && (cur.state === "implementing" || cur.state === "ready")) setBlocked(db, { task: id, version: cur.version }, b, now());
   };
 
+  // AC-PRG102.
+  const rewroteText = (r: UpdateRepo, branch: string, lost: number, folder?: string) =>
+    `somebody rewrote ${branch} of ${repoName(r)}. It lost ${plural(lost, "commit")} that this task has. Open the folder ${folder} and choose which commits stay.`;
+
   // The merge commit S of a merged lower part (provider.mergeCommit, Gate G17). null: no PR, no provider, or Bitbucket names none.
   const mergeCommitOf = (t: TaskRow, lower: LowerPart) => async () => {
     const p = lower.remotePr === null ? null : await settings.provider();
@@ -4680,7 +4713,7 @@ export function createLoop(opts: LoopOptions) {
     const many = partsPlan(t);
     const one = many ? null : currentPart(db, t);
     const list = one ? [one] : many ? parts(db, id).filter((p) => p.adopted === 0 && WORKTREE.has(p.state)) : [];
-    const out: (BaseMove & { part: number })[] = [];
+    const out: (BaseMove & { part: number; rewrote?: string })[] = [];
     const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id });
     try {
       const all = list.flatMap((part) => {
@@ -4699,7 +4732,14 @@ export function createLoop(opts: LoopOptions) {
           servers.set(name, server);
         }
         const m = await checkBase(dataDir, id, r, server.remote, server.heads, () => ownCommits(db, part.id));
-        out.push({ part: part.id, ...m });
+        // AC-PRG178: no click can get these commits, so the page says what to do.
+        const go = recordClick(db, id);
+        const folder = partFolders(dataDir, db, t, part.ord).find((f) => f.taskRepo === r.row.id)?.path;
+        const rewrote =
+          r.theirs && m.rewritten
+            ? `${rewroteText(r, r.theirs.branch, m.rewritten, folder).replace(/^s/, "S")} Then ${go.startsWith("add") ? "" : "click "}${go}.`
+            : undefined;
+        out.push({ part: part.id, ...m, rewrote });
         if (!lower || r.row.role !== "main" || !m.fetched || lowerHowOf(db, part.id)) continue;
         const merged = await lowerMerge(dataDir, cache, lower.aFinal, m.fetched, mergeCommitOf(t, lower)).catch((e) => {
           log(`Task ${id}: cannot read the merge of ${lower.name}: ${noUrl((e as Error).message)}`);
@@ -4714,7 +4754,7 @@ export function createLoop(opts: LoopOptions) {
     setBaseMoves(
       db,
       id,
-      out.map((m) => ({ part: m.part, taskRepo: m.taskRepo, newCommits: m.newCommits, theirs: m.theirs })),
+      out.map((m) => ({ part: m.part, taskRepo: m.taskRepo, newCommits: m.newCommits, theirs: m.theirs, rewrote: m.rewrote })),
       now(),
     );
     return out;
@@ -5011,9 +5051,7 @@ export function createLoop(opts: LoopOptions) {
         // AC-PRG102: before the first merge of any repository.
         if (m.rewritten) {
           const folder = ctx.trees.find((x) => x.row.id === r.row.id)?.wt?.repo;
-          throw new UpdateAbort(
-            `somebody rewrote ${branch} of ${repoName(r)}. It lost ${plural(m.rewritten, "commit")} that this task has. Open the folder ${folder} and choose which commits stay. Then click ${clear}, then ${recordClick(db, id)}`,
-          );
+          throw new UpdateAbort(`${rewroteText(r, branch, m.rewritten, folder)} Then click ${clear}, then ${recordClick(db, id)}`);
         }
         if (!m.theirs || !m.their) continue;
         plan.set(r.row.id, { newBaseHead: m.their, mode: "merge" });
@@ -5033,9 +5071,18 @@ export function createLoop(opts: LoopOptions) {
           plan.set(r.row.id, { newBaseHead: head, mode: r.published || late ? "merge" : "rebase" });
         }
       }
-      if (!plan.size) throw new UpdateAbort(theirs ? NOTHING_NEW : `${label} has no new commits`);
+      // AC-PRG180: the user can merge the commits in the folder before the click. The rows do not hold that merge yet.
+      const mine = stepDetailOf(db, row).foreign.length
+        ? `the task folder has them already. Click ${clear}, then ${recordClick(db, id)}`
+        : NOTHING_NEW;
+      if (!plan.size) throw new UpdateAbort(theirs ? mine : `${label} has no new commits`);
       if (!theirs) label = baseLabel(repos.filter((r) => plan.has(r.row.id)).map((r) => r.base));
       const from = (r: UpdateRepo) => (theirs ? label : r.base);
+      // AC-PRG182: no pointer commit can bring the submodule back.
+      const removed = (r: UpdateRepo, path: string) =>
+        new UpdateAbort(
+          `${theirs ? "a colleague" : r.base} removed the submodule ${path} of ${repoName(r)}, which this task changed. Decide with your team which of the two stays`,
+        );
       patchStep(db, row, {
         update: updateDetail.parse({
           repos: repos.flatMap((r) => {
@@ -5047,6 +5094,7 @@ export function createLoop(opts: LoopOptions) {
       });
       let stops = 0;
       let resolved = false;
+      const versions = new Set<string>();
       // AC-PRG59: a commit by hand can come after the heads above, while the app reads the servers or a resolve step runs. The row names its
       // repository, so nothing takes it for a commit of the app. seen: the head that the app knows of each repository.
       const heads = pre;
@@ -5106,6 +5154,7 @@ export function createLoop(opts: LoopOptions) {
               if (++n > RESOLVE_STOPS) throw new UpdateAbort(`more than ${RESOLVE_STOPS} conflict stops in ${repoName(r)}`);
               const links = new Map<string, string>();
               for (const g of stop.gitlinks) {
+                if (!(await gitlinkAt(wt, at.newBaseHead, g))) throw removed(r, g);
                 const kid = ctx.trees.find((x) => x.row.parent === tree.row.id && x.row.path === g);
                 if (!kid?.wt)
                   throw new UpdateAbort(`The update changes ${tree.full ? `${tree.full}/${g}` : g}, which the task cannot edit`);
@@ -5127,16 +5176,18 @@ export function createLoop(opts: LoopOptions) {
               if (stop.files.length) {
                 send(ctx, { type: "CONFLICT" });
                 forked ||= joined;
-                joined = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined, commits.get(r.row.id)).catch((e) => {
-                  if (!theirs || !(e instanceof UpdateAbort)) throw e;
+                const got = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined, commits.get(r.row.id)).catch((e) => {
+                  if (!(e instanceof (theirs ? UpdateAbort : SideLost))) throw e;
                   throw new UpdateAbort(
                     `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${at.newBaseHead.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
                   );
                 });
+                joined = got.joined;
+                for (const note of got.notes) versions.add(note);
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
-              stop = await continueUpdate(wt, at.mode, tree.full, stop.files, links, who, r.baseCommit);
+              stop = await continueUpdate(wt, at.mode, tree.full, links, who, r.baseCommit);
             }
           }
           stops += n;
@@ -5181,15 +5232,11 @@ export function createLoop(opts: LoopOptions) {
         // spec.md section 6.18.3, Pointer: the gitlink of each changed submodule moves to its updated head.
         for (const kid of ctx.trees.filter(
           (x) => x.row.parent === tree.row.id && changedIds.has(x.row.id) && !mergedKids.includes(x) && x.wt && x.row.path,
-        ))
-          await commitPointer(
-            wt,
-            kid.row.path as string,
-            await target(kid),
-            `${ctx.label}: point ${kid.row.path} at the updated task branch`,
-            who,
-            TRY_AGAIN,
-          );
+        )) {
+          const path = kid.row.path as string;
+          if ((await gitlinkAt(wt, at, path)) && !(await gitlinkAt(wt, "HEAD", path))) throw removed(r, path);
+          await commitPointer(wt, path, await target(kid), `${ctx.label}: point ${path} at the updated task branch`, who, TRY_AGAIN);
+        }
         seen.set(r.row.id, await headOf(wt));
       }
       const followed = await followGitlinks(
@@ -5229,17 +5276,9 @@ export function createLoop(opts: LoopOptions) {
           const base = bases.get(r.row.id);
           const head = post.find((h) => h.taskRepo === r.row.id)?.head as string;
           if (p && !theirs) db.query(Q.baseChanged).run({ task: id, id: r.row.id, main: r.row.role === "main" ? 1 : 0, changed: 0 });
-          if (r.row.role === "main") {
-            if (base && part.base_commit !== null) db.query(Q.partBase).run({ id: part.id, base, now: now() });
-            else if (base) {
-              db.query(Q.baseCommit).run({ id, base });
-              if (r.row.id) db.query(Q.repoBase).run({ id: r.row.id, base });
-            }
-            db.query(Q.partHead).run({ id: part.id, head, now: now() });
-          } else {
-            if (base) db.query(Q.repoBase).run({ id: r.row.id, base });
-            db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: base ?? r.baseCommit, head });
-          }
+          if (base) setBase(db, id, part, r, base, head);
+          if (r.row.role === "main") db.query(Q.partHead).run({ id: part.id, head, now: now() });
+          else if (!base) db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: r.baseCommit, head });
           if (p && theirs) setPushed(db, part.id, r.row, p.newBaseHead);
         }
         // AC-PRG110: the guard G16 of the PR grant reads this row.
@@ -5279,6 +5318,7 @@ export function createLoop(opts: LoopOptions) {
       const green = spec || k?.green === true;
       send(c, green ? { type: "CHECKS_GREEN" } : { type: "CHECKS_RED" }, { afterUpdate: true });
       db.transaction(() => {
+        for (const note of versions) sayOn(db, row)(note);
         endStep(db, row, "ok", { notes: stepDetailOf(db, row).notes }, now());
         patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), result: green ? "green" : "red" } });
         if (k && !k.green)
@@ -5308,24 +5348,25 @@ export function createLoop(opts: LoopOptions) {
 
   // One resolve step (spec.md section 6.18.4): context/conflicts.md, the path check against the unmerged paths of this stop, and the
   // marker check. Its changes go to patches/<step>.patch. A question, a changed path without a conflict, a remaining marker, or a failed
-  // run aborts the update. fork: the session guard held at the update start (part-session.md section 2.13), so the run forks the newest
-  // kept transcript; an earlier resolve run of the update replaced it. theirs: the commits that "Get their commits" merges, absent for a
-  // base (AC-PRG171). Returns true when the run forked the session.
+  // run aborts the update, and so does stageResolved. fork: the session guard held at the update start (part-session.md section 2.13), so
+  // the run forks the newest kept transcript; an earlier resolve run of the update replaced it. theirs: the commits that "Get their
+  // commits" merges, absent for a base (AC-PRG171). joined: the run forked the session. notes: of stageResolved.
   async function resolveConflicts(
     c: Ctx,
     tree: RepoTree,
     r: UpdateRepo,
     p: { newBaseHead: string; mode: "rebase" | "merge" },
-    paths: string[],
+    files: Conflict[],
     row: number,
     fork: boolean,
     theirs?: TheirCommitsDto,
-  ): Promise<boolean> {
+  ): Promise<{ joined: boolean; notes: string[] }> {
     const wt = tree.wt as Worktree;
+    const paths = files.map((f) => f.path);
     const item = itemOf(c.db, row);
     const at = (x: string) => (tree.full ? `${tree.full}/${x}` : x);
     const base = (theirs && r.theirs?.branch) || r.base;
-    const file = conflictsFile({ name: repoName(r), full: tree.full, base, newBaseHead: p.newBaseHead, mode: p.mode, paths, theirs });
+    const file = conflictsFile({ name: repoName(r), full: tree.full, base, newBaseHead: p.newBaseHead, mode: p.mode, files, theirs });
     const before = await resolveSnapshot(c.trees, tree);
     const run = async (kept: string | null) => {
       const rrow = insertStep(
@@ -5370,7 +5411,7 @@ export function createLoop(opts: LoopOptions) {
     if (q) throw new UpdateAbort(`Claude could not resolve ${at(paths[0] as string)}: ${oneLine(q.text).replace(/\.$/, "")}`);
     const left = await markerLeft(wt, paths);
     if (left) throw new UpdateAbort(`conflict markers remain in ${at(left)}`);
-    return kept !== null;
+    return { joined: kept !== null, notes: await stageResolved(wt, files, theirs ? "a colleague" : base, at) };
   }
 
   // spec.md section 6.20.10 step 3: the merges of a pushed part whose lower part merged, into the main repository. A merge commit or a
@@ -7029,7 +7070,8 @@ export function createLoop(opts: LoopOptions) {
         await keepWork(db, id, part.id, c.trees, u.step, u.detail.preHeads, true);
         await restoreUpdate(db, c, u.detail.preHeads, sayOn(db, u.step));
         db.transaction(() => {
-          patchStep(db, u.step, { update: { ...u.detail, undone: true } });
+          const aside = stepDetailOf(db, u.step).aside.filter((a) => !isVersionNote(a));
+          patchStep(db, u.step, { update: { ...u.detail, undone: true }, aside });
           const cur = taskRow(db, id) as TaskRow;
           setBlocked(db, { task: id, version: cur.version }, null, now());
         })();

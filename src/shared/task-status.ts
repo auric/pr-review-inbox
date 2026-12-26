@@ -174,7 +174,7 @@ export function partWait(p: PartFacts): PartWait | null {
   }
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
-  const their = new Set(theirBases(p.bases).map((b) => b.taskRepo));
+  const their = new Set(p.bases.filter((b) => b.theirs || b.rewrote).map((b) => b.taskRepo));
   // A click on some rows pushes them and the changed submodules below them (childPushes).
   const refused = (rows: readonly PrFacts[]) => [...rows, ...childPushes(p.prs, rows)].some((r) => their.has(r.taskRepo));
   if (p.lower) return wait(their.size && unpushed(p) ? "theirs" : "lower");

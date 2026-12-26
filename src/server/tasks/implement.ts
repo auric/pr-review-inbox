@@ -1075,6 +1075,7 @@ export function implementPrompt(
             "The app paused a merge or a rebase in ./repo. ./context/conflicts.md lists the files with conflicts.",
             "Edit only those files. Remove every conflict marker. Keep the changes of the base side and the intent of the task side.",
           ]),
+      "./context/conflicts.md gives the kind of each conflict. A file without conflict markers needs a decision too: edit it to the right result. You cannot delete a file. Set question when one must go, or when you cannot decide.",
       "Make no other change: no refactor, no new file, and no test change that the conflict does not need.",
       "When you cannot resolve a conflict safely, change nothing, set question, and stop.",
       `You cannot run git. The app continues the merge${theirs ? "" : " or the rebase"} after your step.`,

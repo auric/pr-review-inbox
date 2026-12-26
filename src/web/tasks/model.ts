@@ -708,9 +708,16 @@ export type PartCommits = {
 };
 const GET_COMMITS: Action = { kind: "get-commits", label: "Get their commits" };
 // The server takes no commits for a merged part or a PR outside the app.
-const partBases = (t: TaskDto, p: TaskPartDto) =>
-  p.adopted || closed(p) || !BUILT.has(p.state) ? [] : theirBases(partsPlan(t) ? p.bases : t.bases);
+const allBases = (t: TaskDto, p: TaskPartDto) => (p.adopted || closed(p) || !BUILT.has(p.state) ? [] : partsPlan(t) ? p.bases : t.bases);
+const partBases = (t: TaskDto, p: TaskPartDto) => theirBases(allBases(t, p));
+// AC-PRG178: one rewritten branch refuses the button for every repository.
+const rewroteText = (t: TaskDto, p: TaskPartDto) =>
+  allBases(t, p)
+    .flatMap((b) => b.rewrote ?? [])
+    .join(" ");
 function theirText(t: TaskDto, p: TaskPartDto): string {
+  const rewrote = rewroteText(t, p);
+  if (rewrote) return rewrote;
   const list = partBases(t, p);
   const branch = partRows(t, p).find((r) => r.taskRepo === list[0]?.taskRepo)?.branch ?? p.branch;
   const n = list.reduce((sum, b) => sum + b.theirs.count, 0);
@@ -721,8 +728,9 @@ function withTheirs(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView
   if (!part || v.running || t.blocked || part.blocked) return v;
   if (t.state !== "implementing" && t.state !== "ready") return v;
   const list = partBases(t, part);
-  if (!list.length) return v;
   const text = theirText(t, part);
+  if (rewroteText(t, part)) return v.status.includes(text) ? v : { ...v, detail: [v.detail, text].filter(Boolean).join(" ") };
+  if (!list.length) return v;
   const named = list.length > 1 || partRows(t, part).length > 1;
   const lists = list.map((b) => {
     const r = t.repos.find((x) => x.id === b.taskRepo);
@@ -1862,7 +1870,7 @@ export function taskView(
     return {
       ...wait(
         theirText(t, part),
-        GET_COMMITS,
+        rewroteText(t, part) ? null : GET_COMMITS,
         [
           { kind: "show-diff", label: "Show the diff" },
           ...(t.state === "implementing" && part.points.length
@@ -2863,7 +2871,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
   if (moved?.kind === "error" && moved.cause === "plan_parts")
     return { text: moved.text, actor: "You", action: withoutSpec(p) ?? (WITH_PR.has(p.state) ? goPr : null) };
   if (!reasonOf(t, p) && partWait(partFacts(t, p, p.build))?.kind === "theirs")
-    return { text: theirText(t, p), actor: "You", action: GET_COMMITS };
+    return { text: theirText(t, p), actor: "You", action: rewroteText(t, p) ? null : GET_COMMITS };
   if (p.lower !== null && !FINAL.has(p.state) && p.state !== "planned")
     return {
       text: `${p.lower.key} merged. Move ${name} to ${t.targetBranch}.`,

@@ -4,7 +4,8 @@
 // docs/plans/review-v2/get-commits.md (WP-GC2, spec.md AC-PRG101 to AC-PRG105): "Get their commits" in a task with a submodule. Temp bare
 // remotes stand in for the server. get-commits.test.ts holds the tests of one repository.
 import { afterEach, describe, expect, test } from "bun:test";
-import { gitlinkAt, status, wtGit } from "../../src/server/tasks/worktree";
+import { taskDto } from "../../src/server/tasks/tasks";
+import { gitlinkAt, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import {
   BOTH,
   byHand,
@@ -21,7 +22,8 @@ import {
   updates,
   version,
 } from "./get-commits-fixture";
-import { BRANCH, cleanup, headOf, implement, KEY, remoteCommit, SLOW, WHO } from "./update-fixture";
+import { allRows, remoteHead, wire } from "./grant-fixture";
+import { addedTask, BRANCH, cleanup, headOf, implement, KEY, remoteCommit, SLOW, WHO } from "./update-fixture";
 
 for (const m of ["loop", "update", "repos", "tasks"])
   console.log(`get-commits-repos.test.ts imported from ${Bun.resolveSync(`../../src/server/tasks/${m}`, import.meta.dir)}`);
@@ -186,3 +188,139 @@ describe("several repositories", () => {
     SLOW,
   );
 });
+
+describe("a push after commits of a colleague", () => {
+  const open = async (s: Parameters<typeof wire>[0]) => {
+    const w = wire(s);
+    const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+    await w.prs.idle(s.task);
+    return "error" in r ? [r.status, r.error] : [r.status];
+  };
+  // The colleague changed a submodule that the task did not change yet, and the parent points at that commit.
+  const theirOther = async () => {
+    const s = await pushedMulti({ forge: true, other: "late" });
+    const o = s.other as NonNullable<typeof s.other>;
+    await o.g(["update-ref", `refs/heads/${BRANCH}`, o.base]);
+    const c = await remoteCommit(o, BRANCH, { "theirs.c": "int theirs;\n" });
+    await remoteCommit(s.m.app, BRANCH, { other: { gitlink: c } });
+    return { s, o, c };
+  };
+
+  test(
+    "AC-PRG177: the first push of a submodule takes the commit of the server that the task got, and no other commit",
+    async () => {
+      const { s, o, c } = await theirOther();
+      expect(await get(s)).toEqual([202]);
+      expect([s.blocked(), await gitlinkAt(await s.wt(), "HEAD", "other")]).toEqual([null, c]);
+      await s.commitMore({ "other/mine.c": "int mine;\n" });
+      // A newer commit of the colleague is not in the task.
+      const newer = await remoteCommit(o, BRANCH, { "more.c": "int more;\n" });
+      expect(await open(s)).toEqual([409, expect.stringContaining(`${BRANCH} already exists on the server`)]);
+      expect(await remoteHead(o)).toBe(newer);
+      await o.g(["update-ref", `refs/heads/${BRANCH}`, c]);
+      expect(await open(s)).toEqual([202]);
+      const row = taskDto(s.db, s.t()).prs.find((x) => x.repo === "other");
+      expect([row?.pushed, await remoteHead(o)]).toEqual([row?.head as string, row?.head as string]);
+      expect(await o.g(["merge-base", c, `refs/heads/${BRANCH}`])).toBe(c);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG177: a server commit that an undone get brought takes no push",
+    async () => {
+      const { s, o, c } = await theirOther();
+      expect(await get(s)).toEqual([202]);
+      s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.update.undone', json('true')) WHERE kind = 'update'").run();
+      await s.commitMore({ "other/mine.c": "int mine;\n" });
+      expect(await open(s)).toEqual([409, expect.stringContaining(`${BRANCH} already exists on the server`)]);
+      expect(await remoteHead(o)).toBe(c);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG178: a branch that a colleague rewrote before any offer: the base check, the Tasks row, and the push say what to do",
+    async () => {
+      const s = await pushedMulti({ forge: true });
+      await s.commitMore({ "src/mine.ts": "1\n" });
+      await s.m.app.g(["update-ref", `refs/heads/${BRANCH}`, s.m.app.base]);
+      const theirs = await remoteCommit(s.m.app, BRANCH, { "theirs.txt": "1\n" }, "Rebased");
+      await s.loop.checkBases(s.db, s.task);
+      const { repo } = await s.wt();
+      const text = `Somebody rewrote ${BRANCH} of PROJ/app. It lost 1 commit that this task has. Open the folder ${repo} and choose which commits stay. Then click "Run the checks again" in More.`;
+      const dto = taskDto(s.db, s.t());
+      expect([dto.bases.at(-1)?.rewrote, dto.bases.at(-1)?.theirs]).toEqual([text, undefined]);
+      expect(dto.progress.waits.map((x) => x.kind)).toEqual(["theirs"]);
+      expect(await open(s)).toEqual([409, text]);
+      expect(await remoteHead(s.m.app)).toBe(theirs);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG181: after the main PR merged, the push of another repository says how to push by hand, and the app then knows that push",
+    async () => {
+      const s = await addedTask({ built: true });
+      const w = wire(s as never);
+      expect((await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s as never) })).status).toBe(202);
+      await w.prs.idle(s.task);
+      const tree = (await s.trees()).find((x) => x.row.id === s.libRow)?.wt as Worktree;
+      const mine = await commitHand(tree, { "mine.c": "int mine;\n" });
+      s.db.query("UPDATE task_pr SET head = $mine WHERE task_repo = $r").run({ mine, r: s.libRow });
+      const theirs = await remoteCommit(s.lib, BRANCH, { "theirs.c": "int theirs;\n" });
+      s.db.query("UPDATE task_part SET state = 'merged'").run();
+      const push = async () => {
+        const r = await w.prs.pushNow(s.db, s.task, s.part().id, version(s));
+        return "error" in r ? [r.status, r.error] : [r.status];
+      };
+      expect(await push()).toEqual([
+        409,
+        `Someone else pushed to ${BRANCH} of PROJ/lib. The main PR merged, so the app cannot merge these commits. Open the folder ${tree.repo}, fetch and merge that branch, and push the result with git. Then click the push button again.`,
+      ]);
+      expect(await get(s)).toEqual([409, "The main PR of this part merged, so the app cannot merge new commits into it."]);
+      expect(await remoteHead(s.lib)).toBe(theirs);
+      const ids = ["-c", `user.name=${WHO.name}`, "-c", `user.email=${WHO.email}`];
+      await wtGit(tree, ["fetch", "-q", s.lib.remote, BRANCH]);
+      await wtGit(tree, [...ids, "merge", "-q", "FETCH_HEAD", "-m", "Merge by hand"]);
+      await wtGit(tree, ["push", "-q", s.lib.remote, `HEAD:refs/heads/${BRANCH}`]);
+      expect(await push()).toEqual([202]);
+      expect(await remoteHead(s.lib)).toBe(await headOf(tree));
+      expect(taskDto(s.db, s.t()).prs.find((x) => x.repo === "lib")).toMatchObject({ head: mine, pushed: mine });
+    },
+    SLOW,
+  );
+});
+
+test(
+  "AC-PRG182: a colleague, or the base, removed a submodule that the task changed: the update stops with that sentence, and each repository goes back",
+  async () => {
+    for (const from of ["colleague", "base"] as const) {
+      const s = await pushedMulti();
+      const branch = from === "base" ? "main" : BRANCH;
+      const heads = async () => [
+        s.part().head,
+        lib(s).head,
+        await headOf(await s.wt()),
+        await headOf(await libTree(s)),
+        await status(await s.wt()),
+      ];
+      const before = await heads();
+      const modules = (await s.m.app.g(["show", `refs/heads/${branch}:.gitmodules`]))
+        .split(/(?=\[submodule)/)
+        .filter((x) => !/path = lib$/m.test(x))
+        .join("");
+      await remoteCommit(s.m.app, branch, { lib: null, ".gitmodules": `${modules}\n` }, "Remove lib");
+      if (from === "colleague") expect(await get(s)).toEqual([202]);
+      else {
+        expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+        await s.loop.idle(s.task);
+      }
+      const who = from === "base" ? "main" : "a colleague";
+      const why = `${who} removed the submodule lib of PROJ/app, which this task changed. Decide with your team which of the two stays`;
+      expect(s.blocked()?.text).toBe(from === "base" ? `The update from main stopped: ${why}. The branch is as it was.` : refused(why));
+      expect(await heads()).toEqual(before);
+    }
+  },
+  SLOW * 2,
+);

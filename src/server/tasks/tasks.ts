@@ -1473,7 +1473,7 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
   return list.map((p): PartFacts => {
     const built = BUILT_PARTS.has(p.state);
     const shown = many ? p : (last as RowPart);
-    const moved = moves.some((m) => m.part === p.id && (m.newCommits > 0 || m.theirs));
+    const moved = moves.some((m) => m.part === p.id && (m.newCommits > 0 || m.theirs || m.rewrote));
     return {
       id: p.id,
       ord: p.ord,
@@ -1736,7 +1736,13 @@ export const blockedOf = (t: TaskRow): TaskBlocked | null => parseBlocked(t.bloc
 
 // spec.md section 6.18.5: the newest base check of each task, by database. The loop writes it, and the Task view reads it. part: the
 // task_part of the check (spec.md section 6.20.10, the base check of each part).
-export type BaseMoves = { part: number; taskRepo: number; newCommits: number; theirs?: TheirCommitsDto | null }[];
+export type BaseMoves = {
+  part: number;
+  taskRepo: number;
+  newCommits: number;
+  theirs?: TheirCommitsDto | null;
+  rewrote?: string | undefined;
+}[];
 const baseChecks = new WeakMap<Database, Map<number, { at: number; moves: BaseMoves }>>();
 export function setBaseMoves(db: Database, task: number, moves: BaseMoves, at: number) {
   const m = baseChecks.get(db) ?? new Map();
@@ -2073,6 +2079,7 @@ export function updateTarget(db: Database, t: TaskRow, partId: number): { part: 
   if (b && b.kind !== "update") return { error: b.text };
   if (db.query(Q.busy).get({ id: t.id })) return { error: WORKING };
   const part = currentPart(db, t, partId);
+  if (part?.state === "merged") return { error: "The main PR of this part merged, so the app cannot merge new commits into it." };
   if (!part || !BUILT_PARTS.has(part.state)) return { error: "This part is not built yet." };
   return { part };
 }
@@ -2158,6 +2165,7 @@ export function partBases(db: Database, t: TaskRow, part: PartRow): TaskDto["bas
           )?.pr ?? null),
     ),
     ...(moveOf(r)?.theirs && { theirs: moveOf(r)?.theirs as TheirCommitsDto }),
+    ...(moveOf(r)?.rewrote && { rewrote: moveOf(r)?.rewrote as string }),
   }));
 }
 

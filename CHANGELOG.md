@@ -6,6 +6,10 @@
 - Build a Jira task: files that you put beside the `repo` folder of a task, and a `.git` folder that you made in it, now move to the patches folder. The page names the new place. Before, the app deleted them.
 - Build a Jira task: a link that you put in the place of a folder no longer lets the app change or move the files behind it. It also no longer makes the task commit the delete of that folder.
 - Build a Jira task: when the first checkout of a task folder ends early, Continue makes the folder again. Before, Claude worked in a folder with missing files, and the part could not go on.
+- Build a Jira task: "Update from <base>" no longer drops a change of the base branch without a word. When both sides changed an image, or one side deleted or renamed a file, the update stops and names the file. When a text file has only the version of your task, the page says so before you push.
+- Build a Jira task: "Update from <base>" keeps the executable bit of a file that had a conflict, also on Windows.
+- Build a Jira task: "Update from <base>" stops with a clear message when the base branch removed a submodule that your task changed.
+- Build a Jira task: after you merge the base branch by hand in the task folder and run the checks again, the size of the change no longer counts the lines of the base branch.
 - Build a Jira task: after the main pull request merged, the task stays open until the pull requests of its submodules and added repositories merge or are declined. The Task view names the repository, says what it waits for, and has the button for the next step. You can still open these pull requests and push their new commits.
 - Build a Jira task: after the main pull request merged, Fix and "Judge comments" work on the page of a pull request of another repository. When the task ends, it names each declined pull request and each submodule pin that you must move yourself.
 - Builds: when another build of the same commit fails later, you get one more notification. Before, only the first failed build of a commit gave one.

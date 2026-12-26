@@ -31,6 +31,7 @@ import { titleFormatOf } from "../review/instructions";
 import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
+import { partFolders } from "./folders";
 import { endStep, insertStep, patchStep, recordGo } from "./implement";
 import { moveText } from "./move";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
@@ -43,6 +44,7 @@ import {
   ADOPTED,
   advance,
   advancePart,
+  baseCheckOf,
   docsOf,
   keysOf,
   lowerOf,
@@ -128,6 +130,13 @@ const Q = {
   sent: `SELECT json_extract(detail_json, '$.sent') AS sent, state = 'failed' AND json_extract(detail_json, '$.lost') IS NULL AS away
     FROM task_step WHERE part = $part AND kind = 'push' AND item IN ($name, $branch)
     AND json_extract(detail_json, '$.sent') IS NOT NULL ORDER BY id DESC`,
+  // AC-PRG177: a "Get their commits" that nobody undid brought this commit into the repository.
+  got: `SELECT 1 FROM task_step s, json_each(s.detail_json, '$.update.postHeads') h
+    WHERE s.part = $part AND s.kind = 'update' AND s.state = 'ok' AND json_extract(s.detail_json, '$.updateFrom') = 'branch'
+    AND json_extract(s.detail_json, '$.update.undone') IS NOT 1
+    AND json_extract(h.value, '$.taskRepo') = $repo AND json_extract(h.value, '$.head') = $head
+    AND NOT EXISTS (SELECT 1 FROM json_each(s.detail_json, '$.update.preHeads') p
+      WHERE json_extract(p.value, '$.taskRepo') = $repo AND json_extract(p.value, '$.head') = $head)`,
   found: "SELECT found_json FROM task_subtask WHERE task = $task AND key = $key",
   retargeted: "UPDATE task_part SET base_branch = $branch, base_commit = $base, updated_at = $now WHERE id = $id",
   // The code parts that wait for their PR after this one opens. None left: LAST_PR_OPEN.
@@ -933,6 +942,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (r.pushed === r.head && (r.state === "merged" || (r.state === "declined" && r.role !== "main"))) return null;
     if (!(await holds(head, r.head as string))) return null;
     if (r.pushed !== null) return (await holds(r.pushed, head)) ? "new" : "older";
+    if (db.query(Q.got).get({ part: r.part, repo: r.taskRepo, head })) return "new";
     const sent = sentOf(db, r);
     return sent[0]?.sent === head ? "new" : sent.some((x) => x.sent === head) ? "older" : null;
   }
@@ -968,6 +978,19 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (!lease || (grant && lease === "older")) {
         if (idle) return true;
         if (grant && r.pushed !== null) return notPushedText(r.branch, nameOf(r));
+        if (!lease && part.state === "merged" && r.pushed !== null) {
+          // AC-PRG181: the push by hand of the sentence below.
+          const cache = cachePath(longPath(deps.review.dataDir), { project: r.project, repo: r.repo, id: t.id });
+          const there = await mergeBase(deps.review.dataDir, cache, r.head, head);
+          if (there === r.head) {
+            found.push(() => storePush(db, r));
+            return true;
+          }
+          const folder = partFolders(deps.review.dataDir, db, t, part.ord).find((f) => f.taskRepo === r.taskRepo)?.path;
+          return `Someone else pushed to ${r.branch} of ${nameOf(r)}. The main PR merged, so the app cannot merge these commits. Open the folder ${folder}, fetch and merge that branch, and push the result with git. Then click the push button again.`;
+        }
+        const rewrote = baseCheckOf(db, t.id)?.moves.find((m) => m.part === part.id && m.taskRepo === taskRepo)?.rewrote;
+        if (!lease && rewrote) return rewrote;
         return !lease && sentOf(db, r).some((x) => x.sent === head) && ownCommitText(r);
       }
       if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return idle;

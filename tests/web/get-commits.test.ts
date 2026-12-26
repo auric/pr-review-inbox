@@ -139,6 +139,29 @@ describe("one part", () => {
   });
 });
 
+describe("the other cases without the button", () => {
+  test("AC-PRG178: a rewritten branch gives its sentence in the place of the push and of the button", () => {
+    const text = `Somebody rewrote ${B} of PROJ/repo. It lost 1 commit that this task has.`;
+    const { theirs: _, ...none } = theirs();
+    const bases = [{ ...none, rewrote: text }];
+    const v = show(one({ ...AHEAD, bases }));
+    expect([v.status, v.primary, v.needsYou, v.theirs]).toEqual([text, null, true, undefined]);
+    expect(v.more.map((a) => a.kind)).not.toContain("get-commits");
+    const waits = show(one({ ...OPEN, bases }));
+    expect([waits.primary?.kind, waits.detail]).toEqual(["go-pr", text]);
+    // Another repository with commits to get: the server refuses the action for all repositories.
+    const both = show(one({ ...AHEAD, bases: [...bases, theirs(2, { taskRepo: 2 })] }));
+    expect([both.status, both.primary, both.theirs]).toEqual([text, null, undefined]);
+  });
+
+  test("AC-PRG175: the note about a file with one side shows with the push button", () => {
+    const note = "In a.ts, the result has the version of this task. It has none of the changes of a colleague.";
+    const got = row({ endedAt: 2 });
+    const v = show(one({ ...AHEAD, bases: [] }, { steps: [{ ...got, detail: { ...got.detail, aside: [note] } }] }));
+    expect([v.primary?.kind, v.detail]).toEqual(["push", note]);
+  });
+});
+
 // The update row of the action (server loop.ts beginUpdate and driveUpdate).
 const row = (o: Partial<TaskDto["steps"][number]> & { repos?: boolean; undone?: boolean } = {}) => {
   const { repos = true, undone = false, ...rest } = o;
