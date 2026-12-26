@@ -661,6 +661,22 @@ describe("the notification of a part wait (spec.md section 6.25.7)", () => {
     expect(note(h, 12)).toBe(false);
   });
 
+  test("a red build that runs again and fails again gives no second event, also after a restart", () => {
+    const h = setup("ready", "one", [open({ build: "failed" })]);
+    const stats = (o: object) =>
+      h.db.query("UPDATE pr_build SET stats_json = $s").run({
+        s: JSON.stringify({ successful: 0, inProgress: 0, failed: 0, cancelled: 0, unknown: 0, ...o }),
+      });
+    expect(note(h, 10)).toBe(true);
+    for (const now of [11, 13]) {
+      stats({ inProgress: 1 });
+      expect(note(h, now)).toBe(false);
+      stats({ failed: 1 });
+      expect(h.look()[0]).toBe("Needs you: the PR build failed");
+      expect(note(h, now + 1, now === 13 ? again(h.path) : h.db)).toBe(false);
+    }
+  });
+
   test("after a restart, the same state gives no event, also when one of two waits went before", () => {
     const h = setup("ready", "parts", [open({ comments: 1 }), open({ build: "failed" })]);
     expect(note(h, 10)).toBe(true);

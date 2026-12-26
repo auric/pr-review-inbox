@@ -46,7 +46,7 @@ const OPEN_PR_LIMIT = 50;
 const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const HEADS = "refs/heads/";
 // docs/plans/ci-builds.md, Layer A: one page of build statuses.
-const STATUS_LIMIT = 25;
+const STATUS_LIMIT = 100;
 // docs/plans/review-v2/spec.md section 6.20.4: one page of the newest merged PRs.
 const MERGED_LIMIT = 50;
 const mergedPr = z.object({

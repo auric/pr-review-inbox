@@ -53,6 +53,10 @@ describe("build words", () => {
       ["QA tests", "https://ci.example.test/job/qa/12/"],
     ]);
     expect(buildHint(two)).toBe("Build failed: app build, QA tests. 2 failed, 1 passed.");
+    // The stored list holds fewer builds than the counts.
+    const cut = (failed: number) => buildHint({ ...two, counts: { ...two.counts, failed } });
+    expect(cut(3)).toBe("Build failed: app build, QA tests. 3 failed, 1 passed; 1 failed build not listed.");
+    expect(cut(12)).toBe("Build failed: app build, QA tests. 12 failed, 1 passed; 10 failed builds not listed.");
   });
 
   test("buildHint: the state, the name, and the counts", () => {

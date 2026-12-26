@@ -398,7 +398,7 @@ A commit after the pull request opened stays local until you click "Push to <bra
 
 While the task waits for the review, the status also gives the Bitbucket build: "The build runs." or "The build passed.". A build line under the status links to the build page.
 
-When a build fails, the status names it, for example "The build of your PR failed: app build." With several failed builds, it names each one: "2 builds of your PR failed: app build, QA tests." The build of a submodule pull request counts too. With several pull requests, the repository name comes first. Nothing starts by itself. To let Claude look at a failed build:
+When a build fails, the status names it, for example "The build of your PR failed: app build." With several failed builds, it names each one: "2 builds of your PR failed: app build, QA tests." When the app does not list each failed build, the status gives the number of the others. The build of a submodule pull request counts too. With several pull requests, the repository name comes first. Nothing starts by itself. To let Claude look at a failed build:
 
 1. Click "Let Claude find the cause".
 2. With several failed builds, pick one and click "Read the log".

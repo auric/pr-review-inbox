@@ -30,7 +30,7 @@ Commits: 2734de5 (server), 58013cb (UI).
 
 **Behavior**
 - Each sync cycle reads `buildStats(head)` for the source head of each open PR that is followed and not archived. This adds one GET per open PR per cycle.
-- When the head or a count changes, the sync reads the status list once (one page). It keeps at most 10 statuses: failed first, then in progress, then the others in server order. A link stays only if it is http(s).
+- When the head or a count changes, and in each cycle while a build is red, the sync reads the status list once (one page of 100). Another build can fail while the counts stay equal. An equal list changes nothing. The sync keeps at most 10 statuses: failed first, then in progress, then the others in server order. A link stays only if it is http(s).
 - If the list read fails, the counts stay, and the details show as "not available".
 - One shared function (`src/shared/build.ts`, `buildState`) derives the state:
   - failed if any build failed;
@@ -38,11 +38,12 @@ Commits: 2734de5 (server), 58013cb (UI).
   - else "none" if all counts are 0;
   - else passed if there are successes and no cancelled or unknown builds;
   - else "other".
-- Events `build_failed` and `build_passed` (ref: the head) go only to the user's own PRs (role AUTHOR, task PRs included). They fire only when no build is in progress. The unique key allows at most one of each kind per head. No event fires on the first read.
+- The list can hold fewer failed builds than the counts. The header, the row hint, the task status, and the picker then give the number of the failed builds that are not listed.
+- Events `build_failed` and `build_passed` go only to the user's own PRs (role AUTHOR, task PRs included). They fire only when no build is in progress. `build_passed`: at most one per head (ref: the head). `build_failed`: one per failed build and head (ref: the head and the status keys of the new failed builds, one per line). A build that starts again and fails again gives none. Without a status list, the ref is the head only, and that head gives no more events. No event fires on the first read.
 
 **Deviations from the first plan**
 - The first-event guard needs two facts: a stored build read from an earlier cycle, and a PR that had its first sync. So the first build read of a PR never notifies, even on a PR that synced before.
-- A failed list read is not retried in the next cycle. The sync reads the list again only after the next head or count change.
+- A failed list read is retried in the next cycle only while a build is red. Else the sync reads the list again after the next head or count change.
 - `readAt` is the time of the last read that changed the head or the counts. A read with no change does not update the row.
 
 **Task view rows** (spec 6.12), after the "not pushed" row:
@@ -71,7 +72,7 @@ Commits: 2734de5 (server), 58013cb (UI).
 **Tests**
 - Provider: list parsing, the http(s) filter, refusal of a bad hash, 404 handling.
 - The `buildState` truth table.
-- `tests/sync/builds.test.ts`: only open followed PRs are read; no list GET without a count change; a list GET after a change; one event per head, only for own PRs, never on the first read, never while a build runs; a failed list read keeps the counts; 401 and 429 still end the cycle.
+- `tests/sync/builds.test.ts`: only open followed PRs are read; no list GET without a count change or a red build; a list GET after a change; one event per failed build and head, only for own PRs, never on the first read, never while a build runs; a failed list read keeps the counts; 401 and 429 still end the cycle.
 - Migration 041 keeps the event rows and IDs. The inbox gives null for a stale head. The task model rows and the `notify` texts.
 - e2e `tests/e2e/builds.e2e.ts` with the fake Bitbucket control `/__control/build`.
 - Control mutation: drop the first-read guard. The first-read test turns red.

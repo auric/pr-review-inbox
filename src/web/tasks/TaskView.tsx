@@ -305,7 +305,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // The commands dialog: late is "Change the time limit", all is "Commands of this task", and line is the same one from FindLine.
   const [timeOpen, setTimeOpen] = useState<"late" | "all" | "line" | null>(null);
   // The open "Let <runner> find the cause" dialog: its part, the builds to pick from, and the control that opened it.
-  const [ciAsk, setCiAsk] = useState<{ part: number; builds: RedBuild[]; from: Element | null } | null>(null);
+  const [ciAsk, setCiAsk] = useState<{ part: number; builds: RedBuild[]; unlisted: number; from: Element | null } | null>(null);
   // The refusal of a click in the row of another failed build (RedBuilds.tsx).
   const [redError, setRedError] = useState<{ id: string; text: string } | null>(null);
   const [limit, setLimit] = useState("");
@@ -747,17 +747,18 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "push-post":
       case "post-replies":
         return target && askPost(target, kind === "push-post");
-      case "find-cause":
+      case "find-cause": {
         setErrorText(null);
         setRedError(null);
-        return (
-          target &&
-          setCiAsk({
-            part: target.id,
-            builds: red ? [red] : redBuilds(t, target).list.filter((b) => b.askable),
-            from: document.activeElement,
-          })
-        );
+        if (!target) return;
+        const { list, count } = redBuilds(t, target);
+        return setCiAsk({
+          part: target.id,
+          builds: red ? [red] : list.filter((b) => b.askable),
+          unlisted: count - list.length,
+          from: document.activeElement,
+        });
+      }
       case "fix-build":
         setErrorText(null);
         setRedError(null);
@@ -1457,6 +1458,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         <CiLogDialog
           runner={runner}
           builds={ciAsk.builds}
+          unlisted={ciAsk.unlisted}
           reads={settings?.jenkins.baseUrl != null && settings.jenkins.tokenStored}
           onSend={(b, x) => act.mutateAsync({ kind: "ci", part: ciAsk.part, pr: b.pr, build: b.build, ...x })}
           onClose={() => setCiAsk(null)}

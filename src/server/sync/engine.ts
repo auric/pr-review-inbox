@@ -13,7 +13,7 @@ import { staleKeys } from "../inbox/stale";
 import type { Live } from "../live";
 import { log } from "../log";
 import type { Settings, TaskPlan } from "../settings";
-import { buildChanged, buildEvents, keptBuilds, type StoredBuild } from "./builds";
+import { buildChanged, buildEvents, failedKeys, keptBuilds, type StoredBuild } from "./builds";
 import { type NewEvent, nextDelay, parseRetryAfter, prEvents, reconcile, roleOf, type StoredComment } from "./reconcile";
 
 const NETWORK = new Set(["network", "timeout"]);
@@ -107,7 +107,8 @@ const SQL = {
   event: "INSERT INTO event (pr, kind, ref, created_at, digest) VALUES ($pr, $kind, $ref, $now, $digest) ON CONFLICT DO NOTHING",
   // docs/plans/ci-builds.md, Layer A.
   buildPr: "SELECT source_head, my_role, initialized_at FROM pull_request WHERE id = $id",
-  build: "SELECT head, stats_json FROM pr_build WHERE pr = $pr",
+  build: "SELECT head, stats_json, builds_json FROM pr_build WHERE pr = $pr",
+  toldBuilds: "SELECT ref FROM event WHERE pr = $pr AND kind = 'build_failed' AND ref LIKE $head || '%'",
   buildUpsert: `INSERT INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $head, $stats, $builds, $now)
     ON CONFLICT (pr) DO UPDATE SET head = excluded.head, stats_json = excluded.stats_json, builds_json = excluded.builds_json,
       read_at = excluded.read_at`,
@@ -465,7 +466,8 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
       tally.events += events;
     };
 
-    // docs/plans/ci-builds.md, Layer A: the build stats of the source head, and the status list only after a change. It runs before
+    // docs/plans/ci-builds.md, Layer A: the build stats of the source head, and the status list only after a change or while a build is
+    // red. It runs before
     // syncPr, so initialized_at still marks the first sync after a follow.
     const syncBuild = async (row: PrKey) => {
       type State = { source_head: string | null; my_role: string | null; initialized_at: number | null };
@@ -484,21 +486,25 @@ export function createSyncEngine(opts: { settings: Settings; live: Live; now?: (
         failed(e.kind, e);
         return;
       }
-      if (!buildChanged(prev, head, stats)) return;
+      const moved = buildChanged(prev, head, stats);
+      if (!moved && stats.failed === 0) return;
       if (gen !== generation) throw new Cancelled();
-      // A failed list read keeps the counts. The list is read again after the next change.
-      let builds: BuildStatus[] | null = null;
+      // A failed list read keeps the counts.
+      let list: BuildStatus[] | null = null;
       try {
-        builds = keptBuilds(await forge.buildStatuses(head));
+        list = await forge.buildStatuses(head);
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
         failed(e.kind, e);
       }
+      const builds = list && JSON.stringify(keptBuilds(list));
+      if (!moved && (builds === null || builds === prev?.builds_json)) return;
       const events = tx(() => {
         if (!db.query(SQL.watched).get({ id: row.id })) return null;
-        run(SQL.buildUpsert, { pr: row.id, head, stats: JSON.stringify(stats), builds: builds && JSON.stringify(builds), now: now() });
+        run(SQL.buildUpsert, { pr: row.id, head, stats: JSON.stringify(stats), builds, now: now() });
         const first = !prev || pr.initialized_at === null;
-        return addEvents(row.id, buildEvents(stats, head, { mine: pr.my_role === "AUTHOR", first }));
+        const told = (db.query(SQL.toldBuilds).all({ pr: row.id, head }) as { ref: string }[]).map((e) => e.ref);
+        return addEvents(row.id, buildEvents(stats, head, { mine: pr.my_role === "AUTHOR", first, failed: failedKeys(list ?? []), told }));
       });
       if (events === null) return;
       tally.changed.add(row.id);

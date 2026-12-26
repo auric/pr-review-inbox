@@ -3477,7 +3477,7 @@ pushback.md reserves section 6.23 and AC-B105 to AC-B115. AC-B116 to AC-B146 bel
 
 Each new reason, first or waiting, gives one needs_you event. Moving a reason up gives no event: noteTaskWaits skips a wait whose reasons are fewer than the reasons of the last wait and all among them.
 
-Part waits (section 6.12, partWait) give needs_you events too. The key of a part wait is its kind and its part; a failed build adds its head. A key that the last wait did not hold gives one event. More comments, fewer waits, and a restart give none. With several PRs in a part, the first comment on any of them gives the event. "Push and open the PR" gives part_ready instead (section 6.13). A part that Claude works on, or that holds a reason, keeps its last keys. A part keeps its last key of a wait from the base check until the first base check after a restart. The sync notes the part waits of the tasks of the changed PRs.
+Part waits (section 6.12, partWait) give needs_you events too. The key of a part wait is its kind and its part; a failed build adds its head. A failed build of a commit gives one event, also when the build runs again and fails again. A second failed build of that commit gives the build_failed event of its PR (ci-builds.md, Layer A). A key that the last wait did not hold gives one event. More comments, fewer waits, and a restart give none. With several PRs in a part, the first comment on any of them gives the event. "Push and open the PR" gives part_ready instead (section 6.13). A part that Claude works on, or that holds a reason, keeps its last keys. A part keeps its last key of a wait from the base check until the first base check after a restart. The sync notes the part waits of the tasks of the changed PRs.
 
 #### 6.25.8 Acceptance criteria
 

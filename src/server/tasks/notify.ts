@@ -14,6 +14,8 @@ import { baseCheckOf, hasGrant, opensItself, partsPlan, RESTART_REF, rowDto, typ
 const SQL = {
   last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref NOT LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
   lastPr: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
+  // A red build that runs again and fails again is no new wait.
+  toldBuild: "SELECT 1 FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref LIKE 'pr|%' AND instr(ref, $key) > 0 LIMIT 1",
   // The parts that hold a reason or a step that waits or runs, so partWait gives them no wait. A sort of the PR comments counts too: a
   // Stop of it brings the last wait back, which is no new wait.
   busy: `SELECT p.id FROM task_part p WHERE p.task = $task AND (p.blocked_json IS NOT NULL
@@ -176,7 +178,8 @@ export function noteTaskWaits(
       const keys = prKeys(db, id, pr.keys, last);
       s.prs.set(id, keys);
       const mine = (k: string) => k.endsWith(":open-failed") && grantTells(db, id, Number(k.slice(0, k.indexOf(":"))), grant);
-      if (keys.some((k) => !last.includes(k) && !mine(k)) && insert(db, id, "needs_you", `${PR}${keys.join(",")}@${now}`, now))
+      const again = (k: string) => k.includes(":build:") && db.query(SQL.toldBuild).get({ task: id, key: k }) !== null;
+      if (keys.some((k) => !last.includes(k) && !mine(k) && !again(k)) && insert(db, id, "needs_you", `${PR}${keys.join(",")}@${now}`, now))
         added = true;
     }
     // After a restart, the newest event gives the last wait, so a wait that goes on does not notify again.

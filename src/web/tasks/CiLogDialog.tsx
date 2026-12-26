@@ -12,16 +12,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { CI_PASTE_MAX, OUTPUT_TAIL } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
 import { ApiError } from "../shell/data";
-import type { RedBuild } from "./model";
+import { type RedBuild, unlistedText } from "./model";
 
 const FORM = "ci-log-form";
 
-// builds: the failed builds to pick from. One build shows no list. reads: Settings has a CI server, so the read of a single build starts at
+// builds: the failed builds to pick from. unlisted: the failed builds that the list leaves out. One build shows no list. reads: Settings has a CI server, so the read of a single build starts at
 // once: the click that opened the dialog asked for it. onSend rejects with the sentence of a refusal. Without log, the app reads the log,
 // and signal ends the read. The caller mounts the dialog only while it is open.
 export function CiLogDialog(props: {
   runner: string;
   builds: RedBuild[];
+  unlisted: number;
   reads: boolean;
   onSend: (build: RedBuild, x: { log: string } | { signal: AbortSignal }) => Promise<unknown>;
   onClose: () => void;
@@ -104,6 +105,7 @@ export function CiLogDialog(props: {
           {many && (
             <BuildPicker
               builds={builds}
+              unlisted={props.unlisted}
               pick={pick}
               busy={busy}
               problem={unpicked}
@@ -161,6 +163,7 @@ export function CiLogDialog(props: {
 // problem: Send without a pick.
 export function BuildPicker(props: {
   builds: RedBuild[];
+  unlisted: number;
   pick: RedBuild | undefined;
   busy: boolean;
   problem: boolean;
@@ -187,6 +190,7 @@ export function BuildPicker(props: {
           <span className="min-w-0 [overflow-wrap:anywhere]">{b.name || "The failed build"}</span>
         </label>
       ))}
+      {props.unlisted > 0 && <p className="m-0 px-1.5 text-sm text-ink-2">{unlistedText(props.unlisted)}</p>}
       {props.problem && <FieldError id="ci-build-problem">Pick a failed build.</FieldError>}
     </FieldSet>
   );

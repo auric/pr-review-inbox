@@ -4,6 +4,7 @@
 // The words of a forge build status (docs/plans/ci-builds.md, Layer A, UI). Pure: tests/web/build.test.ts.
 import type { BuildState, BuildStatus } from "../../shared/build";
 import type { BuildDto } from "../../shared/dto";
+import { plural } from "../../shared/outcome";
 
 // "none": no build reported a status, so the UI shows nothing.
 export const BUILD_WORD: Record<BuildState, string | null> = {
@@ -14,7 +15,8 @@ export const BUILD_WORD: Record<BuildState, string | null> = {
   none: null,
 };
 
-// "1 failed, 2 running, 3 passed". Only the counts above 0.
+// "1 failed, 2 running, 3 passed". Only the counts above 0. The stored list can hold fewer failed builds than the counts, so the text
+// gives their number.
 export function countsText(b: BuildDto): string {
   const c = b.counts;
   const parts: [number, string][] = [
@@ -24,10 +26,12 @@ export function countsText(b: BuildDto): string {
     [c.cancelled, "cancelled"],
     [c.unknown, "unknown"],
   ];
-  return parts
+  const cut = b.state === "failed" && b.builds ? c.failed - namedBuilds(b).length : 0;
+  const text = parts
     .filter(([n]) => n > 0)
     .map(([n, w]) => `${n} ${w}`)
     .join(", ");
+  return cut > 0 ? `${text}; ${plural(cut, "failed build")} not listed` : text;
 }
 
 // The statuses that the build line names: each failed one, else the first running one. Other states name the only status, so one name

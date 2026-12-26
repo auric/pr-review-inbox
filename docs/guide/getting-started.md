@@ -131,7 +131,7 @@ The app notifies you once in these cases:
 - A review, a re-review, or an Explain run ends. The notification names the pull request and the result, such as "review done, 3 findings" or "review failed (the reason)". A click on the notification of a finished review opens its findings.
 - Draft replies, a fix, an answer to your question, an answer in a talk, or a description is ready, or its run failed. On the pull request of a Jira task, the task tells you when the comments are sorted.
 - A Judge comments run ends with all its steps. You get one notification for the whole run, such as "comments judged, 3 fixes are ready, 2 need your decision". When you cancel the run, you get none. A click opens the panel on the verdicts.
-- The build of your own pull request fails or passes.
+- The build of your own pull request fails or passes. When another build of the same commit fails later, you get one more notification. A build that you start again and that fails again gives none.
 - A Jira task needs you, for example for a question, red tests, a failed build, or comments on its pull request. The same reason notifies you once.
 - A task part is ready for its pull request.
 - The next app start stops a task that the app left in the middle of a step, for example after a crash.
@@ -142,7 +142,7 @@ A click opens the pull request or the task.
 
 ### Build status
 
-The app shows the Bitbucket build status of each open pull request. A row says "Build failed" or "Build running". The pull request header names each failed build, such as "Build failed: app build, QA tests (2 failed, 1 passed)". Each name links to its own build page.
+The app shows the Bitbucket build status of each open pull request. A row says "Build failed" or "Build running". The pull request header names each failed build, such as "Build failed: app build, QA tests (2 failed, 1 passed)". Each name links to its own build page. The app names at most 10 builds. When more builds failed, the text ends with their number, such as "2 failed builds not listed".
 
 ### New commits
 

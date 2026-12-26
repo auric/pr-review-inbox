@@ -280,7 +280,7 @@ describe("buildStatuses", () => {
       { key: "relative", name: "Relative", state: "UNKNOWN", url: null },
       { key: "none", name: "None", state: "CANCELLED", url: null },
     ]);
-    expect(fake.requests).toEqual([`GET /rest/build-status/latest/commits/${HEAD}?limit=25`]);
+    expect(fake.requests).toEqual([`GET /rest/build-status/latest/commits/${HEAD}?limit=100`]);
   });
 
   test("a bad hash sends no request, a 404 throws not_found, and a value without a key is a shape error", async () => {

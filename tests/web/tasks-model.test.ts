@@ -4893,6 +4893,13 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
     expect([v.primary?.red, v.red]).toEqual([undefined, { shown: null, others: [] }]);
     const cut = { ...twoRed(), counts: { ...twoRed().counts, failed: 5 } };
     expect(view(red({ build: cut })).status).toBe("5 builds of your PR failed: app build, QA tests, and 3 more.");
+    // With one named build, or with a finding as the status, the text counts the others too.
+    const one = { ...failedBuild(), counts: { ...failedBuild().counts, failed: 3 } };
+    expect(view(red({ build: one })).status).toBe("The build of your PR failed: app build. 2 more failed builds are not listed.");
+    expect(view(red({ build: { ...one, builds: [] } })).status).toBe("The build of your PR failed. 2 more failed builds are not listed.");
+    expect(view(red({ build: { ...cut, counts: { ...cut.counts, failed: 3 } }, ci: ci(QA) })).status).toBe(
+      "Nothing to fix here. Something else broke QA tests: The package mirror is down. 1 more failed build is not listed.",
+    );
     const none = view(red({ build: { ...failedBuild(), builds: null }, ci: ci() }));
     expect([none.status, none.red?.shown?.build]).toEqual([
       "Nothing to fix here. Something else broke app build: The package mirror is down.",

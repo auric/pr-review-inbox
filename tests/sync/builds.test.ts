@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeConfig } from "../../src/server/config";
 import { buildOf } from "../../src/server/inbox/builds";
-import { listPrs, prDetail } from "../../src/server/inbox/queries";
+import { claimEvents, listPrs, prDetail } from "../../src/server/inbox/queries";
 import { createLive } from "../../src/server/live";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
@@ -18,6 +18,8 @@ import { buildChanged, buildEvents, keptBuilds } from "../../src/server/sync/bui
 import { createSyncEngine } from "../../src/server/sync/engine";
 import type { BuildCounts } from "../../src/shared/build";
 import type { BuildDto } from "../../src/shared/dto";
+import { planNotes } from "../../src/web/notify";
+import { buildHint } from "../../src/web/pr/build";
 import {
   buildStatuses,
   FAKE_TOKEN,
@@ -132,9 +134,9 @@ describe("build reads", () => {
     await h.cycle();
     expect(h.reads()).toEqual([
       `GET ${STATS}${REVIEW}`,
-      `GET ${LIST}${REVIEW}?limit=25`,
+      `GET ${LIST}${REVIEW}?limit=100`,
       `GET ${STATS}${OWN}`,
-      `GET ${LIST}${OWN}?limit=25`,
+      `GET ${LIST}${OWN}?limit=100`,
     ]);
 
     // The own PR leaves the dashboard declined. The review PR is archived, then unfollowed.
@@ -149,17 +151,17 @@ describe("build reads", () => {
     expect(h.engine.status().state).toBe("ok");
   });
 
-  test("the list is read again only after a change of the counts or the head", async () => {
+  test("the list is read again only after a change of the counts or the head, or while a build is red", async () => {
     statuses.set(OWN, [a("INPROGRESS")]);
     const h = await setup();
     await h.cycle();
-    expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`, `GET ${LIST}${OWN}?limit=25`]);
+    expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`, `GET ${LIST}${OWN}?limit=100`]);
     await h.cycle();
     expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`]);
 
     statuses.set(OWN, [a("FAILED")]);
     await h.cycle();
-    expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`, `GET ${LIST}${OWN}?limit=25`]);
+    expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`, `GET ${LIST}${OWN}?limit=100`]);
     expect(h.row(2)).toEqual({
       head: OWN,
       stats_json: JSON.stringify(counts({ failed: 1 })),
@@ -167,15 +169,21 @@ describe("build reads", () => {
       read_at: h.clock.t,
     });
 
+    // A red build: the names can change while the counts stay. An equal list changes no row and wakes no page.
+    const { read_at } = h.row(2) as { read_at: number };
+    await h.cycle();
+    expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`, `GET ${LIST}${OWN}?limit=100`]);
+    expect(h.row(2)?.read_at).toBe(read_at);
+
     // A new head with the same counts reads the list of the new head.
     own().fromRef.latestCommit = NEXT;
     statuses.set(NEXT, [a("FAILED")]);
     await h.cycle();
-    expect(h.reads()).toEqual([`GET ${STATS}${REVIEW}`, `GET ${STATS}${NEXT}`, `GET ${LIST}${NEXT}?limit=25`]);
+    expect(h.reads()).toEqual([`GET ${STATS}${REVIEW}`, `GET ${STATS}${NEXT}`, `GET ${LIST}${NEXT}?limit=100`]);
     expect(h.row(2)).toMatchObject({ head: NEXT });
   });
 
-  test("a failed list read keeps the counts, and the details are not available until the next change", async () => {
+  test("a failed list read keeps the counts, and the next cycle reads the list of a red build again", async () => {
     statuses.set(OWN, [a("FAILED"), b("SUCCESSFUL")]);
     fake.routes[key("GET", `${LIST}${OWN}`)] = { status: 500, body: { errors: [{ message: "Internal error." }] } };
     const h = await setup();
@@ -183,16 +191,22 @@ describe("build reads", () => {
     expect(h.engine.status().state).toBe("ok");
     expect(h.row(2)).toMatchObject({ head: OWN, stats_json: JSON.stringify(counts({ failed: 1, successful: 1 })), builds_json: null });
     expect(h.dto(2)).toEqual({ head: OWN, state: "failed", counts: counts({ failed: 1, successful: 1 }), builds: null, readAt: h.clock.t });
+    const { read_at } = h.row(2) as { read_at: number };
     await h.cycle();
-    expect(h.reads(OWN)).toEqual([`GET ${STATS}${OWN}`]);
+    expect(h.row(2)).toMatchObject({ builds_json: null, read_at });
 
+    const route = fake.routes[key("GET", `${LIST}${OWN}`)] as Reply;
     delete fake.routes[key("GET", `${LIST}${OWN}`)];
-    statuses.set(OWN, [a("FAILED"), b("FAILED")]);
     await h.cycle();
-    expect(h.dto(2)?.builds).toEqual([
+    const list = [
       { key: "a", name: "sample-ci #3", state: "FAILED", url: URL_A },
-      { key: "b", name: "lint", state: "FAILED", url: null },
-    ]);
+      { key: "b", name: "lint", state: "SUCCESSFUL", url: null },
+    ];
+    expect(h.dto(2)?.builds).toEqual(list);
+    // With equal counts, a failed read keeps the last list.
+    fake.routes[key("GET", `${LIST}${OWN}`)] = route;
+    await h.cycle();
+    expect(h.dto(2)?.builds).toEqual(list);
   });
 
   test("a 401 on the stats ends the cycle, and a 429 on the list ends it before the row is written", async () => {
@@ -220,7 +234,7 @@ describe("build reads", () => {
 });
 
 describe("build events", () => {
-  test("one event of each kind per head, only for the own PR, and none while a build runs", async () => {
+  test("one event per failed build and head, only for the own PR, and none while a build runs", async () => {
     const both = (list: FakeBuild[]) => {
       statuses.set(OWN, list);
       statuses.set(REVIEW, list);
@@ -234,7 +248,7 @@ describe("build events", () => {
 
     both([a("FAILED"), b("SUCCESSFUL")]);
     await h.cycle();
-    const failed = { pr: h.id(2), kind: "build_failed", ref: OWN };
+    const failed = { pr: h.id(2), kind: "build_failed", ref: `${OWN}\na` };
     expect(h.events()).toEqual([failed]);
     await h.cycle();
     expect(h.events()).toEqual([failed]);
@@ -276,7 +290,57 @@ describe("build events", () => {
 
     statuses.set(OWN, [a("FAILED"), b("SUCCESSFUL")]);
     await h.cycle();
-    expect(h.events()).toEqual([{ pr: h.id(2), kind: "build_failed", ref: OWN }]);
+    expect(h.events()).toEqual([{ pr: h.id(2), kind: "build_failed", ref: `${OWN}\na` }]);
+  });
+
+  // What the user gets: one note text per claim.
+  const notes = (h: { db: () => Database; clock: { t: number } }) =>
+    planNotes(claimEvents(h.db(), h.clock.t), false).map((x) => x.body.replace(/^.*: /, ""));
+
+  test("a second failed build of one commit gives one more notice; a build that fails again gives none", async () => {
+    statuses.set(OWN, [a("INPROGRESS")]);
+    const h = await setup();
+    const next = async (...list: FakeBuild[]) => {
+      statuses.set(OWN, list);
+      await h.cycle();
+      return notes(h);
+    };
+    await h.cycle();
+    notes(h);
+    expect(await next(a("FAILED"))).toEqual(["build failed"]);
+    // The same build starts again and fails again, also between two reads.
+    expect(await next(a("INPROGRESS"))).toEqual([]);
+    expect(await next(a("FAILED"))).toEqual([]);
+    expect(await next({ ...a("FAILED"), url: "https://ci.example.invalid/view/x/job/a/4/" })).toEqual([]);
+    expect(h.dto(2)?.builds?.[0]?.url).toEndWith("/job/a/4/");
+    // Another build of the commit fails later.
+    expect(await next(a("FAILED"), b("INPROGRESS"))).toEqual([]);
+    expect(await next(a("FAILED"), b("FAILED"))).toEqual(["build failed"]);
+    expect(await next(a("FAILED"), b("INPROGRESS"))).toEqual([]);
+    expect(await next(a("FAILED"), b("FAILED"))).toEqual([]);
+    expect(h.dto(2)?.counts.failed).toBe(2);
+    expect(h.dto(2)?.builds?.map((x) => x.name)).toEqual(["sample-ci #3", "lint"]);
+  });
+
+  test("one build gets green and another one fails between two reads: the page names the new one, and it gives a notice", async () => {
+    statuses.set(OWN, [a("INPROGRESS"), b("INPROGRESS")]);
+    const h = await setup();
+    await h.cycle();
+    statuses.set(OWN, [a("FAILED"), b("SUCCESSFUL")]);
+    await h.cycle();
+    expect(notes(h)).toEqual(["build failed"]);
+    statuses.set(OWN, [a("SUCCESSFUL"), b("FAILED")]);
+    await h.cycle();
+    expect(h.dto(2)?.builds?.[0]).toMatchObject({ name: "lint", state: "FAILED" });
+    expect(notes(h)).toEqual(["build failed"]);
+  });
+
+  test("more failed builds than one page: the counts hold each one", async () => {
+    statuses.set(OWN, [...Array.from({ length: 100 }, (_, i) => ({ ...b("SUCCESSFUL"), key: `ok${i}` })), a("FAILED")]);
+    const h = await setup();
+    await h.cycle();
+    expect(h.dto(2)).toMatchObject({ state: "failed", counts: { failed: 1, successful: 100 } });
+    expect(buildHint(h.dto(2) as BuildDto)).toBe("Build failed. 1 failed, 100 passed; 1 failed build not listed.");
   });
 
   test("the first build read of an initialized PR gives no event", async () => {
@@ -326,7 +390,7 @@ describe("build DTOs", () => {
 
 describe("build rules", () => {
   test("buildChanged compares the head and each count", () => {
-    const prev = { head: OWN, stats_json: JSON.stringify(counts({ failed: 1 })) };
+    const prev = { head: OWN, stats_json: JSON.stringify(counts({ failed: 1 })), builds_json: null };
     expect(buildChanged(null, OWN, counts({}))).toBe(true);
     expect(buildChanged(prev, NEXT, counts({ failed: 1 }))).toBe(true);
     expect(buildChanged(prev, OWN, counts({ failed: 1 }))).toBe(false);
@@ -354,13 +418,20 @@ describe("build rules", () => {
   });
 
   test("buildEvents fires only for the own PR after the first sync, with no build in progress", () => {
-    const yes = { mine: true, first: false };
-    expect(buildEvents(counts({ failed: 1 }), OWN, yes)).toEqual([{ kind: "build_failed", ref: OWN }]);
+    const yes = { mine: true, first: false, failed: ["a", "b"], told: [] };
+    const failed = (o: object) => buildEvents(counts({ failed: 2 }), OWN, { ...yes, ...o });
+    expect(failed({})).toEqual([{ kind: "build_failed", ref: `${OWN}\na\nb` }]);
+    expect(failed({ told: [`${OWN}\na`] })).toEqual([{ kind: "build_failed", ref: `${OWN}\nb` }]);
+    expect(failed({ told: [`${OWN}\na`, `${OWN}\nb`] })).toEqual([]);
+    // No name: one event per head. An event without names stands for each failed build of the head.
+    expect(failed({ failed: [] })).toEqual([{ kind: "build_failed", ref: OWN }]);
+    expect(failed({ failed: [], told: [`${OWN}\na`] })).toEqual([]);
+    expect(failed({ told: [OWN] })).toEqual([]);
     expect(buildEvents(counts({ successful: 2 }), OWN, yes)).toEqual([{ kind: "build_passed", ref: OWN }]);
     expect(buildEvents(counts({ failed: 1, inProgress: 1 }), OWN, yes)).toEqual([]);
     expect(buildEvents(counts({ successful: 1, unknown: 1 }), OWN, yes)).toEqual([]);
     expect(buildEvents(counts({}), OWN, yes)).toEqual([]);
-    expect(buildEvents(counts({ failed: 1 }), OWN, { mine: false, first: false })).toEqual([]);
-    expect(buildEvents(counts({ failed: 1 }), OWN, { mine: true, first: true })).toEqual([]);
+    expect(buildEvents(counts({ failed: 1 }), OWN, { ...yes, mine: false })).toEqual([]);
+    expect(buildEvents(counts({ failed: 1 }), OWN, { ...yes, first: true })).toEqual([]);
   });
 });

@@ -42,8 +42,10 @@ describe("the failed builds of a task PR", () => {
   });
 
   test("the picker names each failed build, and Send without a pick gets its sentence", () => {
-    const html = (problem: boolean) =>
-      renderToStaticMarkup(<BuildPicker builds={[app, qa]} pick={qa} busy={false} problem={problem} onPick={() => {}} />);
+    const html = (problem: boolean, unlisted = 0) =>
+      renderToStaticMarkup(
+        <BuildPicker builds={[app, qa]} unlisted={unlisted} pick={qa} busy={false} problem={problem} onPick={() => {}} />,
+      );
     expect(
       html(false)
         .match(/<label.*?<\/label>/g)
@@ -55,6 +57,8 @@ describe("the failed builds of a task PR", () => {
     expect(html(false)).not.toContain("Pick a failed build.");
     expect(html(true)).toContain('aria-describedby="ci-build-problem"');
     expect(html(true)).toContain("Pick a failed build.");
+    expect(html(false)).not.toContain("not listed");
+    expect(html(false, 2)).toContain("2 more failed builds are not listed.");
   });
 
   test("each other failed build has its text, its buttons with its name, and its refusal as text", () => {

@@ -388,6 +388,9 @@ export function redBuilds(t: RedTask, part: TaskPartDto): { list: RedBuild[]; co
   return { list, count, prs: prs.length };
 }
 
+// n: the failed builds that a list of failed builds leaves out.
+export const unlistedText = (n: number) => `${plural(n, "more failed build")} ${n === 1 ? "is" : "are"} not listed.`;
+
 export function redRow(b: RedBuild, part: number, R: string): RedRow {
   const { ci, name } = b;
   const said = (text: string) =>
@@ -1867,7 +1870,8 @@ export function taskView(
       last.ci.flatMap((c) => reds.find((b) => b.ci === c && c.state !== "fixed") ?? [])[0] ?? (reds.length === 1 ? reds[0] : undefined);
     if (shown) {
       const status = shown.ci ? shown.text : `The build of your PR failed${shown.name && `: ${shown.name}`}.`;
-      const v = row(status, [...shown.acts, ...tail]);
+      const cut = count > list.length ? ` ${unlistedText(count - list.length)}` : "";
+      const v = row(`${status}${cut}`, [...shown.acts, ...tail]);
       return { ...v, ...(shown.ci && { detail: null }), red: { shown, others: reds.filter((b) => b !== shown) } };
     }
     const names = reds.flatMap((b) => b.name || []);
