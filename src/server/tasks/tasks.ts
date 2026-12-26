@@ -2031,7 +2031,7 @@ export function instructTarget(db: Database, t: TaskRow, partId?: number): { par
   const part = currentPart(db, t, partId);
   if (partId !== undefined && part?.adopted) return { error: ADOPTED };
   if (part && parseBlocked(part.blocked_json)?.kind === "held") return { error: HELD_TELL(part.ord), held: true };
-  // spec.md section 6.25.5: an answer or an allow of a send restarts the send of the first question only.
+  // spec.md section 6.25.5: a send to a part goes on only after each waiting reason.
   if (waitingOf(db, t.id)) return { error: WAITING };
   const b = blockedOf(t);
   if (b && !BOX_REASONS.has(b.kind)) return { error: b.text };

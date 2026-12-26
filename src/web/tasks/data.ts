@@ -6,7 +6,16 @@
 // ['task-settings', project, repo],
 // ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos', access], ['task-repos', access, q].
 // live.ts refetches ['tasks'] and ['task', id] with the keys under it when SSE `changed` names the task.
-import { keepPreviousData, type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  type QueryClient,
+  queryOptions,
+  useMutation,
+  useMutationState,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
   BlockedDraft,
@@ -66,13 +75,17 @@ export const useTaskDiff = (id: number, part: number, head: string | null, enabl
   });
 
 // The files change without a notice, so each mount reads them again.
-export const useUncommitted = (id: number, part: number) =>
-  useQuery({
+const uncommitted = (id: number, part: number) =>
+  queryOptions({
     queryKey: ["task", id, "uncommitted", part],
     staleTime: 0,
     queryFn: async () =>
       read<UncommittedDto>(await api.api.tasks[":id"].parts[":part"].uncommitted.$get({ param: { id: String(id), part: String(part) } })),
   });
+// The repositories of the parts with changes that no commit holds. A folder that the app cannot read gives none.
+export const useUncommitted = (id: number, parts: readonly number[]) => [
+  ...new Set(useQueries({ queries: parts.map((p) => uncommitted(id, p)) }).flatMap((q) => q.data?.repos ?? [])),
+];
 
 // The server opens the folder that it knows for the repository, so the page sends no path.
 export async function openTaskFolder(id: number, part: number, taskRepo: number) {

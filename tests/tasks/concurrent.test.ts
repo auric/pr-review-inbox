@@ -741,6 +741,136 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
     SLOW,
   );
 
+  // spec.md section 6.18.2: messages of parts 1 and 2 that wait when their parts build. Each part runs its message first. The end of the
+  // first run of part n waits for the file go-<name>, so part 1 gets the first reason, and part 2 waits in its row.
+  const messages = async (one: object, two: object) => {
+    const seqs = [one, two].map((first, i) => {
+      const n = NAMES[i] as string;
+      const flag = file(`src/${n}.ts`, `export const ${n} = "works";\nexport const flag = true;\n`);
+      return { "implement:instruct": [{ waitFile: `go-${n}`, ...first }, flag] };
+    });
+    const s = await setup({
+      atOnce: 2,
+      third: "base",
+      scenario: { match: BUILD.match.map((m, i) => ({ ...m, seq: { ...m.seq, ...seqs[i] } })), taskReview: CLEAN },
+    });
+    for (const [i, part] of [s.p1, s.p2].entries()) {
+      const row = insertStep(s.db, { task: s.task, part, kind: "instruct", item: `I${i + 1}`, state: "waiting" });
+      patchStep(s.db, row, { instruct: { text: `Add flag ${i + 1}.`, part, blockedBefore: null, result: null, committed: false } });
+    }
+    const first = s.apps[0] as { jobs: ReviewJobs; loop: TaskLoop };
+    first.loop.build(s.db, s.task);
+    await until(() => s.implementRuns().length === 2);
+    for (const [i, n] of NAMES.slice(0, 2).entries()) {
+      writeFileSync(join(s.root, `go-${n}`), "");
+      await until(() => reasons(s).filter(Boolean).length === i + 1);
+    }
+    await first.loop.idle(s.task);
+    const sends = () => s.implementCalls().filter((c) => c.stdin.includes("- Mode: instruct"));
+    const runs = () => sends().map((c) => basename(c.cwd));
+    // Each message ran twice, with its own text, and every part is built.
+    const done = () => {
+      expect(s.t().blocked_json).toBeNull();
+      expect(runs().sort()).toEqual(["part-1", "part-1", "part-2", "part-2"]);
+      for (const c of sends()) expect(c.stdin.endsWith(`Add flag ${basename(c.cwd).slice(-1)}.`)).toBe(true);
+      expect(taskDto(s.db, s.t()).parts.map((p) => p.state)).toEqual(["self_reviewed", "self_reviewed", "self_reviewed"]);
+      const open = s.db.query("SELECT id FROM task_step WHERE task = $t AND state IN ('waiting', 'running')").all({ t: s.task });
+      expect(open).toEqual([]);
+    };
+    return { s, first, runs, done };
+  };
+  const openAsks = (s: Awaited<ReturnType<typeof setup>>) =>
+    s.db.query("SELECT id, step FROM task_question WHERE task = $t AND state = 'open' ORDER BY id").all({ t: s.task }) as {
+      id: number;
+      step: number;
+    }[];
+  const answerAll = (s: Awaited<ReturnType<typeof setup>>, loop: TaskLoop) =>
+    loop.answer(s.db, s.task, { version: s.t().version, answers: openAsks(s).map((q) => ({ question: q.id, choice: 0 })) }).status;
+
+  test(
+    "AC-B148: one submit answers the questions of two messages, two of them from one run; each message runs again once, part 1 first",
+    async () => {
+      const { s, first, runs, done } = await messages(ask("Keep the flag one?"), ask("Keep the flag two?"));
+      const [q1] = openAsks(s);
+      s.db
+        .query(`INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, step, asked_at)
+          SELECT task, source, round, ord + 1, 'And its name?', why, kind, options_json, recommended, step, asked_at
+          FROM task_question WHERE id = $id`)
+        .run({ id: q1?.id as number });
+      expect(openAsks(s)).toHaveLength(3);
+      expect(answerAll(s, first.loop)).toBe(202);
+      await first.loop.idle(s.task);
+      done();
+      expect(runs()[2]).toBe("part-1");
+    },
+    SLOW,
+  );
+
+  // spec.md sections 6.18.2 and 6.25.4: the user acts on the reason of the message of part 1, and the denied path of part 2 moves up.
+  // A repository request never waits beside another reason: a task with sub-tasks may not ask (loop.ts Q.mayAskRepo).
+  const denied = { writes: [file("CLAUDE.md", "planted\n").writes[0]] };
+  const stops: {
+    name: string;
+    kind: TaskBlocked["kind"];
+    entry: object;
+    act: (s: Awaited<ReturnType<typeof setup>>, l: TaskLoop) => unknown;
+  }[] = [
+    { name: "an answer", kind: "question", entry: ask("Keep the flag one?"), act: answerAll },
+    {
+      name: "an allow choice",
+      kind: "allow",
+      entry: asking("make build"),
+      act: (s, l) =>
+        l.allow(s.db, s.task, {
+          version: s.t().version,
+          step: JSON.parse(s.t().blocked_json as string).step,
+          decisions: [{ pattern: "make build", choice: "once" }],
+        }).status,
+    },
+    ...[true, false].map((accept) => ({
+      name: accept ? "an accepted plan change" : "a rejected plan change",
+      kind: "spec_change" as const,
+      entry: { writes: [file("specs/ABC-11/notes.md", "A flag.\n").writes[0]] },
+      act: async (s: Awaited<ReturnType<typeof setup>>, l: TaskLoop) =>
+        (await l.specChange(s.db, s.task, JSON.parse(s.t().blocked_json as string).step, { version: s.t().version, accept })).status,
+    })),
+    {
+      name: "Continue of a failed run",
+      kind: "error",
+      entry: { exitCode: 1, fixture: "EMPTY" },
+      act: (s, l) => l.resume(s.db, s.task, { version: s.t().version }).status,
+    },
+  ];
+  for (const r of stops)
+    for (const restart of r.act === answerAll ? [false, true] : [false])
+      test(
+        `after ${r.name}, the message runs again once when the reason of another part is cleared too${restart ? ", with an app restart between" : ""}`,
+        async () => {
+          const empty = join(realpathSync.native(mkdtempSync(join(tmpdir(), "rl-empty-"))), "empty.jsonl");
+          dirs.push(dirname(empty));
+          writeFileSync(empty, "");
+          const { s, first, runs, done } = await messages("fixture" in r.entry ? { ...r.entry, fixture: empty } : r.entry, denied);
+          const [b, , w2] = reasons(s);
+          expect([b?.kind, partOfStep(s, b?.step), w2?.kind]).toEqual([r.kind, s.p1, "denied_path"]);
+          expect([200, 202]).toContain((await r.act(s, first.loop)) as number);
+          // The reason of part 2 is first now. Nothing runs, and the message of part 1 waits.
+          expect([reasons(s), first.loop.running(s.task), runs().length]).toEqual([[w2, null, null, null], false, 2]);
+          let { loop } = first;
+          if (restart) {
+            await first.jobs.stop();
+            const next = s.app();
+            s.apps.push(next);
+            next.jobs.open();
+            expect(reasons(s)).toEqual([w2, null, null, null]);
+            loop = next.loop;
+          }
+          expect(loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+          await loop.idle(s.task);
+          done();
+        },
+        SLOW,
+      );
+
   test(
     "AC-B337: a held part row never moves up and does not count; ready, Stop, and a Close that Reopen can undo keep it (AC-B471)",
     async () => {

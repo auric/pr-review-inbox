@@ -194,9 +194,9 @@ function PrTextFields({
   );
 }
 
-// The changes that the next push does not send, or nothing.
-export function UncommittedNote({ task, part }: { task: number; part: number }) {
-  const text = uncommittedText(useUncommitted(task, part).data?.repos ?? []);
+// The changes that the next push does not send, or that stay in the folders after Close, or nothing.
+export function UncommittedNote({ task, parts, close }: { task: number; parts: readonly number[]; close?: boolean }) {
+  const text = uncommittedText(useUncommitted(task, parts), close);
   return (
     <p role="status" data-uncommitted className={cn("m-0 text-sm text-warn [overflow-wrap:anywhere]", !text && "sr-only")}>
       {text}
@@ -247,7 +247,7 @@ export function OpenPrDialog(props: {
             {part.lines === null ? "the line count is not known yet" : `${part.lines} changed lines`}
           </p>
           {partRows(t, part).some((r) => r.noReview) && <p className="m-0 text-ink-2">{NO_REVIEW}</p>}
-          <UncommittedNote task={t.id} part={part.id} />
+          <UncommittedNote task={t.id} parts={[part.id]} />
           <div className="grid gap-1.5">
             <span id="pr-reviewers" className="text-ink-2">
               Reviewers
@@ -453,7 +453,7 @@ export function OpenPrsDialog(props: {
           <p id={hintId} className="m-0 text-xs text-ink-2">
             Below each description, the app adds the plan link or task list, and the links to the other PRs.
           </p>
-          {unsent && <UncommittedNote task={t.id} part={props.part.id} />}
+          {unsent && <UncommittedNote task={t.id} parts={[props.part.id]} />}
           <ol aria-label="Pull requests" className="m-0 grid list-none gap-2 p-0">
             {rows.map((r, i) => {
               const look = looks[i] as RowLook;

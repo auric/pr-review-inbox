@@ -7,6 +7,7 @@
 // (self-approved-plans.md section 5.1) lists its parts with no tracker status, no tracker item, and no parent row.
 // ConfirmDialog is the one confirm of a part action that changes the code host, such as "Move <key> to <base>".
 import { Ellipsis } from "lucide-react";
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -145,7 +146,16 @@ function RowMore(props: { label: string; item: string; onMove: () => void }) {
 // list: the replies that a post sends. at: the PR and the thread. text: the text as it posts. note: what else the post does.
 // listName: the name of another list, such as the commits that a pointer move leaves out.
 export type ConfirmReply = { at: string; text: string; note: string | null };
-export type Confirm = { title: string; text: string; confirm: string; run: () => void; list?: ConfirmReply[]; listName?: string };
+// note: a line that the page reads after the dialog opens.
+export type Confirm = {
+  title: string;
+  text: string;
+  confirm: string;
+  run: () => void;
+  list?: ConfirmReply[];
+  listName?: string;
+  note?: ReactNode;
+};
 
 export function ConfirmDialog(props: { confirm: Confirm | null; busy: boolean; onClose: () => void }) {
   const c = props.confirm;
@@ -156,6 +166,7 @@ export function ConfirmDialog(props: { confirm: Confirm | null; busy: boolean; o
           <DialogTitle>{c?.title}</DialogTitle>
           <DialogDescription>{c?.text}</DialogDescription>
         </DialogHeader>
+        {c?.note}
         {c?.list && c.list.length > 0 && (
           <ul aria-label={c.listName ?? "Replies"} className="m-0 grid max-h-[50vh] list-none gap-1.5 overflow-auto p-0 text-sm">
             {c.list.map((x, i) => (

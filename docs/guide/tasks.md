@@ -230,7 +230,7 @@ After a step changed a path that Claude may not change, the app undoes only that
 - "Copy path" copies the path. "Open folder" opens the folder in the file manager.
 - These folders belong to the app. You can read the files there at any time. Do not commit in them while Claude works.
 - A part that did not start, or whose folder is gone, has no row. The line shows only when at least one folder exists.
-- A pull request can merge or be declined while Claude waits for your answer. Your answer then starts no new run. When the folder holds changes that are not committed, the page says so under the status.
+- A pull request can merge or be declined while Claude waits for your answer. Your answer then starts no new run. When the folder holds changes that are not committed, the page says so under the status. It also says so when the merge ends the task.
 
 ### The Log tab
 
@@ -539,7 +539,7 @@ The update moves only your commits onto the new branch, also when it is behind t
 ## Close a task
 
 - "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works.
-- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. With several repositories, it also names the repositories with that work. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
+- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. With several repositories, it also names the repositories with that work. A line names each repository with changes that are not committed. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
 - Close deletes no branch, pull request, or worktree. Work that is not on the server stays on this computer.
 - A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.
 - A closed task shows "Reopen the task".

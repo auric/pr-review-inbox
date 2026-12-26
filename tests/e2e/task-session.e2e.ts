@@ -415,6 +415,13 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
   const pushed = await taskRemote();
   expect(pushed.heads[branch]).not.toBe(opened.heads[branch]);
   expect(pushed.updates[branch]).toEqual([...(opened.updates[branch] ?? []), [opened.heads[branch], pushed.heads[branch]]]);
+
+  // 5. The question of "Close the task" names the changes too.
+  await (await menu(page)).getByRole("menuitem", { name: "Close the task" }).click();
+  await expect(dialog.locator("[data-uncommitted]")).toHaveText(
+    /^\S+\/\S+ has changes that are not committed\. They stay on this computer\.$/,
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
 // Three minor points that the loop does not fix. Each anchors on its own line of the build diff.

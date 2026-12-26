@@ -9,6 +9,8 @@
 - Build a Jira task: when somebody else pushed to the branch before the pull request opened, the Task view says so in one line. Before, the pull request held commits that the app never saw, and nothing told you.
 - Build a Jira task: when the app pushed a branch but opened no pull request, your next click opens it also after somebody else pushed to that branch. Before, the app refused with "Get their commits first".
 - Build a Jira task: when the app ends during a push of a submodule, "Push and open PRs" says "Push not confirmed". Before, it said "Not pushed", also when the branch was on the server.
+- Build a Jira task: when several parts wait for you, each of your messages now runs again after you act on every reason. Before, only the message of the first question ran, or none.
+- Build a Jira task: when the pull request merges and the task ends while Claude waits for your answer, the page tells you when changes of Claude are not committed. "Close the task" names each repository with such changes.
 - After the pull request of a submodule merged, "Update from" takes the newer submodule commit of the base branch. Before, the update stopped or could move the submodule back to the commit of the task.
 - "Point <repo> at the merged commit" pushes nothing when the pull request of that repository merged or was declined in the meantime.
 - "Point <repo> at the merged commit" keeps your work: it saves your changes to files that a check or setup command made, and the Log tab names the patch. It also stops when the merged commit makes a file of a folder that holds new files of yours.

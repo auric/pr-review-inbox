@@ -4491,8 +4491,11 @@ export function createLoop(opts: LoopOptions) {
     const queued = !!part && db.query(Q.follow).get({ part: part.id }) !== null;
     if (part && (queued || (BUILT_PARTS.has(part.state) && !part.adopted))) goPart(db, id, part.id, before);
     else if (taskRow(db, id)?.state === "implementing") kick(db, id, reset);
-    if (part && partEnded(db, id, part.id)) void partWork(id, part.id, () => noteLeft(db, id, part)).then(() => changed(id));
+    if (part) noteEnded(db, id, part);
   }
+  const noteEnded = (db: Database, id: number, part: PartRow) => {
+    if (partEnded(db, id, part.id)) void partWork(id, part.id, () => noteLeft(db, id, part)).then(() => changed(id));
+  };
 
   // ---------- Tell Claude and Update from the base branch (spec.md section 6.18) ----------
 
@@ -4524,7 +4527,8 @@ export function createLoop(opts: LoopOptions) {
     return next;
   };
   // The user acted on the reason that stopped a follow-up. The sync can store a merge or a decline while the reason waits, and no run
-  // starts on such a part. goOn then calls noteLeft.
+  // starts on such a part. goOn then calls noteLeft. Call it also while another reason waits (free is false): the waiting row runs at the
+  // next GO of its part, and nothing else starts the follow-up again.
   const runAgain = (db: Database, id: number, row: Pick<StepRow, "id" | "part">, at = now()) => {
     if (!partEnded(db, id, row.part)) requeue(db, id, row.id, at);
   };
@@ -5419,10 +5423,9 @@ export function createLoop(opts: LoopOptions) {
     const go = db.transaction(() => {
       first?.();
       if (b) setBlocked(db, { task: id, version: t.version }, null, now());
-      if (!free(db, id)) return false;
       // fix-setup-checks.md section 6.2: a repair run that failed, was cut twice, or that a restart cut runs once more, as a follow-up.
       if (step && (isFollow(step) || isRepair(step)) && step.state !== "ok") runAgain(db, id, step);
-      return true;
+      return free(db, id);
     })();
     if (go) goOn(db, id, partOf(db, b), reset, b);
     changed(id);
@@ -5984,8 +5987,10 @@ export function createLoop(opts: LoopOptions) {
         if (problem) return { status: 400, error: problem };
       }
       if (drivers.has(id)) return conflict(db, id, BUSY);
-      // The question of a follow-up: it runs again with the answer in context/answers.md (spec.md section 6.18.2).
-      const asked = open[0]?.step ? (db.query(Q.step).get({ id: open[0].step, task: id }) as StepRow | null) : null;
+      // The steps that asked, in the order of their questions. One step can own several questions.
+      const asked = [...new Set(open.map((q) => q.step))].flatMap((step) =>
+        step === null ? [] : ((db.query(Q.step).get({ id: step, task: id }) as StepRow | null) ?? []),
+      );
       const go = db.transaction((): boolean => {
         const at = now();
         for (const q of open) {
@@ -6022,12 +6027,12 @@ export function createLoop(opts: LoopOptions) {
         // The first reason clears only when its step owns an answered question. Else it stays, and the version moves.
         const own = first.step !== null && open.some((q) => q.step === first.step);
         setBlocked(db, { task: id, version: t.version }, own ? null : first, at);
-        if (!free(db, id)) return false;
-        // A push-back question asks about a judging run that already committed, so that run does not run again.
-        if (asked && isFollow(asked) && !open.some((q) => q.step === asked.id && q.point !== null)) runAgain(db, id, asked, at);
-        return true;
+        // The question of a follow-up: it runs again with the answer in context/answers.md (spec.md section 6.18.2). A push-back question
+        // asks about a judging run that already committed, so that run does not run again.
+        for (const s of asked) if (isFollow(s) && !open.some((q) => q.step === s.id && q.point !== null)) runAgain(db, id, s, at);
+        return free(db, id);
       })();
-      if (go) goOn(db, id, asked?.part ?? null, true);
+      if (go) goOn(db, id, asked[0]?.part ?? null, true);
       changed(id);
       return { status: 202, task: dto(db, id) };
     },
@@ -6070,9 +6075,8 @@ export function createLoop(opts: LoopOptions) {
         });
         setBlocked(db, { task: id, version: t.version }, null, at);
         // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
-        if (!free(db, id)) return false;
         if (asked && isFollow(asked)) runAgain(db, id, asked, at);
-        return true;
+        return free(db, id);
       })();
       if (go) goOn(db, id, asked?.part ?? null, true);
       changed(id);
@@ -6118,10 +6122,9 @@ export function createLoop(opts: LoopOptions) {
           }
           patchStep(db, input.step, { repoAsk: { ...ask, state, ...(add && { project: add.project, slug: add.repo }) } });
           setBlocked(db, { task: id, version: cur.version }, null, at);
-          if (!free(db, id)) return { go: false };
           // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
           if (isFollow(asked)) runAgain(db, id, asked, at);
-          return { go: true };
+          return { go: free(db, id) };
         })();
       let out: ReturnType<typeof decide>;
       if (input.choice === "refuse") out = decide(null);
@@ -6285,9 +6288,8 @@ export function createLoop(opts: LoopOptions) {
       };
       // A follow-up runs again as a new row (spec.md section 6.18.2).
       const queue = () => {
-        if (!free(db, id)) return false;
         if (sent) runAgain(db, id, sent);
-        return true;
+        return free(db, id);
       };
       if (!input.accept) {
         // build-redesign.md section 2.2: a rejected plan change is one of the four resets. The Continue rule of the next driver would
@@ -6801,6 +6803,14 @@ export function createLoop(opts: LoopOptions) {
 
     // spec.md section 6.35: Reopen gives back the reason of the task. An armed usage reason gets its timer again.
     reopened: (id: number) => changed(id),
+    // spec.md section 6.18.2, Ended part: the sync moved the parts of the task. The merge that ends a task leaves no form that can call
+    // goOn, so the check of the folder runs here for the part of the waiting reason.
+    partsMoved(db: Database, id: number) {
+      const t = taskRow(db, id);
+      const on = t && partOf(db, blockedOf(t));
+      const part = parts(db, id).find((p) => p.id === on);
+      if (part) noteEnded(db, id, part);
+    },
     // Resolves when the build of the task waits or ends.
     idle(id: number): Promise<void> {
       return drivers.get(id) ?? Promise.resolve();

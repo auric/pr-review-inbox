@@ -1486,6 +1486,7 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
 
   test("the line before a push names the repositories with changes that are not committed", () => {
     expect(uncommittedText([])).toBeNull();
+    expect(uncommittedText(["PROJ/lib"], true)).toBe("PROJ/lib has changes that are not committed. They stay on this computer.");
     expect(uncommittedText(["PROJ/lib"])).toBe("PROJ/lib has changes that are not committed. They stay out of the PR.");
     expect(uncommittedText(["PROJ/lib", "PROJ/app"])).toBe(
       "PROJ/lib and PROJ/app have changes that are not committed. They stay out of the PR.",
@@ -2505,6 +2506,10 @@ describe("reasons of parts that build at the same time (spec.md section 6.25.6, 
       false,
       ["stop"],
     ]);
+    // A message of the part that waits behind that reason does not run.
+    const send = step({ id: 90, part: 14, kind: "instruct", item: "I1", state: "waiting", run: null });
+    const queued = subtaskView({ ...held, steps: [send, ...held.steps] }, held.parts[1] ?? null, SUB_OPTS);
+    expect([queued.status, queued.primary, queued.running]).toEqual([v.status, null, false]);
     const free = subtaskView({ ...held, blocked: null }, held.parts[1] ?? null, SUB_OPTS);
     expect(free.status).toBe("Claude builds ABC-14 (2 of 2).");
   });

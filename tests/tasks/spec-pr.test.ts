@@ -16,6 +16,7 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
+import { insertStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { claimTaskEvents, noteTaskWaits, specApprovedText, specReadyText } from "../../src/server/tasks/notify";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
@@ -24,7 +25,8 @@ import { specParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
 import { advancePart, rowDto, SPEC_CI, setPrGrant, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
-import { branchName } from "../../src/shared/task";
+import { branchName, LEFT_CHANGES } from "../../src/shared/task";
+import { shownView } from "../../src/web/tasks/model";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
@@ -390,6 +392,18 @@ describe("Skip and Drop of the spec part (spec-pr-path.md section 4.4)", () => {
       // The control of the spy: the code part runs the test command.
       expect(s.commandRuns()).toBeGreaterThan(0);
       expect(s.w.writes).toEqual([]);
+
+      // spec.md section 6.18.2, Ended part: a message asked a question, and the merge ends the task before the answer. No form is left, so
+      // the sync itself notes the changes in the folder.
+      const pr = partOf((await s.post(`/parts/${one.id}/pr`, { reviewers: [] })).body, 1);
+      const row = insertStep(s.db, { task: s.task, part: one.id, kind: "instruct", item: "I1", state: "ok" });
+      const b = { kind: "question", step: row, text: "Needs you: Claude asks: Which name?" };
+      s.db.query("UPDATE task SET blocked_json = $b WHERE id = $t").run({ t: s.task, b: JSON.stringify(b) });
+      writeFileSync(join(partOf(await s.get(), 1).folders?.[0]?.path as string, "left.txt"), "Left.\n");
+      await s.sync1(pr.pr as number, pr.pushed as string, { state: "MERGED" });
+      const end = await s.settle();
+      expect([end.state, end.steps.find((x) => x.id === row)?.detail.notes]).toEqual(["done", [LEFT_CHANGES]]);
+      expect(shownView(end, null, { runner: "Claude", tracker: "Jira", forge: "Bitbucket", now: 1 }).view.detail).toBe(LEFT_CHANGES);
     },
     SLOW,
   );

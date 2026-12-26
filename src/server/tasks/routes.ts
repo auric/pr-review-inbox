@@ -292,6 +292,7 @@ export function createTaskRoutes(opts: {
     for (const id of moved) {
       kick(db, id);
       checkLower(db, id);
+      loop.partsMoved(db, id);
     }
     for (const id of await tasks.syncStatuses(db)) kick(db, id);
   });
@@ -516,7 +517,10 @@ export function createTaskRoutes(opts: {
           r.task.parts.flatMap((p) => (p.pr === null ? [] : [p.pr])),
         );
         loop.reopened(id);
-        for (const m of moved) checkLower(db, m);
+        for (const m of moved) {
+          checkLower(db, m);
+          loop.partsMoved(db, m);
+        }
         const t = taskRow(db, id);
         return answer(c, t ? { status: 200, task: taskDto(db, t) } : r);
       })

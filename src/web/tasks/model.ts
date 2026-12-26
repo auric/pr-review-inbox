@@ -2105,10 +2105,10 @@ const openLate = (late: TaskPrDto[]): Action => ({
   label: late.length === 1 ? `Push and open the PR for ${listText(late.map(prName))}…` : `Push and open ${late.length} PRs…`,
 });
 
-// repos: the repositories with work that no commit holds. null: none. A push sends commits only.
-export const uncommittedText = (repos: readonly string[]) =>
+// repos: the repositories with work that no commit holds. null: none. A push sends commits only, and Close keeps the folders.
+export const uncommittedText = (repos: readonly string[], close = false) =>
   repos.length
-    ? `${listText([...repos])} ${repos.length === 1 ? "has" : "have"} changes that are not committed. They stay out of the PR.`
+    ? `${listText([...repos])} ${repos.length === 1 ? "has" : "have"} changes that are not committed. They stay ${close ? "on this computer" : "out of the PR"}.`
     : null;
 const PUSHES: ReadonlySet<ActionKind> = new Set(["open-pr", "push", "push-post", "push-move"]);
 export const offersPush = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a && PUSHES.has(a.kind));
@@ -3019,7 +3019,8 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       };
     return withExtra(taskView(narrow, own));
   }
-  if (run && run.part === p.id) return withExtra(taskView(narrow, own));
+  // A message that waits behind the reason of another part does not run, so this part waits too (spec.md section 6.25.6).
+  if (run && run.part === p.id && !(b && unstarted(run))) return withExtra(taskView(narrow, own));
   switch (p.state) {
     case "planned": {
       const row = partRow(t, p, o);

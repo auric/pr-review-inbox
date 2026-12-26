@@ -614,7 +614,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     if (direct?.kind === "close") {
       const c = closeConfirm(t, { runner, forge: meta.forge.name });
       const go = () => send(direct, closed);
-      return c ? setConfirm({ ...c, run: go }) : go();
+      const folders = t.parts.filter((p) => !p.adopted && p.state !== "planned" && p.state !== "abandoned").map((p) => p.id);
+      return c ? setConfirm({ ...c, run: go, note: <UncommittedNote task={t.id} parts={folders} close /> }) : go();
     }
     if (direct) return send(direct);
     switch (kind) {
@@ -1186,7 +1187,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             )}
           </div>
         )}
-        {part && offersPush(view) && <UncommittedNote task={t.id} part={part.id} />}
+        {part && offersPush(view) && <UncommittedNote task={t.id} parts={[part.id]} />}
         {view.red && view.red.others.length > 0 && (
           <RedList
             rows={view.red.others}

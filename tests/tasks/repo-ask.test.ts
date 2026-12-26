@@ -873,10 +873,12 @@ describe("a request while the PR is open", () => {
       await s.loop.idle(s.task);
       expect([s.blocked(), s.t().state, s.loop.running(s.task)]).toEqual([null, "ready", false]);
     };
-    const sync = (state: string) => {
-      s.db
-        .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1)")
-        .run({ t: s.task });
+    // ends: the merge ends the task. Else an open checklist row keeps it open.
+    const sync = (state: string, ends = false) => {
+      if (!ends)
+        s.db
+          .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1)")
+          .run({ t: s.task });
       s.db.query("UPDATE pull_request SET state = $s WHERE id = $id").run({ id: pr, s: state });
       expect(syncParts(s.db, [pr])).toEqual([s.task]);
     };
@@ -940,6 +942,26 @@ describe("a request while the PR is open", () => {
     },
     SLOW,
   );
+
+  for (const [writes, left] of [
+    [[MORE], 1],
+    [[], 0],
+  ] as const)
+    test(
+      `a merge that ends the task while a question waits ${left ? "names the folder of the changes, once" : "gives no line when the folder has no change"}`,
+      async () => {
+        const { s, sync } = await stopped(reasons[0], [...writes]);
+        sync("MERGED", true);
+        expect(s.t().state).toBe("done");
+        for (let i = 0; i < 2; i++) {
+          s.loop.partsMoved(s.db, s.task);
+          await s.loop.idle(s.task);
+        }
+        expect(notes(s).filter((n) => n === LEFT_CHANGES)).toHaveLength(left);
+        expect(calls(s, "instruct")).toHaveLength(1);
+      },
+      SLOW,
+    );
 
   for (const accept of [true, false])
     test(
