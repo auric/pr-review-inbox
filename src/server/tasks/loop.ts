@@ -1171,6 +1171,8 @@ const Q = {
   open: "SELECT id, kind, item, state FROM task_step WHERE part = $part AND state IN ('waiting', 'running') ORDER BY id",
   // ps4-plan.md section 2.3: unpushed is task_part.pushed NULL with no pushed task_pr row of the part.
   pushedPr: "SELECT 1 FROM task_pr WHERE part = $part AND pushed IS NOT NULL LIMIT 1",
+  // AC-PRG118: a push of the part got no answer, in any of its repositories.
+  lostPush: "SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND json_extract(detail_json, '$.lost') = 1 LIMIT 1",
   // Skip and Start again: the reasons and the open loop questions of the part go. Start again also drops the old heads.
   clearPart: "UPDATE task_part SET blocked_json = NULL, updated_at = $now WHERE id = $id",
   dropAsks: `DELETE FROM task_question WHERE task = $task AND source = 'loop' AND answer_json IS NULL
@@ -5929,6 +5931,16 @@ export function createLoop(opts: LoopOptions) {
       if (!part) return { status: 404, error: "Part not found." };
       if (part.pushed !== null || db.query(Q.pushedPr).get({ part: partId }))
         return conflict(db, id, `${upper(partWord(t, part))} is on the server. It cannot start again.`);
+      // New commits would not hold the commits of that push, so no later push could go to the branch.
+      if (db.query(Q.lostPush).get({ part: partId })) {
+        const push = part.kind === "spec" ? '"Open the spec PR"' : '"Try again" or "Push and open"';
+        const first = t.state === "stopped" ? 'Click "Continue", then' : "Click";
+        return conflict(
+          db,
+          id,
+          `The app got no answer to its last push of ${partWord(t, part)}, so the commits can be on the server. It cannot start again. ${first} ${push} to push again.`,
+        );
+      }
       if (!partMachine.resolveState({ value: part.state, context: { gate: false, unpushed: true } }).can({ type: "RESTART" }))
         return conflict(db, id, `This part is ${PART_STATE_TEXT[part.state].toLowerCase()}.`);
       if (!partIdle(db, id, partId)) return conflict(db, id, HOLD_FIRST(partWord(t, part)));
@@ -5969,7 +5981,10 @@ export function createLoop(opts: LoopOptions) {
           const mark = db.transaction((): string | null => {
             const cur = taskRow(db, id) as TaskRow;
             if (cur.state !== "implementing" && cur.state !== "stopped") return TASK_STATE_TEXT[cur.state];
-            const unpushed = parts(db, id).find((p) => p.id === partId)?.pushed === null && !db.query(Q.pushedPr).get({ part: partId });
+            const unpushed =
+              parts(db, id).find((p) => p.id === partId)?.pushed === null &&
+              !db.query(Q.pushedPr).get({ part: partId }) &&
+              !db.query(Q.lostPush).get({ part: partId });
             const r = advancePart(db, { task: id, version: cur.version, part: partId }, { type: "RESTART" }, { unpushed }, now());
             if (r.status !== 200) return r.error;
             stopSends(db, id, partId, now());

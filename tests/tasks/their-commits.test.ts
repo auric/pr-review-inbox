@@ -181,6 +181,37 @@ test(
   SLOW,
 );
 
+for (const [name, moved] of [
+  ["when the base moved", true],
+  ["when the task base is still the head of the server", false],
+] as const)
+  test(
+    `AC-PRG97: a colleague who merges the base into the task branch shows as the merge and the own commits only, ${name}`,
+    async () => {
+      const s = await pushedTask();
+      const older = moved ? await remoteCommit(s.r, "main", { "base1.txt": "1\n" }, "Base 1") : s.base;
+      for (let i = 2; moved && i <= 8; i++) await remoteCommit(s.r, "main", { [`base${i}.txt`]: "1\n" }, `Base ${i}`);
+      const mergeOf = async (base: string) => {
+        const tip = await s.r.g(["rev-parse", `refs/heads/${BRANCH}`]);
+        const merge = await s.r.g(["commit-tree", `${tip}^{tree}`, "-p", tip, "-p", base, "-m", "Sync branch"]);
+        await s.r.g(["update-ref", `refs/heads/${BRANCH}`, merge]);
+      };
+      await remoteCommit(s.r, BRANCH, { "theirs.txt": "1\n" }, "Theirs");
+      const titles = async () => {
+        const t = (await theirs(s))[0];
+        return [t?.count, t?.newest.map((c) => c.title).sort()];
+      };
+      // An older base head than the one on the server now.
+      await mergeOf(older);
+      expect(await titles()).toEqual([2, ["Sync branch", "Theirs"]]);
+      if (!moved) return;
+      await mergeOf(await s.r.g(["rev-parse", "refs/heads/main"]));
+      expect(await titles()).toEqual([3, ["Sync branch", "Sync branch", "Theirs"]]);
+      expect(taskDto(s.db, s.t()).bases[0]?.newCommits).toBe(8);
+    },
+    SLOW,
+  );
+
 test(
   "one check sends one ls-remote and at most one fetch per repository, and a check with nothing new sends no fetch",
   async () => {

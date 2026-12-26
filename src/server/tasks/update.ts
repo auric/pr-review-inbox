@@ -113,12 +113,14 @@ export async function checkBase(
   for (const w of want) if ((await at(w.ref)) !== w.head) old.push(`+refs/heads/${w.branch}:${w.ref}`);
   if (old.length) await fetchInto(dataDir, r.project, r.repo, remote, old);
 
+  // A colleague can merge the base into the task branch, also an older head of it. Its commits are not the commits of the colleague.
+  const known = async () => [baseAt ? await at(baseAt) : r.baseCommit, ...own()];
   const none = {
     taskRepo: r.row.id,
     branch: r.base,
     newCommits: 0,
     newHead: null,
-    theirs: r.theirs && theirsAt ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, await at(theirsAt), own()) : null,
+    theirs: r.theirs && theirsAt ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, await at(theirsAt), await known()) : null,
   };
   if (!baseAt) return { ...none, fetched: base ?? null };
   const fetched = await at(baseAt);
@@ -127,7 +129,7 @@ export async function checkBase(
   return { ...none, newCommits: n, newHead: fetched, fetched };
 }
 
-// AC-PRG97: the commits of theirs that neither head nor a commit of own holds. null: none, or theirs does not hold the pushed commit,
+// AC-PRG97: the commits of theirs that neither head nor a commit of known holds. null: none, or theirs does not hold the pushed commit,
 // because somebody rewrote the branch.
 async function theirCommits(
   dataDir: string,
@@ -135,11 +137,11 @@ async function theirCommits(
   head: string,
   pushed: string,
   theirs: string,
-  own: string[],
+  known: string[],
 ): Promise<TheirCommitsDto | null> {
   if (!(await isAncestor(dataDir, cache, pushed, theirs))) return null;
   // git-rev-list(1), --ignore-missing: a sent commit of another repository, or one that git pruned, is not in this cache.
-  const range = ["--ignore-missing", theirs, "--not", head, ...own.filter((c) => HASH.test(c))];
+  const range = ["--ignore-missing", theirs, "--not", head, ...known.filter((c) => HASH.test(c))];
   const count = Number((await cacheGit(dataDir, cache, ["rev-list", "--count", ...range])).trim());
   if (!count) return null;
   const f = (await cacheGit(dataDir, cache, ["log", "-z", `--max-count=${NEWEST}`, "--format=%H%x00%an%x00%s", ...range])).split("\0");

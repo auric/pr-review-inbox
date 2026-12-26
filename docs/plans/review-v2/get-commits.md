@@ -40,6 +40,7 @@ The offer needs three facts: P exists, L holds P, and S is not P. Without them, 
 - **One command.** `git merge --ff --no-verify -m <text> S` covers the first two actions. `mergeInto` has a fixed `--no-ff`, so it needs one flag.
 - **Lease.** After the merge, `pushed` becomes S. The next push is a fast-forward with S as its lease, so no force is necessary. "Continue on `<branch>`" already sets `pushed` this way.
 - **Base commit.** A colleague can merge the base into the branch. The base commit then moves to the merge base of the new head and the fetched base head. It moves only when that commit holds the old base commit. Otherwise the line count and the own review would include base commits.
+- **Base commits are not their commits.** The base check leaves out each commit that the fetched base head holds, or the base commit when the base did not move. This covers a colleague who merged an older base head. When only base commits are left, there is no offer: "Update from `<base>`" brings them.
 - **Rewritten branch.** A merge brings back commits that the colleague removed. A rebase breaks on update merges. The app cannot know which result the user wants, so it refuses.
 
 ## 2. Reuse, first version, and later
@@ -147,7 +148,7 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 
 | Criterion | Text | Package |
 |---|---|---|
-| AC-PRG97 | S holds P, and L does not hold S. The task then has the count, authors, and titles of `L..S` per repository. | GC1, built |
+| AC-PRG97 | S holds P, and L does not hold S. The task then has the count, authors, and titles of `L..S` per repository, without the commits that the app sent or that the base holds. | GC1, built |
 | AC-PRG98 | The app offers nothing when S is P, when L holds S, when L does not hold P, or when nothing was pushed. | GC1, built |
 | AC-PRG99 | The server is ahead. The head becomes S, no merge commit exists, and nothing waits for a push. | GC2, open |
 | AC-PRG100 | Both have commits. One merge commit holds both heads. The next push is a fast-forward with lease S. | GC2, open |

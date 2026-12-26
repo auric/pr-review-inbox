@@ -64,6 +64,8 @@ const spyGit = () => {
   return { calls, restore: () => ((Bun as { spawn: unknown }).spawn = spawn) };
 };
 
+const OPTS = { runner: "Claude", forge: "Bitbucket", now: 1 };
+
 // The rows of every changed repository with their reviewers.
 const allRows = (t: TaskDto) => t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] as string[] }));
 
@@ -750,6 +752,34 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
   );
 
   test(
+    "AC-PRG118: Start this part again is refused after a push without an answer, and the button of the reason goes on",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const back = failPush(true, true);
+      await click(["lib"]).finally(back);
+      const sent = await remoteHead(s.m.lib.remote, s.m.lib.env);
+      const [heads, flow] = [dto(s).prs.map((x) => x.head), s.flow()];
+      const restart = () => s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version });
+      const error = (go: string) =>
+        `The app got no answer to its last push of part 1, so the commits can be on the server. It cannot start again. ${go} "Try again" or "Push and open" to push again.`;
+      expect(await restart()).toMatchObject({ status: 409, error: error("Click") });
+      expect([dto(s).prs.map((x) => x.head), s.flow()]).toEqual([heads, flow]);
+      expect(taskView(dto(s), OPTS).primary?.label).toBe("Try again for PROJ/lib");
+      s.loop.stop(s.db, s.task, { version: s.t().version });
+      await s.loop.idle(s.task);
+      expect(await restart()).toMatchObject({ status: 409, error: error('Click "Continue", then') });
+      expect(taskView(dto(s), OPTS).primary?.label).toBe("Continue");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect((await click(["lib"])).status).toBe(202);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ state: "pr_open", pushed: sent, head: sent });
+      expect(await restart()).toMatchObject({ status: 409, error: "Part 1 is on the server. It cannot start again." });
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG121: the branch does not come back when a push without an answer reached the server and a colleague merged and deleted it",
     async () => {
       const s = await multiTask({ forge: true });
@@ -928,7 +958,6 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
 });
 
 describe("a repository that changes for the first time after the main PR opened (add-repo.md, WAR-4)", () => {
-  const OPTS = { runner: "Claude", forge: "Bitbucket", now: 1 };
   const openAll = async (s: S, op: ReturnType<typeof opener>["op"]) => {
     const t = dto(s);
     expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) })).status).toBe(202);
