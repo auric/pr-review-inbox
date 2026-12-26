@@ -7,10 +7,11 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { insertStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
-import { shownView } from "../../src/web/tasks/model";
-import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, write } from "./update-fixture";
+import { commitStep, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { sendOf, shownView } from "../../src/web/tasks/model";
+import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/update", "tasks/worktree"])
   console.log(`update-files.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -25,8 +26,25 @@ const update = async (s: S) => {
   return s.steps().findLast((x) => x.kind === "update");
 };
 const undo = async (s: S) => (await s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version })).status;
-const detail = (s: S) =>
-  shownView(taskDto(s.db, s.t()), s.part().id, { runner: "Claude", forge: "Bitbucket", tracker: "Jira", now: 1 }).view.detail ?? "";
+const page = (s: S) => shownView(taskDto(s.db, s.t()), s.part().id, { runner: "Claude", forge: "Bitbucket", tracker: "Jira", now: 1 }).view;
+const detail = (s: S) => page(s).detail ?? "";
+// A click on a button that the page shows now.
+async function click(s: S, label: string) {
+  const v = page(s);
+  const all = [v.primary, ...v.more].flatMap((a) => a ?? []);
+  const of = all.find((a) => a.label === label);
+  expect(all.map((a) => a.label)).toContain(label);
+  const act = of && sendOf(of.kind, s.part().id);
+  const version = s.t().version;
+  const r =
+    act?.kind === "stop"
+      ? s.loop.stop(s.db, s.task, { version })
+      : act?.kind === "resume"
+        ? s.loop.resume(s.db, s.task, { version, option: act.option, part: act.part })
+        : null;
+  expect([label, r && (r.status === 200 || r.status === 202)]).toEqual([label, true]);
+  await s.loop.idle(s.task);
+}
 const read = (w: Worktree, p: string) => (existsSync(join(w.repo, p)) ? readFileSync(join(w.repo, p), "utf8") : null);
 // Runs the command of the page as a user whose git changes line ends. Returns the patch files of the sentences.
 const COMMAND = /git -C "([^"]+)" -c core\.autocrlf=false apply --whitespace=nowarn "([^"]+)" brings them back\./g;
@@ -138,6 +156,67 @@ test(
   SLOW,
 );
 
+test(
+  "a git repository of its own that a check made moves to the patches folder before the update, its Undo, and its abort remove it",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    // Makes the repository <folder>/nested with one commit, when it is absent.
+    const nest = join(s.root, "nest.ts");
+    writeFileSync(
+      nest,
+      `import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = join(process.argv[2], "nested");
+if (!existsSync(dir)) {
+  mkdirSync(dir);
+  writeFileSync(join(dir, "a.txt"), "from the check\\n");
+  const id = ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"];
+  for (const a of [["init", "-q"], ["add", "a.txt"], [...id, "commit", "-q", "-m", "made"]])
+    if (Bun.spawnSync(["git", "-C", dir, ...a]).exitCode !== 0) process.exit(1);
+}
+`,
+    );
+    const check = join(s.root, "check.ts");
+    const run = `if (Bun.spawnSync([process.execPath, ${JSON.stringify(nest)}, "."]).exitCode !== 0) process.exit(1);`;
+    writeFileSync(check, `${readFileSync(check, "utf8").replace("process.exit(ok", () => `${run}\nprocess.exit(ok`)}`);
+    await remoteCommit(s.r, "main", { "src/first.ts": "export const first = 1;\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    expect((await status(w)).map((e) => e.path)).toEqual(["nested/"]);
+    // The newest sentence on the folder, which the page shows, and the file in the moved folder.
+    const moved = () => {
+      const text =
+        s
+          .steps()
+          .findLast((x) => x.kind === "update")
+          ?.detail.aside.at(-1) ?? "";
+      expect(detail(s)).toContain(text);
+      const to = /^The app moved nested\/ to (\S+) in the patches folder, because it is a git repository of its own\.$/.exec(text);
+      const dir = join(w.dir, "..", "patches", to?.[1] ?? "none", "nested");
+      return [existsSync(join(dir, ".git")), existsSync(join(dir, "a.txt")) && readFileSync(join(dir, "a.txt"), "utf8")];
+    };
+
+    await write(w, { "nested/a.txt": "my edit\n" });
+    await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    expect(moved()).toEqual([true, "my edit\n"]);
+
+    // The checks of the update made the folder again.
+    await write(w, { "nested/a.txt": "after the update\n" });
+    expect(await undo(s)).toBe(200);
+    expect(moved()).toEqual([true, "after the update\n"]);
+
+    const resolved = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const base = 'base';\n" };
+    const bash = [{ command: "make", run: [[process.execPath, nest, "repo"]] }];
+    s.scenario({ "implement:resolve": [{ writes: [resolved], bash }] });
+    await remoteCommit(s.r, "main", { "src/feature.ts": "export const feature = 'base';\n" });
+    expect((await update(s))?.detail.update?.result).toBe("aborted");
+    expect(await status(w)).toEqual([]);
+    expect(moved()).toEqual([true, "from the check\n"]);
+  },
+  SLOW,
+);
+
 for (const pushed of [false, true])
   test(
     `the update stops before it replaces a file that git ignores: ${pushed ? "merge" : "rebase"}`,
@@ -202,3 +281,53 @@ test(
   },
   SLOW,
 );
+
+// The text of a stopped update names only buttons that the page has in that state, and they bring the next update to its end.
+for (const [state, kind, next, clicks] of [
+  [
+    "implementing",
+    "test",
+    'Click "Stop" in More, then "Continue", then "Run the checks again" in More.',
+    ["Stop", "Continue", "Run the checks again"],
+  ],
+  ["ready", "test", 'Click "Leave it" in More, then "Run the checks again" in More.', ["Leave it", "Run the checks again"]],
+  [
+    "implementing",
+    "setup",
+    'Click "Stop" in More, then "Continue", then "Run setup again" in More.',
+    ["Stop", "Continue", "Run setup again"],
+  ],
+  [
+    "ready",
+    null,
+    'Click "Leave it" in More, then add a check command with "Commands of this task" in More, then click "Run the checks again" in More.',
+    ["Leave it", "Commands of this task", "Run the checks again"],
+  ],
+] as const)
+  test(
+    `a stopped update names the buttons that the page has: ${state}, ${kind ?? "no"} command`,
+    async () => {
+      const s = await multiTask({ other: "late" });
+      const commands = [{ id: "c", name: "c", kind: kind ?? "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 }];
+      const list = JSON.stringify(kind ? commands : []);
+      s.db.query("UPDATE task SET state = $state, commands_json = $list").run({ state, list });
+      insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "ok" });
+      const other = (await s.tree("other")).wt as Worktree;
+      await write(other, { "other.c": "int other = 9;\n" });
+      const head = await commitStep(other, "by hand", WHO, ["other.c"]);
+      await remoteCommit(s.m.app, "main", { "README.md": "new readme\n" });
+      expect((await update(s))?.state).toBe("failed");
+      expect(page(s).status).toBe(
+        `The update from main stopped: other has a commit that the task does not have yet. ${next} Then update again. The branch is as it was.`,
+      );
+      for (const label of clicks)
+        if (label === "Commands of this task") {
+          expect(page(s).more.map((a) => a.label)).toContain(label);
+          const r = s.loop.saveCommands(s.db, s.task, { version: s.t().version, commands: commands as never, defaults: false });
+          expect(r.status).toBe(200);
+        } else await click(s, label);
+      expect([(await update(s))?.detail.update?.result, s.t().state, s.blocked()]).toEqual(["green", state, null]);
+      expect(await headOf(other)).toBe(head as string);
+    },
+    SLOW,
+  );

@@ -2311,15 +2311,17 @@ export function createLoop(opts: LoopOptions) {
       throw withCopies(e, c.moved);
     });
     const own = made.files.map((f) => madeNote(f.patch));
-    const aside = [...c.files.filter((f) => !cut.has(f.wt)).map((f) => backNote(f.wt, f.patch)), ...own, ...c.moved];
-    return { patch: c.patch, work: c.work, moved: [] as string[], aside, notes: [...copyNotes(c), ...own] };
+    const aside = [...c.files.filter((f) => !cut.has(f.wt)).map((f) => backNote(f.wt, f.patch)), ...own, ...c.moved, ...made.moved];
+    return { patch: c.patch, work: c.work, moved: [] as string[], aside, notes: [...copyNotes(c), ...own, ...made.moved] };
   }
   // The app files that hold what a command wrote. The made mark proves it. An app file that is not in this set can hold an edit of the user.
+  // contentHash does not read a folder or a link ("other"), so the mark proves nothing for them.
   async function asMade(db: Database, part: number, trees: readonly RepoTree[]): Promise<Set<string>> {
     const main = trees[0]?.wt as Worktree;
     const { at, changed } = readMadeMark(main);
     const now = await seen(trees);
-    return new Set([...appFileSet(db, part, main)].filter((p) => at[p] !== undefined && at[p] === now.get(p)?.h && !changed.includes(p)));
+    const same = (p: string) => at[p] !== undefined && at[p] !== "other" && at[p] === now.get(p)?.h;
+    return new Set([...appFileSet(db, part, main)].filter((p) => same(p) && !changed.includes(p)));
   }
   // The end of the commands. changed: rewrittenFiles from before them.
   async function markMade(c: Ctx, changed: readonly string[]) {
@@ -4887,8 +4889,9 @@ export function createLoop(opts: LoopOptions) {
       // A merged submodule takes no update, but it keeps its commit and its pointer until the pointer move.
       const merged = db.query(Q.mergedSubs).all({ part: part.id }) as { task_repo: number; pin: number }[];
       const pins = merged.filter((x) => x.pin);
-      // Point answers 409 while the reason of the stopped update waits.
-      const then = `Click "Leave it" in More, then "Point ${t.project}/${t.repo} at the merged commit". Then update again`;
+      // Point and "Run the checks again" answer 409 while the reason of the stopped update waits. leaveReason works in ready only.
+      const clear = t.state === "ready" ? '"Leave it" in More' : '"Stop" in More, then "Continue"';
+      const then = `Click ${clear}, then "Point ${t.project}/${t.repo} at the merged commit". Then update again`;
       const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
       const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
@@ -4905,10 +4908,19 @@ export function createLoop(opts: LoopOptions) {
       patchStep(db, row, { update: updateDetail.parse({ repos: [], preHeads: pre }), foreign: await foreignRepos(db, part.id, c.trees) });
       // followGitlinks resets a submodule that the rows do not list as changed, so a commit that no row holds stops the update.
       const lost = (await unrecorded(db, part.id, c.trees)).find((x) => x.row.role !== "main" && !changedIds.has(x.row.id));
-      if (lost)
+      if (lost) {
+        // checksAgainOf needs a check command, and setupAgainOf needs a setup command. Both end with the commit step (AC-PRG45).
+        const kinds = taskCommands(db, id).map((x) => x.kind);
+        const checks = '"Run the checks again" in More';
+        const record = kinds.some((k) => CHECK_KINDS.includes(k))
+          ? checks
+          : kinds.length
+            ? '"Run setup again" in More'
+            : `add a check command with "Commands of this task" in More, then click ${checks}`;
         throw new UpdateAbort(
-          `${lost.full} has a commit that the task does not have yet. Click "Leave it" in More, then "Run the checks again" in More. Then update again`,
+          `${lost.full} has a commit that the task does not have yet. Click ${clear}, then ${record}. Then update again`,
         );
+      }
       // part-session.md section 2.13: the resolve runs fork the part session only when its guard holds now. A conflict stop moves HEAD.
       let joined = review.sessionGates.resolve && (await sessionOf(c, "resolve", false)).why === null;
       // Step 2: the fetched head of each base. A PR that Bitbucket reports with conflicts takes the update too.
@@ -4995,13 +5007,17 @@ export function createLoop(opts: LoopOptions) {
                 if (!kid?.wt)
                   throw new UpdateAbort(`The update changes ${tree.full ? `${tree.full}/${g}` : g}, which the task cannot edit`);
                 const parent = { wt, name: repoName(r), base: r.base, newBaseHead: at.newBaseHead };
+                const head = await target(kid);
+                const isMerged = mergedKids.includes(kid);
+                // pointerFor takes the commit of the base only when it holds the head of the merged submodule.
+                const join = `In ${repoName(kid.row)}, merge that commit with commit ${head.slice(0, 12)}, and point ${g} in ${r.base} of ${parent.name} at the merge. Then update again`;
                 const sub = {
                   path: g,
                   name: repoName(kid.row),
                   cache: kid.wt.cache,
-                  head: await target(kid),
-                  merged: mergedKids.includes(kid),
-                  next: pins.some((x) => x.task_repo === kid.row.id) ? then : "",
+                  head,
+                  merged: isMerged,
+                  next: pins.some((x) => x.task_repo === kid.row.id) ? then : isMerged ? join : "",
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
               }

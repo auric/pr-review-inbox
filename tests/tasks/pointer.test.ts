@@ -1358,7 +1358,8 @@ describe("The code PR rows follow their PRs (spec.md section 6.16.8)", () => {
   );
 });
 
-const STOP = `points lib at a commit that the PROJ/lib task branch does not contain. Click "Leave it" in More, then "${POINT}". Then update again. The branch is as it was.`;
+const APART = "points lib at a commit that the PROJ/lib task branch does not contain.";
+const STOP = (clear = '"Leave it" in More') => `${APART} Click ${clear}, then "${POINT}". Then update again. The branch is as it was.`;
 
 describe("Update from the base after the submodule PR merged (spec.md section 6.18.3)", () => {
   // The lib PR merged, and develop of app points at a commit of lib main. later: a commit after the merge commit. mode rebase: app was
@@ -1437,10 +1438,16 @@ describe("Update from the base after the submodule PR merged (spec.md section 6.
       async () => {
         const { s, op, own, to, update, heads } = await moved({ mode, squash: true, fetched: true });
         const pre = s.part().head;
+        // Another part of the task still builds.
+        const builds = mode === "rebase";
+        if (builds) s.db.query("UPDATE task SET state = 'implementing'").run();
         expect((await update())?.result).toBe("aborted");
-        expect(s.blocked()?.text).toEndWith(STOP);
+        expect(s.blocked()?.text).toEndWith(STOP(builds ? '"Stop" in More, then "Continue"' : undefined));
         expect([s.part().head, ...(await heads())]).toEqual([pre, own, own]);
-        s.db.query("UPDATE task SET blocked_json = NULL").run();
+        const v = () => ({ version: s.t().version });
+        if (builds) expect(s.loop.stop(s.db, s.task, v()).status).toBe(200);
+        expect(s.loop.resume(s.db, s.task, { ...v(), ...(!builds && { option: "leave" as const }) }).status).toBe(200);
+        await s.loop.idle(s.task);
         expect(primaryOf(s)).toBe(POINT);
         const row = rowOf(dto(s), "lib");
         expect((await op.pointer(s.db, s.task, row.id as number, { version: s.t().version })).status).toBe(202);
@@ -1450,6 +1457,28 @@ describe("Update from the base after the submodule PR merged (spec.md section 6.
       },
       SLOW,
     );
+
+  test(
+    "after the pointer move, a base that points at a side branch stops the update, and the text says which merge ends that",
+    async () => {
+      const { s, merge, update, heads } = await moved({ mode: "merge", clicked: true, squash: true });
+      const g = (args: string[]) => git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env }).then((x) => x.trim());
+      await g(["update-ref", "refs/heads/side", s.m.lib.base]);
+      const side = await remoteCommit(s.m.lib, "side", { "side.c": "int side;\n" });
+      await remoteCommit(s.m.app, "develop", { lib: { gitlink: side } });
+      const pre = s.part().head;
+      const text = `The update from develop stopped: The new develop of PROJ/app ${APART} In PROJ/lib, merge that commit with commit ${merge.slice(0, 12)}, and point lib in develop of PROJ/app at the merge. Then update again. The branch is as it was.`;
+      expect((await update())?.result).toBe("aborted");
+      expect([s.blocked()?.text, s.part().head, ...(await heads())]).toEqual([text, pre, merge, merge]);
+      const tree = await g(["merge-tree", "--write-tree", merge, side]);
+      const both = await g(["commit-tree", tree, "-p", merge, "-p", side, "-m", "both"]);
+      await g(["update-ref", "refs/heads/main", both]);
+      await remoteCommit(s.m.app, "develop", { lib: { gitlink: both } });
+      expect((await update())?.result).toBe("green");
+      expect(await heads()).toEqual([both, both]);
+    },
+    SLOW,
+  );
 
   test(
     "after the pointer move, an update that takes a newer pointer has Undo, and Undo gives the pointer and the submodule back",
@@ -1488,7 +1517,7 @@ describe("Update from the base after the submodule PR merged (spec.md section 6.
       writeFileSync(join(lib.repo, "lib.c"), "int lib = 9;\n");
       const mine = (await commitStep(lib, "by hand", WHO, ["lib.c"])) as string;
       expect((await update())?.result).toBe("aborted");
-      expect(s.blocked()?.text).toEndWith(STOP);
+      expect(s.blocked()?.text).toEndWith(STOP());
       expect(await heads()).toEqual([own, mine]);
       s.db.query("UPDATE task SET blocked_json = NULL").run();
       await git(["-C", lib.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "merge", "-q", "-m", "by hand", to], {
@@ -1510,7 +1539,7 @@ describe("Update from the base after the submodule PR merged (spec.md section 6.
       const side = await remoteCommit(s.m.lib, "release", { "side.c": "int side;\n" });
       await remoteCommit(s.m.app, "develop", { lib: { gitlink: side } });
       expect((await update())?.result).toBe("aborted");
-      expect(s.blocked()?.text).toEndWith(STOP);
+      expect(s.blocked()?.text).toEndWith(STOP());
       expect(await heads()).toEqual([own, merge]);
     },
     SLOW,

@@ -1056,6 +1056,8 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
       more: ["Go to the PR", "Leave it"],
       screen: "pr",
     });
+    // The server takes Leave it in ready only. Stop, then Continue, clears the reason while the task builds.
+    expect(shape(view({ ...rows.updateStopped, state: "implementing" })).more).toEqual(["Go to the PR", "Stop"]);
   });
 
   test("instruct running: Claude works on your instructions, with the part when the task has more; Stop only", () => {
@@ -3397,13 +3399,12 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     expect(got).toEqual(Object.keys(REASON_EXITS).map((key) => [key, true]));
   });
 
-  test("AC-B366: each seeded row has at most one primary, no primary also in More, and Stop except for update", () => {
+  test("AC-B366: each seeded row has at most one primary, no primary also in More, and Stop", () => {
     for (const key of Object.keys(REASON_EXITS)) {
       const v = seeded(key);
       expect([key, v.more.some((a) => a.kind === v.primary?.kind)]).toEqual([key, false]);
-      // ps5-plan.md D8: Stop stays for every reason but update.
       const stop = v.primary?.kind === "stop" || v.more.some((a) => a.kind === "stop");
-      expect([key, stop]).toEqual([key, key !== "update"]);
+      expect([key, stop]).toEqual([key, true]);
     }
   });
 

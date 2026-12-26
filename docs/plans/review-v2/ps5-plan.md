@@ -45,7 +45,7 @@ PS5 builds the web side of the part session and repairs the test data that PS3 b
 - D5. New StepDetail fields, no SQL: `ticked: string[]` on build, fix, and instruct run rows and on commit rows; `tries: {n, of} | null` on fix rows (checks: tries+1 of "Test-fix tries"; review: rounds+1 of REVIEW_FIX_TRIES). The live tick read per Edit event stays deferred.
 - D6. TaskRowDto.progress gets `held: number`. rowStatus shows "On hold" (needsYou false) when blocked is null and held > 0, and "Resumes after the usage limit" (needsYou false) for usage with armed true.
 - D7. Labels: leave is "Leave it". Disarm is "Cancel the resume". The usage primary is "Resume at <time>", else "Resume". The critic row in the Log is "Quick review".
-- D8. Stop stays in More for held and red/update. Rule 9.4 ("Stop for every reason except update") wins over shorter REASON_EXITS lists.
+- D8. Stop stays in More for held and red/update. Rule 9.4 ("Stop for every reason except update") wins over shorter REASON_EXITS lists. Since 2026-12-26, update has Stop in implementing too (part-session.md section 9.4).
 - D9. The web keys every row on kind, cause, armed, and resumeAt, never on `b.text`. It shows `b.text` for the server reason rows, and builds its own text for the usage, held, and working rows.
 
 ## 3. View rows and texts

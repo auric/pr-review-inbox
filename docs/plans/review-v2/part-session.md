@@ -1361,7 +1361,7 @@ stateDiagram-v2
 | denied_path/git_state | implement.ts:1039 | I, R | yes | CONTINUE | See why; Stop; R: leave | a fresh session run; files that pass the path check stay (section 3 item 3) |
 | denied_path/commit | loop.ts:1247 | I, R | no | CONTINUE | See why; Stop | the gate runs again. Not verified: a check that writes the files again gives the same reason |
 | preflight | preflight.ts:41; loop.ts:1629-1632, :1859-1862; pr.ts:453, :673 | I, R | no | CONTINUE ("Try again") | PICK_BASE when base is set; Stop | the pre-flight runs again |
-| update | loop.ts:2447 | I, R | no | CONTINUE | Go to the PR or Show the diff; R: leave | the update runs again |
+| update | loop.ts:2447 | I, R | no | CONTINUE | Go to the PR or Show the diff; I: Stop; R: leave | the update runs again |
 | error/run | today STOP (implement.ts:1041-1042; loop.ts:1026-1034, :1446) | I, R | yes | CONTINUE | Start this part again; See why; Stop; R: leave | the cut run runs again: resume when the guard holds, else fresh (2.2) |
 | error/app | loop.ts:747, :1228, :1379, :1730-1733; implement.ts:884-890, :902-908, :1059-1067 | I, R | no | CONTINUE | Stop | the loop runs again after the user fixed the cause |
 | error/lower_repo | loop.ts:1605-1612 | I | no | WAIT_MERGE | Stop | the scheduler runs again; the reason comes back while the lower PR is open |
@@ -1380,7 +1380,7 @@ stateDiagram-v2
 | stuck/turns, stuck/time (new) | PS3, second cut | I, R | yes | CONTINUE | same | one more continuation run |
 | unfinished (new) | PS3, done false; with open tasks only after the automatic continues (RUN_OPEN) | I, R | yes | CONTINUE | same | resumes the session with "Go on with the open tasks." The new driver counts its automatic continues from 0. |
 
-Every reason has a primary exit. Stop is also an exit for every reason except update, which has leave in ready.
+Every reason has a primary exit. Stop is also an exit for every reason. The reason update has it in implementing only, because leave works in ready only (spec.md section 6.18.4).
 
 **Usage rules.**
 

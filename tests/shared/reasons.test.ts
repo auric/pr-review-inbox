@@ -98,9 +98,9 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     expect([ok({ option: "repair", part: 2 }), ok({ option: "repair" })]).toEqual([true, false]);
   });
 
-  test("Stop is an exit of every reason but the update reasons and held; a driver takes the primary exit only of slot and armed usage", () => {
+  test("Stop is an exit of every reason but red/update and held; a driver takes the primary exit only of slot and armed usage", () => {
     const stops = entries.filter(([, x]) => [x.primary, ...x.other].some((e) => "route" in e && e.route === "POST /tasks/:id/stop"));
-    expect(entries.map(([k]) => k).filter((k) => !stops.some(([s]) => s === k))).toEqual(["red/update", "update", "held"]);
+    expect(entries.map(([k]) => k).filter((k) => !stops.some(([s]) => s === k))).toEqual(["red/update", "held"]);
     expect(entries.filter(([, x]) => "app" in x.primary).map(([k]) => k)).toEqual(["slot", "usage/armed"]);
   });
 });

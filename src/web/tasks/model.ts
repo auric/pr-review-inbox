@@ -1608,10 +1608,11 @@ export function taskView(
             }
           : blocked(null, [STOP]);
       case "update":
-        // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." REASON_EXITS: no Stop.
+        // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." Stop, then Continue, clears the
+        // reason in implementing, where leaveReason answers 409.
         return blocked(
           { kind: "update", label: "Try again" },
-          [...(hasPr ? [goPr] : [{ kind: "show-diff", label: "Show the diff" } as const]), ...leave],
+          [...(hasPr ? [goPr] : [{ kind: "show-diff", label: "Show the diff" } as const]), ...(leave.length ? leave : [STOP])],
           hasPr ? "pr" : "build",
         );
       default:

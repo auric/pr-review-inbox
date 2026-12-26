@@ -531,12 +531,15 @@ How the update works:
 - It moves your files that are not committed into a patch first. A line under the buttons names the repositories with such files before you click.
 - After the update, the view shows the path of the patch and the command that brings the files back. When git says that the patch does not apply, add `--3way` to the command.
 - Your edits of files that a setup or check command wrote go into a patch of their own.
+- A git repository of its own in the folder moves to the patches folder. The view names its new place.
 - When the new commits add a file with the name of a file that git ignores, the update stops. The text names the files and the folder.
 - When a conflict marker stays, or Claude cannot resolve a file, the update stops and says "The branch is as it was." with "Try again".
+- To go on without the update, click "Leave it" in More. While the task still builds, click "Stop" in More, then "Continue".
 - When your tests fail after the update, "Undo the update" in More puts the branch back.
 - A failed update puts every repository of the task back at its commit before the update.
 - When an update moves a submodule that has a commit of you, the app keeps that commit. The Log tab names where.
 - When you committed another submodule commit by hand in the main repository, and the submodule folder does not hold it, the update stops first. The text says what to do.
+- When the base branch points a merged submodule at a commit of another branch, the app cannot join the two. The text names the merge that you make in the submodule.
 - The update pushes nothing.
 
 ![The change is ready, the base branch has a new commit, and the Tell Claude box waits under Update from the base](../screenshots/task-update.webp)

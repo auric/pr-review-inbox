@@ -492,7 +492,7 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
       await remoteCommit(s.m.app, "main", { "README.md": "new readme\n" });
       expect((await update(s)).status).toBe(202);
       expect(s.blocked()?.text).toContain(
-        'other has a commit that the task does not have yet. Click "Leave it" in More, then "Run the checks again" in More. Then update again',
+        'other has a commit that the task does not have yet. Click "Stop" in More, then "Continue", then "Run the checks again" in More. Then update again',
       );
       expect(await headOf(other)).toBe(head);
     },

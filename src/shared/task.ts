@@ -665,10 +665,14 @@ export const REASON_EXITS = {
   "denied_path/git_state": PATH,
   "denied_path/commit": { primary: CONTINUE, other: [SEE_WHY, STOP] },
   preflight: { primary: exit("Try again", "POST /tasks/:id/resume"), other: [exit("Pick a base branch", "PUT /tasks/:id/base"), STOP] },
-  // No Stop: ready offers leave.
   update: {
     primary: CONTINUE,
-    other: [exit("Go to the PR", "GET /tasks/:id"), exit("Show the diff", "GET /tasks/:id/parts/:part/diff"), LEAVE],
+    other: [
+      exit("Go to the PR", "GET /tasks/:id"),
+      exit("Show the diff", "GET /tasks/:id/parts/:part/diff"),
+      exit("Stop (implementing only)", "POST /tasks/:id/stop"),
+      LEAVE,
+    ],
   },
   "error/run": RUN_ENDS,
   "error/app": PLAIN,
