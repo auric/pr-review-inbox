@@ -654,6 +654,14 @@ export function readMadeMark(wt: Worktree): MadeMark {
     return { at: {}, changed: [] };
   }
 }
+// The content of a path for MadeMark.at. "gone": no file. "other": a folder or a link.
+export function contentHash(file: string): string {
+  try {
+    return lstatSync(file).isFile() ? Bun.hash(readFileSync(file)).toString(36) : "other";
+  } catch {
+    return "gone";
+  }
+}
 export const writeMadeMark = (wt: Worktree, mark: MadeMark) => writeFileSync(madeMark(wt), JSON.stringify(mark));
 
 // sha256 of the setup commands in run order, argv and timeout of each (spec.md section 6.7). A changed list runs setup again.
@@ -889,8 +897,8 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
 // a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone, or when setup changed a tracked path,
 // because the reset restores it. A mark without files, and an empty list that is not complete, go when the clean removed any path.
 // git status clears the skip-worktree bit of a hidden file that is present (git 2.37, sparse.expectFilesOutsideOfPatterns), so
-// `sparse-checkout reapply` hides those paths again. keep: these untracked paths stay, and the caller checks that last has none of them.
-export async function resetWorktree(wt: Worktree, last: string, links: string[] = [], keep?: ReadonlySet<string>) {
+// `sparse-checkout reapply` hides those paths again. keep: true for an untracked path that stays. The caller checks that last has none of them.
+export async function resetWorktree(wt: Worktree, last: string, links: string[] = [], keep?: (path: string) => boolean) {
   if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
   for (const l of links) {
     const p = join(wt.repo, l);
@@ -903,7 +911,7 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
   let removed = false;
   if (keep)
     for (const e of await status(wt)) {
-      if (e.xy !== "??" || keep.has(e.path)) continue;
+      if (e.xy !== "??" || keep(e.path)) continue;
       await removeUnder(wt.repo, e.path);
       removed = true;
     }

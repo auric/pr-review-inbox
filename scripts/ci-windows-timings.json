@@ -41,7 +41,7 @@
     "tests/review/twice.test.ts": 64000,
     "tests/review/rereview.test.ts": 98000,
     "tests/review/ask.test.ts": 50000,
-    "tests/tasks/pointer.test.ts": 600000,
+    "tests/tasks/pointer.test.ts": 960000,
     "tests/review/delegate.test.ts": 34000,
     "tests/eval/seed-runs.test.ts": 38000,
     "tests/tasks/subparts.test.ts": 39000,

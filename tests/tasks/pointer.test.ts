@@ -7,17 +7,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
 import { createPrOpener, strayText } from "../../src/server/tasks/pr";
-import { taskDto } from "../../src/server/tasks/tasks";
+import { OPENING, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep, gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
-import { BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, WHO } from "./update-fixture";
+import { BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until, WHO } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "tasks/repos", "sync/engine", "bitbucket/provider"])
   console.log(`pointer.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -349,6 +350,257 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
     SLOW,
   );
 
+  const patchesOf = async (s: S) => {
+    const dir = join(dirname((await s.wt()).dir), "patches");
+    return existsSync(dir) ? readdirSync(dir).map((f) => ({ f, text: readFileSync(join(dir, f), "utf8") })) : [];
+  };
+  const pointerNotes = (s: S) => s.steps().findLast((x) => x.item === "pointer")?.detail.notes ?? [];
+
+  test(
+    "AC-PRG67: a file that a command made and that something changed later goes to a patch before the move, and the step names it",
+    async () => {
+      const { s, wt, click, put, text, done } = await clicked();
+      put("lib/lib.c", "int lib = 3; // mine\n");
+      put("lib/report.cfg", "mine\n");
+      put("lib/same.cfg", "of the check\n");
+      const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+      endStep(s.db, check, "ok", { made: ["lib/lib.c"], madeNew: ["lib/report.cfg", "lib/same.cfg"] });
+      // The mark of the commands (loop.ts markMade): report.cfg had another content then.
+      const hash = (x: string) => Bun.hash(x).toString(36);
+      const at = { "lib/report.cfg": hash("of the check\n"), "lib/same.cfg": hash("of the check\n") };
+      writeFileSync(join(wt.admin, "rl-made"), JSON.stringify({ at, changed: [] }));
+      await click();
+      await done();
+      expect(text("lib/lib.c")).toBe("int lib = 2;\n");
+      expect(existsSync(join(wt.repo, "lib/report.cfg"))).toBe(false);
+      const [patch, ...more] = await patchesOf(s);
+      expect(more).toEqual([]);
+      expect([patch?.text.includes("+int lib = 3; // mine"), patch?.text.includes("+mine"), patch?.text.includes("same.cfg")]).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      expect(pointerNotes(s)[1]).toBe(`The work that was not committed is in the patch ${patch?.f}.`);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG67: a folder of the submodule that becomes a file: each file in it that no commit holds stops the move",
+    async () => {
+      const { s, op } = await opened();
+      await s.commitMore({ "lib/conf/a.txt": "a\n" });
+      const t = dto(s);
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: t.version })).status).toBe(202);
+      await mergeLib(s);
+      const g = async (args: string[], stdin?: string) =>
+        (await git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env, ...(stdin && { stdin }) })).trim();
+      const parent = await g(["rev-parse", "refs/heads/main"]);
+      const blob = await g(["hash-object", "-w", "--stdin"], "now a file\n");
+      await g(["read-tree", parent]);
+      await g(["update-index", "--index-info"], `0 ${"0".repeat(40)}\tconf/a.txt\n100644 ${blob}\tconf\n`);
+      const merge = await g(["commit-tree", await g(["write-tree"]), "-p", parent, "-m", "conf is a file now"]);
+      await g(["update-ref", "refs/heads/main", merge]);
+      s.m.forges.lib?.merge(101, { activity: merge });
+      const lib = rowOf(dto(s), "lib");
+      s.db.query("UPDATE task_pr SET state = 'merged' WHERE id = $id").run({ id: lib.id });
+      const { repo } = await s.wt();
+      const click = async () => {
+        expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+        return rowOf(dto(s), "lib");
+      };
+      writeFileSync(join(repo, "lib", ".gitignore"), "*.log\n");
+      for (const f of ["mine.txt", "mine.log"]) writeFileSync(join(repo, "lib", "conf", f), "only copy\n");
+      expect((await click()).error).toBe(
+        `lib has files that no commit holds, and the merged commit would replace them: conf/mine.log, conf/mine.txt. Move them out of the folder ${join(repo, "lib")}, then try again.`,
+      );
+      expect(readFileSync(join(repo, "lib", "conf", "mine.txt"), "utf8")).toBe("only copy\n");
+      for (const f of ["mine.txt", "mine.log"]) rmSync(join(repo, "lib", "conf", f));
+      expect(await click()).toMatchObject({ pointer: "merged_commit", error: null });
+      expect(readFileSync(join(repo, "lib", "conf"), "utf8")).toBe("now a file\n");
+    },
+    SLOW,
+  );
+
+  // The user moves lib to a commit on top of the merge and commits the pointer; the checks then take it. local: that commit is on no server.
+  async function ahead(o: { local?: true }) {
+    const x = await merged({ checked: true });
+    const { s, op, lib } = x;
+    const newer = await remoteCommit(s.m.lib, "main", { "later.c": "int later;\n" });
+    const wt = await s.wt();
+    const sub = (await s.tree("lib")).wt as Worktree;
+    const g = async (w: Worktree, ...a: string[]) =>
+      (await git(["-C", w.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...a], { env: w.env })).trim();
+    await g(sub, "fetch", "-q", s.m.lib.remote, "main");
+    await g(sub, "merge", "-q", "--ff-only", "FETCH_HEAD");
+    if (o.local) await g(sub, "commit", "-q", "--allow-empty", "-m", "by hand");
+    await g(wt, "commit", "-q", "-m", "point lib by hand", "--", "lib");
+    expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+    await s.loop.idle(s.task);
+    const before = await headOf(wt);
+    const click = async (leave?: string) => {
+      const r = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version, ...(leave !== undefined && { leave }) });
+      await op.idle(s.task);
+      return r;
+    };
+    return { ...x, wt, sub, g, newer, before, click, at: (await gitlinkAt(wt, "HEAD", "lib")) as string };
+  }
+
+  test(
+    "AC-PRG70: a pointer that already holds the merged commit stays: no commit, the state of a move, and a sentence",
+    async () => {
+      const { s, wt, sub, newer, before, click, at } = await ahead({});
+      expect(at).toBe(newer);
+      expect((await click()).status).toBe(202);
+      expect([await headOf(wt), await gitlinkAt(wt, "HEAD", "lib"), await headOf(sub)]).toEqual([before, newer, newer]);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "merged_commit", head: newer, error: null });
+      expect((await appRemoteHead(s)).trim()).toBe(before);
+      expect(pointerNotes(s)).toEqual([`The app kept the pointer of lib at ${newer}, because it already holds the merged commit.`]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG70: a newer pointer that only this computer has stops the click, also when the app cannot read the server; the task branch is no safe place",
+    async () => {
+      const { s, wt, sub, g, newer, before, click, at, appHead } = await ahead({ local: true });
+      const same = async () => {
+        expect([await headOf(wt), await headOf(sub), (await appRemoteHead(s)).trim()]).toEqual([before, at, appHead]);
+        expect(rowOf(dto(s), "lib").pointer).toBe("task_branch");
+      };
+      await click();
+      expect(rowOf(dto(s), "lib").error).toBe(
+        `PROJ/app points lib at ${at.slice(0, 12)}, which already holds the merged commit. No branch or tag of PROJ/lib on the server has it. Push that commit to PROJ/lib, then try again.`,
+      );
+      await same();
+      const remote = s.m.remotes.lib as string;
+      s.m.remotes.lib = `${remote}-gone`;
+      const r = await click();
+      expect([r.status, "error" in r ? r.error : rowOf(dto(s), "lib").error]).toEqual([
+        expect.any(Number),
+        expect.stringMatching(/PROJ\/lib/),
+      ]);
+      await same();
+      s.m.remotes.lib = remote;
+      // The forge can delete the branch of a merged PR, so the pointer goes to the newest commit of the base branch that it holds.
+      await g(sub, "push", "-q", s.m.lib.remote, `HEAD:refs/heads/${BRANCH}`);
+      expect(await click()).toMatchObject({ status: 409, leave: { head: at, count: 1 } });
+      expect((await click(at)).status).toBe(202);
+      expect([await gitlinkAt(wt, "HEAD", "lib"), rowOf(dto(s), "lib").pointer]).toEqual([newer, "merged_commit"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG71: a read-only submodule inside the submodule follows the merged commit, then the update from the base goes on",
+    async () => {
+      const { s, op } = await opened();
+      const deep = await remoteCommit(s.m.deep, "main", { "deep.txt": "deep 2\n" });
+      const lost = await remoteCommit(s.m.deep, "main", { "deep.txt": "deep 3\n" });
+      await git(["--git-dir", s.m.deep.remote, "update-ref", "refs/heads/main", deep], { env: s.m.deep.env });
+      await mergeLib(s);
+      const lib = rowOf(dto(s), "lib");
+      s.db.query("UPDATE task_pr SET state = 'merged' WHERE id = $id").run({ id: lib.id });
+      const wt = await s.wt();
+      const click = async (gitlink: string) => {
+        const activity = await remoteCommit(s.m.lib, "main", { deep: { gitlink } });
+        s.m.forges.lib?.merge(101, { activity });
+        await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
+        await op.idle(s.task);
+        return rowOf(dto(s), "lib");
+      };
+      writeFileSync(join(wt.repo, "lib", "deep", "mine.txt"), "draft\n");
+      // A commit that no branch of the server has stops the click before the first change.
+      const before = [await headOf(wt), await headOf((await s.tree("lib")).wt as Worktree)];
+      expect((await click(lost)).error).toStartWith(`The merged commit points lib/deep at ${lost.slice(0, 12)}, which is on no branch`);
+      expect([await headOf(wt), await headOf((await s.tree("lib")).wt as Worktree)]).toEqual(before);
+      expect(await click(deep)).toMatchObject({ pointer: "merged_commit", error: null });
+      const at = await s.tree("lib/deep");
+      expect([await headOf(at.wt as Worktree), at.row.pinned]).toEqual([deep, deep]);
+      expect(readFileSync(join(wt.repo, "lib", "deep", "mine.txt"), "utf8")).toBe("draft\n");
+      await remoteCommit(s.m.app, "main", { "docs/other.md": "other\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.steps().findLast((x) => x.kind === "update")?.state, s.blocked()]).toEqual(["ok", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "an app stop between the move of the submodule branch and its files: the next click finishes the move, and a file of the user still stops it",
+    async () => {
+      const { s, merge, inRepo, click, put, text, done } = await clicked({ fresh: "colleague.c" });
+      const sub = (await s.tree("lib")).wt as Worktree;
+      const old = await headOf(sub);
+      // The state on disk after the stop (pointer.ts commitGitlink): the ref of the old head, and the branch at the new one.
+      await git([`--git-dir=${sub.cache}`, "fetch", "-q", s.m.lib.remote, "main"], { env: sub.env });
+      const id = rowOf(dto(s), "lib").taskRepo;
+      await git([`--git-dir=${sub.cache}`, "update-ref", `refs/rl/task/${s.task}/backup/moving-${id}`, old], { env: sub.env });
+      await git([`--git-dir=${sub.cache}`, "update-ref", `refs/heads/${BRANCH}`, merge], { env: sub.env });
+      put("lib/lib.c", "int mine;\n");
+      expect((await click()).error).toStartWith("lib has changes that are not committed, and the move would lose them: lib.c. ");
+      put("lib/lib.c", "int lib = 2;\n");
+      await click();
+      await done();
+      expect(text("lib/colleague.c")).toBe("int colleague;\n");
+      expect(await inRepo("-C", "lib", "status", "--porcelain")).toBe("");
+      expect(pointerNotes(s)[1]).toBe(`The app finished a move of lib that an app stop cut. The old head was ${old}.`);
+      expect(await inRepo("-C", "lib", "for-each-ref", "refs/rl/task/*/backup/moving-*")).toBe("");
+    },
+    SLOW,
+  );
+
+  test(
+    "one lock for the task: while the checks of the click wait for the forge, a second click and an update get 409",
+    async () => {
+      const { s, lib } = await merged();
+      await remoteCommit(s.m.app, "main", { "docs/other.md": "other\n" });
+      let asked = 0;
+      let go = () => {};
+      const gate = new Promise<void>((r) => {
+        go = r;
+      });
+      const provider = async () => {
+        const p = await s.settings.provider();
+        if (!p) return null;
+        return {
+          ...p,
+          mergeCommit: async (...a: Parameters<typeof p.mergeCommit>) => {
+            asked++;
+            await gate;
+            return p.mergeCommit(...a);
+          },
+        };
+      };
+      // The real routes, so the loop and the PR part share the lock as in the app.
+      const app = createApp({ port: 7317, token: "session", live: s.live, settings: { ...s.settings, provider }, review: s.jobs });
+      const origin = "http://127.0.0.1:7317";
+      const headers = { host: "127.0.0.1:7317", origin, "x-rl-session": "session", "content-type": "application/json" };
+      const post = async (path: string) => {
+        const body = JSON.stringify({ version: s.t().version });
+        const r = await app.request(`${origin}/api/tasks/${s.task}${path}`, { method: "POST", headers, body });
+        return [r.status, ((await r.json()) as { error?: string }).error];
+      };
+      const click = () => post(`/prs/${lib.id}/pointer`);
+      const one = click();
+      await until(() => asked > 0);
+      const update = `/parts/${s.part().id}/update`;
+      expect([await click(), await post(update)]).toEqual([
+        [409, OPENING],
+        [409, OPENING],
+      ]);
+      go();
+      expect((await one)[0]).toBe(202);
+      // The work after the 202 holds the lock too.
+      expect(await post(update)).toEqual([409, OPENING]);
+      await until(() => rowOf(dto(s), "lib").pointer === "merged_commit");
+      expect(s.flow().filter((x) => x.startsWith("commit:pointer"))).toEqual(["commit:pointer:ok"]);
+      expect(s.steps().some((x) => x.kind === "update")).toBe(false);
+    },
+    SLOW,
+  );
+
   test(
     "add-repo.md WAR-4: the push of the parent sends the commits of another submodule first; a failed one stops it",
     async () => {
@@ -634,6 +886,9 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
           from,
           commit: merge,
           who: WHO,
+          step: 1,
+          notes: [],
+          remote: s.m.remote,
         }),
       ).toEqual({
         error: `${BRANCH} of lib changed after the check. Try again.`,

@@ -84,7 +84,7 @@ import { createGrant } from "./grant";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
 import { linkedTasks, noteTaskWaits } from "./notify";
-import { createPrOpener, partDiff } from "./pr";
+import { createPrOpener, type PrOpener, partDiff } from "./pr";
 import { type PrTextResult, prTextOf, startPrText } from "./pr-text";
 import { taskRepos } from "./repos";
 import { hostsOf, originsOf } from "./shell";
@@ -201,9 +201,10 @@ export function createTaskRoutes(opts: {
     settings: opts.settings,
     live: opts.live,
     syncNow: () => opts.sync?.syncNow().catch((e) => log(`The sync after a build read failed: ${noUrl((e as Error).message)}`)),
+    opening: (id) => prs.opening(id),
   });
   review.onStop(() => loop.shutdown());
-  const prs = createPrOpener({
+  const prs: PrOpener = createPrOpener({
     review,
     settings: opts.settings,
     live: opts.live,

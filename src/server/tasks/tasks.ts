@@ -1703,6 +1703,7 @@ function planDto(db: Database, t: TaskRow, docs: Docs): TaskPlanDto {
 // ---------- Tell Claude and Update from the base branch (spec.md section 6.18) ----------
 
 export const WORKING = "Claude or the checks are working.";
+export const OPENING = "The app works on the PRs of this task now. Wait until it is done, then try again.";
 // spec.md section 6.18.1: the reasons that keep the Tell Claude box. A part that the loop builds has a worktree; a built part waits.
 const BOX_REASONS = new Set<TaskBlocked["kind"]>(["red", "size", "blocker", "denied_path", "update"]);
 const HAS_WORKTREE = new Set<PartState>(["implementing", "self_reviewed", "pr_open", "changes_requested", "approved"]);

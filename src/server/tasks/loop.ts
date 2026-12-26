@@ -232,6 +232,7 @@ import {
   lowerOf,
   moveHeads,
   mustFixPoint,
+  OPENING,
   openPoints,
   ownReviewKey,
   PAUSED,
@@ -313,6 +314,7 @@ import {
   adminOf,
   branchName,
   cardPath,
+  contentHash,
   copyFailed,
   copyNotes,
   deepestFirst,
@@ -630,11 +632,7 @@ async function seen(trees: readonly RepoTree[], tracked = false): Promise<Seen> 
     if (!t.wt) continue;
     for (const e of await status(t.wt)) {
       if (tracked && e.xy === "??") continue;
-      const p = join(t.wt.repo, ...e.path.split("/"));
-      let h = "gone";
-      try {
-        h = lstatSync(p).isFile() ? Bun.hash(readFileSync(p)).toString(36) : "other";
-      } catch {}
+      const h = contentHash(join(t.wt.repo, ...e.path.split("/")));
       out.set(t.full ? `${t.full}/${e.path}` : e.path, { xy: e.xy, h });
     }
   }
@@ -1325,6 +1323,8 @@ export type LoopOptions = {
   platform?: NodeJS.Platform;
   // jenkins-logs.md section 4: the click found another build state than the stored one.
   syncNow?: () => unknown;
+  // true while the app opens PRs, pushes, or moves a pointer of the task (PrOpener.opening). An update waits for it.
+  opening?: (id: number) => boolean;
 };
 
 export function createLoop(opts: LoopOptions) {
@@ -6692,6 +6692,7 @@ export function createLoop(opts: LoopOptions) {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       if (drivers.has(id)) return conflict(db, id, WORKING);
+      if (opts.opening?.(id)) return conflict(db, id, OPENING);
       // A base check of the Task view fetches into the same refs: the update waits for it.
       await checking.get(id);
       const target = updateTarget(db, t, partId);
@@ -6706,6 +6707,7 @@ export function createLoop(opts: LoopOptions) {
       const again = load(db, id, cur.version);
       if ("status" in again) return again;
       if (drivers.has(id)) return conflict(db, id, WORKING);
+      if (opts.opening?.(id)) return conflict(db, id, OPENING);
       const ready = updateTarget(db, again, partId);
       if ("error" in ready) return conflict(db, id, ready.error);
       beginUpdate(db, id, partId, again.version);

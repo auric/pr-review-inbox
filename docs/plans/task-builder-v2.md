@@ -525,7 +525,7 @@ Other packages:
 20. AC-TB20. The spec-pr approval gives one push and one PR create on that click. The code parts wait for the spec gate. Replaced by AC-SP6 of spec.md section 6.36 (user answer Q2 of 2026-12-11).
 21. AC-TB21. A comment run on the spec part changes only `specs/<KEY>/` files.
 22. AC-TB22. The review choice shows for medium and large only.
-23. AC-TB23. Replaced by AC-PRG1 to AC-PRG67 of spec.md section 6.38 (user answers of 2026-12-24).
+23. AC-TB23. Replaced by AC-PRG1 to AC-PRG73 of spec.md section 6.38 (user answers of 2026-12-24).
 24. AC-TB24. A rebuild sends one POST with the parameters of the failed build to the configured origin only.
 25. AC-TB25. A host shows in the manifest only when the mode lets ssh run.
 26. AC-TB26. A remote check copies the tree with no shell and runs the quoted command with the real HOME.

@@ -33,7 +33,7 @@ import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } fro
 import type { Settings } from "../settings";
 import { endStep, insertStep } from "./implement";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
-import { commitGitlink, keepLeft, leaveOf, noMergeText, onServer, pointerTarget } from "./pointer";
+import { commitGitlink, keepLeft, leaveOf, noMergeText, notBehind, onServer, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
 import { failedText, type PushInput, type PushResult, pushRefusal, pushTaskBranch } from "./push";
 import { fullPath, type PrRow, prRows, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
@@ -45,6 +45,7 @@ import {
   docsOf,
   keysOf,
   lowerOf,
+  OPENING,
   partDocsOf,
   partNames,
   partsPlan,
@@ -439,7 +440,8 @@ export type OpenPrDeps = {
   now?: () => number;
 };
 
-type PointerMove = { commit: string; leave: PointerLeave };
+// kept: the pointer of the parent already holds the merged commit, so it stays.
+type PointerMove = { commit: string; leave: PointerLeave; kept: boolean };
 
 // spec.md section 6.38: an opening by the PR grant, without a click. heads: per task_repo ID, the commit that the checks and the own review
 // saw. Another commit is never pushed. holds: false when the task moved since the guards passed. stopped: the user stopped the task since
@@ -626,7 +628,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== version) return conflict(db, id, TASK_CHANGED);
-    if (opening.has(id)) return conflict(db, id, "The PRs of this task open now.");
+    if (opening.has(id)) return conflict(db, id, OPENING);
     if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
     if (t.blocked_json !== null) return conflict(db, id, (JSON.parse(t.blocked_json) as { text: string }).text);
     if (deps.working(id) || db.query(Q.busy).get({ id })) return conflict(db, id, BUSY);
@@ -1001,6 +1003,30 @@ export function createPrOpener(deps: OpenPrDeps) {
   ): Promise<TaskResult> {
     const t = ready(db, id, input.version);
     if ("status" in t) return t;
+    // The checks below wait for the forge and for git, so the lock starts here.
+    opening.add(id);
+    let r: TaskResult | (() => Promise<void>);
+    try {
+      r = await pointerChecks(db, id, t, taskPr, input);
+    } finally {
+      opening.delete(id);
+    }
+    if (typeof r !== "function") return r;
+    // Claude or a Stop can start during the checks. No await comes between this and start().
+    const again = ready(db, id, (taskRow(db, id) as TaskRow).version);
+    if ("status" in again) return again;
+    start(id, r);
+    return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
+  // The checks of the click. Returns the answer of a refusal, else the work of the move.
+  async function pointerChecks(
+    db: Database,
+    id: number,
+    t: TaskRow,
+    taskPr: number,
+    input: { newest?: true | undefined; leave?: string | undefined },
+  ): Promise<TaskResult | (() => Promise<void>)> {
     const row = db.query(Q.pointerRow).get({ id: taskPr, task: id }) as {
       id: number;
       part: number;
@@ -1040,17 +1066,13 @@ export function createPrOpener(deps: OpenPrDeps) {
       return { status: 502, error: `Cannot read the merge of ${sname} #${row.remote_pr}. ${noUrl((e as Error).message)}` };
     }
     if (!input.newest && !merge) return conflict(db, id, noMergeText(`${t.project}/${t.repo}`, row.base_branch, sname));
-    opening.add(id);
     let pf: Awaited<ReturnType<typeof preflight>>;
     let to: PointerMove | { error: string } = { error: "" };
     try {
       pf = await beforePush(db, t, part, prRows(db, t, part));
-      if (!pf)
-        to = await pointerMove(id, row.base_branch, { id: sub.id, project: sub.project, repo: sub.repo }, part.branch, merge, source);
+      if (!pf) to = await pointerMove(db, t, row.base_branch, sub, part.branch, merge, source);
     } catch (e) {
       pf = { kind: "preflight", step: null, text: `Needs you: the pre-flight failed. ${noUrl((e as Error).message)}` };
-    } finally {
-      opening.delete(id);
     }
     if (pf) return conflict(db, id, pf.text);
     if ("leave" in to && to.leave.count && input.leave !== to.leave.head) {
@@ -1058,24 +1080,28 @@ export function createPrOpener(deps: OpenPrDeps) {
       const r = conflict(db, id, `${sname} has ${n === 1 ? "1 commit that is" : `${n} commits that are`} not in its merged PR.`);
       return r.status === 409 ? { ...r, leave: to.leave } : r;
     }
-    start(id, () => movePointer(db, id, row.id, sub, part.id, to));
-    return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
+    return () => movePointer(db, id, row.id, sub, part.id, to);
   }
 
   // The commit that the pointer moves to, and the commits of the submodule branch that the move leaves out.
   async function pointerMove(
-    id: number,
+    db: Database,
+    t: TaskRow,
     base: string,
-    sub: { id: number; project: string; repo: string },
+    row: TaskRepoRow,
     branch: string,
     merge: string | null,
     source: string,
   ): Promise<PointerMove | { error: string }> {
     const { dataDir } = deps.review;
+    const sub = { id: row.id, project: row.project as string, repo: row.repo as string };
     try {
-      const target = await pointerTarget(dataDir, id, { ...sub, base }, await deps.review.taskRemote(sub.project, sub.repo), merge);
+      const remote = await deps.review.taskRemote(sub.project, sub.repo);
+      const target = await pointerTarget(dataDir, t.id, { ...sub, base }, remote, merge);
       if ("error" in target) return target;
-      return { commit: target.commit, leave: await leaveOf(dataDir, id, sub, branch, source) };
+      const to = await notBehind(dataDir, t.id, t, fullPath(taskRepos(db, t), row), branch, sub, remote, target.commit);
+      if ("error" in to) return to;
+      return { commit: to.commit, leave: await leaveOf(dataDir, t.id, sub, branch, source, to.commit), kept: to.kept === true };
     } catch (e) {
       return { error: `The app could not move the pointer of ${sub.project}/${sub.repo}: ${noUrl((e as Error).message)}` };
     }
@@ -1104,6 +1130,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       })();
     if ("error" in to) return fail(step, to.error);
     const kept: string[] = [];
+    const saved: string[] = [];
     try {
       const ended = await mainEnded(db, id, partId);
       if (ended) return fail(step, ended);
@@ -1116,17 +1143,23 @@ export function createPrOpener(deps: OpenPrDeps) {
         const n = count === 1 ? "1 commit" : `${count} commits`;
         kept.push(`The task left out ${n} of ${path}. The old head ${head} is at ${ref} in the app copy of ${project}/${repo}.`);
       }
-      const c = await commitGitlink({ dataDir: deps.review.dataDir, db, t, part, sub, from: head, commit: to.commit, who });
-      if ("error" in c) return fail(step, c.error);
+      const remote = (p: string, r: string) => deps.review.taskRemote(p, r);
+      const { dataDir } = deps.review;
+      const c = await commitGitlink({ dataDir, db, t, part, sub, from: head, commit: to.commit, who, step, notes: saved, remote });
+      if ("error" in c) return fail(step, c.error, [c.error, ...saved]);
       db.transaction(() => {
         db.query(Q.partHead).run({ id: partId, head: c.head, now: now() });
         db.query(Q.moved).run({ id: sub.id, commit: to.commit });
         db.query(Q.subHead).run({ id: taskPr, commit: to.commit });
-        endStep(db, step, "ok", { notes: [`Pointed ${path} at ${to.commit}.`, ...kept] }, now());
+        for (const f of c.followed) db.query(Q.moved).run(f);
+        const said = to.kept
+          ? `The app kept the pointer of ${path} at ${to.commit}, because it already holds the merged commit.`
+          : `Pointed ${path} at ${to.commit}.`;
+        endStep(db, step, "ok", { notes: [said, ...kept, ...saved] }, now());
       })();
     } catch (e) {
       const error = `The app could not move the pointer of ${path}: ${noUrl((e as Error).message)}`;
-      return fail(step, error, [error, ...kept]);
+      return fail(step, error, [error, ...kept, ...saved]);
     }
     changed(id);
     // The push of the parent with its lease. Its commit can also move the pin of another submodule, which goes first.
