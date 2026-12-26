@@ -455,6 +455,8 @@ export function createPrOpener(deps: OpenPrDeps) {
   // Two tabs that click "Open the PR" run one push and one create. The second click gets 409 while the first one runs. The PR rows and
   // the pointer move of a task share this lock, because they push the same branches.
   const opening = new Set<number>();
+  // The tasks whose grant runs its pre-flight. It pushes nothing after another action of the user (AC-PRG15), so that action goes first.
+  const yields = new Set<number>();
   // The PR rows and the pointer moves that run after their 202.
   const running = new Map<number, Promise<void>>();
   const conflict = (db: Database, id: number, error: string): TaskResult => {
@@ -665,6 +667,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const want = all.filter((r) => ids.includes(r.taskRepo) && r.remotePr === null).map((r) => r.taskRepo);
     if (!want.length) return { status: 200, task: taskDto(db, t) };
     opening.add(id);
+    if (grant) yields.add(id);
     let pf: Awaited<ReturnType<typeof preflight>>;
     try {
       // spec.md section 6.16.7: the pre-flight before each push, with the lease of each row. A merged branch takes no push.
@@ -675,6 +678,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       pf = { kind: "preflight", step: null, text: `Needs you: the pre-flight failed. ${noUrl((e as Error).message)}` };
     } finally {
       opening.delete(id);
+      yields.delete(id);
     }
     // AC-PRG15: a Stop, a revoke, or other work during the pre-flight pushes nothing and writes no step.
     if (grant && !grant.holds()) return conflict(db, id, TASK_CHANGED);
@@ -1377,6 +1381,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     move,
     // true while the pre-flight, a push, or a create of the task runs.
     opening: (id: number) => opening.has(id),
+    // The same for the clicks of the user in the loop.
+    locks: (id: number) => opening.has(id) && !yields.has(id),
     // Resolves when the PR work of the task ends.
     idle: (id: number): Promise<void> => running.get(id) ?? Promise.resolve(),
     // At app stop: the PR work ends first.

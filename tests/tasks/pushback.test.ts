@@ -6,7 +6,7 @@
 // gives the verdicts. No test starts the real CLI or reaches a forge.
 import { afterEach, describe, expect, test } from "bun:test";
 import { REVIEW_HEAD } from "../../src/server/tasks/loop";
-import { taskDto } from "../../src/server/tasks/tasks";
+import { createTaskService, FIX_STOPPED, taskDto } from "../../src/server/tasks/tasks";
 import type { FindingPayload } from "../../src/shared/review";
 import { callKey } from "../support/fake-claude";
 import {
@@ -246,6 +246,49 @@ describe("judge the review points (pushback.md section 6.23)", () => {
       await s.build();
       const q = taskDto(s.db, s.t()).questions.find((x) => x.source === "loop" && x.answer === null);
       expect(q?.point).toMatchObject({ cite: "./repo/src/feature.ts:1", citeFound: true });
+    },
+    SLOW,
+  );
+
+  test(
+    "a Stop ends a waiting Fix it anyway, so Close works; Reopen and Continue run it",
+    async () => {
+      const s = await setup({
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }],
+          review: [{ review: review([point("blocker")]) }, { review: CLEAN }],
+          "implement:fix": [{ pointVerdicts: [PLAN] }, { writes: [FORCED], pointVerdicts: [null] }],
+        },
+      });
+      await s.build();
+      // Another part waits for the user too, so the answer starts no run and its fix row waits.
+      s.db
+        .query(
+          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, blocked_json, created_at, updated_at)
+          VALUES ($task, 2, 'part', 'Other', 'feature/other', 'main', 'pr_open', $b, 1, 1)`,
+        )
+        .run({ task: s.task, b: JSON.stringify({ kind: "error", step: null, text: "Needs you: other." }) });
+      const v = () => ({ version: s.t().version });
+      const q = taskDto(s.db, s.t()).questions.find((x) => x.source === "loop" && x.answer === null);
+      expect(s.loop.answer(s.db, s.task, { ...v(), answers: [{ question: q?.id as number, choice: 1 }] }).status).toBe(202);
+      const forced = () => s.steps().filter((x) => x.kind === "fix" && x.item === "pushback");
+      expect([forced().map((x) => x.state), s.loop.running(s.task)]).toEqual([["waiting"], false]);
+      expect(s.loop.stop(s.db, s.task, v()).status).toBe(200);
+      const service = createTaskService({ review: s.jobs, settings: s.settings, live: s.live } as Parameters<typeof createTaskService>[0]);
+      expect(service.close(s.db, s.task, v())).toMatchObject({ status: 200 });
+      expect(forced().map((x) => [x.state, JSON.parse(x.detail_json).notes])).toEqual([["cancelled", [FIX_STOPPED]]]);
+      // The choice of the user is not lost.
+      expect(service.reopen(s.db, s.task, v()).status).toBe(200);
+      expect(s.loop.resume(s.db, s.task, v()).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(forced().map((x) => x.state)).toEqual(["cancelled", "ok"]);
+      expect(s.flow()).toContain("commit:pushback:ok");
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      // A second Stop and Continue does not run it again.
+      expect(s.loop.stop(s.db, s.task, v()).status).toBe(200);
+      expect(s.loop.resume(s.db, s.task, v()).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(forced()).toHaveLength(2);
     },
     SLOW,
   );

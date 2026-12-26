@@ -201,7 +201,7 @@ export function createTaskRoutes(opts: {
     settings: opts.settings,
     live: opts.live,
     syncNow: () => opts.sync?.syncNow().catch((e) => log(`The sync after a build read failed: ${noUrl((e as Error).message)}`)),
-    opening: (id) => prs.opening(id),
+    opening: (id) => prs.locks(id),
   });
   review.onStop(() => loop.shutdown());
   const prs: PrOpener = createPrOpener({

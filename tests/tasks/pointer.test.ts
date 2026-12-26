@@ -95,6 +95,36 @@ const POINT = "Point PROJ/app at the merged commit";
 
 const appRemoteHead = (s: S) => git(["--git-dir", s.m.app.remote, "rev-parse", `refs/heads/${BRANCH}`], { env: s.m.app.env });
 
+// The real routes, so the loop and the PR part share the lock as in the app. The checks of the pointer click wait for the forge until go().
+function gated(s: S) {
+  let asked = 0;
+  let go = () => {};
+  const gate = new Promise<void>((r) => {
+    go = r;
+  });
+  const provider = async () => {
+    const p = await s.settings.provider();
+    if (!p) return null;
+    return {
+      ...p,
+      mergeCommit: async (...a: Parameters<typeof p.mergeCommit>) => {
+        asked++;
+        await gate;
+        return p.mergeCommit(...a);
+      },
+    };
+  };
+  const app = createApp({ port: 7317, token: "session", live: s.live, settings: { ...s.settings, provider }, review: s.jobs });
+  const origin = "http://127.0.0.1:7317";
+  const headers = { host: "127.0.0.1:7317", origin, "x-rl-session": "session", "content-type": "application/json" };
+  const post = async (path: string, input = {}) => {
+    const body = JSON.stringify({ version: s.t().version, ...input });
+    const r = await app.request(`${origin}/api/tasks/${s.task}${path}`, { method: "POST", headers, body });
+    return [r.status, ((await r.json()) as { error?: string }).error];
+  };
+  return { post, asked: () => asked > 0, go };
+}
+
 describe("Point the parent at the merged commit (spec.md section 6.16.8)", () => {
   test(
     "AC-B41: the MERGED activity names the commit; the click commits the gitlink at it and pushes the parent with its lease",
@@ -556,35 +586,10 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
     async () => {
       const { s, lib } = await merged();
       await remoteCommit(s.m.app, "main", { "docs/other.md": "other\n" });
-      let asked = 0;
-      let go = () => {};
-      const gate = new Promise<void>((r) => {
-        go = r;
-      });
-      const provider = async () => {
-        const p = await s.settings.provider();
-        if (!p) return null;
-        return {
-          ...p,
-          mergeCommit: async (...a: Parameters<typeof p.mergeCommit>) => {
-            asked++;
-            await gate;
-            return p.mergeCommit(...a);
-          },
-        };
-      };
-      // The real routes, so the loop and the PR part share the lock as in the app.
-      const app = createApp({ port: 7317, token: "session", live: s.live, settings: { ...s.settings, provider }, review: s.jobs });
-      const origin = "http://127.0.0.1:7317";
-      const headers = { host: "127.0.0.1:7317", origin, "x-rl-session": "session", "content-type": "application/json" };
-      const post = async (path: string) => {
-        const body = JSON.stringify({ version: s.t().version });
-        const r = await app.request(`${origin}/api/tasks/${s.task}${path}`, { method: "POST", headers, body });
-        return [r.status, ((await r.json()) as { error?: string }).error];
-      };
+      const { post, asked, go } = gated(s);
       const click = () => post(`/prs/${lib.id}/pointer`);
       const one = click();
-      await until(() => asked > 0);
+      await until(asked);
       const update = `/parts/${s.part().id}/update`;
       expect([await click(), await post(update)]).toEqual([
         [409, OPENING],
@@ -597,6 +602,31 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await until(() => rowOf(dto(s), "lib").pointer === "merged_commit");
       expect(s.flow().filter((x) => x.startsWith("commit:pointer"))).toEqual(["commit:pointer:ok"]);
       expect(s.steps().some((x) => x.kind === "update")).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG72: while the click works, no click starts Claude or git work in the task folder; the line limit and Stop still work",
+    async () => {
+      const { s, lib } = await merged();
+      const { post, asked, go } = gated(s);
+      const one = post(`/prs/${lib.id}/pointer`);
+      await until(asked);
+      const rows = s.steps().length;
+      const part = `/parts/${s.part().id}`;
+      const refused = [409, OPENING];
+      expect(await post("/instructions", { text: "Rename the flag." })).toEqual(refused);
+      expect(await post(`${part}/update/undo`)).toEqual(refused);
+      expect(await post("/resume", { option: "checks", part: s.part().id })).toEqual(refused);
+      expect(await post("/limit", { lineBudget: 500 })).toEqual([200, undefined]);
+      expect(await post("/stop")).toEqual([200, undefined]);
+      expect(await post("/resume")).toEqual(refused);
+      expect([s.steps().length, s.t().state, s.runCalls().length]).toEqual([rows, "stopped", 0]);
+      go();
+      // The Stop during the checks ends the move before it starts.
+      expect((await one)[0]).toBe(409);
+      expect((await post("/resume"))[0]).toBe(200);
     },
     SLOW,
   );

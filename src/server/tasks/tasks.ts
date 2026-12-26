@@ -327,12 +327,15 @@ const SQL = {
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct' AND state = 'waiting'`,
   cancelRepairs: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'fix' AND item = 'repair' AND state = 'waiting'`,
+  cancelFixes: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
+    WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'fix' AND item IN ('points', 'pushback') AND state = 'waiting'`,
   mergedMulti: `SELECT * FROM task_part p WHERE task = $task AND state = 'merged' AND adopted = 0
     AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id)`,
 };
 
 export const SEND_STOPPED = "Stopped. The message did not run. The text is back in the box.";
 export const REPAIR_STOPPED = "Stopped. The search for a fix did not start.";
+export const FIX_STOPPED = "Stopped. The fix of the review points that you chose did not start.";
 // spec.md AC-PRG39: the work of the follow-up rows from the row `from` on is undone or never ran, so each decision that they changed is an
 // assumption again.
 export function revertAsks(db: Database, task: number, part: number, from: number, now = Date.now()) {
@@ -352,12 +355,13 @@ export function reviewGivenUp(db: Database, part: number, key: string): number |
 }
 
 // ps4-plan.md WP-7: a Stop of the task, a Skip, or a Start again of the part ends each message that waits for the next GO. part null:
-// every part of the task. fix-setup-checks.md section 6.2: a waiting repair row ends too.
+// every part of the task. fix-setup-checks.md section 6.2: a waiting repair row ends too, and so does a waiting fix of review points.
 export function stopSends(db: Database, task: number, part: number | null, now = Date.now()) {
   const open = db.query(SQL.openSends).all({ task, part }) as { id: number; part: number }[];
   for (const s of open) revertAsks(db, task, s.part, s.id, now);
   db.query(SQL.stopSends).run({ task, part });
   db.query(SQL.cancelSends).run({ task, part, now, note: SEND_STOPPED });
+  db.query(SQL.cancelFixes).run({ task, part, now, note: FIX_STOPPED });
   cancelRepairs(db, task, part, now);
   dropProposals(db, task, part);
 }

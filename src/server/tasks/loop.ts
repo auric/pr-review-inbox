@@ -1140,6 +1140,9 @@ const Q = {
   lastBuilt: `SELECT id, kind FROM task_step WHERE task = $task AND kind IN ('instruct', 'update') AND item IS NOT '${RESTART_ITEM}'
     ORDER BY id DESC LIMIT 1`,
   follow: `SELECT id, kind, item FROM task_step WHERE part = $part AND state = 'waiting' AND ${FOLLOW} ORDER BY id LIMIT 1`,
+  // spec.md section 6.18.2: the newest "Fix it anyway" of a part, when a Stop ended it before its run.
+  stoppedFix: `SELECT id, part FROM task_step WHERE state = 'cancelled' AND run IS NULL AND id = (SELECT MAX(id) FROM task_step
+    WHERE part = $part AND kind = 'fix' AND item = 'pushback' AND id > ${MARK})`,
   newestFollow: `SELECT id, item FROM task_step WHERE part = $part AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
   lastFollow: `SELECT id, part FROM task_step WHERE part = $part AND item = $item AND ${FOLLOW} ORDER BY id DESC LIMIT 1`,
   openFollow: `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND state IN ('waiting', 'running') AND ${FOLLOW}`,
@@ -1323,7 +1326,7 @@ export type LoopOptions = {
   platform?: NodeJS.Platform;
   // jenkins-logs.md section 4: the click found another build state than the stored one.
   syncNow?: () => unknown;
-  // true while the app opens PRs, pushes, or moves a pointer of the task (PrOpener.opening). An update waits for it.
+  // true while the app opens PRs, pushes, or moves a pointer of the task (PrOpener.locks). load() reads it.
   opening?: (id: number) => boolean;
 };
 
@@ -5406,11 +5409,24 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // The checks of a mutation: the task and its version.
-  function load(db: Database, id: number, version: number): TaskRow | TaskResult {
+  // The lock of the PR work (AC-PRG72) refuses every click that can start a run or git work. free: the click starts none. A working
+  // driver has its own rules, so a live message still goes to its run.
+  function load(db: Database, id: number, version: number, free = false): TaskRow | TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== version) return { status: 409, error: TASK_CHANGED, task: taskDto(db, t) };
+    if (!free && !drivers.has(id) && opts.opening?.(id)) return conflict(db, id, OPENING);
     return t;
+  }
+
+  // The writes after RESUME. Each part that builds gets the "Fix it anyway" back that the Stop ended, because the page has no other way
+  // to choose it again.
+  function resumed(db: Database, id: number, version: number) {
+    partsDone(db, id, setBlocked(db, { task: id, version }, null, now()));
+    for (const p of buildingAll(db, id)) {
+      const row = db.query(Q.stoppedFix).get({ part: p.id }) as Pick<StepRow, "id" | "part"> | null;
+      if (row) runAgain(db, id, row);
+    }
   }
 
   // part-session.md section 9.4 column "Continue does": the reason clears, a follow-up row that did not finish goes in the queue again
@@ -5572,7 +5588,7 @@ export function createLoop(opts: LoopOptions) {
       if (t.state === "stopped") {
         const r = advance(db, { task: id, version: t.version }, { type: "RESUME" }, {}, now());
         if (r.status !== 200) return r.error;
-        partsDone(db, id, setBlocked(db, { task: id, version: r.version }, null, now()));
+        resumed(db, id, r.version);
       } else bump(db, id, t.version);
       db.query(Q.unhold).run({ id: partId, task: id, now: now() });
       return null;
@@ -5686,7 +5702,7 @@ export function createLoop(opts: LoopOptions) {
     // POST /api/tasks/:id/parts/:part/hold (ps4-plan.md sections 2.6 and 4): held goes into the row of the part, then only the runs of
     // that part end cancelled. Its phase takes STOPPED, and its work stays. The other parts go on.
     hold(db: Database, id: number, partId: number, input: { version: number }): TaskResult {
-      const t = load(db, id, input.version);
+      const t = load(db, id, input.version, true);
       if ("status" in t) return t;
       const part = parts(db, id).find((p) => p.id === partId);
       if (!part) return { status: 404, error: "Part not found." };
@@ -5855,7 +5871,7 @@ export function createLoop(opts: LoopOptions) {
 
     // POST /api/tasks/:id/stop: the task stops in any working state. The running run ends cancelled, and the checks are killed.
     stop(db: Database, id: number, input: { version: number }): TaskResult {
-      const t = load(db, id, input.version);
+      const t = load(db, id, input.version, true);
       if ("status" in t) return t;
       // spec.md section 6.18.1 (Q61) and section 6.18.4: a Stop of an instruct step or an update keeps the task state. Its driver resets
       // the repositories and restores the reason.
@@ -5921,7 +5937,7 @@ export function createLoop(opts: LoopOptions) {
         const error = db.transaction((): string | null => {
           const r = advance(db, { task: id, version: t.version }, { type: "RESUME" }, {}, now());
           if (r.status !== 200) return r.error;
-          partsDone(db, id, setBlocked(db, { task: id, version: r.version }, null, now()));
+          resumed(db, id, r.version);
           return null;
         })();
         if (error) return conflict(db, id, error);
@@ -6207,7 +6223,7 @@ export function createLoop(opts: LoopOptions) {
     // PUT /api/tasks/:id/commands (task-commands.md R3): the command list of a task with an approved plan, while no driver runs. It keeps
     // every reason and starts nothing. The zod input checks each command and the cap, as the Settings PUT does.
     saveCommands(db: Database, id: number, input: TaskCommandListInput): TaskResult {
-      const t = load(db, id, input.version);
+      const t = load(db, id, input.version, true);
       if ("status" in t) return t;
       if ((t.state !== "implementing" && t.state !== "ready") || t.commands_json === null)
         return conflict(db, id, TASK_STATE_TEXT[t.state]);
@@ -6231,7 +6247,7 @@ export function createLoop(opts: LoopOptions) {
     // reason, keeps every reason, and starts nothing. spec.md section 6.1: a plan that waits for its approval takes it too, and the size
     // rules use the new limit.
     limit(db: Database, id: number, input: { version: number; lineBudget: number }): TaskResult {
-      const t = load(db, id, input.version);
+      const t = load(db, id, input.version, true);
       if ("status" in t) return t;
       const waits = t.state === "spec_draft" && docsOf(t)?.approved === false;
       if (t.state !== "implementing" && t.state !== "ready" && !waits) return conflict(db, id, TASK_STATE_TEXT[t.state]);
@@ -6482,7 +6498,7 @@ export function createLoop(opts: LoopOptions) {
     // POST /api/tasks/:id/plan-changes (docs/plans/review-v2/verdict-talk.md section 4.2), "Change the plan and fix": the draft takes the
     // verdict of the talk, and the plan change that waits with it becomes an answer of the user. The user sends the comment after that.
     takePlanChange(db: Database, id: number, input: TaskPlanChangeInput): TaskResult {
-      const t = load(db, id, input.version);
+      const t = load(db, id, input.version, true);
       if ("status" in t) return t;
       const row = findingItem(db, input.item);
       const p = row?.kind === "reply" ? (JSON.parse(row.payload_json) as ReplyPayload) : null;
@@ -6520,7 +6536,7 @@ export function createLoop(opts: LoopOptions) {
 
     // DELETE /api/tasks/:id/plan-changes/:change, Undo: the plan counts again. Only a change from a talk that no send and no run took.
     undoPlanChange(db: Database, id: number, change: number, input: { version: number }): TaskResult {
-      const t = load(db, id, input.version);
+      const t = load(db, id, input.version, true);
       if ("status" in t) return t;
       if (t.state === "done" || t.state === "failed") return conflict(db, id, TASK_STATE_TEXT[t.state]);
       if (drivers.has(id)) return conflict(db, id, WORKING);

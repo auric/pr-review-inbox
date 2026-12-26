@@ -601,7 +601,12 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const version = () => ({ version: s.t().version });
 
       setGrant(s, true);
-      act = () => service.endGrant(s.db, s.task, version()) as { status: number };
+      const locks: boolean[][] = [];
+      const look = () => locks.push([w.prs.opening(s.task), w.prs.locks(s.task)]);
+      act = () => {
+        look();
+        return service.endGrant(s.db, s.task, version()) as { status: number };
+      };
       poke(s);
       await w.rest(() => act === null);
       expect([act, creates(s), opening(s), await remoteHead(s.m.lib), await remoteHead(s.m.app)]).toEqual([null, [], [], null, null]);
@@ -609,9 +614,17 @@ describe("the PR grant (spec.md section 6.38)", () => {
 
       // A revoke after the pre-flight, during the line end repair.
       setGrant(s, true);
-      late = () => service.endGrant(s.db, s.task, version()) as { status: number };
+      late = () => {
+        look();
+        return service.endGrant(s.db, s.task, version()) as { status: number };
+      };
       poke(s);
       await w.rest(() => late === null);
+      // AC-PRG72: a click of the user goes first in the pre-flight of the grant only.
+      expect(locks).toEqual([
+        [true, false],
+        [true, true],
+      ]);
       expect([late, creates(s), opening(s), await remoteHead(s.m.lib)]).toEqual([null, [], [], null]);
 
       setGrant(s, true);
