@@ -11,7 +11,7 @@ import type { ForgeProvider } from "../bitbucket/provider";
 import { log } from "../log";
 import { git, gitEnv } from "../review/git";
 import { type BranchRemote, gitSetup, longPath, noUrl } from "../review/workspace";
-import { canWrite, editRows, setAccess, type TaskRepoRow, taskRepos } from "./repos";
+import { canWrite, editRows, sentBranches, sentText, setAccess, type TaskRepoRow, taskRepos } from "./repos";
 
 // Data Center 9.6 REST, branch permissions: the restriction types that stop a push of the task branch.
 const BLOCKING = new Set(["read-only", "pull-request-only", "no-creates"]);
@@ -137,17 +137,21 @@ export async function preflight(
     const base = r.role === "main" ? t.target_branch : (r.base_branch ?? "");
     let remote: BranchRemote | null = null;
     let found: Map<string, string>;
+    // A push without an answer can have made these branches, and the pick of another base refuses then (loop.ts base).
+    const sent = sentBranches(db, t.id, { project: r.project as string, repo: r.repo as string }, r.role === "main");
     // Steps 2 and 4: the base branch and the task branch on the server.
     try {
       remote = await deps.remote(r.project as string, r.repo as string);
-      found = await heads(deps.dataDir, remote, [base, branch]);
+      found = await heads(deps.dataDir, remote, [base, branch, ...sent]);
     } catch (e) {
       return blocked(`Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
     }
     if (!base || !found.has(base)) {
       const at = { taskRepo: r.id, branch: base };
-      const no = pickRefusal(db, t.id, r, name, base);
-      if (no) return { ...blocked(`Needs you: ${base} no longer exists in ${name}. ${no}.`), base: { ...at, held: true } };
+      const late = sent.find((x) => found.has(x));
+      const refusal = pickRefusal(db, t.id, r, name, base);
+      const no = refusal ? `${refusal}.` : late && sentText(late, name, "try");
+      if (no) return { ...blocked(`Needs you: ${base} no longer exists in ${name}. ${no}`), base: { ...at, held: true } };
       return { ...blocked(baseGoneText(base, name)), base: at };
     }
     // Step 3: the branch rules, only when the token can read them.

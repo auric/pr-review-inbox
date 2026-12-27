@@ -16,7 +16,7 @@ import { createPrOpener, STOPPED_FIRST, STOPPED_OPENING, stoppedPush, strayText 
 import { OPENING, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep, gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
-import { pushNeedsYou } from "../../src/shared/task";
+import { pushNeedsYou, staleText } from "../../src/shared/task";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
 import { BRANCH, cleanup, implement, KEY, multiTask, remoteCommit, SLOW, until, WHO } from "./update-fixture";
@@ -32,7 +32,7 @@ const dto = (s: S): TaskDto => taskDto(s.db, s.t());
 const rowOf = (t: TaskDto, repo: string) => t.prs.find((r) => r.repo === repo) as TaskDto["prs"][number];
 
 // Both PRs open. checked: the loop ran the checks of the part before that.
-async function opened({ checked, ...o }: { other?: "late"; appBase?: string; checked?: boolean } = {}) {
+async function opened({ checked, ...o }: { other?: boolean | "late"; appBase?: string; checked?: boolean } = {}) {
   const s = await multiTask({ forge: true, ...o });
   if (checked) {
     s.db.query("UPDATE task_part SET state = 'implementing'").run();
@@ -67,7 +67,7 @@ async function mergeLib(s: S, o: { activity?: "merge" | null; property?: "merge"
 }
 
 // Both PRs open, then Bitbucket merges the lib PR, and the row is merged as after the next sync cycle.
-async function merged({ other, checked, ...o }: Parameters<typeof mergeLib>[1] & { other?: "late"; checked?: boolean } = {}) {
+async function merged({ other, checked, ...o }: Parameters<typeof mergeLib>[1] & { other?: boolean | "late"; checked?: boolean } = {}) {
   const { s, op } = await opened({ other, checked });
   const open = dto(s);
   const lib = rowOf(open, "lib");
@@ -842,6 +842,68 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await git(["--git-dir", s.m.app.remote, "update-ref", `refs/heads/${BRANCH}`, sent], { env: s.m.app.env });
       await click();
       await done();
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG231: a stopped Get their commits after the submodule PR merged names a way that the server takes, not the refused Point",
+    async () => {
+      const { s, op, lib } = await merged();
+      const g = (r: typeof s.m.lib, ...a: string[]) => git(["--git-dir", r.remote, ...a], { env: r.env }).then((x) => x.trim());
+      await g(s.m.lib, "update-ref", "refs/heads/side", s.m.lib.base);
+      const side = await remoteCommit(s.m.lib, "side", { "side.c": "int side;\n" });
+      await remoteCommit(s.m.app, BRANCH, { lib: { gitlink: side } }, "Point lib at side");
+      const get = async () => {
+        expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version }, "branch")).status).toBe(202);
+        await s.loop.idle(s.task);
+        return s.blocked()?.text ?? null;
+      };
+      const text = await get();
+      const reason = s.t().blocked_json;
+      s.db.query("UPDATE task SET blocked_json = NULL").run();
+      const point = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
+      // The retry below runs while the reason still shows.
+      s.db.query("UPDATE task SET blocked_json = $reason").run({ reason });
+      expect(point).toMatchObject({ status: 409, error: staleText(BRANCH, "PROJ/app") });
+      expect(text).toContain("points lib at a commit that the PROJ/lib task branch does not contain.");
+      expect(text).not.toContain(POINT);
+      const head = lib.head as string;
+      expect(text).toContain(
+        `In PROJ/lib, merge that commit with commit ${head.slice(0, 12)}, and point lib in ${BRANCH} of PROJ/app at the merge.`,
+      );
+      // The way of the sentence.
+      const tree = (await g(s.m.lib, "merge-tree", "--write-tree", side, head)).split("\n")[0] as string;
+      const join = await g(s.m.lib, "commit-tree", tree, "-p", side, "-p", head, "-m", "Join");
+      await g(s.m.lib, "update-ref", "refs/heads/side", join);
+      await remoteCommit(s.m.app, BRANCH, { lib: { gitlink: join } }, "Point lib at the join");
+      expect(await get()).toBeNull();
+      expect((await git(["-C", (await s.wt()).repo, "rev-parse", "HEAD:lib"], { env: (await s.wt()).env })).trim()).toBe(join);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG232: a commit of somebody on the branch of another open submodule stops the click, so the page offers Get their commits first",
+    async () => {
+      const { s, op, lib, merge } = await merged({ other: true });
+      const o = s.other as NonNullable<typeof s.other>;
+      const theirs = await remoteCommit(o, BRANCH, { "late.c": "int late;\n" });
+      await s.loop.checkBases(s.db, s.task);
+      expect(dto(s).bases.map((b) => b.theirs?.count ?? 0)).toContain(1);
+      const click = () => op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
+      const steps = s.flow();
+      expect(await click()).toMatchObject({ status: 409, error: staleText(BRANCH, "PROJ/other") });
+      expect(s.flow()).toEqual(steps);
+      expect(primaryOf(s)).toBe("Get their commits");
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version }, "branch")).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(primaryOf(s)).toBe(POINT);
+      expect((await click()).status).toBe(202);
+      await op.idle(s.task);
+      expect(rowOf(dto(s), "lib")).toMatchObject({ pointer: "merged_commit", error: null, head: merge });
+      expect((await appRemoteHead(s)).trim()).toBe(rowOf(dto(s), "app").head as string);
+      expect((await git(["--git-dir", o.remote, "rev-parse", `refs/heads/${BRANCH}`], { env: o.env })).trim()).toBe(theirs);
     },
     SLOW,
   );

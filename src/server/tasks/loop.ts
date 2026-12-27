@@ -5162,7 +5162,13 @@ export function createLoop(opts: LoopOptions) {
       // Point and "Run the checks again" answer 409 while the reason of the stopped update waits. leaveReason works in ready only.
       const clear = t.state === "ready" ? '"Leave it" in More' : '"Stop" in More, then "Continue"';
       const again = theirs ? "Then get the commits again" : "Then update again";
-      const then = `Click ${clear}, then "Point ${t.project}/${t.repo} at the merged commit". ${again}`;
+      const point = `Click ${clear}, then "Point ${t.project}/${t.repo} at the merged commit". ${again}`;
+      // pointerFor takes the commit of the base only when it holds the head of the merged submodule. pinned: the pointer move is open. The
+      // server refuses that click while the branch has commits that the part does not have (AC-PRG96, AC-PRG231).
+      const joinText = (sub: string, commit: string, path: string, base: string, parent: string, pinned: boolean) =>
+        pinned && !theirs
+          ? point
+          : `In ${sub}, merge that commit with commit ${commit.slice(0, 12)}, and point ${path} in ${base} of ${parent} at the merge. ${again}`;
       const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
       const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
@@ -5338,15 +5344,14 @@ export function createLoop(opts: LoopOptions) {
                 const parent = { wt, name: repoName(r), base: from(r), newBaseHead: at.newBaseHead };
                 const head = await target(kid);
                 const isMerged = mergedKids.includes(kid);
-                // pointerFor takes the commit of the base only when it holds the head of the merged submodule.
-                const join = `In ${repoName(kid.row)}, merge that commit with commit ${head.slice(0, 12)}, and point ${g} in ${parent.base} of ${parent.name} at the merge. ${again}`;
+                const pinned = pins.some((x) => x.task_repo === kid.row.id);
                 const sub = {
                   path: g,
                   name: repoName(kid.row),
                   cache: kid.wt.cache,
                   head,
                   merged: isMerged,
-                  next: pins.some((x) => x.task_repo === kid.row.id) ? then : isMerged ? join : "",
+                  next: isMerged ? joinText(repoName(kid.row), head, g, parent.base, parent.name, pinned) : "",
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
               }
@@ -5390,7 +5395,8 @@ export function createLoop(opts: LoopOptions) {
           if (!now || !pins.some((x) => x.task_repo === kid.row.id)) continue;
           const [old, want, mine, head] = [await gitlinkAt(wt, at, path), await pointerOf(kid), await target(kid), await headOf(kwt)];
           const to = (await holds(kwt, mine, now)) ? now : mine;
-          const apart = () => new UpdateAbort(pointerText(repoName(r), from(r), path, repoName(kid.row), then));
+          const next = joinText(repoName(kid.row), mine, path, from(r), repoName(r), true);
+          const apart = () => new UpdateAbort(pointerText(repoName(r), from(r), path, repoName(kid.row), next));
           // git took the pointer of the base, and the submodule holds another line of commits.
           if (to !== now && now !== old && !(await holds(kwt, now, to))) throw apart();
           await commitPointer(wt, path, to, `${ctx.label}: point ${path} at the merged commit`, who, TRY_AGAIN);

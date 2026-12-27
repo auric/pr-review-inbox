@@ -996,8 +996,18 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const text = (then: string) =>
         `The branch ${BRANCH} of PROJ/app is on the server from an earlier push of the app, and it starts from the old base branch. If nobody needs it, delete that branch on the server. Then ${then} again.`;
       expect(await pick()).toMatchObject({ status: 409, error: text("pick the base branch") });
+      // AC-PRG233: the reason offers no pick while the server has that branch, and it says how to go on.
+      const shown = () => {
+        const v = taskView(dto(s), OPTS);
+        return [v.primary, ...v.more].map((a) => a?.kind);
+      };
+      expect(shown()).not.toContain("pick-base");
+      expect(s.blocked()?.text).toBe(`Needs you: develop no longer exists in PROJ/app. ${text("try")}`);
       const sent = await g(s.m.app, "rev-parse", REF);
       await g(s.m.app, "update-ref", "-d", REF);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(shown()).toContain("pick-base");
       expect((await pick()).status).toBe(200);
       await s.loop.idle(s.task);
 

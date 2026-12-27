@@ -141,7 +141,7 @@ The list shows the newest five commits, then "and 4 more". With several reposito
 | Undone | The offer again. The Log row says "The new commits of `<branch>` are out of the task again." |
 | Done, with local commits | "Push to `<branch>`" |
 
-**One rule for the list and the view.** `partWait` (`src/shared/task-status.ts`) gives the wait `theirs` in the place of each wait whose push the server would refuse. The Tasks row then says "Needs you: get the new commits of the branch". A push of a colleague alone gives no wait. A failed PR of one repository and the pointer of a merged submodule keep their button when the commits are in another repository.
+**One rule for the list and the view.** `partWait` (`src/shared/task-status.ts`) gives the wait `theirs` in the place of each wait whose push the server would refuse. The Tasks row then says "Needs you: get the new commits of the branch". A push of a colleague alone gives no wait. A failed PR of one repository keeps its button when the commits are in another repository. The pointer of a merged submodule keeps its button only when no open PR of the part has such commits, because the click checks each of them (AC-PRG232).
 
 **Refresh.** The base check runs before the PR dialog already. A found foreign commit must also keep that dialog closed. The refused push starts a base check, as `routes.ts:284` does after a merge.
 

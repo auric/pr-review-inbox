@@ -191,7 +191,8 @@ export function partWait(p: PartFacts): PartWait | null {
   if (p.bases.some((b) => b.changed)) return wait("base");
   const failed = failedPrs(p.prs);
   if (failed.length) return refused(failed) ? theirs() : wait("open-failed", failed.length);
-  if (pointerRow(p.prs)) return refused(p.prs.filter((r) => r.role === "main")) ? theirs() : wait("pointer");
+  // The click reads the branch of each open PR on the server (pr.ts pointer).
+  if (pointerRow(p.prs)) return refused(p.prs.filter((r) => r.role === "main" || r.state !== "merged")) ? theirs() : wait("pointer");
   if (p.state === "self_reviewed") return their.size ? theirs() : wait(p.prs.length && p.prs.every(noChange) ? "no-change" : "open-pr");
   // The server reports the old conflict until the push of the update, so the push comes first.
   if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return their.size ? theirs() : wait("conflicts");
