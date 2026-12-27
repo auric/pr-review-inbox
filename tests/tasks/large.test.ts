@@ -19,6 +19,7 @@ import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { createSyncEngine } from "../../src/server/sync/engine";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
@@ -629,6 +630,25 @@ describe("updates and merges in a stack plan (self-approved-plans.md section 5.7
       expect(spy.calls.filter((a) => a.includes("merge") || a.includes("push") || a.includes("rebase"))).toEqual([]);
       expect(s.prOf(s.pB)?.toRef.id).toBe("refs/heads/main");
       expect([s.part(s.pB).base_branch, s.part(s.pB).base_commit]).toEqual(["main", s.aHead]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG261: the move of a part without a PR ends the reason of its refused opening",
+    async () => {
+      const s = await stacked({ b: "built" });
+      const note = "The PR of the part below is merged on Bitbucket now.";
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.pB, kind: "push", item: "PROJ/repo" }, 1), "failed", { notes: [note] }, 1);
+      const row = () => s.dto().prs.find((r) => r.part === s.pB);
+      expect([row()?.state, row()?.error]).toEqual(["failed", note]);
+      await s.mergeA({ squash: false });
+      s.merged("part");
+      await s.loop.checkBases(s.db, s.task);
+      expect((await s.prs.move(s.db, s.task, s.pB, s.v())).status).toBe(202);
+      expect([row()?.state, row()?.error, row()?.baseBranch]).toEqual(["changed", null, "main"]);
+      const last = s.dto().steps.find((x) => x.part === s.pB);
+      expect([last?.kind, last?.state, last?.detail.notes]).toEqual(["retarget", "ok", [`Moved ${KEY} (2 of 3) from ${s.A} to main.`]]);
     },
     SLOW,
   );

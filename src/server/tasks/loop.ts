@@ -7750,6 +7750,13 @@ export function createLoop(opts: LoopOptions) {
       return (await offWork(c)).map((x) => (c.part.kind === "spec" ? x.where : `${x.where} ${x.keep}.`));
     },
 
+    // AC-PRG264: the repositories of a spec part whose folder is at another commit than the rows, and those with a change that is not in a
+    // commit. dueWork sees neither, because a spec part runs no checks.
+    async specWork(db: Database, id: number, partId: number): Promise<{ moved: string[]; changed: string[] }> {
+      const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow, "build", true);
+      return { moved: await foreignRepos(db, partId, c.trees), changed: await uncommittedIn(c) };
+    },
+
     uncommitted,
 
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.

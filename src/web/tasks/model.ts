@@ -1774,7 +1774,7 @@ export function taskView(
   if (all.length > 1) {
     const failed = failedPrs(all);
     const opened = rows.filter((r) => r.remotePr !== null).length;
-    // spec.md section 6.38: a refused opening marks the main row only. While no PR is open, the normal button sends every row.
+    // spec.md section 6.38: a refused opening marks one row only. While no PR is open, the normal button sends every row.
     const first = wants === "theirs" || wants === "base" || (auto && !opened) ? undefined : failed[0];
     // A push goes out only on a click that names its repository (BRIEF 3.6).
     const kids = (parents: TaskPrDto[]) => childPushes(all, parents);
@@ -3060,12 +3060,17 @@ const awayNext = (t: TaskDto, p: TaskPartDto) => {
 const moveTo = (t: TaskDto, p: TaskPartDto): Action => ({ kind: "move", label: `Move ${partName(t, p)} to ${t.targetBranch}` });
 
 // loop.ts skip and upperOf: "Skip this part" for a part whose PR step can refuse for good (AC-PRG164). A started part on top of it, or a
-// part inside its branch, holds it.
+// part inside its branch, holds it. AC-PRG262: the drop of a declined part asks for the skip of each built part above it (loop.ts upperOf).
 function skipOf(t: TaskDto, p: TaskPartDto): Action[] {
   const failed = t.prs.some((r) => r.part === p.id && r.role === "main" && r.state === "failed");
   const own = partRows(t, p);
   const unchanged = own.length > 0 && own.every(noChange);
-  if (p.state !== "self_reviewed" || p.kind === "spec" || (p.pushed === null && !failed && !unchanged)) return [];
+  const below = (x: TaskPartDto) => t.parts.find((l) => l.id === x.after && l.branch === x.baseBranch && l.kind !== "spec");
+  const onDeclined = (x: TaskPartDto): boolean => {
+    const l = below(x);
+    return !!l && (l.state === "declined" || onDeclined(l));
+  };
+  if (p.state !== "self_reviewed" || p.kind === "spec" || (p.pushed === null && !failed && !unchanged && !onDeclined(p))) return [];
   const started = (x: TaskPartDto) => x.state !== "planned" && !FINAL.has(x.state);
   const held = t.parts.some((x) => (x.after === p.id && x.baseBranch === p.branch && started(x)) || holderOf(t, x)?.id === p.id);
   return held ? [] : [{ kind: "skip", label: "Skip this part", part: p.id }];

@@ -217,7 +217,7 @@ describe("a push after commits of a colleague", () => {
       await s.commitMore({ "other/mine.c": "int mine;\n" });
       // A newer commit of the colleague is not in the task.
       const newer = await remoteCommit(o, BRANCH, { "more.c": "int more;\n" });
-      expect(await open(s)).toEqual([409, expect.stringContaining(`${BRANCH} already exists on the server`)]);
+      expect(await open(s)).toEqual([409, expect.stringContaining(`${BRANCH} of PROJ/other already exists on the server`)]);
       expect(await remoteHead(o)).toBe(newer);
       await o.g(["update-ref", `refs/heads/${BRANCH}`, c]);
       expect(await open(s)).toEqual([202]);
@@ -235,7 +235,7 @@ describe("a push after commits of a colleague", () => {
       expect(await get(s)).toEqual([202]);
       s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.update.undone', json('true')) WHERE kind = 'update'").run();
       await s.commitMore({ "other/mine.c": "int mine;\n" });
-      expect(await open(s)).toEqual([409, expect.stringContaining(`${BRANCH} already exists on the server`)]);
+      expect(await open(s)).toEqual([409, expect.stringContaining(`${BRANCH} of PROJ/other already exists on the server`)]);
       expect(await remoteHead(o)).toBe(c);
     },
     SLOW,

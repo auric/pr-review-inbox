@@ -484,6 +484,21 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     const s = newest(items);
     return s?.state === "running" ? s.kind : null;
   };
+  // AC-PRG261: a good update of the repository, or a good move of the part to another target, ends the reason of a refused opening.
+  // While a PR of the part is open, the failed row keeps its own "Try again". A step without a note was cut, and it has no reason.
+  const moves = db
+    .query(
+      `SELECT s.id, COALESCE(r.value ->> '$.taskRepo', $main) AS repo FROM task_step s
+      LEFT JOIN json_each(iif(s.kind = 'update', s.detail_json -> '$.update.repos', NULL)) r
+      WHERE s.part = $part AND s.kind IN ('update', 'retarget') AND s.state = 'ok' AND COALESCE(s.detail_json ->> '$.update.undone', 0) = 0`,
+    )
+    .all({ part: part.id, main: main.id }) as { id: number; repo: number }[];
+  const settled = (items: string[], repo: number) => {
+    const s = newest(items);
+    if (s?.state !== "failed" || !notesOf(s)[0] || part.remote_pr !== null || prs.some((p) => p.remote_pr !== null)) return false;
+    return moves.some((m) => m.id > s.id && m.repo === repo);
+  };
+  const notesOf = (s: { detail_json: string }) => (JSON.parse(s.detail_json) as { notes?: string[] }).notes ?? [];
   const landedOf = (s: { detail_json: string }) => (JSON.parse(s.detail_json) as Pick<StepDetail, "landed">).landed;
   // The newest mark of this head. Only a row without a PR has one.
   const markOf = (items: string[], r: { remote_pr: number | null; head: string | null }, base: string | null): LandedMark | null => {
@@ -502,6 +517,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     if (!r?.project || !r.repo) continue;
     const mark = markOf([`${r.project}/${r.repo}`], p, p.base_commit);
     const landed = holds(mark, p.base_branch);
+    const old = p.state === "failed" && settled([`${r.project}/${r.repo}`], r.id);
     out.push({
       id: p.id,
       part: part.id,
@@ -518,8 +534,8 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       lines: p.lines,
       pr: p.pr,
       remotePr: p.remote_pr,
-      state: p.state,
-      error: p.error,
+      state: old ? (p.pushed !== null && p.pushed === p.head ? "pushed" : "changed") : p.state,
+      error: old ? null : p.error,
       running: running([`${r.project}/${r.repo}`]),
       pointer: p.pointer_state,
       waits: null,
@@ -548,7 +564,13 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   const landed = inTarget && other;
   const same = part.remote_pr === null && part.head !== null && (part.head === baseCommit || landed);
   // The sentence of an empty PR is true only while its mark holds.
-  const failed = last?.state === "failed" && part.remote_pr === null && part.state !== "merged" && !same && (!landedOf(last) || inTarget);
+  const failed =
+    last?.state === "failed" &&
+    part.remote_pr === null &&
+    part.state !== "merged" &&
+    !same &&
+    (!landedOf(last) || inTarget) &&
+    !settled(items, main.id);
   // A part can be merged without a PR of its own (merged-below.md rule 5).
   const state: TaskPrDto["state"] =
     part.remote_pr !== null || part.state === "merged"
@@ -559,7 +581,6 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
           ? "pushed"
           : "changed";
   const own = db.query("SELECT source_head FROM pull_request WHERE id = $pr").get({ pr: part.pr }) as { source_head: string | null } | null;
-  const notes = failed ? ((JSON.parse(last.detail_json) as { notes?: string[] }).notes ?? []) : [];
   out.push({
     id: null,
     part: part.id,
@@ -577,7 +598,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     pr: part.pr,
     remotePr: part.remote_pr,
     state,
-    error: notes[0] ?? null,
+    error: (failed && notesOf(last)[0]) || null,
     running: running(items),
     pointer: null,
     waits: null,

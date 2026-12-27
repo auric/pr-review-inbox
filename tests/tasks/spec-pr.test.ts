@@ -6,7 +6,7 @@
 // starts the real CLI or reaches a forge or Jira. Each push and PR write runs only on a route call, which stands for the user's click.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeConfig } from "../../src/server/config";
@@ -310,6 +310,53 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
         `The folder of PROJ/repo was not on its branch, and its commits are at ${ref} now. To go on without them, open the PR.`,
       );
       expect(s.w.writes).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG264: the grant opens no spec PR without an edit or a commit by hand of its folder, and the click opens it",
+    async () => {
+      const s = await planned({ size: "large" });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const at = { dataDir: join(s.root, "data"), db: s.db, project: "PROJ", repo: "repo", task: s.task, ord: 0, branch: SPEC_BRANCH };
+      const wt = await openWorktree({ ...at, base: spec.head as string });
+      const g = (...a: string[]) => git(["-C", wt.repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env: wt.env });
+      const file = join(wt.repo, `specs/${KEY}/spec.md`);
+      const old = readFileSync(file, "utf8");
+      const hold = async (text: string) => {
+        expect((await s.post("/base-check", {})).status).toBe(200);
+        await until(async () => partOf(await s.get(), 0).grantHold === text);
+        expect([s.w.writes, partOf(await s.get(), 0).grantFolder]).toEqual([[], wt.repo]);
+      };
+      writeFileSync(file, `${old}By hand.\n`);
+      setPrGrant(s.db, true);
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      await hold(
+        "The folder of PROJ/repo has changes that are not in a commit. The spec PR will not have them. To go on without them, open the PR.",
+      );
+      await g("commit", "-q", "-m", "By hand", "--", `specs/${KEY}/spec.md`);
+      await hold(
+        "The folder of PROJ/repo is not at the last commit of the app. The spec PR will have only that commit. To go on, open the PR.",
+      );
+      expect((await s.post(`/parts/${spec.id}/pr`, { reviewers: [] })).status).toBe(200);
+      const done = partOf(await s.get(), 0);
+      expect([done.state, done.pushed]).toEqual(["pr_open", spec.head]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG264: the grant opens the PR of a spec part whose folder is at the commit of the app",
+    async () => {
+      const s = await planned({ size: "large" });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      await s.settle();
+      setPrGrant(s.db, true);
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      expect((await s.post("/base-check", {})).status).toBe(200);
+      await until(async () => partOf(await s.get(), 0).state === "pr_open");
     },
     SLOW,
   );

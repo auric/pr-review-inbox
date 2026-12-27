@@ -156,10 +156,13 @@ Two points of the old row are out of date:
 | G12, without fixes | You went on without fixes for some review points. Look at them, then open the PR. |
 | G13, one file | The checks used a new file that is not in the commit: <file>. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR. |
 | G13, more files | The checks used new files that are not in the commit: <files>. The PR will not have them. If they belong to the change, tell Claude to add them. If not, open the PR. |
+| G13, spec part at another commit (AC-PRG264) | The folder of <repo> is not at the last commit of the app. The spec PR will have only that commit. To go on, open the PR. |
+| G13, spec part with changes (AC-PRG264) | The folder of <repo> has changes that are not in a commit. The spec PR will not have them. To go on without them, open the PR. |
+| G4, the reason of the failed opening is old, and no other guard holds (AC-PRG261) | The app tries to open a PR by itself only once. Open the PR to go on. |
 | The line end repair | The app changed line endings after the checks. Look at the change, then open the PR. |
 | Stop during the opening | You stopped or changed the task while the app opened its PRs. Look at the PRs, then open the rest. |
 
-These reasons are the error of the row, so `grantHold` is empty and the page puts "The app could not open this PR:" before them:
+A refused pre-flight fails the row of the repository that it names (AC-PRG263). A later good update or move ends the reason, and the next guard then holds the part (AC-PRG261). These reasons are the error of the row, so `grantHold` is empty and the page puts "The app could not open this PR:" before them:
 - The branch <branch> of <repo> is not at the commit that the app pushed. Look at the branch, then open the PR.
 - Someone else pushed to <branch> of <repo>. The status of the task says what to do. (The app then runs the base check, and the status offers "Get their commits", AC-PRG255.)
 - The app could not read the branch <branch> of <repo> on the server. Open the PR to go on.

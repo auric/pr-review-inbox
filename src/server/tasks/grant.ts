@@ -32,8 +32,10 @@ const Q = {
   part: `SELECT id, ord, kind, title, branch, base_branch, base_commit, state, head, pushed, lines, files, pr, remote_pr, blocked_json
     FROM task_part WHERE id = $part AND task = $task`,
   busy: "SELECT 1 FROM task_step WHERE task = $task AND state IN ('waiting', 'running')",
-  tried: `SELECT json_extract(detail_json, '$.notes[0]') AS note FROM task_step WHERE part = $part AND kind IN ('push', 'pr')
-    ORDER BY id DESC LIMIT 1`,
+  // later: a good update or move came after it (repos.ts prRows).
+  tried: `SELECT json_extract(detail_json, '$.notes[0]') AS note, EXISTS (SELECT 1 FROM task_step m WHERE m.part = s.part AND m.id > s.id
+      AND m.kind IN ('update', 'retarget') AND m.state = 'ok' AND COALESCE(m.detail_json ->> '$.update.undone', 0) = 0) AS later
+    FROM task_step s WHERE part = $part AND kind IN ('push', 'pr') ORDER BY id DESC LIMIT 1`,
   // An app end during a push or a create: tasks.ts recoverTasks ends the step without a note. The one-PR route names the branch.
   cut: `SELECT 1 FROM task_step WHERE part = $part AND kind = $kind AND state = 'failed' AND (item = $name OR item = $branch)
     AND COALESCE(json_array_length(detail_json, '$.notes'), 0) = 0`,
@@ -80,8 +82,17 @@ type Part = Parameters<typeof prRows>[2] & { ord: number; kind: PartKind; blocke
 // row that failed or a wait of another kind. questions, problems, folder: TaskPartDto.grantQuestions, grantProblems, and grantFolder.
 // failed: the opening failed at the current commit.
 type Hold = { text: string | null; questions?: string[]; problems?: string[]; folder?: string; failed?: boolean };
-// gate: the last gate row, null for none. unchanged: of Q.request. stamp: it differs when the task moved.
-type Ready = { t: TaskRow; part: Part; rows: PrRow[]; gate: { ran: number } | null; unchanged: boolean; stamp: string };
+// gate: the last gate row, null for none. unchanged: of Q.request. stamp: it differs when the task moved. tried: the one try is used, and
+// its reason is old (AC-PRG261).
+type Ready = {
+  t: TaskRow;
+  part: Part;
+  rows: PrRow[];
+  gate: { ran: number } | null;
+  unchanged: boolean;
+  tried: boolean;
+  stamp: string;
+};
 
 const HOLD = {
   stopped: "You stopped a request for this part. Send it again, or open the PR.",
@@ -98,6 +109,7 @@ const HOLD = {
   same: "A repository of this part has no change to push. Look at the change, then open the PR.",
   broken: "The app could not check this part. Look at the change, then open the PR.",
   skipped: "You went on without fixes for some review points. Look at them, then open the PR.",
+  tried: "The app tries to open a PR by itself only once. Open the PR to go on.",
 };
 // AC-PRG257: go is a click that the server takes. "Run the checks again" needs a check command.
 const DUE = {
@@ -141,7 +153,7 @@ export type GrantDeps = {
   settings: Settings;
   live: Pick<Live, "broadcast">;
   open: () => Database | null;
-  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles" | "offCommits" | "checkBases">;
+  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles" | "specWork" | "offCommits" | "checkBases">;
   prs: Pick<PrOpener, "openRows" | "opening" | "idle">;
   now?: () => number;
 };
@@ -168,9 +180,11 @@ export function createGrant(deps: GrantDeps) {
     // G3
     if (loop.running(id) || prs.opening(id) || db.query(Q.busy).get({ task: id })) return "wait";
     // G4, before G2: a failed row has another wait than "open-pr".
-    const tried = db.query(Q.tried).get({ part: partId }) as { note: string | null } | null;
-    if (tried)
-      return { text: NOTES.has(tried.note ?? "") ? tried.note : partly(db, prRows(db, t, part)), failed: openingFailed(db, partId) };
+    const tried = db.query(Q.tried).get({ part: partId }) as { note: string | null; later: number } | null;
+    const rows = prRows(db, t, part);
+    // AC-PRG261: no row has the reason of the try any more, so the next guards name the wait.
+    const old = !!tried?.note && !!tried.later && rows.every((r) => r.state !== "failed" && r.pushed === null && r.remotePr === null);
+    if (tried && !old) return { text: NOTES.has(tried.note ?? "") ? tried.note : partly(db, rows), failed: openingFailed(db, partId) };
     // G2
     if (!rowDto(db, t, me()).progress.waits.some((w) => w.part === partId && w.kind === "open-pr")) return { text: null };
     // G14
@@ -199,12 +213,19 @@ export function createGrant(deps: GrantDeps) {
         text: `Something other than the app changed the commits of ${names(foreign, "repositories")}. Look at them, then open the PR.`,
       };
     // G8
-    const rows = prRows(db, t, part);
     if (rows.some((r) => r.pushed !== null)) return { text: HOLD.pushed };
     if (rows.some((r) => !r.head || r.same)) return { text: HOLD.same };
     const { id: step } = db.query(Q.lastStep).get({ task: id }) as { id: number };
     const gate = db.query(Q.gate).get({ part: partId }) as Ready["gate"];
-    return { t, part, rows, gate, unchanged: !!request?.unchanged, stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]) };
+    return {
+      t,
+      part,
+      rows,
+      gate,
+      unchanged: !!request?.unchanged,
+      tried: old,
+      stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]),
+    };
   }
 
   // AC-PRG42: an opening that ended between two steps, such as at an app end, has no failed row. null: a failed row has its error. The
@@ -285,15 +306,30 @@ export function createGrant(deps: GrantDeps) {
 
   // G13: the checks saw files that the push does not send.
   async function leftOut(db: Database, g: Ready): Promise<Hold | null> {
-    if (g.part.kind === "spec") return null;
+    // The paths start at the folder of the main repository, also for an added repository (repos.ts fullPath).
+    const folder = join(partDir(deps.review.dataDir, db, g.t.id, g.part.ord), "repo");
+    if (g.part.kind === "spec") {
+      const { moved, changed } = await loop.specWork(db, g.t.id, g.part.id);
+      const where = (repos: string[]) => `The folder of ${names(repos, "repositories")}`;
+      if (moved.length)
+        return {
+          text: `${where(moved)} is not at the last commit of the app. The spec PR will have only that commit. To go on, open the PR.`,
+          folder,
+        };
+      if (changed.length)
+        return {
+          text: `${where(changed)} has changes that are not in a commit. The spec PR will not have them. To go on without them, open the PR.`,
+          folder,
+        };
+      return null;
+    }
     const files = await loop.leftFiles(db, g.t.id, g.part.id);
     if (!files.length) return null;
     const text =
       files.length === 1
         ? `The checks used a new file that is not in the commit: ${files[0]}. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.`
         : `The checks used new files that are not in the commit: ${names(files, "files")}. The PR will not have them. If they belong to the change, tell Claude to add them. If not, open the PR.`;
-    // The paths start at the folder of the main repository, also for an added repository (repos.ts fullPath).
-    return { text, folder: join(partDir(deps.review.dataDir, db, g.t.id, g.part.ord), "repo") };
+    return { text, folder };
   }
 
   // G10: the commands run in the work tree of the main repository. A submodule sits inside it, and an added repository does not.
@@ -355,6 +391,7 @@ export function createGrant(deps: GrantDeps) {
     if (hold) return hold;
     const repos = unchecked(g);
     if (repos.length) return { text: `No checks ran in ${names(repos, "repositories")}. Look at the change, then open the PR.` };
+    if (g.tried) return { text: HOLD.tried };
     const own = await texts(db, g);
     if (moved()) return "again";
     if (!own) return "text";

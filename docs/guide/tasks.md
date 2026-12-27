@@ -536,9 +536,11 @@ When somebody deleted the branch before the pull request opened, click "Push and
 
 The app opens no pull request without a change. When the target branch has the change already, for example after a squash merge, the message says so. When the change is complete, click "Close the task" in More. For a part of a task with several pull requests, click "Skip this part" in More.
 
+When a pull request was declined, you can drop its part with "Drop this part". When other parts are built on top of it, skip them first with "Skip this part" in More. Start with the top part.
+
 When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
 
-When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again. When you pushed the commits of the task yourself and opened the pull request into the target branch, the app uses that pull request.
+When the message says that the branch already exists on the server, look at its commits there. In a task with several repositories, the message names the repository. If nobody needs that branch, delete it on the server, then push again. When you pushed the commits of the task yourself and opened the pull request into the target branch, the app uses that pull request.
 
 When a pull request with the same commits merged or was declined, the app opens no second one. It uses the merged pull request, and the part counts as merged. Open a declined pull request again on the server, then click again. The app then uses it. When the server refuses that and a colleague pushed to the branch, "Push and move" opens no new pull request. Open one on the server and click again. Then use "Get their commits".
 

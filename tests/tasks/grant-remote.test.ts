@@ -12,7 +12,7 @@ import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { baseGoneText } from "../../src/server/tasks/preflight";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitSync } from "../../src/server/tasks/worktree";
-import { staleText } from "../../src/shared/task";
+import { staleText, updateDetail } from "../../src/shared/task";
 import { shownView } from "../../src/web/tasks/model";
 import { key, type Reply } from "../support/fake-bitbucket";
 import {
@@ -489,6 +489,71 @@ describe("the PR grant (spec.md section 6.38)", () => {
       const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
       expect(r).toMatchObject({ status: 409, error: baseGoneText("develop", "PROJ/app") });
       expect(JSON.parse(s.t().blocked_json as string)).toMatchObject({ kind: "preflight", base: { branch: "develop" } });
+    },
+    SLOW,
+  );
+
+  test(
+    "an update of the same repository ends the reason of a refused opening, and Undo brings it back (AC-PRG261)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const real = s.jobs.taskRemote;
+      s.jobs.taskRemote = (async (p: string, r: string) => {
+        if (r === "app" && !opening(s).length) throw new Error("The server is down.");
+        return real(p, r);
+      }) as typeof real;
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 0);
+      const DOWN = "Cannot read the branches of PROJ/app. The server is down.";
+      const now = () => [rowOf(s, "app")?.state, rowOf(s, "app")?.error, held(s)];
+      expect(now()).toEqual(["failed", DOWN, undefined]);
+      // An update without a new commit, so the own review still counts.
+      const step = async (repo: "lib" | "app") => {
+        const at = { taskRepo: rowOf(s, repo)?.taskRepo, base: "main", mode: "merge", newBaseHead: "x" };
+        const row = insertStep(s.db, { task: s.task, part: s.part().id, kind: "update", item: "U9" }, 1);
+        endStep(s.db, row, "ok", { update: updateDetail.parse({ repos: [at], preHeads: [] }) }, 1);
+        poke(s);
+        await w.rest();
+        return row;
+      };
+      await step("lib");
+      expect(now()).toEqual(["failed", DOWN, undefined]);
+      const row = await step("app");
+      // The one try of the grant is used, also when no other guard holds.
+      expect(now()).toEqual(["changed", null, "The app tries to open a PR by itself only once. Open the PR to go on."]);
+      s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.update.undone', json('true')) WHERE id = $row").run({ row });
+      expect(rowOf(s, "app")?.error).toBe(DOWN);
+
+      await remoteCommit(s.m.app, "main", { "new.txt": "more\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      await s.loop.idle(s.task);
+      await w.rest();
+      expect(now()).toEqual(["changed", null, "No own review covers the newest commit. Look at the change, then open the PR."]);
+      expect((await s.loop.undoUpdate(s.db, s.task, s.part().id, version(s))).status).toBe(200);
+      await w.rest();
+      expect(now()).toEqual(["failed", DOWN, undefined]);
+      expect([opening(s), creates(s)]).toEqual([["push:PROJ/app:failed"], []]);
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "the branch of one repository is on the server already: its row fails, and the sentence names it (AC-PRG263)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      await git(["--git-dir", s.m.lib.remote, "update-ref", `refs/heads/${BRANCH}`, "refs/heads/main"], { env: s.m.lib.env });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 0);
+      expect([opening(s), rowOf(s, "app")?.error, rowOf(s, "lib")?.error]).toEqual([
+        ["push:PROJ/lib:failed"],
+        null,
+        `${BRANCH} of PROJ/lib already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`,
+      ]);
     },
     SLOW,
   );

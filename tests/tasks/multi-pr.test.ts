@@ -286,7 +286,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         await git([`--git-dir=${wt.cache}`, "push", "-q", "--force", s.m[repo].remote, `${commit}:refs/heads/${BRANCH}`], { env: wt.env });
       };
       const click = () => op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(before) });
-      const refused = { status: 409, error: existsText(BRANCH) };
+      const refused = { status: 409, error: existsText(BRANCH, "PROJ/app") };
       await put("lib", lib.head as string);
       await put("app", s.base);
       expect(await click()).toMatchObject(refused);
@@ -391,7 +391,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         ["lib", "pr_open"],
         ["app", "changed"],
       ]);
-      expect(await click("app")).toMatchObject({ status: 409, error: existsText(BRANCH) });
+      expect(await click("app")).toMatchObject({ status: 409, error: existsText(BRANCH, "PROJ/app") });
       expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(theirs);
     },
     SLOW,
@@ -525,7 +525,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       expect(rowOf(dto(s), "lib")).toMatchObject({ state: "failed", pushed: null });
       // A commit of our own line that no push sent stays refused: the start commit of the branch.
       await g(s.m.lib, "update-ref", REF, s.m.lib.base);
-      expect(await click(["lib"])).toMatchObject({ status: 409, error: existsText(BRANCH) });
+      expect(await click(["lib"])).toMatchObject({ status: 409, error: existsText(BRANCH, "PROJ/lib") });
       await g(s.m.lib, "update-ref", REF, first as string);
       free();
       // The newest push is not on the server, so somebody can have taken it back: not for the grant.
@@ -1315,7 +1315,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       await g(s.m.lib, "update-ref", REF, "refs/heads/main");
       expect(await click(["lib"])).toMatchObject({
         status: 409,
-        error: `Needs you: ${BRANCH} already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`,
+        error: `Needs you: ${BRANCH} of PROJ/lib already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`,
       });
       await g(s.m.lib, "update-ref", "-d", REF);
       expect((await click(["lib"])).status).toBe(202);

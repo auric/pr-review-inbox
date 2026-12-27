@@ -6029,6 +6029,19 @@ describe("a PR that merged into the branch of another part (merged-below.md, Tex
     expect(labels({ lower: { key: "ABC-12", how: "merge" }, away: undefined })).toContain("Skip this part");
   });
 
+  test("AC-PRG262: Skip this part for a built part above a declined part, at each height, and only for the top part", () => {
+    const more = (parts: TaskPartDto[], id: number) => look(subTask(parts), id).more.includes("Skip this part");
+    const two = p13({ state: "self_reviewed", start: "stack", after: 12, baseBranch: INTO });
+    const three = p14({ state: "self_reviewed", start: "stack", after: 13, baseBranch: two.branch });
+    const one = low({ state: "declined", prState: "DECLINED" });
+    expect(more([one, two], 13)).toBe(true);
+    expect([more([one, two, three], 13), more([one, two, three], 14)]).toEqual([false, true]);
+    // The part has another base, the part below has an open PR, or the server drops the spec part without a skip.
+    expect(more([one, { ...two, baseBranch: "main" }], 13)).toBe(false);
+    expect(more([low(), two], 13)).toBe(false);
+    expect(more([{ ...one, kind: "spec" }, two], 13)).toBe(false);
+  });
+
   test("AC-PRG170: a picked base branch gives the update, never a push, a retry, or a move that the server refuses", () => {
     const bases = [{ taskRepo: 1, branch: "release/2", newCommits: 0, conflicted: false, changed: true }];
     const at = (o: Partial<TaskPartDto>, prs: TaskPrDto[] = []) => look(subTask([p12(), p13({ bases, ...o })], { prs }), 13);

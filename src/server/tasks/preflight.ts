@@ -35,8 +35,9 @@ export const noWriteText = (repo: string) =>
 export const baseGoneText = (base: string, repo: string) => `Needs you: ${base} no longer exists in ${repo}. Pick another base branch.`;
 export const ruleText = (repo: string, branch: string) =>
   `Needs you: a branch rule in ${repo} forbids pushes to ${branch}. Pick another prefix.`;
-export const existsText = (branch: string) =>
-  `Needs you: ${branch} already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
+// repo: "PROJ/lib" for a task with several repositories, else null.
+export const existsText = (branch: string, repo: string | null = null) =>
+  `Needs you: ${branch}${repo ? ` of ${repo}` : ""} already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
 
 // A row of task_pr x that a picked base branch neither changes nor waits for.
 export const ENDED_PR = `(x.state = 'merged' OR (x.state = 'declined' AND x.part IN (SELECT id FROM task_part WHERE state = 'merged')))`;
@@ -122,7 +123,7 @@ export async function ruledName(
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: gets each head
 // that is not the lease, and null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A text: the reason
 // that it cannot. A first-level submodule without write gets access read with its reason. sent: AC-WAR49, the task_repo ids of the push that
-// need no base branch.
+// need no base branch. taskRepo: the repository of the reason of a push without a missing base branch (AC-PRG263).
 export async function preflight(
   db: Database,
   deps: PreflightDeps,
@@ -131,8 +132,9 @@ export async function preflight(
   leases: ReadonlyMap<number, string | null> | null = null,
   landed: (taskRepo: number, head: string | null) => Promise<boolean | string> = async () => false,
   sent: ReadonlySet<number> = new Set(),
-): Promise<TaskBlocked | null> {
+): Promise<(TaskBlocked & { taskRepo?: number }) | null> {
   const now = deps.now ?? Date.now;
+  const at = (r: TaskRepoRow, text: string) => ({ ...blocked(text), ...(leases && { taskRepo: r.id }) });
   const p = await deps.provider();
   const all = editRows(taskRepos(db, t), leases);
   // AC-WAR43: a push needs only the repositories of its list. The start of a part needs all.
@@ -147,11 +149,11 @@ export async function preflight(
         ok = await canWrite(p, { project: r.project as string, slug: r.repo as string }, now());
       } catch (e) {
         log(`Pre-flight of task ${t.id}: cannot read ${name}: ${reason(e)}`);
-        return blocked(`Needs you: the app cannot check ${name} on Bitbucket. ${reason(e)}`);
+        return at(r, `Needs you: the app cannot check ${name} on Bitbucket. ${reason(e)}`);
       }
       if (ok) keep.push(r);
       else if (r.role === "submodule" && r.depth === 1) setAccess(db, r.id, "read", REPO_REASON.noWrite);
-      else return blocked(noWriteText(name));
+      else return at(r, noWriteText(name));
     }
     rows = keep;
   }
@@ -167,7 +169,7 @@ export async function preflight(
       remote = await deps.remote(r.project as string, r.repo as string);
       found = await heads(deps.dataDir, remote, [base, branch, ...made]);
     } catch (e) {
-      return blocked(`Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
+      return at(r, `Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
     }
     if ((!base || !found.has(base)) && !sent.has(r.id)) {
       return goneReason(db, t.id, r, name, base, found);
@@ -175,19 +177,19 @@ export async function preflight(
     // Step 3: the branch rules, only when the token can read them.
     if (p) {
       try {
-        if (await ruledName(p, r.project as string, r.repo as string, [branch])) return blocked(ruleText(name, branch));
+        if (await ruledName(p, r.project as string, r.repo as string, [branch])) return at(r, ruleText(name, branch));
       } catch (e) {
-        return blocked(`Needs you: the app cannot read the branch rules of ${name}. ${reason(e)}`);
+        return at(r, `Needs you: the app cannot read the branch rules of ${name}. ${reason(e)}`);
       }
     }
     // Step 4 (section 6.16.4): a branch that exists needs the lease of Continue; a lease needs the remote at that commit.
     const head = found.get(branch) ?? null;
     const lease = leases?.get(r.id) ?? null;
     const on = (head !== lease || (head === null && leases?.has(r.id))) && (await landed(r.id, head));
-    if (typeof on === "string") return blocked(on);
+    if (typeof on === "string") return at(r, on);
     if (on) continue;
-    if (head && lease === null && leases?.has(r.id)) return blocked(existsText(branch));
-    if (head && lease !== null && head !== lease) return blocked(staleText(branch, all.length > 1 ? name : null));
+    if (head && lease === null && leases?.has(r.id)) return at(r, existsText(branch, all.length > 1 ? name : null));
+    if (head && lease !== null && head !== lease) return at(r, staleText(branch, all.length > 1 ? name : null));
   }
   return null;
 }

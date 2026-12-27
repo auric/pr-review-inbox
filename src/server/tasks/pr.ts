@@ -884,7 +884,15 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (grant && !grant.holds()) return conflict(db, id, TASK_CHANGED);
     if (stopped(db, id)) return conflict(db, id, STOPPED_FIRST);
     if (pf) {
-      if (grant) refuse(db, id, partId, grantText(pf));
+      const repo = pf.taskRepo ?? pf.base?.taskRepo;
+      if (grant)
+        refuse(
+          db,
+          id,
+          partId,
+          grantText(pf),
+          all.find((r) => r.taskRepo === repo),
+        );
       return conflict(db, id, pf.text);
     }
     const rows = new Map(input.rows.map((r) => [r.taskRepo, r]));
@@ -2001,6 +2009,15 @@ export function createPrOpener(deps: OpenPrDeps) {
       db.transaction(() => {
         if (has === "yes") return settle(cur, base);
         db.query(Q.retargeted).run({ id: partId, branch: t.target_branch, base, now: now() });
+        // AC-PRG261: retarget wrote the step of a part with a PR.
+        if (cur.remote_pr === null)
+          endStep(
+            db,
+            insertStep(db, { task: id, part: partId, kind: "retarget", item: cur.branch }, now()),
+            "ok",
+            { notes: [`Moved ${name} from ${lower.branch} to ${t.target_branch}.`] },
+            now(),
+          );
         bump(db, id);
       })();
       log(`Task ${id}: ${name} moved from ${lower.branch} to ${t.target_branch}.`);
