@@ -129,6 +129,7 @@ import {
   madeSet,
   mainPath,
   ORDER_KEPT,
+  oldStart,
   outsideRepo,
   ownCommit,
   PATCH_LOST,
@@ -191,7 +192,7 @@ import {
 } from "./plan-changes";
 import { moveSpecPr } from "./pr";
 import { startPrTexts } from "./pr-text";
-import { type PreflightDeps, preflight } from "./preflight";
+import { ENDED_PR, type PreflightDeps, pickRefusal, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { buildRecord } from "./record";
 import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, REPO_ASK_ENDED, rowsRefuse } from "./repo-ask";
@@ -302,6 +303,7 @@ import {
 } from "./tasks";
 import {
   type BaseMove,
+  BranchGone,
   baseAfter,
   baseIn,
   type Conflict,
@@ -315,6 +317,7 @@ import {
   fetchedBase,
   fetchSub,
   followGitlinks,
+  goneText,
   headsOf,
   holds,
   inMerge,
@@ -1082,17 +1085,10 @@ const Q = {
   subLines: "UPDATE task_pr SET lines = $lines, files = $files WHERE part = $part AND task_repo = $repo",
   subLease: `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state)
     VALUES ($part, $repo, $branch, $base, $commit, $lease, $lease, 'changed') ON CONFLICT (part, task_repo) DO NOTHING`,
-  // spec.md section 6.16.7, "Pick a base branch": a push, a Continue lease, or a PR of the repository refuses it, a PR first. A merged or
-  // dropped part keeps its old base, and it refuses nothing.
-  mainSent: `SELECT branch, base_branch, remote_pr FROM task_part WHERE task = $task AND state NOT IN ('merged', 'abandoned')
-    AND (pushed IS NOT NULL OR remote_pr IS NOT NULL OR pr IS NOT NULL) ORDER BY remote_pr IS NULL, id LIMIT 1`,
-  repoSent: `SELECT x.branch, x.base_branch, x.remote_pr FROM task_pr x JOIN task_part p ON p.id = x.part WHERE x.task_repo = $repo
-    AND x.state <> 'merged' AND p.state <> 'abandoned' AND (x.pushed IS NOT NULL OR x.remote_pr IS NOT NULL OR x.pr IS NOT NULL)
-    ORDER BY x.remote_pr IS NULL, x.id LIMIT 1`,
   target: "UPDATE task SET target_branch = $branch, base_commit = $base WHERE id = $id",
   partBranch: "UPDATE task_part SET base_branch = $branch WHERE task = $task AND state NOT IN ('merged', 'abandoned')",
   repoBranch: "UPDATE task_repo SET base_branch = $branch, base_commit = $base WHERE id = $id",
-  prBranch: "UPDATE task_pr SET base_branch = $branch WHERE task_repo = $repo AND state <> 'merged'",
+  prBranch: `UPDATE task_pr AS x SET base_branch = $branch WHERE x.task_repo = $repo AND NOT ${ENDED_PR}`,
   // One mark per started part, because each part takes the new base with its own update. A submodule starts at a gitlink, not at its base
   // head, so a part that starts later gets the mark too (laterBase, startMarks).
   basePicked: `INSERT OR IGNORE INTO task_base_change (part, task_repo) SELECT p.id, r.id FROM task_part p JOIN task_repo r ON r.task = p.task
@@ -3819,32 +3815,36 @@ export function createLoop(opts: LoopOptions) {
       }
     }
     const baseBranch = lower ? lower.branch : t.target_branch;
+    // The start commit in a repository, or null after a reason of the task. The pre-flight names a lost access and a base branch that is
+    // gone, with their ways out. It does not read the branch of the lower part.
+    const fetchStart = async (at: UpdateRepo): Promise<string | null> => {
+      try {
+        return await fetchBase(dataDir, id, at, await review.taskRemote(at.project, at.repo));
+      } catch (e) {
+        const gone = e instanceof BranchGone && lower?.branch === at.base;
+        const text = `Needs you: ${at.base} no longer exists in ${repoName(at)}, and ${name(part)} builds on it. Create ${at.base} on the server again, then click "Try again".`;
+        const pf: TaskBlocked | null = gone
+          ? { kind: "preflight", step: null, text }
+          : await preflight(db, preflightDeps, t, part.branch, null);
+        if (!pf) throw new Error(`Cannot fetch ${repoName(at)}. ${(e as Error).message}`);
+        reason(db, id, pf);
+        return null;
+      }
+    };
     const main = taskRepos(db, t).find((r) => r.role === "main") as TaskRepoRow;
     const from =
       lower?.adopted === 0 && lower.pushed
         ? lower.pushed
-        : await fetchBase(
-            dataDir,
-            id,
-            { row: main, project: t.project, repo: t.repo, base: baseBranch } as UpdateRepo,
-            await review.taskRemote(t.project, t.repo),
-          );
+        : await fetchStart({ row: main, project: t.project, repo: t.repo, base: baseBranch } as UpdateRepo);
+    if (from === null) return null;
     const found = db.query(Q.found).get({ task: id, key: keysOf(part)[0] ?? t.key }) as { found_json: string } | null;
     const picked = !!found && foundOf(found.found_json).some((f) => f.kind === "branch" && f.error === null && f.name === part.branch);
     const tips = new Map<number, string>();
     for (const row of editRows(taskRepos(db, t))) {
       if (row.role !== "added" || !row.base_branch) continue;
-      const { project, repo } = row as { project: string; repo: string };
-      try {
-        const at = { row, project, repo, base: row.base_branch } as UpdateRepo;
-        tips.set(row.id, await fetchBase(dataDir, id, at, await review.taskRemote(project, repo)));
-      } catch (e) {
-        // The pre-flight names a lost access and a base branch that is gone, with their ways out.
-        const pf = await preflight(db, preflightDeps, t, part.branch, null);
-        if (!pf) throw new Error(`Cannot fetch ${project}/${repo}. ${(e as Error).message}`);
-        reason(db, id, pf);
-        return null;
-      }
+      const tip = await fetchStart({ row, project: row.project, repo: row.repo, base: row.base_branch } as UpdateRepo);
+      if (tip === null) return null;
+      tips.set(row.id, tip);
     }
     const b = await branchOf(db, t, part.branch, picked ? "continue" : "new", from, baseBranch, tips);
     // add-repo.md WAR-5, Start commits: a part that works on the old commits keeps them, so this part waits in the scheduler. A reason of
@@ -4822,13 +4822,13 @@ export function createLoop(opts: LoopOptions) {
   // spec.md section 6.18.5, Base check of the current part. A parts plan checks each built part on its own base (section
   // 6.20.10). A part whose lower part merged checks the task base, and the first check finds how the lower part merged. It stores the
   // counts for the Task view. A failed read keeps the last result. The caller sends the change notice after the check, also after a failure.
-  async function refreshBases(db: Database, id: number): Promise<(BaseMove & { part: number })[]> {
+  async function refreshBases(db: Database, id: number): Promise<(BaseMove & { part: number; gone?: string })[]> {
     const t = taskRow(db, id);
     if (!t || (t.state !== "implementing" && t.state !== "ready")) return [];
     const many = partsPlan(t);
     const one = many ? null : currentPart(db, t);
     const list = one ? [one] : many ? parts(db, id).filter((p) => p.adopted === 0 && WORKTREE.has(p.state)) : [];
-    const out: (BaseMove & { part: number; rewrote?: string })[] = [];
+    const out: (BaseMove & { part: number; rewrote?: string; gone?: string })[] = [];
     const held: { part: PartRow; r: UpdateRepo; base: string }[] = [];
     const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id });
     try {
@@ -4855,7 +4855,8 @@ export function createLoop(opts: LoopOptions) {
         const folder = partFolders(dataDir, db, t, part.ord).find((f) => f.taskRepo === r.row.id)?.path;
         const odd = oddBranch(r, m, folder);
         const rewrote = odd ? `${odd.replace(/^./, (c) => c.toUpperCase())} Then ${go.startsWith("add") ? "" : "click "}${go}.` : undefined;
-        out.push({ part: part.id, ...m, rewrote });
+        const gone = server.heads.has(r.base) ? undefined : goneText(r.base, name);
+        out.push({ part: part.id, ...m, rewrote, gone });
         if (!lower || r.row.role !== "main" || !m.fetched || lowerHowOf(db, part.id)) continue;
         const merged = await lowerMerge(dataDir, cache, lower.aFinal, m.fetched, mergeCommitOf(t, lower)).catch((e) => {
           log(`Task ${id}: cannot read the merge of ${lower.name}: ${noUrl((e as Error).message)}`);
@@ -4898,9 +4899,27 @@ export function createLoop(opts: LoopOptions) {
           .then(countLines)
           .catch((e) => log(`Task ${id}: could not count the changed lines: ${noUrl((e as Error).message)}`));
   }
+  // AC-WAR39: a reason about a missing base branch ends when the server has that branch again, as after "Try again".
+  async function baseBack(db: Database, id: number) {
+    const t = taskRow(db, id);
+    const b = t && (t.state === "implementing" || t.state === "ready") ? blockedOf(t) : null;
+    if (!t || b?.kind !== "preflight" || !b.base) return;
+    const { taskRepo, branch } = b.base;
+    const row = taskRepos(db, t).find((r) => r.id === taskRepo);
+    try {
+      const remote = await review.taskRemote(row?.project ?? t.project, row?.repo ?? t.repo);
+      if (!(await remoteBranches(dataDir, remote, branch)).has(branch)) return;
+    } catch (e) {
+      log(`Task ${id}: cannot read ${branch}: ${noUrl((e as Error).message)}`);
+      return;
+    }
+    const cur = taskRow(db, id);
+    if (!closing && !drivers.has(id) && cur?.state === t.state && cur.blocked_json === t.blocked_json) goOnReason(db, cur, b, true);
+  }
   // A base check outside a driver. Each end sends one change notice.
   const check = (db: Database, id: number) => {
-    const p = refreshBases(db, id)
+    const p = baseBack(db, id)
+      .then(() => refreshBases(db, id))
       .catch((e) => log(`Task ${id}: the base check failed: ${noUrl((e as Error).message)}`))
       .finally(() => {
         checking.delete(id);
@@ -5610,7 +5629,7 @@ export function createLoop(opts: LoopOptions) {
       const cache = cachePath(longPath(dataDir), { project: row.project, repo: row.repo, id });
       for (const p of parts(db, id)) {
         if (p.adopted !== 0 || !liveState(p.state) || partStart(db, p.id, row.id)) continue;
-        const at = await mergeBase(dataDir, cache, row.base_commit, `refs/heads/${p.branch}`).catch(() => null);
+        const at = await oldStart(db, row, (c) => mergeBase(dataDir, cache, `refs/heads/${p.branch}`, ...c)).catch(() => null);
         if (at && !partStart(db, p.id, row.id)) savePartStart(db, p.id, row.id, at);
       }
     }
@@ -7198,17 +7217,8 @@ export function createLoop(opts: LoopOptions) {
       const project = row.project ?? t.project;
       const repo = row.repo ?? t.repo;
       const name = `${project}/${repo}`;
-      const old = db.query(main ? Q.mainSent : Q.repoSent).get(main ? { task: id } : { repo: row.id }) as {
-        branch: string;
-        base_branch: string;
-        remote_pr: number | null;
-      } | null;
-      if (old) {
-        const what =
-          old.remote_pr === null ? `The branch ${old.branch} of ${name} is on the server and` : `PR #${old.remote_pr} of ${name}`;
-        const text = `${what} uses the base branch ${old.base_branch}, so the task cannot take another one.`;
-        return conflict(db, id, `${text} Create ${b.base.branch} on the server again, then click "Try again" in More.`);
-      }
+      const no = pickRefusal(db, id, row, name, b.base.branch);
+      if (no) return conflict(db, id, `${no} in More.`);
       if (input.branch === b.base.branch) return conflict(db, id, b.text);
       let head: string | null = null;
       try {
@@ -7271,6 +7281,8 @@ export function createLoop(opts: LoopOptions) {
         if (moves.length < bases.length) return conflict(db, id, "The app could not read the branches on the server. Try again.");
         if (!moves.some((m) => m.theirs || m.rewritten || m.dropped)) return conflict(db, id, `${NOTHING_NEW}.`);
       } else if (!moves.some((m) => m.newCommits > 0) && !bases.some((b) => b.conflicted || b.changed)) {
+        const gone = moves.find((m) => m.gone)?.gone;
+        if (gone) return conflict(db, id, gone);
         const names = [...new Set(bases.map((b) => b.branch))];
         return conflict(db, id, names.length === 1 ? `${names[0]} has no new commits.` : "The base branches have no new commits.");
       }

@@ -35,6 +35,7 @@ import {
   noneChanges,
   type RepoTree,
   refusePaused,
+  remoteBranches,
   resetWorktree,
   type Say,
   statOf,
@@ -48,6 +49,14 @@ const HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MARKER_SIZE = 7;
 
 export class UpdateAbort extends Error {}
+// A branch that a start or an update needs, and that the server does not have.
+export class BranchGone extends UpdateAbort {
+  constructor(branch: string, repo: string) {
+    super(goneText(branch, repo));
+  }
+}
+export const goneText = (branch: string, repo: string) =>
+  `${branch} no longer exists in ${repo}. Create ${branch} on the server again, then try again.`;
 // A conflict without markers that would end with the version of the task only. The way by hand goes on (AC-PRG174).
 export class SideLost extends UpdateAbort {}
 
@@ -185,10 +194,27 @@ async function theirCommits(
 // true: the task head holds the base head, so the base did not move (`git merge-base --is-ancestor`).
 export const baseIn = (dataDir: string, r: UpdateRepo, head: string) => isAncestor(dataDir, repoCache(dataDir, r), head, r.head);
 
+// Fetches one branch into a ref, and returns the cache. git gives the same exit code for a missing branch and for a network fault, so the
+// list of the server decides. A failed list keeps the error of the fetch.
+export async function fetchBranch(
+  dataDir: string,
+  r: { project: string; repo: string },
+  branch: string,
+  ref: string,
+  remote: BranchRemote,
+): Promise<string> {
+  try {
+    return await fetchInto(dataDir, r.project, r.repo, remote, [`+refs/heads/${branch}:${ref}`]);
+  } catch (e) {
+    const there = await remoteBranches(dataDir, remote, branch).catch(() => null);
+    throw there && !there.has(branch) ? new BranchGone(branch, `${r.project}/${r.repo}`) : e;
+  }
+}
+
 // Fetches the picked base branch of a repository into its cache (spec.md section 6.18.3 step 2). Returns the fetched head.
 export async function fetchBase(dataDir: string, task: number, r: UpdateRepo, remote: BranchRemote): Promise<string> {
   const ref = baseRef(task, r);
-  const cache = await fetchInto(dataDir, r.project, r.repo, remote, [`+refs/heads/${r.base}:${ref}`]);
+  const cache = await fetchBranch(dataDir, r, r.base, ref, remote);
   const head = (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).trim();
   if (!HASH.test(head)) throw new UpdateAbort(`The server has no branch ${r.base}.`);
   return head;

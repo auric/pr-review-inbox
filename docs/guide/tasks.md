@@ -586,13 +586,15 @@ How the update works:
 
 ### The base branch was deleted
 
-The base branch of a task can be deleted on the server. Then the build stops with "Needs you: develop no longer exists in PROJ/repo." and "Pick a base branch".
+The base branch of a task can be deleted on the server. Then the build, or your click to open the PR, stops with "Needs you: develop no longer exists in PROJ/repo." and "Pick a base branch". The message goes away when the branch is on the server again.
 
 1. Pick another branch in the field under the status. This works until the first push or PR of that repository. When an earlier push failed but its branch is on the server, the message names that branch. If nobody needs it, delete it on the server, then pick again.
 2. Before the first part, the build starts from the new branch.
 3. After that, the view says "The base branch is now main." and the PR waits for "Update from main".
 
 The update moves only your commits onto the new branch, also when it is behind the old one.
+
+When a part has its branch or its pull request on the server, the task cannot take another base branch. The message then names that pull request or branch. Create the base branch on the server again, then click "Try again".
 
 ## Close a task
 

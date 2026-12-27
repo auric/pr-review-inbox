@@ -1085,6 +1085,25 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
   );
 
   test(
+    "AC-WAR38: an update from a base branch that is gone names the branch and the way out, and the branch stays",
+    async () => {
+      const { s, pick } = await goneDevelop();
+      const gone = (b: string) => `${b} no longer exists in PROJ/repo. Create ${b} on the server again, then try again.`;
+      s.db.query("UPDATE task SET blocked_json = NULL").run();
+      expect(await update(s)).toMatchObject({ status: 409, error: gone("develop") });
+      s.loop.build(s.db, s.task);
+      await s.loop.idle(s.task);
+      expect((await pick("main")).status).toBe(200);
+      await s.loop.idle(s.task);
+      const head = s.part().head;
+      await git(["--git-dir", s.r.remote, "update-ref", "-d", "refs/heads/main"], { env: s.r.env });
+      expect((await update(s)).status).toBe(202);
+      expect([s.blocked()?.text, s.part().head]).toEqual([`The update from main stopped: ${gone("main")} The branch is as it was.`, head]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG184: a branch with a merge commit does not move to the picked base by itself, and the way by hand works",
     async () => {
       const { s, old, pick } = await goneDevelop();

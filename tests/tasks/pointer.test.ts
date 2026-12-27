@@ -1283,6 +1283,9 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       const at = { id: lib.taskRepo, project: "PROJ", repo: "lib", base: "main" };
       const newer = await remoteCommit(s.m.lib, "main", { "new.c": "int fresh;\n" });
       await pointerTarget(s.dataDir, s.task, at, await s.m.remote("PROJ", "lib"), null);
+      expect(await pointerTarget(s.dataDir, s.task, { ...at, base: "gone" }, await s.m.remote("PROJ", "lib"), null)).toEqual({
+        error: "gone no longer exists in PROJ/lib. Create gone on the server again, then try again.",
+      });
       const wt = (await s.tree("lib")).wt as Worktree;
       const g = (args: string[]) => git([`--git-dir=${wt.cache}`, ...args], { env: { ...wt.env, ...s.m.lib.env } }).then((x) => x.trim());
       const up = await g(["commit-tree", `${newer}^{tree}`, "-p", lib.head as string, "-p", newer, "-m", "K: merge main"]);

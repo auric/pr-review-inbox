@@ -571,7 +571,7 @@ The app does not move the pin of a submodule after the main PR merged. It says s
 | All merged, PROJ/lib is added | "Done. All PRs merged." | "Close" |
 | All merged, PROJ/lib is a submodule | "Done. All PRs merged. The app did not move the pin of lib in PROJ/app. Move it in a new PR when PROJ/app needs this change." | "Close" |
 | The PROJ/lib PR was declined | "Done. The main PR merged. The PROJ/lib PR was declined." | "Close" |
-| Another base branch (gap 3) | "The base branch of PROJ/lib is now main. The app cannot update <branch>, because the main PR merged. Merge main in the folder of PROJ/lib, push the branch, and open its PR in Bitbucket. Then close the task." | none new |
+| Another base branch (gap 3) | "The base branch of PROJ/lib is now main. The app cannot update <branch>, because the main PR merged. Run git rebase --onto <new base head> <base commit> in the folder of PROJ/lib, push the branch, and open its PR in Bitbucket. Then close the task." | none new |
 
 - The first two waits for a submodule add: "PROJ/app does not get this change by itself."
 - The task list says "Waiting for review" while such a PR is open.

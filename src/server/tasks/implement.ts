@@ -1541,16 +1541,37 @@ export const appFileSet = (db: Database, part: number, wt: Worktree, written: re
 
 const START = {
   pr: "SELECT base_commit, head FROM task_pr WHERE part = $part AND task_repo = $repo",
+  moved: `SELECT DISTINCT json_extract(h.value, '$.baseCommit') AS c FROM task_step s, json_each(s.detail_json, '$.update.preHeads') h
+    WHERE s.task = (SELECT task FROM task_repo WHERE id = $repo) AND s.kind = 'update' AND json_extract(h.value, '$.taskRepo') = $repo
+    AND c IS NOT NULL`,
   main: `SELECT COALESCE(p.head, p.pushed, p.base_commit, t.base_commit) AS head FROM task_part p JOIN task t ON t.id = p.task
     WHERE p.id = $part`,
 };
+
+// The start of a part of an older version in an added repository: the newest commit of its branch that the row holds now or held before an
+// update of a part (preHeads). "Pick a base branch" can move the row behind that start, and the commits of the old base then look like
+// commits of the part. A commit by hand is in none of them, so it stays a change. base: `git merge-base` of the branch with the commits.
+export async function oldStart(
+  db: Database,
+  row: Pick<TaskRepoRow, "id" | "base_commit" | "pinned">,
+  base: (commits: string[]) => Promise<string | null>,
+): Promise<string | null> {
+  const old = (db.query(START.moved).all({ repo: row.id }) as { c: string }[]).map((x) => x.c);
+  const held: string[] = [];
+  // One by one: git can have pruned a commit that no branch holds, and one missing commit fails the whole command.
+  for (const c of new Set([row.base_commit ?? row.pinned, ...old])) {
+    const at = c && (await base([c]));
+    if (at && !held.includes(at)) held.push(at);
+  }
+  return held.length > 1 ? base(held) : (held[0] ?? null);
+}
 
 // spec.md section 6.16.6, Start commit: the commit where the changes of this part start in a submodule or an added repository. The parts
 // of a task share the task_repo row, and an update or a pointer move of another part changes it. So the row is the last resort only.
 // 1. task_pr.base_commit, when the part has commits there, or the worktree is still at that commit.
 // 2. A submodule: its gitlink in the recorded head of its parent. A commit that a crash left out of the rows still counts as a change.
 // 3. An added repository: task_part_start of the part. A part of an older version has none, so it takes the commit of the base branch
-//    that the part branch holds. Nothing but an update moves the branch there, and an update writes task_pr.
+//    that the part branch holds (oldStart). Nothing but an update moves the branch there, and an update writes task_pr.
 export async function startOf(db: Database, part: number, trees: readonly RepoTree[], t: RepoTree): Promise<string | null> {
   const recorded = (repo: number) => db.query(START.pr).get({ part, repo }) as { base_commit: string; head: string | null } | null;
   const { row, wt } = t;
@@ -1560,7 +1581,14 @@ export async function startOf(db: Database, part: number, trees: readonly RepoTr
   const own = row.role === "added" ? (pr?.base_commit ?? partStart(db, part, row.id)) : null;
   if (own) return own;
   if (row.role === "added")
-    return shared && wt ? (await wtGit(wt, ["merge-base", shared, "HEAD"]).catch(() => "")).trim() || shared : shared;
+    return shared && wt
+      ? (await oldStart(db, row, (c) =>
+          wtGit(wt, ["merge-base", "HEAD", ...c]).then(
+            (x) => x.trim(),
+            () => null,
+          ),
+        )) || shared
+      : shared;
   const up = trees.find((x) => x.row.id === row.parent);
   if (!up?.wt || !row.path) return shared;
   const at =

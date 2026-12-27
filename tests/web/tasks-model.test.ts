@@ -2140,6 +2140,9 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
       name: "PROJ/lib",
     });
     expect(goneBase(building({ blocked: { kind: "preflight", step: null, text: "Needs you: x." } }))).toBeNull();
+    // AC-WAR35: a push or a PR holds the branch.
+    const held = building({ blocked: { kind: "preflight", step: null, text, base: { taskRepo: 2, branch: "develop", held: true } } });
+    expect([goneBase(held), shape(view(held))]).toEqual([null, { status: text, primary: "Try again", more: ["Stop"], screen: "build" }]);
     const picked = view({ ...tellRows().ready, bases: moved(0, { changed: true }) });
     expect(picked.status).toBe(`The base branch is now ${REL}. Update the branch before the PR.`);
     expect(picked.primary?.label).toBe(`Update from ${REL}`);

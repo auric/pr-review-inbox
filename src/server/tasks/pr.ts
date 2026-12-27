@@ -51,6 +51,7 @@ import {
   canSettle,
   docsOf,
   type PartRow as FullPart,
+  holdBlocked,
   keysOf,
   lowerOf,
   OPENING,
@@ -67,7 +68,7 @@ import {
   taskSettingsOf,
   wayOff,
 } from "./tasks";
-import { addsNothing, fetchBase, takenOut } from "./update";
+import { addsNothing, BranchGone, fetchBase, fetchedBase, takenOut } from "./update";
 import { mergeBase, remoteBranches } from "./worktree";
 
 const MAX_ROWS = 2000;
@@ -184,6 +185,7 @@ const Q = {
   pointed: "UPDATE task_pr SET pointer_state = 'merged_commit', error = NULL WHERE id = $id",
   // After the pointer move, the merge commit is the base of the submodule and its head (spec.md section 6.16.6, Changed repositories).
   moved: "UPDATE task_repo SET pinned = $commit, base_commit = $commit WHERE id = $id",
+  otherOpen: "SELECT 1 FROM task_part WHERE task = $task AND id <> $part AND state NOT IN ('merged', 'abandoned') LIMIT 1",
   startCommit: "SELECT base_commit FROM task_pr WHERE part = $part AND task_repo = $repo",
   // The commits that the move left out are the choice of the user, and the backup ref keeps them. So no push and no Close waits for them.
   subHead: "UPDATE task_pr SET head = $commit, base_commit = $commit WHERE id = $id",
@@ -614,12 +616,19 @@ export function createPrOpener(deps: OpenPrDeps) {
   };
   // spec.md section 6.16.7: after "Pick a base branch" the commits stand on the old base until the update rebases them. A merged part takes
   // no update, so there only the repositories of the click (ids) count.
-  const baseChanged = (db: Database, t: TaskRow, part: PartRow, ids: readonly number[] = []) => {
+  // Without a refusal it waits for nothing, so a second click cannot pass before opening has the task.
+  const baseChanged = (db: Database, t: TaskRow, part: PartRow, ids: readonly number[] = []): string | Promise<string> | null => {
     const merged = part.state === "merged";
     const list = updateRepos(db, t, part).filter((r) => r.picked && (!merged || ids.includes(r.row.id)));
     const [first] = list;
-    if (merged && first)
-      return `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Merge ${first.base} in the folder of ${nameOf(first)}, push the branch, and open its PR in Bitbucket. Then close the task.`;
+    // AC-WAR40: a merge keeps the commits of the old base, so only a rebase helps.
+    if (merged && first) {
+      const end = db.query(Q.otherOpen).get({ task: t.id, part: part.id }) ? "" : " Then close the task.";
+      return fetchedBase(deps.review.dataDir, t.id, first).then(
+        (head) =>
+          `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Run git rebase --onto ${head.slice(0, 12) || first.base} ${first.baseCommit.slice(0, 12)} in the folder of ${nameOf(first)}, push the branch, and open its PR in Bitbucket.${end}`,
+      );
+    }
     return list.length
       ? `The base branch is now ${[...new Set(list.map((r) => r.base))].join(", ")}. Update from it first, so the PR has only your commits.`
       : null;
@@ -650,7 +659,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const docs = docsOf(t);
     if (!docs) return conflict(db, id, "The task has no approved plan.");
     const moved = baseChanged(db, t, part) ?? movedFirst(db, t, part);
-    if (moved) return conflict(db, id, moved);
+    if (moved) return conflict(db, id, await moved);
     const rows = prRows(db, t, part);
     const main = rows.find((r) => r.role === "main") as PrRow;
     if (noChange(main)) return conflict(db, id, noChangeText(db, t, main, rows));
@@ -803,7 +812,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       return conflict(db, id, "This part is not ready for its PR.");
     if (!docsOf(t)) return conflict(db, id, "The task has no approved plan.");
     const moved = baseChanged(db, t, part, ids) ?? (merged ? null : movedFirst(db, t, part));
-    if (moved) return conflict(db, id, moved);
+    if (moved) return conflict(db, id, await moved);
     if (new Set(ids).size !== ids.length) return { status: 400, error: "Each repository is listed once." };
     for (const x of ids)
       if (!all.some((r) => r.taskRepo === x)) return { status: 400, error: `Repository ${x} has no change in this part.` };
@@ -1100,6 +1109,9 @@ export function createPrOpener(deps: OpenPrDeps) {
       db.transaction(() => {
         for (const store of found) store();
       })();
+    // AC-WAR39: "Pick a base branch" and "Try again" need the reason.
+    const cur = pf?.base && !grant ? taskRow(db, t.id) : null;
+    if (pf && cur && (cur.state === "implementing" || cur.state === "ready")) holdBlocked(db, cur, pf, now());
     return pf;
   }
 
@@ -1117,7 +1129,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     let first: { error: string; git: boolean } | null = null;
     const start = fresh(db, id, partId);
     // AC-PRG165: a push after "Pick a base branch" would publish the commits of the old base.
-    const picked = want.length ? baseChanged(db, start.t, start.part, want) : null;
+    const picked = want.length ? await baseChanged(db, start.t, start.part, want) : null;
     if (picked) return { error: picked, git: false };
     const order = start.rows.filter((r) => want.includes(r.taskRepo)).map((r) => r.taskRepo);
     for (const taskRepo of order) {
@@ -1845,6 +1857,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         const at = { row: main, project: t.project, repo: t.repo, base: t.target_branch } as UpdateRepo;
         head = await fetchBase(dataDir, id, at, await deps.review.taskRemote(t.project, t.repo));
       } catch (e) {
+        if (e instanceof BranchGone) return conflict(db, id, e.message);
         return { status: 502, error: `Cannot read ${t.target_branch}. ${noUrl((e as Error).message)}` };
       }
       const settle = (cur: PartRow, base: string) => {

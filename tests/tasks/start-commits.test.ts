@@ -17,12 +17,14 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { cachePath, fetchInto, gitSetup } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import { insertStep, patchStep } from "../../src/server/tasks/implement";
+import { insertStep, oldStart, patchStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener, partDiff } from "../../src/server/tasks/pr";
 import { resolveTaskRepos, type TaskRepoRow, taskRepos } from "../../src/server/tasks/repos";
 import { advancePart, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { BranchGone, fetchBase } from "../../src/server/tasks/update";
+import { mergeBase } from "../../src/server/tasks/worktree";
 import { type PartState, specResult } from "../../src/shared/task";
 import { shownView } from "../../src/web/tasks/model";
 import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -1031,6 +1033,223 @@ test(
     s.db.query("DELETE FROM task_part_start").run();
     await update(s, one);
     expect([toolsRow(s).base_commit, startIn(s, two), marks(s)]).toEqual([s.tools.base, old, [[two, id]]]);
+  },
+  2 * SLOW,
+);
+
+// ---------- A base branch that is gone (spec.md AC-WAR34 to AC-WAR42) ----------
+
+const rowId = (s: S, repo: string) => taskRepos(s.db, s.t()).find((r) => r.repo === repo)?.id as number;
+const goneAt = (s: S, repo: string) => ({
+  kind: "preflight",
+  step: null,
+  text: `Needs you: main no longer exists in PROJ/${repo}. Pick another base branch.`,
+  base: { taskRepo: rowId(s, repo), branch: "main" },
+});
+const again = async (s: S) => {
+  expect(s.loop().resume(s.db, s.id, { version: s.t().version }).status).toBeLessThan(300);
+  await s.loop().idle(s.id);
+};
+
+test(
+  "AC-WAR34: a later part whose base branch is gone offers the pick, and it starts at the head of the picked branch",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two", false)] } });
+    const two = s.parts[1];
+    await s.m.app.g(["update-ref", "refs/heads/release", s.base]);
+    const release = await remoteCommit(s.m.app, "release", { "release.txt": "release\n" });
+    await s.m.app.g(["update-ref", "-d", "refs/heads/main"]);
+    await s.build();
+    expect([blockedOf(s), s.t().state, s.part(two).state, s.runs()]).toEqual([goneAt(s, "app"), "implementing", "planned", 0]);
+    expect(await pick(s, rowId(s, "app"), "release")).toEqual([200, null]);
+    expect([s.t().blocked_json, s.part(two).state, s.part(two).base_commit]).toEqual([null, "self_reviewed", release]);
+    expect([marks(s), taskDto(s.db, s.t()).parts.map((p) => p.baseBranch)]).toEqual([[], ["main", "release"]]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR34: Start this part again and a later part name a gone base branch of the main repository and of a submodule",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two", false)] } });
+    const two = s.parts[1];
+    for (const r of [s.m.app, s.m.lib]) await r.g(["update-ref", "refs/heads/release", r.base]);
+    await s.m.lib.g(["update-ref", "-d", "refs/heads/main"]);
+    await s.build();
+    expect([blockedOf(s), s.part(two).state]).toEqual([goneAt(s, "lib"), "planned"]);
+    expect(await pick(s, rowId(s, "lib"), "release")).toEqual([200, null]);
+    expect([s.t().blocked_json, s.part(two).state]).toEqual([null, "self_reviewed"]);
+    await s.m.app.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(await s.loop().restart(s.db, s.id, two, { version: s.t().version })).toMatchObject({ status: 200 });
+    await s.loop().idle(s.id);
+    expect([blockedOf(s), s.part(two).state]).toEqual([goneAt(s, "app"), "implementing"]);
+    expect(await pick(s, rowId(s, "app"), "release")).toEqual([200, null]);
+    expect([s.t().blocked_json, s.part(two).state]).toEqual([null, "self_reviewed"]);
+  },
+  2 * SLOW,
+);
+
+test(
+  "AC-WAR35: while a part has its branch on the server, a gone base branch names the way out and offers no pick",
+  async () => {
+    const s = await setup("pr_open", { seq: { "implement:build": [makes("two", false)] } });
+    const [one, two] = s.parts;
+    await s.m.app.g(["update-ref", "-d", "refs/heads/main"]);
+    await s.build();
+    const text = (what: string) =>
+      `Needs you: main no longer exists in PROJ/app. ${what} uses the base branch main, so the task cannot take another one. Create main on the server again, then click "Try again".`;
+    expect(blockedOf(s)).toEqual({
+      kind: "preflight",
+      step: null,
+      text: text("The branch feature/K-11-one of PROJ/app is on the server and"),
+      base: { taskRepo: rowId(s, "app"), branch: "main", held: true },
+    });
+    s.db.query("UPDATE task_part SET remote_pr = 41 WHERE id = $one").run({ one });
+    await again(s);
+    expect([blockedOf(s)?.text, s.part(two).state]).toEqual([text("PR #41 of PROJ/app"), "planned"]);
+    await s.m.app.g(["update-ref", "refs/heads/main", s.base]);
+    await again(s);
+    expect([s.t().blocked_json, s.part(two).state, s.part(two).base_commit]).toEqual([null, "self_reviewed", s.base]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR36: a part on a tracked branch that is gone names that branch, and it starts after the branch is back",
+  async () => {
+    const s = await setup("pr_open", { seq: { "implement:build": [makes("two", false)] } });
+    const [one, two] = s.parts;
+    s.db.query("UPDATE task_part SET adopted = 1 WHERE id = $one").run({ one });
+    s.db.query("UPDATE task_part SET start_mode = 'stack', after_part = $one, override = 1 WHERE id = $two").run({ one, two });
+    await s.m.app.g(["update-ref", "-d", "refs/heads/feature/K-11-one"]);
+    await s.build();
+    expect(blockedOf(s)).toEqual({
+      kind: "preflight",
+      step: null,
+      text: 'Needs you: feature/K-11-one no longer exists in PROJ/app, and K-12 builds on it. Create feature/K-11-one on the server again, then click "Try again".',
+    });
+    await s.m.app.g(["update-ref", "refs/heads/feature/K-11-one", s.own]);
+    await again(s);
+    expect([s.t().blocked_json, s.part(two).state, s.part(two).base_commit]).toEqual([null, "self_reviewed", s.own]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR37: a server that does not answer is not a missing branch",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two", false)] } });
+    const at = { row: { id: rowId(s, "app") }, project: "PROJ", repo: "app", base: "nope" } as Parameters<typeof fetchBase>[2];
+    const fetched = (url: string) => fetchBase(s.dataDir, s.id, at, { url, config: [] }).catch((e) => e);
+    const url = s.m.remotes.app as string;
+    expect(await fetched(url)).toBeInstanceOf(BranchGone);
+    const e = await fetched(`${url}.gone`);
+    expect([e instanceof Error, e instanceof BranchGone]).toEqual([true, false]);
+    s.m.remotes.app = `${url}.gone`;
+    await s.build();
+    expect(blockedOf(s).text).toStartWith("Needs you: Cannot read the branches of PROJ/app.");
+    expect([blockedOf(s).kind, blockedOf(s).base, s.part(s.parts[1]).state]).toEqual(["preflight", undefined, "planned"]);
+    s.m.remotes.app = url;
+    await again(s);
+    expect([s.t().blocked_json, s.part(s.parts[1]).state]).toEqual([null, "self_reviewed"]);
+  },
+  SLOW,
+);
+
+const DECLINED = `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, remote_pr, state)
+  VALUES ($one, $id, 'feature/K-11-one', 'main', $base, $head, $head, 41, 'declined')`;
+
+test(
+  "AC-WAR39 and AC-WAR41: a gone base branch at the PR click offers the pick, and a declined PR of a merged part keeps its base",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two")] } });
+    await joinAt(s, s.tools.base);
+    const [one, two] = s.parts;
+    const id = toolsRow(s).id;
+    await s.build();
+    s.db.query(DECLINED).run({ one, id, base: s.tools.base, head: await moveTools(s, "one") });
+    await s.tools.g(["update-ref", "refs/heads/next", s.tools.base]);
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(await openAll(s, two)).toEqual([409, goneAt(s, "tools").text]);
+    expect(blockedOf(s)).toEqual(goneAt(s, "tools"));
+    // The base check ends the reason only after the branch is back.
+    await s.loop().checkBases(s.db, s.id);
+    expect(blockedOf(s)).toEqual(goneAt(s, "tools"));
+    await s.tools.g(["update-ref", "refs/heads/main", s.tools.base]);
+    await s.loop().checkBases(s.db, s.id);
+    await s.loop().idle(s.id);
+    expect([s.t().blocked_json, s.t().state]).toEqual([null, "implementing"]);
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(await openAll(s, two)).toEqual([409, goneAt(s, "tools").text]);
+    expect(await pick(s, id, "next")).toEqual([200, null]);
+    expect(s.db.query("SELECT part, base_branch FROM task_pr WHERE task_repo = $id ORDER BY part").values({ id })).toEqual([
+      [one, "main"],
+      [two, "next"],
+    ]);
+    await update(s, two);
+    expect(await openAll(s, two)).toEqual([202, null]);
+  },
+  2 * SLOW,
+);
+
+test(
+  "AC-WAR40: a late change of a merged part after a pick names the rebase onto the new base",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two"), makes("three")] } });
+    const [, two, three] = s.parts;
+    const old = await moveTools(s, "old");
+    await joinAt(s, old);
+    await s.build();
+    s.db.query("UPDATE task_part SET state = 'merged', pushed = head WHERE id = $two").run({ two });
+    await s.tools.g(["update-ref", "refs/heads/release", s.tools.base]);
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    s.third();
+    await s.build();
+    expect(await pick(s, toolsRow(s).id, "release")).toEqual([200, null]);
+    const text = `The base branch of PROJ/tools is now release. The app cannot update ${TWO}, because the main PR merged. Run git rebase --onto ${s.tools.base.slice(0, 12)} ${old.slice(0, 12)} in the folder of PROJ/tools, push the branch, and open its PR in Bitbucket.`;
+    const tools = async () => {
+      const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop().running, syncNow: () => {} });
+      const r = await op.openRows(s.db, s.id, two, { version: s.t().version, rows: [{ taskRepo: toolsRow(s).id, reviewers: [] }] });
+      return "error" in r ? r.error : null;
+    };
+    expect(await tools()).toBe(text);
+    s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $three").run({ three });
+    expect(await tools()).toBe(`${text} Then close the task.`);
+  },
+  2 * SLOW,
+);
+
+test(
+  "AC-WAR42: a part of an older version finds its start behind a moved row, and a commit by hand stays a change",
+  async () => {
+    const s = await setup("self_reviewed", {
+      seq: {
+        "implement:build": [makes("two", false)],
+        "implement:instruct": [{ writes: [toolFile("one")] }, { writes: [file("more")] }],
+      },
+    });
+    const [one, two] = s.parts;
+    const old = await moveTools(s, "old");
+    await joinAt(s, old);
+    await s.build();
+    await say(s, one, "Change the tool.");
+    const id = toolsRow(s).id;
+    await s.tools.g(["update-ref", "refs/heads/release", s.tools.base]);
+    s.db.query("UPDATE task_repo SET base_branch = 'release' WHERE id = $id").run({ id });
+    s.db.query("UPDATE task_pr SET base_branch = 'release' WHERE task_repo = $id").run({ id });
+    s.db.query("INSERT INTO task_base_change VALUES ($one, $id)").run({ one, id });
+    await update(s, one);
+    s.db.query("DELETE FROM task_part_start").run();
+    expect(toolsRow(s).base_commit).toBe(s.tools.base);
+    await say(s, two, "Change only the app.");
+    expect(toolsPr(s, two)).toBeNull();
+    s.db.query("DELETE FROM task_part_start").run();
+    // A commit by hand is no commit of a base.
+    const cache = cachePath(s.dataDir, { project: "PROJ", repo: "tools", id: s.id });
+    const g = async (...a: string[]) => (await git([`--git-dir=${cache}`, ...a], { env: s.tools.env })).trim();
+    const hand = await g("commit-tree", `${old}^{tree}`, "-p", old, "-m", "by hand");
+    const start = (head: string) => oldStart(s.db, toolsRow(s), (c) => mergeBase(s.dataDir, cache, head, ...c));
+    expect([await start(old), await start(hand)]).toEqual([old, old]);
   },
   2 * SLOW,
 );

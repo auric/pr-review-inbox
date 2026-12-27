@@ -466,6 +466,13 @@ describe("the move after the lower part merged (spec.md section 6.20.10)", () =>
       expect(s.lowerOfPart(s.pB)).toBeNull();
       await s.loop.checkBases(s.db, s.task);
       expect(s.lowerOfPart(s.pB)).toEqual({ key: "ABC-11", how: "merge" });
+      // AC-WAR38: the target branch is gone.
+      s.db.query("UPDATE task SET target_branch = 'gone'").run();
+      expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({
+        status: 409,
+        error: expect.stringMatching(/^gone no longer exists in \S+\. Create gone on the server again, then try again\.$/),
+      });
+      s.db.query("UPDATE task SET target_branch = 'main'").run();
       const writes = s.w.writes.length;
       const spy = spyGit();
       const r = await s.prs.move(s.db, s.task, s.pB, version(s));

@@ -14,7 +14,7 @@ import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } f
 import { listOf, madeSet, patchStep, recordGo, repoLabel, stepDetailOf, unrecorded } from "./implement";
 import { heldBy, inTheWay, moveText, moveTree, others } from "./move";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
-import { commitPointer, fetchSub } from "./update";
+import { BranchGone, commitPointer, fetchBranch, fetchSub } from "./update";
 import {
   copyNotes,
   dropLinks,
@@ -57,7 +57,11 @@ export async function pointerTarget(
   commit: string | null,
 ): Promise<{ commit: string } | { error: string }> {
   const ref = pointerRef(task, sub.id);
-  const cache = await fetchInto(dataDir, sub.project, sub.repo, remote, [`+refs/heads/${sub.base}:${ref}`]);
+  const cache = await fetchBranch(dataDir, sub, sub.base, ref, remote).catch((e) => {
+    if (e instanceof BranchGone) return { error: e.message };
+    throw e;
+  });
+  if (typeof cache !== "string") return cache;
   const { env } = gitSetup(longPath(dataDir));
   const head = (await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }).catch(() => "")).trim();
   const name = `${sub.project}/${sub.repo}`;

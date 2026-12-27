@@ -38,6 +38,30 @@ export const ruleText = (repo: string, branch: string) =>
 export const existsText = (branch: string) =>
   `Needs you: ${branch} already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
 
+// A row of task_pr x that a picked base branch neither changes nor waits for.
+export const ENDED_PR = `(x.state = 'merged' OR (x.state = 'declined' AND x.part IN (SELECT id FROM task_part WHERE state = 'merged')))`;
+
+// spec.md section 6.16.7, "Pick a base branch": why the repository takes no other base branch, with the way on and without its end. null:
+// the pick can go on. A push, a Continue lease, or a PR refuses it, a PR first. A dropped part, a merged PR, and
+// a declined PR of a merged part keep their old base, and they refuse nothing.
+export function pickRefusal(db: Database, task: number, row: Pick<TaskRepoRow, "id" | "role">, name: string, gone: string): string | null {
+  const sent =
+    row.role === "main"
+      ? `SELECT branch, base_branch, remote_pr FROM task_part WHERE task = $id AND state NOT IN ('merged', 'abandoned')
+        AND (pushed IS NOT NULL OR remote_pr IS NOT NULL OR pr IS NOT NULL) ORDER BY remote_pr IS NULL, id LIMIT 1`
+      : `SELECT x.branch, x.base_branch, x.remote_pr FROM task_pr x JOIN task_part p ON p.id = x.part WHERE x.task_repo = $id
+        AND NOT ${ENDED_PR} AND p.state <> 'abandoned' AND (x.pushed IS NOT NULL OR x.remote_pr IS NOT NULL OR x.pr IS NOT NULL)
+        ORDER BY x.remote_pr IS NULL, x.id LIMIT 1`;
+  const old = db.query(sent).get({ id: row.role === "main" ? task : row.id }) as {
+    branch: string;
+    base_branch: string;
+    remote_pr: number | null;
+  } | null;
+  if (!old) return null;
+  const what = old.remote_pr === null ? `The branch ${old.branch} of ${name} is on the server and` : `PR #${old.remote_pr} of ${name}`;
+  return `${what} uses the base branch ${old.base_branch}, so the task cannot take another one. Create ${gone} on the server again, then click "Try again"`;
+}
+
 const blocked = (text: string): TaskBlocked => ({ kind: "preflight", step: null, text });
 
 // The heads of names on the remote (`git ls-remote --heads`).
@@ -120,7 +144,12 @@ export async function preflight(
     } catch (e) {
       return blocked(`Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
     }
-    if (!base || !found.has(base)) return { ...blocked(baseGoneText(base, name)), base: { taskRepo: r.id, branch: base } };
+    if (!base || !found.has(base)) {
+      const at = { taskRepo: r.id, branch: base };
+      const no = pickRefusal(db, t.id, r, name, base);
+      if (no) return { ...blocked(`Needs you: ${base} no longer exists in ${name}. ${no}.`), base: { ...at, held: true } };
+      return { ...blocked(baseGoneText(base, name)), base: at };
+    }
     // Step 3: the branch rules, only when the token can read them.
     if (p) {
       try {

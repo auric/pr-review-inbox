@@ -1276,6 +1276,12 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       await git(["--git-dir", s.m.lib.remote, "update-ref", "-d", "refs/heads/main"], { env: s.m.lib.env });
       const r = await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) });
       expect([r.status, "error" in r ? r.error : ""]).toEqual([409, baseGoneText("main", "PROJ/lib")]);
+      // AC-WAR39.
+      expect(dto(s).blocked).toMatchObject({
+        kind: "preflight",
+        text: baseGoneText("main", "PROJ/lib"),
+        base: { taskRepo: lib?.id, branch: "main" },
+      });
       expect(baseGoneText("main", "PROJ/lib")).toBe("Needs you: main no longer exists in PROJ/lib. Pick another base branch.");
       expect(s.steps().filter((x) => x.kind === "push")).toEqual([]);
       expect(creates(s)).toEqual([]);
@@ -1578,9 +1584,12 @@ describe("a repository that changes for the first time after the main PR opened 
       const rows = [{ taskRepo: rowOf(t, "other").taskRepo, reviewers: [] }];
       const click = () => op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows });
       const r = await click();
+      const [start] =
+        s.db.query("SELECT substr(base_commit, 1, 12) FROM task_pr WHERE task_repo = $id").values({ id: rows[0]?.taskRepo as number })[0] ??
+        [];
       expect([r.status, refusal(r)]).toEqual([
         409,
-        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Merge main in the folder of PROJ/other, push the branch, and open its PR in Bitbucket. Then close the task.`,
+        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Run git rebase --onto main ${start} in the folder of PROJ/other, push the branch, and open its PR in Bitbucket. Then close the task.`,
       ]);
       expect(await remoteHead(s.m.remotes.other as string, s.m.app.env)).toBeNull();
       s.db.query("DELETE FROM task_base_change WHERE task_repo = (SELECT id FROM task_repo WHERE repo = 'other')").run();

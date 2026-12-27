@@ -1684,7 +1684,7 @@ export function taskView(
       case "preflight":
         // spec.md section 6.16.7: a base that is gone gets "Pick a base branch". Every other reason says what to fix on the forge, and
         // "Try again" runs the checks again.
-        return b.base
+        return b.base && !b.base.held
           ? blocked({ kind: "pick-base", label: "Pick a base branch" }, [{ kind: "resume", label: "Try again" }, STOP, ...leave])
           : blocked({ kind: "resume", label: "Try again" }, [STOP, ...leave]);
       case "allow":
@@ -2818,7 +2818,7 @@ export const noteEditable = (t: Pick<TaskDto, "state">) => t.state !== "done" &&
 // The repository whose base the pre-flight did not find, for the base picker under the status. null: no such reason.
 export function goneBase(t: Pick<TaskDto, "blocked" | "repos" | "project" | "repo">) {
   const b = t.blocked?.kind === "preflight" ? t.blocked.base : undefined;
-  if (!b) return null;
+  if (!b || b.held) return null;
   const r = t.repos.find((x) => x.id === b.taskRepo);
   const project = r?.project ?? t.project;
   const repo = r?.repo ?? t.repo;

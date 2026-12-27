@@ -211,10 +211,11 @@ export async function takeRemoteBranch(dataDir: string, cache: string, remote: B
   });
 }
 
-// git merge-base of two commits in the cache, or null when they share no history.
-export async function mergeBase(dataDir: string, cache: string, a: string, b: string): Promise<string | null> {
+// git merge-base of a with b in the cache, or null when they share no history. More commits in b: the newest commit of a that one of them
+// holds.
+export async function mergeBase(dataDir: string, cache: string, a: string, ...b: string[]): Promise<string | null> {
   const { env } = gitSetup(longPath(dataDir));
-  const out = await git([`--git-dir=${cache}`, "merge-base", a, b], { env }).catch(() => "");
+  const out = await git([`--git-dir=${cache}`, "merge-base", a, ...b], { env }).catch(() => "");
   return HEAD.test(out.trim()) ? out.trim() : null;
 }
 

@@ -583,7 +583,8 @@ export const taskBlocked = z.object({
   kind: z.enum(BLOCKED_KINDS),
   step: z.number().int().positive().nullable(),
   text: z.string(),
-  base: z.object({ taskRepo: z.number().int().nonnegative(), branch: z.string() }).optional(),
+  // held: a push or a PR of a part uses that branch, so no pick is possible (AC-WAR35).
+  base: z.object({ taskRepo: z.number().int().nonnegative(), branch: z.string(), held: z.boolean().optional() }).optional(),
   part: z.number().int().positive().optional(),
   // An unknown cause parses as no cause: a bad cause must not hide the reason.
   cause: z.enum(BLOCKED_CAUSES).optional().catch(undefined),
