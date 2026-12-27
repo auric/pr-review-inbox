@@ -303,6 +303,7 @@ export function createTaskRoutes(opts: {
       checkLower(db, id);
       loop.partsMoved(db, id);
     }
+    void loop.noteUnsent(db).catch((e) => log(`The check for commits without a push failed: ${noUrl((e as Error).message)}`));
     for (const id of await tasks.syncStatuses(db)) kick(db, id);
   });
 

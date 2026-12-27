@@ -92,7 +92,7 @@ const oneLine = (text: string, max: number) => {
   return all.length > max ? `${all.slice(0, max - 1).join("")}…` : all.join("");
 };
 
-const countOf = async (dataDir: string, cache: string, range: string[]) =>
+export const countOf = async (dataDir: string, cache: string, range: string[]) =>
   Number((await cacheGit(dataDir, cache, ["rev-list", "--count", ...range])).trim()) || 0;
 
 const refHead = (dataDir: string, cache: string, ref: string) =>
@@ -467,6 +467,15 @@ export async function addsNothing(dataDir: string, cache: string, target: string
     throw e;
   });
   return tree.trim() === (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${target}^{tree}`])).trim();
+}
+
+// AC-PRG196: true when each file that base..head changes is in target as it was in base, so target has the commits and not the change.
+export async function takenOut(dataDir: string, cache: string, base: string, head: string, target: string): Promise<boolean> {
+  const changed = async (to: string) =>
+    (await cacheGit(dataDir, cache, ["diff", "--name-only", "--no-renames", "-z", base, to])).split("\0").filter(Boolean);
+  const files = await changed(head);
+  const there = new Set(await changed(target));
+  return files.length > 0 && files.every((f) => !there.has(f));
 }
 
 export type LowerMerge = { how: "merge" | "squash" | "other"; s: string | null; parent: string | null };

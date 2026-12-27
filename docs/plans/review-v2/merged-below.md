@@ -1,6 +1,6 @@
 # A stacked PR that merged into the branch below
 
-Status: designed on 2026-12-26. ML-0 to ML-3 are built (spec.md AC-PRG151 to AC-PRG170). The user answered the question at the end on 2026-12-26.
+Status: designed on 2026-12-26. ML-0 to ML-3 are built (spec.md AC-PRG151 to AC-PRG170). An attack on 2026-12-27 found six faults, and their fixes are built (AC-PRG193 to AC-PRG199). The user answered the question at the end on 2026-12-26.
 
 Problem: part 2 of a large task has a PR into the branch of part 1. When that PR merges there, the app counts part 2 as merged into the target. Part 3 then starts without the code of part 2, or the task ends as done while the target does not have part 2.
 
@@ -27,6 +27,7 @@ Line numbers are from 158ea426.
 | L is not `merged` | Wait |
 | L is `merged`, and its commit list is not read for its current heads (`meta_head` differs) | Wait |
 | L is `merged`, its list holds the head of P or the merge commit of P | `MERGED` |
+| The same, and a commit of the list reverts P, and no later commit reverts that one | `gone` (AC-PRG195) |
 | L is `merged`, its list holds neither, and the merge commit of P was read | `gone`, so `MISSED` |
 | L is `merged` without a PR (rule 5) | `gone` |
 
@@ -115,6 +116,31 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 - **Notification:** none for T1 and T2. One "Needs you" for `gone`. After `MISSED`, the part has no linked PR, and in a cycle without a changed PR nothing else links the task. So `routes.ts:291` must also pass the tasks that `syncParts` changed.
 - `waitFacts.lower` is true for `gone` before the base check ends. Otherwise the first notice wrongly says "open the PR".
 
+## A click for each state
+
+P is the part with the away PR, and L is the part that took it. "Close the task" works in each row, so the table does not list it. A click counts only when the server takes it in that state.
+
+| Away state | P | L or other fact | What works | Test |
+|---|---|---|---|---|
+| `waits` | Has its PR | PR of L open | Merge the PR of L. "Tell Claude" on L | AC-PRG153, AC-PRG193 |
+| `waits` | Has its PR | PR of L declined | Open that PR again on Bitbucket | AC-PRG163 |
+| `waits` | Has its PR | L has no PR: it missed the target itself | "Move" and "Open PR" of L | No test of its own |
+| `waits` | Has its PR | L is a tracked PR | Its author merges it | No test of its own |
+| `waits` | Has its PR | L is away too, in a chain | The row of L | AC-PRG155 |
+| `waits`, `loop` | Has its PR | The PRs merged into each other | Merge the branch into the target on Bitbucket, then "Move" | AC-PRG198 |
+| `waits`, `reverted` | Has its PR | PR of L open | Revert the revert in the branch of L, or merge L and take the row `gone` | AC-PRG195 |
+| `checks` | Has its PR | The sync reads L | None. The next cycle ends it | AC-PRG152 |
+| `gone` | Has its PR, app-made | A step of P runs, or the task is stopped | Wait for the step, or "Continue". Then MISSED | AC-PRG153 |
+| `gone` | `declined`, tracked | | "Drop" | AC-PRG156 |
+| `gone` | `self_reviewed` | The target holds the base commit of P | "Move", "Tell Claude", "Skip" | AC-PRG161 |
+| `gone` | `self_reviewed` | L was squashed or rebased | "Update", then "Move" | AC-PRG161 |
+| `gone`, `reverted` | `self_reviewed` | P went into L with a merge commit | Revert the revert, then "Move". Or "Tell Claude", then "Move" | AC-PRG196 |
+| `gone`, `reverted` | `self_reviewed` | P went into L as a squash | "Move" | AC-PRG195 |
+| None, `canSettle` | `self_reviewed`, after the move | The target does not have the change | "Open PR", "Tell Claude" | AC-PRG161 |
+| None, `canSettle` | `self_reviewed`, after the move | The target has the change | "Move". "Skip" only with no started part on top | AC-PRG197, AC-PRG164 |
+
+A started part on top of P takes "Move" as soon as P is `merged`. Before that, "Tell Claude", "Open PR", and "Skip" work on it.
+
 ## App stop
 
 | Stop after | State on disk | Next start |
@@ -164,6 +190,8 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 | The commit list and head of a merged PR stay fixed | A part shows T3 by mistake. "Move" finds no difference and marks it `merged`. |
 | A rebase merge names its last commit in the `MERGED` activity | Same |
 | Bitbucket lists PRs of a deleted branch | "Open PR" can refuse with the existing text. Bring the branch back. |
+| The Revert button of Bitbucket writes "This reverts commit <hash>" with the head or the merge commit, as git-revert(1) does | The app counts P as merged, as before AC-PRG195. |
+| Nobody reverts a part of the commits of P one by one | Same |
 | The sync polls each task PR | An archived PR stays at T2 until it is followed again. |
 | A started part above a tracked `gone` part can update, then move | Confirmed by a test of ML-1 (`stack.test.ts`, AC-PRG156). |
 

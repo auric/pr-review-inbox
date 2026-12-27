@@ -593,7 +593,7 @@ describe("SP-5: an early code part and a merged spec PR (spec-pr-path.md SP-5)",
       s.db.query("UPDATE task_part SET state = 'implementing' WHERE id = $id").run({ id: code.id });
       expect(await s.post(`/parts/${spec.id}/drop`)).toMatchObject({
         status: 409,
-        body: { error: `${KEY} builds on ${PLAN}. Move or drop ${KEY} first.` },
+        body: { error: `${KEY} builds on ${PLAN}. Skip ${KEY} first.` },
       });
       s.db.query("UPDATE task_part SET state = 'self_reviewed' WHERE id = $id").run({ id: code.id });
       const run = s.db
@@ -764,7 +764,7 @@ describe("SP-6: Build without a spec PR moves the PR of an early code part (spec
       s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: code.id });
       expect(await s.post(`/parts/${spec.id}/drop`, { move: true })).toMatchObject({
         status: 409,
-        body: { error: `${KEY} builds on ${PLAN}. Move or drop ${KEY} first.` },
+        body: { error: `${KEY} builds on ${PLAN}. Drop ${KEY} first.` },
       });
       s.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: code.id });
       const run = s.db

@@ -2558,8 +2558,13 @@ export type TaskPartDto = {
   folders?: TaskFolderDto[];
   // merged-below.md: PR pr of the part merged into the branch into of another part, lower ("ABC-11"), and the target does not have the
   // code. waits: lower did not merge. checks: the app has not read its commits yet. gone: lower merged without the code. Absent: none of
-  // them.
-  away?: { pr: number; into: string; lower: string; state: "waits" | "checks" | "gone" };
+  // them. reverted: the commit in the PR of lower that takes the change out again. loop: the PRs of the parts merged into each other, so only
+  // "Move" ends the wait.
+  away?: { pr: number; into: string; lower: string; state: "waits" | "checks" | "gone"; reverted?: string; loop?: true };
+  // spec.md AC-PRG197: the part has no PR and its base is the target already. "Move" ends it as merged when the target has its change.
+  canSettle?: true;
+  // spec.md AC-PRG194: the sentence about the commits of a merged part that no server has, also in a done task.
+  unsent?: string;
 };
 
 // GET /api/tasks/:id/parts/:part/uncommitted: the repositories ("PROJ/lib") with changes that no commit holds. A push does not send them.

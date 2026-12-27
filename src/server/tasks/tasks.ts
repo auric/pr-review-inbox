@@ -759,6 +759,9 @@ const Q = {
   lookFix: `SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
     AND json_extract(detail_json, '$.instruct.ci.look') = $look ORDER BY id DESC LIMIT 1`,
   lowerPr: "SELECT state, source_head FROM pull_request WHERE id = $id",
+  // AC-PRG194.
+  unsent: `SELECT json_extract(detail_json, '$.unsent.text') AS text FROM task_step WHERE part = $part
+    AND json_extract(detail_json, '$.unsent.head') = $head ORDER BY id DESC LIMIT 1`,
   // The parts of the listed tasks (rowDtos). One pass over the open steps serves every part, because task_step has no index by part.
   rowParts: `SELECT p.*, pr.state AS pr_state, pr.source_head, ${BUILD_COLUMNS},
       EXISTS (SELECT 1 FROM comment c WHERE c.pr = p.pr)
@@ -1850,9 +1853,10 @@ export function partNames(
 // merged-below.md rule 1: PR pr of a part merged into the branch into of another part, lower, and the stored rows do not show its code in
 // the target. waits: lower did not reach the target. checks: the sync has not read the facts. gone: lower merged without the code. null: no
 // such PR, or the target has the code. A part finds its PR by its branch after MISSED, until it moves. A tracked part that is merged
-// already holds nothing (rule 8). old: the row ID of an earlier PR of the branch, also after the move (AC-PRG160).
-export type Away = { pr: number; into: string; lower: number; state: "waits" | "checks" | "gone" };
-const AWAY = `SELECT r.pr_id AS pr, r.target_branch AS branch, g.hash AS merge, l.id AS lower, l.state AS state, l.pr AS lowerPr,
+// already holds nothing (rule 8). old: the row ID of an earlier PR of the branch, also after the move (AC-PRG160). reverted: the commit of the
+// lower PR that takes the change of the part out again (AC-PRG195), once the sync read the list of its newest head.
+export type Away = { pr: number; into: string; lower: number; state: "waits" | "checks" | "gone"; reverted?: string };
+const AWAY = `SELECT r.pr_id AS pr, r.target_branch AS branch, r.source_head AS head, g.hash AS merge, l.id AS lower, l.state AS state, l.pr AS lowerPr,
     m.meta_head = m.source_head || ':' || m.target_head AS listed,
     EXISTS (SELECT 1 FROM pr_commit c WHERE c.pr = l.pr AND c.hash IN (r.source_head, g.hash)) AS holds
   FROM task_part p JOIN task t ON t.id = p.task
@@ -1862,10 +1866,24 @@ const AWAY = `SELECT r.pr_id AS pr, r.target_branch AS branch, g.hash AS merge, 
   JOIN task_part l ON l.task = p.task AND l.id <> p.id AND l.branch = r.target_branch
   LEFT JOIN pull_request m ON m.id = l.pr LEFT JOIN pr_merge_commit g ON g.pr = r.id
   WHERE p.id = $part AND r.state = 'MERGED' AND p.state <> 'abandoned' AND NOT (p.state = 'merged' AND p.adopted = 1)`;
+// git-revert(1) writes "This reverts commit <hash>" into the message, with the full hash.
+const REVERTS = "SELECT hash, message FROM pr_commit WHERE pr = $pr AND message LIKE '%This reverts commit %'";
+// The commit of PR pr that takes out one of the commits, when no later commit of the PR takes that one out. null: none.
+function revertIn(db: Database, pr: number, commits: readonly (string | null)[]): string | null {
+  const rows = db.query(REVERTS).all({ pr }) as { hash: string; message: string }[];
+  const by = (hash: string): string | null =>
+    rows.find((c) => c.message.includes(`This reverts commit ${hash}`) && by(c.hash) === null)?.hash ?? null;
+  for (const hash of commits) {
+    const found = hash ? by(hash) : null;
+    if (found) return found;
+  }
+  return null;
+}
 export function awayOf(db: Database, part: number, below: readonly number[] = [], old: number | null = null): Away | null {
   const r = db.query(AWAY).get({ part, old }) as {
     pr: number;
     branch: string;
+    head: string | null;
     merge: string | null;
     lower: number;
     state: PartState;
@@ -1874,12 +1892,13 @@ export function awayOf(db: Database, part: number, below: readonly number[] = []
     holds: number;
   } | null;
   if (!r) return null;
-  const as = (state: Away["state"]): Away => ({ pr: r.pr, into: r.branch, lower: r.lower, state });
+  const reverted = r.lowerPr !== null && r.listed && r.holds ? revertIn(db, r.lowerPr, [r.merge, r.head]) : null;
+  const as = (state: Away["state"]): Away => ({ pr: r.pr, into: r.branch, lower: r.lower, state, ...(reverted && { reverted }) });
   // below: two parts can hold a PR into each other.
   if (r.state !== "merged" || below.includes(r.lower) || awayOf(db, r.lower, [...below, part])) return as("waits");
   if (r.lowerPr === null) return as("gone");
   if (!r.listed) return as("checks");
-  if (r.holds) return null;
+  if (r.holds) return reverted ? as("gone") : null;
   return as(r.merge === null ? "checks" : "gone");
 }
 
@@ -1910,6 +1929,77 @@ export function lowerOf(
     aFinal: lower.adopted === 1 ? (pr?.source_head ?? null) : lower.pushed,
     remotePr: lower.remote_pr,
   };
+}
+
+// AC-PRG198: the PRs of parts that merged into each other. No sync cycle ends them, because each part waits for the other one.
+export function awayLoop(db: Database, part: number): boolean {
+  const seen = new Set<number>();
+  for (let a = awayOf(db, part); a?.state === "waits" && !seen.has(a.lower); a = awayOf(db, a.lower)) {
+    if (a.lower === part) return true;
+    seen.add(a.lower);
+  }
+  return false;
+}
+
+// AC-PRG197: a part without a PR whose base is the target already. The commits of its branch are on the server, so "Move" can find that the
+// target has its change and end it as merged.
+export const canSettle = (
+  t: Parameters<typeof partsPlan>[0] & { target_branch: string },
+  p: Pick<PartRow, "kind" | "state" | "remote_pr" | "adopted" | "pushed" | "base_commit" | "base_branch">,
+) =>
+  partsPlan(t) &&
+  p.kind !== "spec" &&
+  p.adopted === 0 &&
+  p.state === "self_reviewed" &&
+  p.remote_pr === null &&
+  p.pushed !== null &&
+  p.base_commit !== null &&
+  p.base_branch === t.target_branch;
+
+// AC-PRG193: why a part takes no new work while its PR is merged into the branch of another part. A push of the app cannot send a commit of
+// it, and the part can end as merged at each sync. null: it takes work, also after MISSED, because the part then has no PR.
+export function inLower(db: Database, t: TaskRow, part: Pick<PartRow, "id">): string | null {
+  const away = awayOf(db, part.id);
+  if (!away) return null;
+  const rows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
+  if (rows.find((p) => p.id === part.id)?.pr === null) return null;
+  const names = partNames(t.key, rows);
+  const name = names.get(part.id)?.text ?? t.key;
+  const low = names.get(away.lower)?.text ?? t.key;
+  const lower = rows.find((p) => p.id === away.lower) as PartRow;
+  const go =
+    away.state !== "waits"
+      ? `The app checks whether ${t.target_branch} has it. Try again after the next sync.`
+      : lower.state === "declined"
+        ? `Open the PR of ${low} again on Bitbucket, then tell Claude on ${low}.`
+        : BUILT_PARTS.has(lower.state) && lower.adopted === 0 && awayOf(db, lower.id) === null
+          ? `Tell Claude on ${low} instead, or wait until ${t.target_branch} has ${name}.`
+          : awayLoop(db, part.id)
+            ? `Merge ${away.into} into ${t.target_branch} on Bitbucket.`
+            : `Wait until ${t.target_branch} has ${name}.`;
+  return `PR #${away.pr} of ${name} merged into ${away.into}, so ${name} takes no new work. ${go}`;
+}
+
+// AC-PRG197: the started part on top of part, which Drop and Skip of part refuse.
+export const onTop = (rows: readonly PartRow[], part: Pick<PartRow, "id" | "branch">) =>
+  rows.find(
+    (p) =>
+      p.after_part === part.id &&
+      p.base_commit !== null &&
+      p.base_branch === part.branch &&
+      (HAS_WORKTREE.has(p.state) || p.state === "declined"),
+  );
+// AC-PRG197: the click that the server takes now and that takes on, or a part on top of it, off the part below. null: no click does.
+export function wayOff(db: Database, t: TaskRow, part: number): string | null {
+  const rows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
+  const on = rows.find((p) => p.id === part) as PartRow;
+  const name = partNames(t.key, rows).get(on.id)?.text ?? t.key;
+  if (lowerOf(db, t, on, rows)) return `move ${name}`;
+  const top = onTop(rows, on);
+  if (top) return wayOff(db, t, top.id);
+  if (rows.some((p) => awayOf(db, p.id)?.lower === on.id)) return null;
+  if (HAS_PR.has(on.state)) return `decline the PR of ${name} on Bitbucket and drop ${name}`;
+  return on.state === "declined" ? `drop ${name}` : `skip ${name}`;
 }
 
 // spec.md section 6.20.10: a part whose lower part merged updates from the task base, and its base check reads the task base.
@@ -2114,6 +2204,8 @@ export function instructTarget(db: Database, t: TaskRow, partId?: number): { par
   if (!live && db.query(Q.busy).get({ id: t.id })) return { error: WORKING };
   if (!part || !HAS_WORKTREE.has(part.state))
     return { error: partId === undefined ? TASK_STATE_TEXT[t.state] : "This part has no worktree." };
+  const inside = inLower(db, t, part);
+  if (inside) return { error: inside };
   // No reason and a part in the build: the loop works on it.
   if (!b && !BUILT_PARTS.has(part.state) && !live) return { error: WORKING };
   return { part };
@@ -2129,7 +2221,8 @@ export function updateTarget(db: Database, t: TaskRow, partId: number): { part: 
   const part = currentPart(db, t, partId);
   if (part?.state === "merged") return { error: "The main PR of this part merged, so the app cannot merge new commits into it." };
   if (!part || !BUILT_PARTS.has(part.state)) return { error: "This part is not built yet." };
-  return { part };
+  const inside = inLower(db, t, part);
+  return inside ? { error: inside } : { part };
 }
 
 // "Undo the update" (spec.md section 6.18.3, Checks): the newest update of the part ended with its checks, and no push and no commit
@@ -2186,7 +2279,8 @@ function basesOf(db: Database, t: TaskRow): TaskDto["bases"] {
 
 // The bases of one built part that the app created (spec.md section 6.20.10, the base check of each part).
 export function partBases(db: Database, t: TaskRow, part: PartRow): TaskDto["bases"] {
-  if (!BUILT_PARTS.has(part.state) || part.adopted === 1) return [];
+  // AC-PRG193: "Update" refuses a part whose PR is in the branch of another part.
+  if (!BUILT_PARTS.has(part.state) || part.adopted === 1 || inLower(db, t, part) !== null) return [];
   const check = baseCheckOf(db, t.id);
   const conflicted = (pr: number | null) => {
     const r =
@@ -2331,6 +2425,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       p.pr === null ? null : (db.query(Q.partPr).get({ id: p.pr }) as (DescriptionRow & { reviewers_json: string | null }) | null);
     const reviewers = synced?.reviewers_json ? (JSON.parse(synced.reviewers_json) as { name: string; status: string }[]) : [];
     const away = awayOf(db, p.id);
+    const unsent = p.state === "merged" ? (db.query(Q.unsent).get({ part: p.id, head: p.head }) as { text: string | null } | null) : null;
     return {
       id: p.id,
       ord: p.ord,
@@ -2364,7 +2459,15 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       comments: null,
       ci: partCi(db, p.id),
       descriptionStale: synced && descriptionStale(synced),
-      ...(away && { away: { ...away, lower: names.get(away.lower)?.text ?? t.key } }),
+      ...(away && {
+        away: {
+          ...away,
+          lower: names.get(away.lower)?.text ?? t.key,
+          ...(p.adopted === 0 && awayLoop(db, p.id) && { loop: true as const }),
+        },
+      }),
+      ...(canSettle(t, p) && { canSettle: true as const }),
+      ...(unsent?.text && { unsent: unsent.text }),
     };
   });
   const docs = docsOf(t);

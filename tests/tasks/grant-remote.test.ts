@@ -516,3 +516,67 @@ describe("the PR grant (spec.md section 6.38)", () => {
     SLOW,
   );
 });
+
+// AC-PRG199: part 1 stands on the branch of a part whose PR was open at the last sync. server: the state on Bitbucket now, null when the
+// read fails.
+describe("the PR of the part below, read before the opening (AC-PRG199)", () => {
+  test.each([
+    ["DECLINED", 0, "The PR of TU-1 (2 of 2) is declined on Bitbucket now, and this part builds on it."],
+    ["MERGED", 0, "The PR of TU-1 (2 of 2) is merged on Bitbucket now, and this part builds on it."],
+    [null, 0, "The app could not read the PR of TU-1 (2 of 2), which this part builds on."],
+    ["OPEN", 2, null],
+  ] as const)(
+    "%s on the server: the grant opens %i PRs",
+    async (server, count, text) => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const { base } = s.db.query("SELECT base_commit AS base FROM task").get() as { base: string };
+      await git(["--git-dir", s.m.app.remote, "update-ref", "refs/heads/feature/low", base], { env: s.m.app.env });
+      const { id: pr } = s.db
+        .query(
+          `INSERT INTO pull_request (project, repo, pr_id, state, source_branch, target_branch, source_head, target_head)
+           VALUES ('PROJ', 'app', 900, 'OPEN', 'feature/low', 'main', $h, $h) RETURNING id`,
+        )
+        .get({ h: base }) as { id: number };
+      const part = s.part().id;
+      const { id: low } = s.db
+        .query(
+          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, base_commit, head, pushed, state, pr, remote_pr, created_at, updated_at)
+           VALUES ($t, 2, 'single', 'Low', 'feature/low', 'main', $b, $b, $b, 'pr_open', $pr, 900, 1, 1) RETURNING id`,
+        )
+        .get({ t: s.task, b: base, pr }) as { id: number };
+      s.db
+        .query("UPDATE task_part SET base_branch = 'feature/low', base_commit = $b, after_part = $low WHERE id = $p")
+        .run({ p: part, b: base, low });
+      const ref = (name: string) => ({
+        id: `refs/heads/${name}`,
+        displayId: name,
+        latestCommit: base,
+        repository: { slug: "app", project: { key: "PROJ" } },
+      });
+      s.fake.routes[key("GET", "/rest/api/1.0/projects/PROJ/repos/app/pull-requests/900")] = {
+        status: server === null ? 500 : 200,
+        body: {
+          id: 900,
+          version: 1,
+          title: "Low",
+          state: server,
+          updatedDate: 1,
+          fromRef: ref("feature/low"),
+          toRef: ref("main"),
+          author: { user: { name: "jdoe", slug: "jdoe", displayName: "J" } },
+          reviewers: [],
+        },
+      };
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest();
+      expect(creates(s)).toHaveLength(count);
+      if (text === null) return;
+      expect(held(s)).toContain(text);
+      // The try of the grant stays, because nothing went out.
+      expect(opening(s)).toEqual([]);
+    },
+    SLOW,
+  );
+});

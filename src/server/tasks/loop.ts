@@ -226,6 +226,7 @@ import {
   budgetOf,
   buildsAtOnceOf,
   cancelRepairs,
+  canSettle,
   currentPart,
   defaultIds,
   docsOf,
@@ -233,6 +234,7 @@ import {
   editDocs,
   fromRoot,
   holdBlocked,
+  inLower,
   instructTarget,
   keysOf,
   type LowerPart,
@@ -292,6 +294,7 @@ import {
   WORK_COMMIT,
   WORKING,
   waitingPart,
+  wayOff,
   workCommit,
 } from "./tasks";
 import {
@@ -303,6 +306,7 @@ import {
   commitPointer,
   conflictsFile,
   continueUpdate,
+  countOf,
   fetchBase,
   fetchedBase,
   fetchSub,
@@ -1029,6 +1033,11 @@ const Q = {
   repoPr: "SELECT pr FROM task_pr WHERE part = $part AND task_repo = $repo",
   stepPart: "SELECT part FROM task_step WHERE id = $id",
   lastStep: "SELECT MAX(id) AS id FROM task_step WHERE part = $part",
+  // The merged parts of the app whose commit head no push sent and that noteUnsent did not check yet at this head.
+  unsentParts: `SELECT p.id, p.task, r.source_head AS source FROM task_part p LEFT JOIN pull_request r ON r.id = p.pr WHERE p.state = 'merged' AND p.adopted = 0
+    AND p.remote_pr IS NOT NULL AND p.head IS NOT NULL AND p.head IS NOT p.pushed AND p.head IS NOT r.source_head
+    AND EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id)
+    AND NOT EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND json_extract(s.detail_json, '$.unsent.head') = p.head)`,
   lines: "UPDATE task_part SET lines = $lines, files = $files, updated_at = $now WHERE id = $id",
   clone: "SELECT path FROM repo_clone WHERE project = $project AND repo = $repo",
   points: "SELECT id, payload_json FROM review_item WHERE run = $run AND kind = 'finding' ORDER BY id",
@@ -1401,6 +1410,8 @@ export function createLoop(opts: LoopOptions) {
   const stopping = new Set<number>();
   // The base checks that run in the background, so shutdown() awaits them.
   const checking = new Map<number, Promise<unknown>>();
+  // The parts that noteUnsent reads now.
+  const noting = new Set<number>();
   // The drivers whose work ended and that run only the base check at their end (spec.md section 6.18.5).
   const ending = new Set<number>();
   let closing = false;
@@ -1424,9 +1435,10 @@ export function createLoop(opts: LoopOptions) {
   };
   const parts = (db: Database, id: number) => db.query(Q.parts).all({ task: id }) as PartRow[];
   // docs/plans/review-v2/verdict-talk.md section 4.2: a change of the plan stays as it is when its part merged, was declined, or is gone.
+  // AC-PRG193: the same while its PR is merged into the branch of another part.
   const partEnded = (db: Database, id: number, part: number | null) => {
     const p = parts(db, id).find((x) => x.id === part);
-    return !p || SESSION_ENDS.has(p.state);
+    return !p || SESSION_ENDS.has(p.state) || inLower(db, taskRow(db, id) as TaskRow, p) !== null;
   };
   const buildingAll = (db: Database, id: number) => parts(db, id).filter((p) => p.state === "implementing");
   const building = (db: Database, id: number) => buildingAll(db, id)[0] ?? null;
@@ -4619,7 +4631,7 @@ export function createLoop(opts: LoopOptions) {
   function goOn(db: Database, id: number, partId: number | null, reset: Reset, before: TaskBlocked | null = null) {
     const part = partId === null ? undefined : parts(db, id).find((p) => p.id === partId);
     const queued = !!part && db.query(Q.follow).get({ part: part.id }) !== null;
-    if (part && (queued || (BUILT_PARTS.has(part.state) && !part.adopted))) goPart(db, id, part.id, before);
+    if (part && (queued || (BUILT_PARTS.has(part.state) && !part.adopted && !partEnded(db, id, part.id)))) goPart(db, id, part.id, before);
     else if (taskRow(db, id)?.state === "implementing") kick(db, id, reset);
     if (part) noteEnded(db, id, part);
   }
@@ -5661,6 +5673,8 @@ export function createLoop(opts: LoopOptions) {
     const part = parts(db, id).find((p) => p.id === partId);
     if (!part) return { status: 404, error: "Part not found." };
     if (!WORKTREE.has(part.state) || part.adopted) return conflict(db, id, "This part has no worktree.");
+    const inside = inLower(db, t, part);
+    if (inside) return conflict(db, id, inside);
     if (!taskCommands(db, id).some((x) => x.kind === "setup")) return conflict(db, id, "This task has no setup command.");
     // spec.md section 6.25.5: a part with a waiting reason or on hold acts on that reason first.
     if (part.blocked_json !== null) return conflict(db, id, SETUP_WAITS);
@@ -5700,6 +5714,8 @@ export function createLoop(opts: LoopOptions) {
     if (!part) return { status: 404, error: "Part not found." };
     const gate = db.query(Q.markGate).get({ part: partId }) as { id: number } | null;
     if (!BUILT_PARTS.has(part.state) || part.adopted || part.kind === "spec" || !gate) return conflict(db, id, NO_BUILD);
+    const inside = inLower(db, t, part);
+    if (inside) return conflict(db, id, inside);
     if (!taskCommands(db, id).some((x) => CHECK_KINDS.includes(x.kind))) return conflict(db, id, NO_CHECK_COMMAND);
     if (part.blocked_json !== null || blockedOf(t)) return conflict(db, id, SETUP_WAITS);
     db.transaction(() => {
@@ -5722,6 +5738,9 @@ export function createLoop(opts: LoopOptions) {
     const b = blockedOf(t);
     const from = b ? (b.cause ? `${b.kind}/${b.cause}` : b.kind) : null;
     if (!b || !REPAIR_REASONS.some((k) => k === from) || partOf(db, b) !== partId) return conflict(db, id, NO_REPAIR);
+    const part = parts(db, id).find((p) => p.id === partId);
+    const inside = part ? inLower(db, t, part) : null;
+    if (inside) return conflict(db, id, inside);
     const row = b.step === null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null);
     const check =
       row?.kind === "check"
@@ -5869,8 +5888,16 @@ export function createLoop(opts: LoopOptions) {
     const above = all.filter(
       (p) => p.after_part === part.id && p.base_commit !== null && p.base_branch === part.branch && STARTED.has(p.state),
     );
-    const upper = above.find((p) => p.id !== moving && (part.kind !== "spec" || p.state !== "self_reviewed"));
-    if (upper) return `${name(upper)} builds on ${name(part)}. Move or drop ${name(upper)} first.`;
+    const on = above.find((p) => p.id !== moving && (part.kind !== "spec" || p.state !== "self_reviewed"));
+    if (on) {
+      // AC-PRG197: only clicks that the server takes now.
+      const off = `${wayOff(db, t, on.id) ?? "close the task"} first.`;
+      const go =
+        canSettle(t, part) || lowerOf(db, t, part)
+          ? `If ${t.target_branch} has ${name(part)} already, move ${name(part)} to ${t.target_branch}. If not, ${off}`
+          : upper(off);
+      return `${name(on)} builds on ${name(part)}. ${go}`;
+    }
     return above.some((p) => !partIdle(db, t.id, p.id)) ? BUSY : null;
   }
 
@@ -6327,6 +6354,12 @@ export function createLoop(opts: LoopOptions) {
       // part-session.md section 9.4: Continue on the reason update runs the update of its part again, as "Try again" does.
       if (b?.kind === "update") {
         const part = partOf(db, b);
+        const row = parts(db, id).find((p) => p.id === part);
+        // AC-PRG193: no update can run, and the reason must not stay.
+        if (row && inLower(db, t, row)) {
+          goOnReason(db, t, b, true);
+          return { status: 200, task: dto(db, id) };
+        }
         const target = part === null ? { error: b.text } : updateTarget(db, t, part);
         if ("error" in target) return conflict(db, id, target.error);
         beginUpdate(db, id, target.part.id, t.version, triedFrom(db, b));
@@ -6485,8 +6518,9 @@ export function createLoop(opts: LoopOptions) {
       const partId = asked.part as number;
       // The sync can store a merge or a decline at any time, also during the fetch. No run starts on such a part.
       const ended = () => {
-        const { state } = parts(db, id).find((p) => p.id === partId) as PartRow;
-        return state === "merged" || state === "declined" ? REPO_ASK_ENDED(state) : null;
+        const part = parts(db, id).find((p) => p.id === partId) as PartRow;
+        const { state } = part;
+        return state === "merged" || state === "declined" ? REPO_ASK_ENDED(state) : inLower(db, taskRow(db, id) as TaskRow, part);
       };
       const over = input.choice === "add" ? ended() : null;
       if (over) return conflict(db, id, over);
@@ -6661,6 +6695,8 @@ export function createLoop(opts: LoopOptions) {
       const row = db.query(Q.step).get({ id: stepId, task: id }) as { part: number; item: string | null; detail_json: string } | null;
       const part = parts(db, id).find((p) => p.id === row?.part);
       if (!row || !part) return conflict(db, id, "No change to the spec waits for this step.");
+      const inside = input.accept ? inLower(db, t, part) : null;
+      if (inside) return conflict(db, id, inside);
       const detail = JSON.parse(row.detail_json) as { specChange?: { paths: string[] } | null; notes?: string[] };
       const note = (...s: string[]) => ({ specChange: detail.specChange ?? null, notes: [...(detail.notes ?? []), ...s] });
       const sent =
@@ -7207,6 +7243,43 @@ export function createLoop(opts: LoopOptions) {
       const on = t && partOf(db, blockedOf(t));
       const part = parts(db, id).find((p) => p.id === on);
       if (part) noteEnded(db, id, part);
+    },
+    // AC-PRG194, after each sync cycle: tells how many commits of a merged part no server has, once for each head. A run that ended after
+    // the merge, a push that was refused, and commits that nobody pushed leave them.
+    async noteUnsent(db: Database) {
+      const rows = db.query(Q.unsentParts).all() as { id: number; task: number; source: string | null }[];
+      for (const { id: partId, task: id, source } of rows) {
+        if (closing || drivers.has(id) || noting.has(partId)) continue;
+        noting.add(partId);
+        try {
+          const t = taskRow(db, id) as TaskRow;
+          const part = parts(db, id).find((p) => p.id === partId) as PartRow;
+          const head = part.head as string;
+          const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id });
+          const there = [part.pushed, source].filter((h) => h !== null);
+          // Every ref under refs/rl/ apart from the backups holds a head that the app fetched.
+          const known = ["--exclude=refs/rl/task/*/backup/*", "--glob=refs/rl/*"];
+          const n = await countOf(dataDir, cache, ["--ignore-missing", head, "--not", ...there, ...known]).catch((e) => {
+            log(`Task ${id}: cannot count the commits of part ${part.ord}: ${noUrl((e as Error).message)}`);
+            return null;
+          });
+          const { id: last } = db.query(Q.lastStep).get({ part: partId }) as { id: number | null };
+          if (last === null) continue;
+          const name = partNames(t.key, parts(db, id)).get(partId)?.text ?? t.key;
+          const folder = join(partDir(dataDir, db, id, part.ord), "repo");
+          // The user deleted the folder, so the sentence would name nothing.
+          const gone = !existsSync(folder);
+          const what = n === null ? "Some commits" : plural(n, "commit");
+          const text =
+            n === 0 || gone
+              ? null
+              : `${what} of ${name} ${n === 1 ? "is" : "are"} not on the server. The PR merged before the app pushed ${n === 1 ? "it" : "them"}. The branch ${part.branch} in the folder ${folder} has ${n === 1 ? "it" : "them"}. If you need the change, push that branch with git and open a new PR on Bitbucket.`;
+          patchStep(db, last, { unsent: { head, text }, ...(text && { notes: [...stepDetailOf(db, last).notes, text] }) });
+          if (text) changed(id);
+        } finally {
+          noting.delete(partId);
+        }
+      }
     },
     // Resolves when the build of the task waits or ends.
     idle(id: number): Promise<void> {
