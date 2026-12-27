@@ -9,6 +9,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { baseGoneText } from "../../src/server/tasks/preflight";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitSync } from "../../src/server/tasks/worktree";
 import { staleText } from "../../src/shared/task";
@@ -451,6 +452,48 @@ describe("the PR grant (spec.md section 6.38)", () => {
   );
 
   test(
+    "a base branch that is gone and that another part uses: the row of the grant names the click (AC-PRG260)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true, appBase: "develop" }));
+      s.db
+        .query(
+          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, remote_pr, created_at, updated_at)
+          VALUES ($t, 2, 'single', 'Two', 'feature/two', 'develop', 'pr_open', 55, 1, 1)`,
+        )
+        .run({ t: s.task });
+      await git(["--git-dir", s.m.app.remote, "update-ref", "-d", "refs/heads/develop"], { env: s.m.app.env });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 0);
+      expect(rowOf(s, "app")?.error).toBe(
+        "develop no longer exists in PROJ/app. PR #55 of PROJ/app uses the base branch develop, so the task cannot take another one. Create develop on the server again, then open the PR.",
+      );
+    },
+    SLOW,
+  );
+
+  test(
+    "a base branch that is gone: the row of the grant names the click, and that click offers the pick (AC-PRG260)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true, appBase: "develop" }));
+      await git(["--git-dir", s.m.app.remote, "update-ref", "-d", "refs/heads/develop"], { env: s.m.app.env });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => opening(s).length > 0);
+      expect([rowOf(s, "app")?.error, s.t().blocked_json]).toEqual([
+        "develop no longer exists in PROJ/app. Open the PR to pick another base branch.",
+        null,
+      ]);
+      const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+      expect(r).toMatchObject({ status: 409, error: baseGoneText("develop", "PROJ/app") });
+      expect(JSON.parse(s.t().blocked_json as string)).toMatchObject({ kind: "preflight", base: { branch: "develop" } });
+    },
+    SLOW,
+  );
+
+  test(
     "the app cannot read the target branch: nothing goes out (AC-PRG74)",
     async () => {
       const s = await reviewed(await multiTask({ forge: true }));
@@ -506,6 +549,44 @@ describe("the PR grant (spec.md section 6.38)", () => {
     },
     SLOW,
   );
+
+  // The user pushed the branch of app at the commit of the task and opened its PR. known: the sync tracks that PR.
+  for (const known of [true, false])
+    test(
+      `a PR by hand at the commit of the task, ${known ? "known" : "not known"} to the sync: the grant waits, and the click links it (AC-PRG259)`,
+      async () => {
+        const s = await reviewed(await multiTask({ forge: true }));
+        await inTree(await s.wt(), "push", "-q", s.m.app.remote, `HEAD:refs/heads/${BRANCH}`);
+        const path = "/rest/api/1.0/projects/PROJ/repos/app/pull-requests";
+        const body = JSON.stringify({ title: "By hand", fromRef: { id: `refs/heads/${BRANCH}` }, toRef: { id: "refs/heads/main" } });
+        await (s.fake.routes[key("POST", path)] as (r: Request) => Promise<Reply>)(
+          new Request(`${s.fake.url}${path}`, { method: "POST", body }),
+        );
+        if (known)
+          s.db
+            .query(
+              `INSERT INTO pull_request (project, repo, pr_id, source_branch, target_branch, state) VALUES ('PROJ', 'app', 101, $b, 'main', 'OPEN')`,
+            )
+            .run({ b: BRANCH });
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => opening(s).length > 0);
+        expect([opening(s), s.part().state, rowOf(s, "app")?.error]).toEqual([
+          ["push:PROJ/app:failed"],
+          "self_reviewed",
+          `PR #101 of PROJ/app from the branch ${BRANCH} is open already. Look at it, then open the PR. The app then uses PR #101 and opens no second one.`,
+        ]);
+        const spy = spyPush();
+        const r = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+        await w.prs.idle(s.task);
+        spy.restore();
+        expect([r.status, s.part().state, s.m.forges.app?.prs.size]).toEqual([202, "pr_open", 1]);
+        // Only the push of lib.
+        expect(spy.calls).toHaveLength(1);
+      },
+      SLOW,
+    );
 
   test(
     "a colleague opens and declines a PR while the app reads the branches before its create: the grant opens no second one (AC-PRG119)",

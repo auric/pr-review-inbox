@@ -106,7 +106,7 @@ Two points of the old row are out of date:
 - Before each push and each create, look again for a Stop and for a head that is not the checked one. On either, send nothing more and write a failed push step with the reason. A revoke lets the opening finish.
 - Right before each create, read the branch on the server (`pr.ts` `notAtPushed`). Bitbucket makes the PR from the branch, so a push of somebody else would go into it unseen. When the branch is not at the pushed commit, or the read fails, send nothing more and fail the row with the reason (AC-PRG68).
 - Before the first push, fetch the target branch of each row (`pr.ts` `offTarget`). The target must hold the start commit of the row, else the PR shows commits that no check saw. Examples: a submodule pinned at a commit of another branch, a lower branch that somebody force-pushed, and a target that somebody reset. Look again before each create. A correct part always passes: the build, "Continue on", an update, "Push and move", and the pointer click each take the start commit from the target branch, and a normal target only moves ahead (AC-PRG74).
-- When the create finds an open PR that the app did not create, link it and write nothing into it (AC-PRG75).
+- When the create finds an open PR that the app did not create, link it and write nothing into it (AC-PRG75). A PR that is open before the first push stops the grant, and the click links it (AC-PRG259).
 - After each create, also with your click, compare the source commit of the answer with the pushed commit. A push can still come between the read and the create. The part then shows one line, and the PR stays as it is (AC-PRG69).
 - Your click opens no PR on a branch that somebody else moved. Get their commits first (spec.md AC-PRG250). "Push and move" opens no new PR there either (AC-PRG256).
 - The notice of an opening counts only the PRs that the app opened (AC-PRG254).
@@ -137,6 +137,7 @@ Two points of the old row are out of date:
 | G5, checks, or a commit that the rows do not hold | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
 | G5, a folder that is not on its branch | The folder of <repo> is not on the branch <branch>. End your work there, then click Run the checks again in More, or open the PR. For a spec part: End your work there, then open the PR. |
 | G16 | Something other than the app changed the commits of <repo>. Look at them, then open the PR. |
+| After G5, commits only in a backup ref (AC-PRG258) | The folder of <repo> was not on its branch, and its commits are at <ref> now. To keep them, run git -C "<folder>" merge <ref>. After that, click Run the checks again in More. To go on without them, open the PR. |
 | G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. After a Stop of the review, it says "was stopped". |
 | G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
 | G8, no own commit | A repository of this part has no change to push. Look at the change, then open the PR. |
@@ -162,6 +163,8 @@ These reasons are the error of the row, so `grantHold` is empty and the page put
 - The branch <branch> of <repo> is not at the commit that the app pushed. Look at the branch, then open the PR.
 - Someone else pushed to <branch> of <repo>. The status of the task says what to do. (The app then runs the base check, and the status offers "Get their commits", AC-PRG255.)
 - The app could not read the branch <branch> of <repo> on the server. Open the PR to go on.
+- PR #<n> of <repo> from the branch <branch> is open already. Look at it, then open the PR. The app then uses PR #<n> and opens no second one. (AC-PRG259)
+- <base> no longer exists in <repo>. Open the PR to pick another base branch. (AC-PRG260)
 - The change in <repo> starts from a commit that the branch <base> on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.
 - The PR goes into the branch <base> of <repo>, but the server does not have that branch. Bring the branch back, then try again.
 

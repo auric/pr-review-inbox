@@ -150,7 +150,7 @@ const Q = {
   // spec.md section 6.20.2: never the branch of a PR that the app did not create.
   branches: "SELECT branch FROM task_part WHERE task = $task AND adopted = 0",
   // A PR that the app tracks on this branch and that no part of a task created.
-  foreignPr: `SELECT p.id, p.pr_id, p.state FROM pull_request p WHERE p.project = $project COLLATE NOCASE AND p.repo = $repo COLLATE NOCASE
+  foreignPr: `SELECT p.id, p.pr_id, p.state, p.target_branch AS target FROM pull_request p WHERE p.project = $project COLLATE NOCASE AND p.repo = $repo COLLATE NOCASE
     AND p.source_branch = $branch AND NOT EXISTS (SELECT 1 FROM task_part x WHERE x.pr = p.id AND x.adopted = 0)
     AND NOT EXISTS (SELECT 1 FROM task_pr x WHERE x.pr = p.id) ORDER BY p.pr_id DESC`,
   // The commits that the push steps of a repository sent, the newest first. away: 1 when the server did not have it after the failed push.
@@ -497,6 +497,15 @@ const ownCommitText = (r: PrRow) =>
 // PRs.
 // landed: the target has the change already (AC-PRG132).
 type Twin = { text: string; pr: PullRequest | null; done: boolean; landed?: StepDetail["landed"] };
+// AC-PRG260: the grant sets no reason (AC-WAR39), so the page has no pick and no "Try again" before the click that opens the PR.
+const grantText = (pf: { text: string; base?: object | undefined }) => {
+  const text = pf.text.replace(/^Needs you: /, "");
+  if (!pf.base) return text;
+  return text.replace("Pick another base branch.", "Open the PR to pick another base branch.").replace('click "Try again"', "open the PR");
+};
+// AC-PRG259: why the PR grant opens nothing on a branch that has a PR already.
+const byHandText = (id: number, branch: string, repo: string) =>
+  `PR #${id} of ${repo} from the branch ${branch} is open already. Look at it, then open the PR. The app then uses PR #${id} and opens no second one.`;
 const unreadPrsText = (branch: string, repo: string) =>
   `The server does not have the branch ${branch} of ${repo} any more, and the app could not read its PRs. Try again, or bring the branch back.`;
 const goneText = (branch: string, repo: string, commit: string) =>
@@ -875,7 +884,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (grant && !grant.holds()) return conflict(db, id, TASK_CHANGED);
     if (stopped(db, id)) return conflict(db, id, STOPPED_FIRST);
     if (pf) {
-      if (grant) refuse(db, id, partId, pf.text.replace(/^Needs you: /, ""));
+      if (grant) refuse(db, id, partId, grantText(pf));
       return conflict(db, id, pf.text);
     }
     const rows = new Map(input.rows.map((r) => [r.taskRepo, r]));
@@ -1022,9 +1031,27 @@ export function createPrOpener(deps: OpenPrDeps) {
       id: number;
       pr_id: number;
       state: string | null;
+      target: string | null;
     }[];
     const missed = r.role === "main" ? all.filter((x) => awayOf(db, r.part, [], x.id)?.state === "gone") : [];
-    return { first: all.find((x) => !missed.includes(x)), missed: new Set(missed.map((x) => x.pr_id)) };
+    return {
+      first: all.find((x) => !missed.includes(x)),
+      missed: new Set(missed.map((x) => x.pr_id)),
+      open: all.some((x) => x.state === "OPEN" && x.target === r.baseBranch),
+    };
+  }
+
+  // AC-PRG259: the server has exactly the commit of the row, which the grant did not push. An open PR from there into the target is the one
+  // of a person, also when the sync does not know it yet.
+  async function openByHand(r: PrRow): Promise<string | null> {
+    try {
+      const prs = await ((await deps.settings.provider()) as ForgeProvider).pullRequestsFrom(r.project, r.repo, r.branch);
+      const pr = prs.find((p) => p.state === "OPEN" && p.targetBranch === r.baseBranch);
+      return pr ? byHandText(pr.ref.id, r.branch, nameOf(r)) : null;
+    } catch (e) {
+      log(`Cannot read the PRs from ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
+      return unreadText(r.branch, nameOf(r));
+    }
   }
 
   // AC-PRG82: why the app does not make the branch of a row again: a PR of somebody else came from it. The app asks the server only when it
@@ -1072,7 +1099,7 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // The pre-flight before the pushes of rows (spec.md section 6.16.7), with the lease of each row. The app can stop after the server took a
   // push and before the app stored it. The branch is then exactly at the commit of the row, and the app stores that push here. The rules of
-  // push.ts still hold, and a branch with a PR that the app did not create is never such a push. sends: false when the click only creates
+  // push.ts still hold, and a branch with a PR that the app did not create is no such push, except in AC-PRG259. sends: false when the click only creates
   // PRs. A branch that somebody else moved after the push of the app stops this click too (AC-PRG250), else the PR shows commits that the
   // task does not have. The grant reads the branch again before each create (AC-PRG68). sent: AC-WAR49.
   // leaseOf says which other commits of the server take a push. Each one is a fast-forward, and its lease is the commit that the
@@ -1120,7 +1147,13 @@ export function createPrOpener(deps: OpenPrDeps) {
         return !lease && sentOf(db, r).some((x) => x.sent === head) && ownCommitText(r);
       }
       if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return idle;
-      if (foreignPrs(db, r).first) return idle;
+      if (grant && r.head === head) {
+        const why = await openByHand(r);
+        if (why) return why;
+      }
+      const other = foreignPrs(db, r);
+      // AC-PRG259: nothing goes out, and the create links the open PR.
+      if (other.first && !(other.open && r.head === head)) return idle;
       found.push(() => {
         // The step of the push ended as failed at the restart, so a new one takes its place on the row.
         const note = (detail: Partial<StepDetail>) =>

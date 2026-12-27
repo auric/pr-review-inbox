@@ -538,7 +538,7 @@ The app opens no pull request without a change. When the target branch has the c
 
 When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
 
-When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again.
+When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again. When you pushed the commits of the task yourself and opened the pull request into the target branch, the app uses that pull request.
 
 When a pull request with the same commits merged or was declined, the app opens no second one. It uses the merged pull request, and the part counts as merged. Open a declined pull request again on the server, then click again. The app then uses it. When the server refuses that and a colleague pushed to the branch, "Push and move" opens no new pull request. Open one on the server and click again. Then use "Get their commits".
 

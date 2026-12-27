@@ -293,9 +293,10 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       expect([s.part().pushed, creates(s)]).toEqual([null, []]);
 
       await put("app", app.head as string);
+      // AC-PRG259: the click links an open PR into the target. This one goes into another branch.
       const { id: foreign } = s.db
         .query(`INSERT INTO pull_request (project, repo, pr_id, source_branch, target_branch, state)
-          VALUES ('PROJ', 'app', 900, $branch, 'main', 'OPEN') RETURNING id`)
+          VALUES ('PROJ', 'app', 900, $branch, 'develop', 'OPEN') RETURNING id`)
         .get({ branch: BRANCH }) as { id: number };
       expect(await click()).toMatchObject(refused);
       expect([s.part().pushed, creates(s)]).toEqual([null, []]);

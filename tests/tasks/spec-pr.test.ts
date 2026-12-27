@@ -271,7 +271,7 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
   );
 
   test(
-    "AC-PRG257: the hold of a spec part whose folder is not on its branch names no checks, because the server refuses that click",
+    "AC-PRG257: the hold of a spec part whose folder is not on its branch names no checks, because the server refuses that click (AC-PRG258)",
     async () => {
       const s = await planned({ size: "large" });
       expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
@@ -287,6 +287,28 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       const hold = partOf(await s.get(), 0).grantHold;
       expect(hold).toBe(`The folder of PROJ/repo is not on the branch ${SPEC_BRANCH}. End your work there, then open the PR.`);
       expect((await s.post("/resume", { option: "checks", part: spec.id })).status).toBe(409);
+      // AC-PRG258: no click of a spec part records a merge by hand.
+      const g = async (...a: string[]) => (await git(["-C", wt.repo, ...a], { env: wt.env })).trim();
+      const by = await g(
+        "-c",
+        "user.name=U",
+        "-c",
+        "user.email=u@example.com",
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "By hand",
+      );
+      const ref = `refs/rl/task/${s.task}/backup/off-0-${by.slice(0, 12)}`;
+      await g("update-ref", ref, by);
+      await g("switch", "-q", SPEC_BRANCH);
+      expect((await s.post("/base-check", {})).status).toBe(200);
+      await until(async () => partOf(await s.get(), 0).grantHold !== hold);
+      expect(partOf(await s.get(), 0).grantHold).toBe(
+        `The folder of PROJ/repo was not on its branch, and its commits are at ${ref} now. To go on without them, open the PR.`,
+      );
       expect(s.w.writes).toEqual([]);
     },
     SLOW,

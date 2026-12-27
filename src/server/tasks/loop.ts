@@ -5049,6 +5049,18 @@ export function createLoop(opts: LoopOptions) {
     return null;
   }
 
+  // AC-PRG245: the commits from a folder that was not on its branch, while the branch does not have them.
+  async function offWork(c: Ctx) {
+    const out: { at: string; ref: string; where: string; keep: string }[] = [];
+    for (const x of editTrees(c.trees))
+      for (const ref of await offCopies(x.wt as Worktree, c.id, c.part.ord)) {
+        const at = `git -C "${(x.wt as Worktree).repo}"`;
+        const where = `The folder of ${repoLabel(x.row)} was not on its branch, and its commits are at ${ref} now.`;
+        out.push({ at, ref, where, keep: `To keep them, run ${at} merge ${ref}` });
+      }
+    return out;
+  }
+
   // no-main-pr.md section 6 and AC-PRG237: the work in the folders of an ending part that no row holds: changes without a commit, and
   // commits by hand. null: none, or no folder.
   async function leftWork(db: Database, id: number, part: PartRow): Promise<PartHold | null> {
@@ -5077,13 +5089,8 @@ export function createLoop(opts: LoopOptions) {
         (x) =>
           `The PR of ${repoLabel(x.row)} merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. ${built ? `To go on without them, run git reset --keep ${ended(x.row.id)?.pushed?.slice(0, 12)} in ${(x.wt as Worktree).repo}, then ${go}.` : "If you do not need them, close the task."}`,
       );
-      for (const x of editTrees(c.trees))
-        for (const ref of await offCopies(x.wt as Worktree, id, part.ord)) {
-          const at = `git -C "${(x.wt as Worktree).repo}"`;
-          out.push(
-            `The folder of ${repoLabel(x.row)} was not on its branch, and its commits are at ${ref} now. To keep them, run ${at} merge ${ref}${built ? `, then ${go}` : ""}. To go on without them, run ${at} update-ref -d ${ref}.`,
-          );
-        }
+      for (const { at, ref, where, keep } of await offWork(c))
+        out.push(`${where} ${keep}${built ? `, then ${go}` : ""}. To go on without them, run ${at} update-ref -d ${ref}.`);
       const names = await uncommittedIn(c);
       if (names.length)
         out.push(
@@ -7735,6 +7742,12 @@ export function createLoop(opts: LoopOptions) {
       }
       for (const p of [...rest, ...rewrittenFiles(c, await seen(c.trees))]) out.add(p);
       return [...out].sort();
+    },
+
+    // spec.md AC-PRG258. It only reads, as dueWork. No click of a spec part records a merge by hand, so its text names none.
+    async offCommits(db: Database, id: number, partId: number): Promise<string[]> {
+      const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow, "build", true);
+      return (await offWork(c)).map((x) => (c.part.kind === "spec" ? x.where : `${x.where} ${x.keep}.`));
     },
 
     uncommitted,

@@ -141,7 +141,7 @@ export type GrantDeps = {
   settings: Settings;
   live: Pick<Live, "broadcast">;
   open: () => Database | null;
-  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles" | "checkBases">;
+  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles" | "offCommits" | "checkBases">;
   prs: Pick<PrOpener, "openRows" | "opening" | "idle">;
   now?: () => number;
 };
@@ -328,8 +328,10 @@ export function createGrant(deps: GrantDeps) {
     // G5: the setup, the checks, and the own review are done at HEAD of each repository, and the rows hold that HEAD.
     let due: Awaited<ReturnType<typeof loop.dueWork>>;
     let files: Hold | null;
+    let off: string[];
     try {
       due = await loop.dueWork(db, id, partId);
+      off = due ? [] : await loop.offCommits(db, id, partId);
       files = due ? null : await leftOut(db, g);
     } catch (e) {
       if (e instanceof OffBranch)
@@ -342,6 +344,11 @@ export function createGrant(deps: GrantDeps) {
       const stoppedRun = due === "review" && g.rows.some((r) => lastReview(db, g, r)?.status === "cancelled");
       return { text: DUE[stoppedRun ? "reviewStopped" : due](goOf(db, id).replace(/^./, (c) => c.toUpperCase())) };
     }
+    // AC-PRG258: the PR would lack these commits, and G16 sees only the ones on the branch.
+    if (off.length)
+      return {
+        text: `${off.join(" ")} ${g.part.kind === "spec" ? "" : `After that, ${goOf(db, id)}. `}To go on without them, open the PR.`,
+      };
     // G14. After G5: a request whose commit failed has work left.
     if (g.unchanged) return { text: HOLD.unchanged };
     const hold = unreviewed(db, g) ?? files;

@@ -12,6 +12,7 @@ import { endStep, insertStep, patchStep } from "../../src/server/tasks/implement
 import { grantHoldOf, recoverTasks, setGrantHold, taskDto } from "../../src/server/tasks/tasks";
 import { taskDir } from "../../src/server/tasks/worktree";
 import {
+  checksAgain,
   click,
   creates,
   held,
@@ -350,6 +351,45 @@ describe("the PR grant (spec.md section 6.38)", () => {
     },
     SLOW,
   );
+
+  for (const how of ["click", "merge", "pick", "delete"] as const)
+    test(
+      `a commit on a detached HEAD that is only in a backup ref: the grant holds, and ${how} ends as AC-PRG258 says`,
+      async () => {
+        const s = await reviewed(await multiTask({ forge: true }));
+        const wt = await s.wt();
+        await inTree(wt, "switch", "-q", "--detach");
+        writeFileSync(join(wt.repo, "src", "hand.ts"), "export const hand = 1;\n");
+        await inTree(wt, "add", "src/hand.ts");
+        await inTree(wt, "commit", "-qm", "By hand");
+        const by = (await inTree(wt, "rev-parse", "HEAD")).trim();
+        // The click puts the folder back on its branch.
+        await checksAgain(s);
+        const ref = `refs/rl/task/${s.task}/backup/off-1-${by.slice(0, 12)}`;
+        const w = wire(s);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined || s.part().state === "pr_open");
+        const text = `The folder of PROJ/app was not on its branch, and its commits are at ${ref} now. To keep them, run git -C "${wt.repo}" merge ${ref}. After that, click Run the checks again in More. To go on without them, open the PR.`;
+        expect([opening(s), held(s)]).toEqual([[], text]);
+        if (how === "click") return click(s, w);
+        if (how === "delete") {
+          await inTree(wt, "update-ref", "-d", ref);
+          poke(s);
+          await w.rest(() => s.part().state === "pr_open");
+          expect(creates(s)).toHaveLength(2);
+          return;
+        }
+        await inTree(wt, ...(how === "merge" ? ["merge", "-q", ref] : ["cherry-pick", "--no-ff", "-x", ref]));
+        await checksAgain(s);
+        // G16 comes first, because the app did not make this commit. After a cherry-pick, the ref counts as before (AC-PRG245).
+        const foreign = "Something other than the app changed the commits of PROJ/app. Look at them, then open the PR.";
+        await w.rest(() => held(s) === foreign);
+        await click(s, w);
+        expect(creates(s)).toHaveLength(2);
+      },
+      SLOW,
+    );
 
   // Runs "Start this part again" while git fails from the reset number n on. n counts the resets to a start commit, and then the first
   // reset on the way back. That is where the app ends: no later command of it runs.
