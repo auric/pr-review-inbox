@@ -183,20 +183,22 @@ export function partWait(p: PartFacts): PartWait | null {
   if (p.adopted || p.prState === "MERGED") return null;
   const their = new Set(p.bases.filter((b) => b.theirs || b.rewrote).map((b) => b.taskRepo));
   // A click on some rows pushes them and the changed submodules below them (childPushes).
+  // n: the rewritten branches. The server then refuses "Get their commits" for every repository (AC-PRG178).
+  const theirs = () => wait("theirs", p.bases.filter((b) => b.rewrote).length || null);
   const refused = (rows: readonly PrFacts[]) => [...rows, ...childPushes(p.prs, rows)].some((r) => their.has(r.taskRepo));
-  if (p.lower) return wait(their.size && unpushed(p) ? "theirs" : "lower");
+  if (p.lower) return their.size && unpushed(p) ? theirs() : wait("lower");
   // AC-PRG165: the server refuses each push of the part before this update.
   if (p.bases.some((b) => b.changed)) return wait("base");
   const failed = failedPrs(p.prs);
-  if (failed.length) return refused(failed) ? wait("theirs") : wait("open-failed", failed.length);
-  if (pointerRow(p.prs)) return wait(refused(p.prs.filter((r) => r.role === "main")) ? "theirs" : "pointer");
-  if (p.state === "self_reviewed") return wait(their.size ? "theirs" : p.prs.length && p.prs.every(noChange) ? "no-change" : "open-pr");
+  if (failed.length) return refused(failed) ? theirs() : wait("open-failed", failed.length);
+  if (pointerRow(p.prs)) return refused(p.prs.filter((r) => r.role === "main")) ? theirs() : wait("pointer");
+  if (p.state === "self_reviewed") return their.size ? theirs() : wait(p.prs.length && p.prs.every(noChange) ? "no-change" : "open-pr");
   // The server reports the old conflict until the push of the update, so the push comes first.
-  if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait(their.size ? "theirs" : "conflicts");
+  if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return their.size ? theirs() : wait("conflicts");
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
   // Before the push: the main commit can move the pin of a late submodule.
-  if (late.length) return refused(late) ? wait("theirs") : wait("late-pr", late.length);
-  if (unpushed(p)) return wait(their.size ? "theirs" : "push");
+  if (late.length) return refused(late) ? theirs() : wait("late-pr", late.length);
+  if (unpushed(p)) return their.size ? theirs() : wait("push");
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);
   if (c.replies) return wait("replies", c.replies);
@@ -235,7 +237,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   asked: () => "update from the base branch",
   "late-pr": (n) => `push and open ${plural(n, "more PR")}`,
   push: () => "push the new commits",
-  theirs: () => "get the new commits of the branch",
+  theirs: (n) => (n ? "commits of the branch are missing" : "get the new commits of the branch"),
   replies: (n) => `${plural(n, "reply", "replies")} to post`,
   sorted: (n) => plural(n, "comment group"),
   comments: (n) => plural(n, "comment"),

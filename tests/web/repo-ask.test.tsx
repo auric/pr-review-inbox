@@ -208,3 +208,11 @@ describe("the Log tab", () => {
     expect(h).toMatch(/Run log<\/button>/);
   });
 });
+
+test("AC-PRG230: a part that takes no repository shows the reason of Claude and no field that works", () => {
+  const h = form({ ended: true });
+  expect(h).toContain("The parser is there.");
+  expect(h).toMatch(/<fieldset[^>]*hidden=""[^>]*disabled=""/);
+  expect(h).toMatch(/<div hidden=""[^>]*><p[^>]*>The app copies this repository/);
+  expect(form()).not.toContain('hidden=""');
+});

@@ -556,7 +556,7 @@ const RESTARTS = new Set<TaskPartDto["state"]>(["implementing", "self_reviewed"]
 export const unpushed = (t: Pick<TaskDto, "prs">, p: Pick<TaskPartDto, "id" | "pushed">) =>
   p.pushed === null && !t.prs.some((r) => r.part === p.id && r.pushed !== null);
 const restartable = (t: TaskDto, p: TaskPartDto) =>
-  (t.state === "implementing" || t.state === "stopped") && RESTARTS.has(p.state) && unpushed(t, p);
+  (t.state === "implementing" || t.state === "stopped") && RESTARTS.has(p.state) && unpushed(t, p) && !p.lostPush;
 // The REASON_EXITS keys whose More holds "Start this part again". A reason with no cause has no key there.
 const AGAIN_ROUTE = "POST /tasks/:id/parts/:part/restart";
 const AGAIN_KEYS = new Set(
@@ -1696,12 +1696,17 @@ export function taskView(
         return blocked(t.commandAsk ? { kind: "commands", label: "Continue" } : null, [...why, STOP]);
       case "repo":
         // add-repo.md section 4.1: Continue of the reason gives 409. Without the request the page cannot send a choice.
-        return t.repoAsk
+        return t.repoAsk && !takesRepo(t)
           ? {
-              ...blocked({ kind: "add-repo", label: "Add the repository" }, [STOP]),
-              second: { kind: "refuse-repo", label: "Go on without it" },
+              ...blocked({ kind: "refuse-repo", label: "Go on without it" }, [STOP]),
+              detail: "The PR of this part ended, so the part takes no new repository.",
             }
-          : blocked(null, [STOP]);
+          : t.repoAsk
+            ? {
+                ...blocked({ kind: "add-repo", label: "Add the repository" }, [STOP]),
+                second: { kind: "refuse-repo", label: "Go on without it" },
+              }
+            : blocked(null, [STOP]);
       case "update":
         // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." Stop, then Continue, clears the
         // reason in implementing, where leaveReason answers 409.
@@ -1906,7 +1911,6 @@ export function taskView(
   // get-commits.md section 5: the server refuses the push of each other button here.
   if (part && wants === "theirs") {
     const pr = hasPr || rows.some((r) => r.remotePr !== null);
-    const merged = pointerRow(all);
     return {
       ...wait(
         theirText(t, part),
@@ -1917,7 +1921,6 @@ export function taskView(
             ? [{ kind: "fix-points" as const, label: fixPointsLabel(part.points.length) }]
             : []),
           ...(pr ? goPrs : []),
-          ...(merged ? [pointAt(`${t.project}/${t.repo}`, merged)] : []),
           ...(update ? [update] : []),
           CLOSE,
         ],
@@ -2869,6 +2872,11 @@ const lowerPart = (t: Pick<TaskDto, "parts">, p: Pick<TaskPartDto, "after">) =>
 const doneInTracker = (t: Pick<TaskDto, "subtasks">, p: Pick<TaskPartDto, "keys">) =>
   p.keys.length > 0 && p.keys.every((k) => subOf(t, k)?.category === "done");
 
+// loop.ts repoAsk: the part that asked takes no new repository after its PR ended.
+export function takesRepo(t: Pick<TaskDto, "blocked" | "steps" | "parts">): boolean {
+  const p = t.parts.find((x) => x.id === blockedPart(t)) ?? t.parts.at(-1);
+  return !p || (p.state !== "merged" && p.state !== "declined" && !inLower(p));
+}
 // The part of a reason: the part that the reason names, else the part of its step.
 export function blockedPart(t: Pick<TaskDto, "blocked" | "steps">): number | null {
   const b = t.blocked;

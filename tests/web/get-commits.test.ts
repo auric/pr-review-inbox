@@ -298,10 +298,11 @@ describe("several repositories", () => {
     expect(at(1).more.map((a) => a.label)).toContain(GET);
   });
 
-  test("a merged submodule: the pointer push goes to the main repository, so the commits come first and the pointer stays in More", () => {
+  test("a merged submodule: the pointer push goes to the main repository, so the commits come first and the pointer waits for them", () => {
     const prs = [row1(), row2({ state: "merged" })];
     const v = show(one(OPEN, { repos: REPOS, prs }));
-    expect([v.primary?.label, v.more.map((a) => a.label)]).toEqual([GET, expect.arrayContaining(["Point PROJ/repo at the merged commit"])]);
+    // The server refuses that click until then (AC-PRG96).
+    expect([v.primary?.label, v.more.map((a) => a.kind)]).toEqual([GET, expect.not.arrayContaining(["pointer"])]);
   });
 });
 

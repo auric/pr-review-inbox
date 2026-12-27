@@ -20,6 +20,8 @@ const FIELD = "task-repo-ask-repo";
 
 export function RepoAskForm(props: {
   ask: TaskRepoAskDto;
+  // The part takes no repository, so only the reason shows.
+  ended?: boolean;
   runner: string;
   // The main repository, "PROJ/app".
   main: string;
@@ -109,7 +111,12 @@ export function RepoAskForm(props: {
           <span className="min-w-0 [overflow-wrap:anywhere]">{props.error}</span>
         </p>
       )}
-      <fieldset disabled={props.busy} aria-labelledby="task-repo-ask-title" className="m-0 min-w-0 border-0 p-0">
+      <fieldset
+        hidden={props.ended}
+        disabled={props.busy || props.ended}
+        aria-labelledby="task-repo-ask-title"
+        className="m-0 min-w-0 border-0 p-0"
+      >
         <FieldGroup className="gap-3">
           <Field className="gap-1.5" data-invalid={missing || undefined}>
             <FieldLabel htmlFor={FIELD}>Repository</FieldLabel>
@@ -187,7 +194,7 @@ export function RepoAskForm(props: {
           )}
         </FieldGroup>
       </fieldset>
-      <div className="grid max-w-[72ch] gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      <div hidden={props.ended} className="grid max-w-[72ch] gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
         <p className="m-0">
           The app copies this repository and creates the branch{" "}
           {props.branch && (

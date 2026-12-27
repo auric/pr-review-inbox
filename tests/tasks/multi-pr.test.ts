@@ -51,7 +51,7 @@ const remoteHead = (remote: string, env: Record<string, string>, branch = BRANCH
   );
 const creates = (s: S) => s.fake.requests.filter((r) => /^POST \/rest\/api\/1\.0\/projects\/PROJ\/repos\/\w+\/pull-requests$/.test(r));
 
-const STALE = (repo: string) => `Someone else pushed to ${BRANCH} of PROJ/${repo}. Get their commits first.`;
+const STALE = (repo: string) => `Someone else pushed to ${BRANCH} of PROJ/${repo}. The status of the task says what to do.`;
 
 // Records the argv of each git child process.
 const spyGit = () => {
@@ -1110,12 +1110,15 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const restart = () => s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version });
       const error = (go: string) =>
         `The app got no answer to its last push of part 1, so the commits can be on the server. It cannot start again. ${go} "Try again" or "Push and open" to push again.`;
+      const offered = () => taskView(dto(s), OPTS).more.map((a) => a.kind);
       expect(await restart()).toMatchObject({ status: 409, error: error("Click") });
+      expect(offered()).not.toContain("restart");
       expect([dto(s).prs.map((x) => x.head), s.flow()]).toEqual([heads, flow]);
       expect(taskView(dto(s), OPTS).primary?.label).toBe("Try again for PROJ/lib");
       s.loop.stop(s.db, s.task, { version: s.t().version });
       await s.loop.idle(s.task);
       expect(await restart()).toMatchObject({ status: 409, error: error('Click "Continue", then') });
+      expect(offered()).not.toContain("restart");
       expect(taskView(dto(s), OPTS).primary?.label).toBe("Continue");
       expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
       await s.loop.idle(s.task);

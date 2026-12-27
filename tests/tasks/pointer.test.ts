@@ -836,7 +836,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       const sent = (await appRemoteHead(s)).trim();
       await remoteCommit(s.m.app, BRANCH, { "late.c": "int late;\n" });
       const r = await op.pointer(s.db, s.task, rowOf(dto(s), "lib").id as number, { version: s.t().version });
-      const error = `Someone else pushed to ${BRANCH} of PROJ/app. Get their commits first.`;
+      const error = `Someone else pushed to ${BRANCH} of PROJ/app. The status of the task says what to do.`;
       expect(r).toMatchObject({ status: 409, error });
       expect(pushNeedsYou(error, BRANCH)).toBe(true);
       await git(["--git-dir", s.m.app.remote, "update-ref", `refs/heads/${BRANCH}`, sent], { env: s.m.app.env });

@@ -123,6 +123,7 @@ import {
   stripSteps,
   subtaskRows,
   type TaskAt,
+  takesRepo,
   type taskView,
   tellBox,
   ticks,
@@ -1780,6 +1781,7 @@ export function Content(props: {
       <RepoAskForm
         key={t.repoAsk.step}
         ask={t.repoAsk}
+        ended={!takesRepo(t)}
         runner={runner}
         main={`${t.project}/${t.repo}`}
         branch={(t.parts.find((p) => p.id === blockedPart(t)) ?? part)?.branch ?? null}

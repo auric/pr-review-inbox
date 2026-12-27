@@ -586,9 +586,18 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
         ...{ state: "ready", parts: [part({ state, remotePr: 101, prState })] },
         ...{ blocked: { kind: "repo", step: 4, text }, repoAsk: { step: 4, repo: "PROJ/lib", why: "The parser is there." } },
       });
-    for (const t of [at("pr_open", "OPEN"), at("merged", "MERGED"), at("declined", "DECLINED")]) {
+    const open = view(at("pr_open", "OPEN"));
+    expect([open.status, open.primary?.kind, open.second?.kind, open.needsYou]).toEqual([text, "add-repo", "refuse-repo", true]);
+    // The server refuses the add then (loop.ts repoAsk), and the refusal ends the request.
+    for (const t of [at("merged", "MERGED"), at("declined", "DECLINED")]) {
       const v = view(t);
-      expect([v.status, v.primary?.kind, v.second?.kind, v.needsYou]).toEqual([text, "add-repo", "refuse-repo", true]);
+      expect([v.status, v.detail, v.primary, v.second, v.needsYou]).toEqual([
+        text,
+        "The PR of this part ended, so the part takes no new repository.",
+        { kind: "refuse-repo", label: "Go on without it" },
+        undefined,
+        true,
+      ]);
       expect(tellBox(t)).toBe("none");
     }
   });
@@ -6000,6 +6009,21 @@ describe("a PR that merged into the branch of another part (merged-below.md, Tex
     for (const state of ["ready", "done"] as const) expect(unsentLines(subTask(parts, { state }))).toEqual([unsent]);
     expect(unsentLines(subTask([low(), up("waits")]))).toEqual([]);
   });
+  test("a request for a repository of a part whose PR is in the branch of another part: only Go on without it", () => {
+    const ask = {
+      blocked: { kind: "repo" as const, step: 4, text: "Needs you: Claude needs another repository: PROJ/lib." },
+      repoAsk: { step: 4, repo: "PROJ/lib", why: "" },
+      steps: [step({ id: 4, kind: "instruct", part: 13 })],
+    };
+    const away = { pr: 101, into: "feature/ABC-12", lower: "ABC-12", state: "waits" as const };
+    const kinds = (o: Partial<TaskPartDto>) => {
+      const { view: v } = shownView(subTask([p12(), p13({ state: "pr_open", remotePr: 101, ...o })], ask), 13, SUB_OPTS);
+      return [v.primary, v.second, ...v.more].map((a) => a?.kind).filter((k) => k === "add-repo" || k === "refuse-repo");
+    };
+    expect(kinds({})).toEqual(["add-repo", "refuse-repo"]);
+    expect(kinds({ away })).toEqual(["refuse-repo"]);
+  });
+
   test("AC-PRG193: a part whose PR is in the branch of another part offers no work that the server refuses; other parts keep it", () => {
     const work = ["tell", "update", "rerun", "setup", "repair", "find-cause", "fix-build", "get-commits"];
     const reasons = [

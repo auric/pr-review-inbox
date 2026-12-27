@@ -779,6 +779,7 @@ const Q = {
     GROUP BY task`,
   questions: "SELECT * FROM task_question WHERE task = $id ORDER BY round, ord, id",
   // cut_json can hold a large snapshot while a step runs, and no view needs it.
+  lostPush: "SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND json_extract(detail_json, '$.lost') = 1 LIMIT 1",
   steps: `SELECT id, part, ord, kind, run, state, attempt, item, detail_json, started_at, ended_at FROM task_step WHERE task = $id
     ORDER BY id DESC LIMIT 50`,
   busy: "SELECT 1 FROM task_step WHERE task = $id AND state IN ('waiting', 'running')",
@@ -2467,6 +2468,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       comments: null,
       ci: partCi(db, p.id),
       descriptionStale: synced && descriptionStale(synced),
+      ...(db.query(Q.lostPush).get({ part: p.id }) !== null && { lostPush: true as const }),
       ...(away && {
         away: {
           ...away,

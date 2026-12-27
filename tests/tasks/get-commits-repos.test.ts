@@ -4,8 +4,10 @@
 // docs/plans/review-v2/get-commits.md (WP-GC2, spec.md AC-PRG101 to AC-PRG105): "Get their commits" in a task with a submodule. Temp bare
 // remotes stand in for the server. get-commits.test.ts holds the tests of one repository.
 import { afterEach, describe, expect, test } from "bun:test";
-import { taskDto } from "../../src/server/tasks/tasks";
+import { rowDto, taskDto } from "../../src/server/tasks/tasks";
 import { gitlinkAt, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { staleText } from "../../src/shared/task";
+import { rowStatus } from "../../src/shared/task-status";
 import {
   BOTH,
   byHand,
@@ -246,12 +248,17 @@ describe("a push after commits of a colleague", () => {
       await s.commitMore({ "src/mine.ts": "1\n" });
       await s.m.app.g(["update-ref", `refs/heads/${BRANCH}`, s.m.app.base]);
       const theirs = await remoteCommit(s.m.app, BRANCH, { "theirs.txt": "1\n" }, "Rebased");
+      // Before the base check, the app does not know the rewrite, so the sentence names no button that can be refused.
+      const first = await open(s);
+      expect(first).toEqual([409, staleText(BRANCH, "PROJ/app")]);
+      expect(first[1]).not.toContain("Get their commits");
       await s.loop.checkBases(s.db, s.task);
       const { repo } = await s.wt();
       const text = `Somebody rewrote ${BRANCH} of PROJ/app. It lost 1 commit that this task has. Open the folder ${repo} and choose which commits stay. Then click "Run the checks again" in More.`;
       const dto = taskDto(s.db, s.t());
       expect([dto.bases.at(-1)?.rewrote, dto.bases.at(-1)?.theirs]).toEqual([text, undefined]);
       expect(dto.progress.waits.map((x) => x.kind)).toEqual(["theirs"]);
+      expect(rowStatus(rowDto(s.db, s.t(), null)).text).toBe("Needs you: commits of the branch are missing");
       expect(await open(s)).toEqual([409, text]);
       expect(await remoteHead(s.m.app)).toBe(theirs);
     },

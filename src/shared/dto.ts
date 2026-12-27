@@ -2564,6 +2564,8 @@ export type TaskPartDto = {
   away?: { pr: number; into: string; lower: string; state: "waits" | "checks" | "gone"; reverted?: string; loop?: true };
   // spec.md AC-PRG197: the part has no PR and its base is the target already. "Move" ends it as merged when the target has its change.
   canSettle?: true;
+  // spec.md AC-PRG118: the app got no answer to a push of the part, so its commits can be on the server.
+  lostPush?: true;
   // spec.md AC-PRG194: the sentence about the commits of a merged part that no server has, also in a done task.
   unsent?: string;
 };
@@ -2698,7 +2700,7 @@ export type PartWaitKind =
   | "comments"
   | "build"
   | "changes";
-// part: the task_part ID. n: the count of open-failed, late-pr, replies, sorted, and comments. head: the commit of a failed build.
+// part: the task_part ID. n: the count of open-failed, late-pr, replies, sorted, and comments, and of the rewritten branches of theirs. head: the commit of a failed build.
 // auto (spec.md section 6.38, AC-PRG38): only for open-pr. The PR grant still opens the PRs of the part by itself, so the user does nothing.
 export type PartWait = { part: number; kind: PartWaitKind; n: number | null; head: string | null; auto?: true };
 

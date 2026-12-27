@@ -440,6 +440,17 @@ describe("commits of other people on the task branch", () => {
     expect(multi.look()).toEqual([GET, true, "get-commits"]);
   });
 
+  // AC-PRG178: the app cannot get these commits, so the row does not ask for that click.
+  test("a rewritten branch: the row names the missing commits, and the view offers no button", () => {
+    const LOST = "Needs you: commits of the branch are missing";
+    for (const p of [open({ unpushed: true }), open({ conflicted: true })]) {
+      const h = setup("ready", "one", [p]);
+      const move = { part: h.ids[0] as number, taskRepo: h.main, newCommits: 0, theirs: null, rewrote: "Somebody rewrote the branch." };
+      setBaseMoves(h.db, h.id, [move], 1);
+      expect(h.look()).toEqual([LOST, true, null]);
+    }
+  });
+
   test("the lower part merged and this part has new commits", () => {
     const h = setup("ready", "parts", [{ state: "merged", pr: {} }, open({ unpushed: true }, { after: 0 })]);
     h.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: h.prs[0] as number });
