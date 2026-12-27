@@ -540,7 +540,7 @@ When somebody deleted the branch of an open pull request, the push stops and nam
 
 When the message says that the branch already exists on the server, look at its commits there. If nobody needs that branch, delete it on the server, then push again.
 
-When a pull request with the same commits merged or was declined, the app opens no second one. It uses the merged pull request, and the part counts as merged. Open a declined pull request again on the server, then click again. The app then uses it.
+When a pull request with the same commits merged or was declined, the app opens no second one. It uses the merged pull request, and the part counts as merged. Open a declined pull request again on the server, then click again. The app then uses it. When the server refuses that and a colleague pushed to the branch, "Push and move" opens no new pull request. Open one on the server and click again. Then use "Get their commits".
 
 When a pull request from the same branch is open into another branch, the app opens no second one. Change its target on the server, then click again. If you want both, open the second one on the server, then click again. The app then uses the one into its target.
 

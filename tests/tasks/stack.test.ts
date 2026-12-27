@@ -978,6 +978,41 @@ test(
   SLOW,
 );
 
+test(
+  "AC-PRG256: Bitbucket refuses to open the PR of B again, and a colleague pushed to B: no new PR, and the sentence names a way that works",
+  async () => {
+    const s = await setup();
+    await s.mergeA({ squash: false });
+    s.merged("pr");
+    const pr = s.prOf(s.pB) as NonNullable<ReturnType<S["prOf"]>>;
+    pr.state = "DECLINED";
+    s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: s.pB });
+    const ref = `refs/heads/${B}`;
+    const theirs = (await s.r.g(["commit-tree", `${ref}^{tree}`, "-p", ref, "-m", "A colleague"])).trim();
+    await s.r.g(["update-ref", ref, theirs]);
+    s.fake.routes[key("POST", `${s.w.path}/pull-requests/${pr.id}/reopen`)] = { status: 409, body: { errors: [{ message: "No." }] } };
+    const count = s.w.prs.size;
+    const click = () => s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true });
+    expect(await click()).toMatchObject({
+      status: 409,
+      error: `Someone else pushed to ${B}. Open a PR from ${B} to main on Bitbucket, then click again.`,
+    });
+    expect([s.w.prs.size, s.part(s.pB).state, s.part(s.pB).remote_pr]).toEqual([count, "declined", pr.id]);
+
+    const url = `${s.w.path}/pull-requests`;
+    const body = JSON.stringify({ title: "By hand", fromRef: { id: ref }, toRef: { id: "refs/heads/main" } });
+    await (s.fake.routes[key("POST", url)] as (r: Request) => Promise<Reply>)(new Request(`${s.fake.url}${url}`, { method: "POST", body }));
+    expect((await click()).status).toBe(202);
+    expect([s.w.prs.size, s.part(s.pB).state]).toEqual([count + 1, "pr_open"]);
+    // The page then offers "Get their commits".
+    await s.loop.checkBases(s.db, s.task);
+    expect((await s.loop.update(s.db, s.task, s.pB, version(s), "branch")).status).toBe(202);
+    await s.loop.idle(s.task);
+    expect((await s.r.g(["merge-base", "--is-ancestor", theirs, ref]).then(() => true)) && s.part(s.pB).head).toBe(theirs);
+  },
+  SLOW,
+);
+
 describe("the target branch of an upper part (AC-PRG74, AC-PRG77)", () => {
   // The opening of the PR grant for part B, as grant.ts calls it.
   const granted = async (s: S) => {

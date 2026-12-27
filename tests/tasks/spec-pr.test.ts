@@ -271,6 +271,28 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
   );
 
   test(
+    "AC-PRG257: the hold of a spec part whose folder is not on its branch names no checks, because the server refuses that click",
+    async () => {
+      const s = await planned({ size: "large" });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const at = { dataDir: join(s.root, "data"), db: s.db, project: "PROJ", repo: "repo", task: s.task, ord: 0, branch: SPEC_BRANCH };
+      const wt = await openWorktree({ ...at, base: spec.head as string });
+      await git(["-C", wt.repo, "checkout", "-q", "--detach"], { env: wt.env });
+      setPrGrant(s.db, true);
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      // Its change notice starts the check of the grant.
+      expect((await s.post("/base-check", {})).status).toBe(200);
+      await until(async () => partOf(await s.get(), 0).grantHold !== undefined);
+      const hold = partOf(await s.get(), 0).grantHold;
+      expect(hold).toBe(`The folder of PROJ/repo is not on the branch ${SPEC_BRANCH}. End your work there, then open the PR.`);
+      expect((await s.post("/resume", { option: "checks", part: spec.id })).status).toBe(409);
+      expect(s.w.writes).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
     "test 4, AC-SP6: the medium code part builds on the spec head with the full brief, and its PR targets the spec branch",
     async () => {
       const s = await planned({ size: "medium" });

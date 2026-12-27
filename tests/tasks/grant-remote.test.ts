@@ -12,6 +12,7 @@ import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitSync } from "../../src/server/tasks/worktree";
 import { staleText } from "../../src/shared/task";
+import { shownView } from "../../src/web/tasks/model";
 import { key, type Reply } from "../support/fake-bitbucket";
 import {
   allRows,
@@ -38,7 +39,7 @@ import {
   type W,
   wire,
 } from "./grant-fixture";
-import { BRANCH, cleanup, remoteCommit, SLOW } from "./update-fixture";
+import { BRANCH, cleanup, remoteCommit, SLOW, until } from "./update-fixture";
 
 for (const m of ["tasks/grant", "tasks/pr", "tasks/notify", "tasks/loop", "live"])
   console.log(`grant-remote.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -228,7 +229,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
 
   for (const at of ["lib", "app"] as const)
     test(
-      `a push of a colleague to ${at} before its create: no PR of it, and the row says why; the click opens none either (AC-PRG68, AC-PRG250)`,
+      `a push of a colleague to ${at} before its create: no PR of it, and the row says why; the click opens none either (AC-PRG68, AC-PRG250, AC-PRG255)`,
       async () => {
         const s = await multiTask({ forge: true });
         setGrant(s, true);
@@ -247,8 +248,16 @@ describe("the PR grant (spec.md section 6.38)", () => {
         await w.rest(() => opening(s).includes(`push:PROJ/${at}:failed`) || s.part().state === "pr_open");
         const pushes = ["push:PROJ/lib:ok", "push:PROJ/app:ok"];
         expect(opening(s)).toEqual([...pushes, ...(at === "app" ? ["pr:PROJ/lib:ok"] : []), `push:PROJ/${at}:failed`]);
-        expect([foreign.length, s.part().state, rowOf(s, at)?.error]).toEqual([40, "self_reviewed", HOLDS(at)]);
-        expect(texts(s)).toEqual(["The app could not open a PR of part 1 of 1."]);
+        expect([foreign.length, s.part().state, rowOf(s, at)?.error]).toEqual([40, "self_reviewed", staleText(BRANCH, `PROJ/${at}`)]);
+        // The base check of AC-PRG255 can end before this read, and the notice then names the new commits.
+        expect(["The app could not open a PR of part 1 of 1.", "Needs you: get the new commits of the branch"]).toContain(texts(s).join());
+        // AC-PRG255: no click started the base check, and the status names the click that works now.
+        await until(() => taskDto(s.db, s.t()).parts[0]?.bases.some((b) => b.theirs) === true);
+        const { view } = shownView(taskDto(s.db, s.t()), null, { runner: "Claude", forge: "Bitbucket", now: 1, tracker: "Jira" });
+        expect([view.primary?.kind, view.status]).toEqual([
+          "get-commits",
+          expect.stringContaining(`${BRANCH} has 1 commit on the server that this task does not have.`),
+        ]);
         // One try, also after a restart.
         const sent = creates(s).length;
         const next = w.make();
@@ -338,6 +347,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
         1,
         `The app could not read the branch ${BRANCH} of PROJ/lib on the server. Open the PR to go on.`,
       ]);
+      // The base check after the failed opening reads the branches too (AC-PRG255).
+      await s.loop.checkBases(s.db, s.task);
       // The pre-flight of the click reads both branches. Each later read fails.
       let reads = 0;
       s.jobs.taskRemote = (async (p: string, r: string) => {
@@ -469,7 +480,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
   );
 
   test(
-    "a PR that somebody else opened on the branch: the grant changes nothing in it, and it is no PR of the app (AC-PRG75, AC-PRG253)",
+    "a PR that somebody else opened on the branch: the grant changes nothing in it, and it is no PR of the app (AC-PRG75, AC-PRG253, AC-PRG254)",
     async () => {
       const s = await reviewed(await multiTask({ forge: true }));
       const url = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
@@ -491,6 +502,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect([...(lib?.prs.values() ?? [])].map((x) => [x.title, x.description])).toEqual([["Mine", "Written by a person."]]);
       expect(app?.prs.get(101)?.description).toContain("Related PRs:\n- [PROJ/lib #101]");
       expect([rowOf(s, "lib")?.appOpened, rowOf(s, "app")?.appOpened]).toEqual([undefined, true]);
+      expect(texts(s)).toEqual(["The app opened the PR of part 1 of 1. Read its text."]);
     },
     SLOW,
   );

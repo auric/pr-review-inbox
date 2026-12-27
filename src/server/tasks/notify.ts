@@ -37,7 +37,9 @@ const SQL = {
     AND NOT EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')) ORDER BY p.ord`,
   // spec-pr-path.md section 4.4: the spec part after the spec gate passed.
   spec: "SELECT head FROM task_part WHERE task = $task AND kind = 'spec' AND state = 'approved' ORDER BY ord LIMIT 1",
-  opened: `SELECT ord, kind, (remote_pr IS NOT NULL) + (SELECT COUNT(*) FROM task_pr x WHERE x.part = p.id AND x.remote_pr IS NOT NULL) AS prs
+  // prs: the PRs that the app opened, not a PR of somebody else that it found (spec.md AC-PRG254).
+  opened: `SELECT ord, kind, (SELECT COUNT(DISTINCT s.item) FROM task_step s WHERE s.part = p.id AND s.kind = 'pr' AND s.state = 'ok'
+      AND json_extract(s.detail_json, '$.byApp') = 1) AS prs
     FROM task_part p WHERE id = $part AND state <> 'self_reviewed'`,
   part: "SELECT id, ord, head, kind, state FROM task_part WHERE id = $part",
   told: "SELECT 1 FROM task_event WHERE task = $task AND kind = 'part_ready' AND ref = $ref",
@@ -213,7 +215,7 @@ function eventText(db: Database, t: TaskRow, r: EventRow, me: string | null): st
     const p = db.query(SQL.opened).get({ part: Number(r.ref.slice(OPENED.length)) }) as
       | (Pick<Ready, "ord" | "kind"> & { prs: number })
       | null;
-    if (!p) return null;
+    if (!p?.prs) return null;
     if (p.kind === "spec") return `The app opened the spec PR of ${t.key}. Read its text.`;
     const part = `part ${p.ord} of ${rowDto(db, t, me).progress.parts}`;
     return p.prs > 1 ? `The app opened the ${p.prs} PRs of ${part}. Read their texts.` : `The app opened the PR of ${part}. Read its text.`;

@@ -324,6 +324,33 @@ describe("the PR grant (spec.md section 6.38)", () => {
       SLOW,
     );
 
+  test(
+    "a task without a check command: the hold names a click that the server takes, and that click ends the hold (AC-PRG257)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const commands = (c: object[]) => s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(c) });
+      const w = wire(s);
+      setGrant(s, true);
+      const holds = async (text: string) => {
+        poke(s);
+        await w.rest(() => held(s) === text);
+      };
+      commands([]);
+      await holds(
+        "The checks are not up to date with the newest commit and commands. Add a check command with Commands of this task in More, then click Run the checks again in More, or open the PR.",
+      );
+      commands([{ id: "s", name: "install", kind: "setup", argv: [process.execPath, "--version"], timeoutSec: 60 }]);
+      await holds("The setup is not up to date. Click Run setup again in More, or open the PR.");
+      const again = (option: "checks" | "setup") => s.loop.resume(s.db, s.task, { ...version(s), option, part: s.part().id });
+      expect(again("checks")).toMatchObject({ status: 409, error: "This task has no check command." });
+      expect(again("setup").status).toBe(202);
+      await s.loop.idle(s.task);
+      await w.rest(() => held(s) === "No checks ran in PROJ/lib and PROJ/app. Look at the change, then open the PR.");
+      expect(opening(s)).toEqual([]);
+    },
+    SLOW,
+  );
+
   // Runs "Start this part again" while git fails from the reset number n on. n counts the resets to a start commit, and then the first
   // reset on the way back. That is where the app ends: no later command of it runs.
   async function dies(s: M, n: number) {

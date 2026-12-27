@@ -16,6 +16,7 @@ import { log } from "../log";
 import type { ReviewJobs } from "../review/jobs";
 import { noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
+import { recordClick } from "./implement";
 import { FOLLOW, NO_POINTS, type TaskLoop } from "./loop";
 import { MARK } from "./machine";
 import { noteOpened, noteTaskWaits, noteUnopened, openingFailed } from "./notify";
@@ -93,14 +94,21 @@ const HOLD = {
   question: "The own review has an open question. Answer it in Tell Claude, or open the PR.",
   blocker: "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.",
   problem: "The own review has a possible problem that it could not confirm. Look at it, or open the PR.",
-  setup: "The setup is not up to date. Click Run the checks again in More, or open the PR.",
-  checks: "The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR.",
-  review: "The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR.",
-  reviewStopped: "The own review of the newest commit was stopped. Click Run the checks again in More to start it, or open the PR.",
   pushed: "A branch of this part is on the server already. Look at the change, then open the PR.",
   same: "A repository of this part has no change to push. Look at the change, then open the PR.",
   broken: "The app could not check this part. Look at the change, then open the PR.",
   skipped: "You went on without fixes for some review points. Look at them, then open the PR.",
+};
+// AC-PRG257: go is a click that the server takes. "Run the checks again" needs a check command.
+const DUE = {
+  setup: (go: string) => `The setup is not up to date. ${go}, or open the PR.`,
+  checks: (go: string) => `The checks are not up to date with the newest commit and commands. ${go}, or open the PR.`,
+  review: (go: string) => `The own review of the newest commit did not end. ${go} to start it, or open the PR.`,
+  reviewStopped: (go: string) => `The own review of the newest commit was stopped. ${go} to start it, or open the PR.`,
+};
+const goOf = (db: Database, id: number) => {
+  const go = recordClick(db, id).replaceAll('"', "");
+  return go.startsWith("add") ? go : `click ${go}`;
 };
 // The notes of a push step that the opening of the grant writes instead of a push.
 const NOTES: ReadonlySet<string> = new Set([EOL_AFTER_CHECKS, STOPPED_OPENING]);
@@ -133,7 +141,7 @@ export type GrantDeps = {
   settings: Settings;
   live: Pick<Live, "broadcast">;
   open: () => Database | null;
-  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles">;
+  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles" | "checkBases">;
   prs: Pick<PrOpener, "openRows" | "opening" | "idle">;
   now?: () => number;
 };
@@ -325,13 +333,14 @@ export function createGrant(deps: GrantDeps) {
       files = due ? null : await leftOut(db, g);
     } catch (e) {
       if (e instanceof OffBranch)
-        return { text: `${e.message} End your work there, then click Run the checks again in More, or open the PR.` };
+        // A spec part runs no commands.
+        return { text: `${e.message} End your work there, then ${g.part.kind === "spec" ? "" : `${goOf(db, id)}, or `}open the PR.` };
       throw e;
     }
     if (moved()) return "again";
     if (due) {
       const stoppedRun = due === "review" && g.rows.some((r) => lastReview(db, g, r)?.status === "cancelled");
-      return { text: HOLD[stoppedRun ? "reviewStopped" : due] };
+      return { text: DUE[stoppedRun ? "reviewStopped" : due](goOf(db, id).replace(/^./, (c) => c.toUpperCase())) };
     }
     // G14. After G5: a request whose commit failed has work left.
     if (g.unchanged) return { text: HOLD.unchanged };
@@ -364,13 +373,16 @@ export function createGrant(deps: GrantDeps) {
       },
     );
     // A refusal with its push step comes back as G4.
-    if ("error" in r)
-      return holds() && !db.query(Q.tried).get({ part: partId }) ? { text: `The app did not open the PR. ${noUrl(r.error)}` } : "again";
+    if ("error" in r && !db.query(Q.tried).get({ part: partId }))
+      return holds() ? { text: `The app did not open the PR. ${noUrl(r.error)}` } : "again";
     await prs.idle(id);
     const part = db.query(Q.part).get({ part: partId, task: id }) as Part;
-    if (part.state === "self_reviewed") return "again";
     // The main PR is the last one, so a row without a PR failed, except a main row whose PR would be empty (no-main-pr.md).
     const open = prRows(db, taskRow(db, id) as TaskRow, part).every((x) => x.remotePr !== null || noChange(x));
+    // AC-PRG255: as after a refused click (routes.ts checkRefused), the status then names the click for commits of a colleague. G4 holds now,
+    // so the change notice of the check opens nothing.
+    if (!open) void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check failed: ${noUrl((e as Error).message)}`));
+    if ("error" in r || part.state === "self_reviewed") return "again";
     if ((open ? noteOpened : noteUnopened)(db, id, partId, now())) deps.live.broadcast("events", { count: 1 });
     return "wait";
   }

@@ -108,7 +108,8 @@ Two points of the old row are out of date:
 - Before the first push, fetch the target branch of each row (`pr.ts` `offTarget`). The target must hold the start commit of the row, else the PR shows commits that no check saw. Examples: a submodule pinned at a commit of another branch, a lower branch that somebody force-pushed, and a target that somebody reset. Look again before each create. A correct part always passes: the build, "Continue on", an update, "Push and move", and the pointer click each take the start commit from the target branch, and a normal target only moves ahead (AC-PRG74).
 - When the create finds an open PR that the app did not create, link it and write nothing into it (AC-PRG75).
 - After each create, also with your click, compare the source commit of the answer with the pushed commit. A push can still come between the read and the create. The part then shows one line, and the PR stays as it is (AC-PRG69).
-- Your click opens no PR on a branch that somebody else moved. Get their commits first (spec.md AC-PRG250).
+- Your click opens no PR on a branch that somebody else moved. Get their commits first (spec.md AC-PRG250). "Push and move" opens no new PR there either (AC-PRG256).
+- The notice of an opening counts only the PRs that the app opened (AC-PRG254).
 - Your click takes the lease from the server in two cases: the new commit holds the commit on the server, or somebody deleted the branch before its PR opened (AC-PRG76, AC-PRG77). Both pushes overwrite nothing. A click checks only its own repositories (AC-PRG79).
 - Your click makes a deleted branch new again only when no PR of somebody else came from it (AC-PRG82).
 - When the server is at an earlier push of the app, your click pushes again and the Task view says so (AC-PRG83, AC-PRG84). The grant never does this, because somebody can have taken the commit back.
@@ -131,9 +132,10 @@ Two points of the old row are out of date:
 | G15 | The PR of the part below this one was declined. Look at that part first, or open the PR. |
 | G4, the opening ended between two steps | The opening stopped before the end. PR open: <repos>. Branch pushed, no PR: <repos>. Not pushed: <repos>. Open the PR to go on. |
 | G4, the app ended during a push or a create | The same, with "Push not confirmed: <repos>." or "Branch pushed, PR not confirmed: <repos>." |
+| G5, a task without a check command | The sentences of G5 below name "Run setup again" in More. Without any command, they name "Commands of this task" first (AC-PRG257). |
 | G5, setup | The setup is not up to date. Click Run the checks again in More, or open the PR. |
 | G5, checks, or a commit that the rows do not hold | The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR. |
-| G5, a folder that is not on its branch | The folder of <repo> is not on the branch <branch>. End your work there, then click Run the checks again in More, or open the PR. |
+| G5, a folder that is not on its branch | The folder of <repo> is not on the branch <branch>. End your work there, then click Run the checks again in More, or open the PR. For a spec part: End your work there, then open the PR. |
 | G16 | Something other than the app changed the commits of <repo>. Look at them, then open the PR. |
 | G5, own review | The own review of the newest commit did not end. Click Run the checks again in More to start it, or open the PR. After a Stop of the review, it says "was stopped". |
 | G8, pushed | A branch of this part is on the server already. Look at the change, then open the PR. |
@@ -158,6 +160,7 @@ Two points of the old row are out of date:
 
 These reasons are the error of the row, so `grantHold` is empty and the page puts "The app could not open this PR:" before them:
 - The branch <branch> of <repo> is not at the commit that the app pushed. Look at the branch, then open the PR.
+- Someone else pushed to <branch> of <repo>. The status of the task says what to do. (The app then runs the base check, and the status offers "Get their commits", AC-PRG255.)
 - The app could not read the branch <branch> of <repo> on the server. Open the PR to go on.
 - The change in <repo> starts from a commit that the branch <base> on the server does not have. The PR would show commits that are not part of the change. Look at the branch, then open the PR.
 - The PR goes into the branch <base> of <repo>, but the server does not have that branch. Bring the branch back, then try again.

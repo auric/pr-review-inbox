@@ -453,6 +453,9 @@ const offTargetText = (branch: string, repo: string) =>
 
 const notPushedText = (branch: string, repo: string) =>
   `The branch ${branch} of ${repo} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
+// AC-PRG256: "Get their commits" works only while the PR is open, and "Push and move" takes an open PR into the target.
+const theirsDeclinedText = (branch: string, to: string) =>
+  `Someone else pushed to ${branch}. Open a PR from ${branch} to ${to} on Bitbucket, then click again.`;
 // Why the click does not make a branch again that is gone from the server (AC-PRG82), or cannot push to it (AC-PRG87).
 const endedText = (pr: { id: number; state: string | null }, branch: string, repo: string, way: string) =>
   pr.state === "MERGED"
@@ -1007,9 +1010,10 @@ export function createPrOpener(deps: OpenPrDeps) {
       (h) => h.has(r.branch),
       () => true,
     );
-    const several = taskRepos(db, t).filter((x) => x.access === "edit").length > 1;
-    return there || lease === null ? staleText(r.branch, several ? nameOf(r) : null) : goneText(r.branch, nameOf(r), lease);
+    return there || lease === null ? theirsText(db, t, r) : goneText(r.branch, nameOf(r), lease);
   }
+  const theirsText = (db: Database, t: TaskRow, r: PrRow) =>
+    staleText(r.branch, taskRepos(db, t).filter((x) => x.access === "edit").length > 1 ? nameOf(r) : null);
 
   // The PRs that the app tracks on the branch of a row and that are not its own. AC-PRG160: missed holds the IDs of the ones that merged
   // into the branch of another part while the target did not get the code. They stop nothing. first: the newest other one.
@@ -1262,10 +1266,13 @@ export function createPrOpener(deps: OpenPrDeps) {
   // spec.md AC-PRG68: why the PR grant does not create the PR of a row: its branch on the server is not at the pushed commit, or the app
   // cannot read it. null: it can, or the row takes no create.
   async function notAtPushed(db: Database, id: number, partId: number, taskRepo: number): Promise<string | null> {
-    const r = fresh(db, id, partId).rows.find((x) => x.taskRepo === taskRepo) as PrRow;
+    const { t, rows } = fresh(db, id, partId);
+    const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
     if (!takesCreate(r)) return null;
     try {
-      return (await headOf(r)) === r.head ? null : notPushedText(r.branch, nameOf(r));
+      const head = await headOf(r);
+      if (head === r.head) return null;
+      return head && !(await leaseOf(db, t, r, head)) ? theirsText(db, t, r) : notPushedText(r.branch, nameOf(r));
     } catch (e) {
       log(`Task ${id}: cannot read ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
       return unreadText(r.branch, nameOf(r));
@@ -2040,6 +2047,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       }
       if (pr.state === "DECLINED") {
         if (twin) return fail(409, twin.text);
+        const head = await headOf(row);
+        if (head && head !== row.head && !(await leaseOf(db, t, row, head))) return fail(409, theirsDeclinedText(row.branch, to));
         const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
         const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
         const reviewers = pr.reviewers.map((r) => r.login);
