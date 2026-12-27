@@ -125,6 +125,7 @@ import {
   ticks,
   timedOutCommand,
   toSort,
+  unsentLines,
   WITHOUT_SPEC_CONFIRM,
   withoutSpecConfirm,
 } from "./model";
@@ -461,7 +462,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           setErrorText(null);
           act.mutate({ kind: "move", part: p.id }, { onSuccess: () => setRetry(null), onError: moveFail });
         };
-        if (p.remotePr === null || retry === p.id) return go();
+        // The PR of an away part is merged, so the move changes no PR.
+        if (p.remotePr === null || p.away || retry === p.id) return go();
         return setConfirm({
           title: `Move the PR of ${name} to ${base}?`,
           text: `The app changes the target of PR #${p.remotePr} from ${p.baseBranch} to ${base}. It pushes nothing.`,
@@ -1052,6 +1054,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                 ),
             ),
           )}
+          {unsentLines(t).map((line) => (
+            <p key={line} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+              {line}
+            </p>
+          ))}
           <AppOpened rows={(subs ? rows : t.prs).filter((r) => r.appOpened)} onPr={onPr} />
           {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
           {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}

@@ -108,6 +108,7 @@ import {
   REPAIR_CAP_LINE,
   REPOS_SHOWN,
   readyNotes,
+  redBuilds,
   repairAnswer,
   repairsOf,
   replies,
@@ -149,6 +150,7 @@ import {
   timedOutCommand,
   toSort,
   uncommittedText,
+  unsentLines,
   unsorted,
   verdictText,
   WITHOUT_SPEC_CONFIRM,
@@ -5798,5 +5800,96 @@ describe("a PR that merged into the branch of another part (merged-below.md, Tex
       { ...prRow({ taskRepo: 1, repo: "repo", role: "main", state: "failed", error: "x" }), part: 13 },
     ];
     expect(at({ state: "self_reviewed" }, rows).v.primary).toEqual(update);
+  });
+
+  test("AC-PRG195: a revert in that branch is in the row with its short commit, and the next click stays", () => {
+    const reverted = `${"b".repeat(12)}ffff`;
+    const undone = `Commit ${"b".repeat(12)} in that branch took the change out again.`;
+    const gone = look(subTask([low({ state: "merged" }), missed({ away: { ...away("gone"), reverted } })]), 13);
+    expect(gone.row).toEqual([
+      `PR #52 merged into ${INTO}, but main does not have ABC-13. ${undone} Move ABC-13 to main, then open a new PR.`,
+      "You",
+      "Move ABC-13 to main",
+    ]);
+    expect(gone.v.primary?.kind).toBe("move");
+    const waits = (o: Partial<TaskPartDto> = {}, l: Partial<TaskPartDto> = {}) =>
+      look(subTask([low(l), up("waits", { away: { ...away("waits"), reverted }, ...o })]), 13).row;
+    const at = `PR #52 merged into ${INTO}, the branch of ABC-12. ${undone}`;
+    expect(waits()).toEqual([`${at} Revert that commit there, or move ABC-13 to main after ABC-12 merges.`, "Anna", null]);
+    // The app cannot move a tracked PR.
+    expect(waits({ adopted: true })[0]).toBe(`${at} Revert that commit there.`);
+    expect(waits({}, { state: "declined", prState: "DECLINED" })[0]).toBe(`${T5} ${undone}`);
+  });
+  test("AC-PRG198: parts whose PRs merged into each other have the move, which alone ends the wait", () => {
+    const t = subTask([low(), up("waits", { away: { ...away("waits"), loop: true } })]);
+    const { row, v, more } = look(t, 13);
+    const branch = t.parts[1]?.branch;
+    const text = `PR #52 merged into ${INTO}, and the PRs of these parts merged into each other. Merge ${branch} into main on Forge, then move ABC-13 to main.`;
+    expect(row).toEqual([text, "You", "Move ABC-13 to main"]);
+    expect([v.status, v.primary?.kind, v.needsYou, v.screen]).toEqual([`ABC-13 (2 of 2): ${text}`, "move", true, "pr"]);
+    expect(more).toContain("Go to the PR");
+  });
+  test("AC-PRG197: a part that the target can have already has the move in its row, and Open PR stays the main button", () => {
+    const at = (o: Partial<TaskPartDto>, task: Partial<TaskDto> = {}) => {
+      const t = subTask([low({ state: "merged" }), missed({ away: undefined, baseBranch: "main", ...o })], task);
+      return { row: subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13), primary: look(t, 13).v.primary?.kind };
+    };
+    const { row, primary } = at({ canSettle: true });
+    expect([row?.action?.kind, row?.settle, primary]).toEqual(["open-pr", { kind: "move", label: "Move ABC-13 to main" }, "open-pr"]);
+    expect(at({}).row?.settle).toBeUndefined();
+    expect(at({ canSettle: true }, { state: "stopped" }).row?.settle).toBeUndefined();
+  });
+  test("AC-PRG194: the commits that no push sent show without a click, for each part and in a done task", () => {
+    const unsent = "2 commits of ABC-12 are not on the server.";
+    const parts = [low({ state: "merged", unsent }), p13({ state: "merged" })];
+    for (const state of ["ready", "done"] as const) expect(unsentLines(subTask(parts, { state }))).toEqual([unsent]);
+    expect(unsentLines(subTask([low(), up("waits")]))).toEqual([]);
+  });
+  test("AC-PRG193: a part whose PR is in the branch of another part offers no work that the server refuses; other parts keep it", () => {
+    const work = ["tell", "update", "rerun", "setup", "repair", "find-cause", "fix-build", "get-commits"];
+    const reasons = [
+      null,
+      { kind: "red", cause: "checks", step: 4, text: "Red." },
+      { kind: "red", cause: "check_env", step: 4, text: "Red." },
+      { kind: "question", cause: "red_before", step: 4, text: "Red before." },
+      { kind: "update", step: 4, text: "The update stopped." },
+    ] as TaskDto["blocked"][];
+    const seen = (blocked: TaskDto["blocked"], o: Partial<TaskPartDto>) => {
+      const check = step({ id: 4, kind: "check", part: 13, item: "checks", state: "failed" });
+      const t = subTask([low(), up("waits", o)], {
+        state: "ready",
+        blocked,
+        steps: [check],
+        canSetup: true,
+        canChecks: true,
+        canInstruct: true,
+      });
+      const { view } = shownView(t, 13, SUB_OPTS);
+      const acts = [view.primary, ...view.more].flatMap((a) => a ?? []);
+      return { acts, work: acts.filter((a) => work.includes(a.kind)).map((a) => a.kind), box: tellBox(t, t.parts[1]) };
+    };
+    for (const b of reasons) {
+      const { acts, work, box } = seen(b, {});
+      expect([b?.kind, work, box]).toEqual([b?.kind, [], "none"]);
+      // "Continue" clears the reason, once.
+      expect(acts.filter((a) => a.kind === "resume").map((a) => a.label)).toEqual(b ? ["Continue"] : []);
+      const free = seen(b, { away: undefined, prState: "OPEN" });
+      expect([b?.kind, free.work.length > 0]).toEqual([b?.kind, true]);
+    }
+    expect(seen(null, { away: undefined, prState: "OPEN" }).box).toBe("open");
+    // A failed build of another repository of the part keeps its link only.
+    const build: BuildDto = {
+      head: "a".repeat(40),
+      state: "failed",
+      counts: { successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 },
+      builds: [{ name: "app build", state: "FAILED", url: null }],
+      readAt: NOW,
+    };
+    const at = (o: Partial<TaskPartDto>) =>
+      redBuilds(subTask([]), up("waits", { pr: 5, prState: "OPEN", head: build.head, pushed: build.head, build, ...o })).list.map(
+        (x) => x.askable,
+      );
+    expect(at({})).toEqual([false]);
+    expect(at({ away: undefined })).toEqual([true]);
   });
 });

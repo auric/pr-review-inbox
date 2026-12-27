@@ -82,16 +82,21 @@ export function SubtaskList(props: {
               </p>
               {r.hint && <p className="m-0 text-xs text-ink-2">{r.hint}</p>}
               <div className="flex flex-wrap items-center gap-2">
-                {r.action && !(focused && r.action.kind === props.primary) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={props.busy}
-                    aria-label={`${r.action.label}: ${r.key}`}
-                    onClick={() => r.action && props.onAction(r, r.action)}
-                  >
-                    {r.action.label}
-                  </Button>
+                {[r.action, r.settle].map(
+                  (a) =>
+                    a &&
+                    !(focused && a.kind === props.primary) && (
+                      <Button
+                        key={a.kind}
+                        variant="outline"
+                        size="sm"
+                        disabled={props.busy}
+                        aria-label={`${a.label}: ${r.key}`}
+                        onClick={() => props.onAction(r, a)}
+                      >
+                        {a.label}
+                      </Button>
+                    ),
                 )}
                 {tracker !== null && <RowMore label={`More for ${r.key}`} item={`Move in ${tracker}…`} onMove={() => props.onMove(move)} />}
               </div>
