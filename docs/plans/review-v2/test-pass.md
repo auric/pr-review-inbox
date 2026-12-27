@@ -1,6 +1,6 @@
 # Test pass: a cheap extra review of changed tests
 
-Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 ran its steps 1a and 1b on 2026-12-26 (section 5). Step 2 waits for the user. No gain is proven yet.
+Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 ended on 2026-12-27 with the verdict pass (section 5). The user decides if the variant becomes a default.
 
 - **What it is:** one short extra run after the normal review. It reads only the changed tests and the code that they call.
 - **What it can bring:** the pilot found 5 more of 34 known test bugs, with no wrong finding. An ordinary second review found 3 more, so the proof is thin.
@@ -136,13 +136,29 @@ The rules of these counts:
 | Added cost per change | $1.37 (37.6%) | 1b stops above half. A pass needs at most one third |
 | Judge false positives per run (j) | +0.067 | +0.07 |
 
-No stop rule of 1b holds, so step 2 can run. The verdict is inconclusive, because a pass needs 17 PR groups. With this cost, step 2 would miss the cost limit of a pass. The user decides on that limit before step 2 starts.
+No stop rule of 1b holds, so step 2 can run. The verdict is inconclusive, because a pass needs 17 PR groups. With this cost, step 2 would miss the cost limit of a pass. The user decides on that limit before step 2 starts. On 2026-12-27, before step 2, the user set the limit of the added cost to 40%, as for the other review changes.
+
+**Result of the whole test (2026-12-27, 29 changes in 28 PR groups of 5 repositories): passed.**
+
+| Question | Result | Limit |
+|---|---|---|
+| Counted bugs that the review shows | 11 of 33 without the pass, 16 of 33 with it | None |
+| Test bugs that the review shows | 7 of 26 without the pass, 12 of 26 with it | None |
+| Gain (d, add-on) | +18.2 points, 90% interval +6.5 to +30.3 | At least +3, with a lower bound above 0 |
+| Gain without any one repository | +15.4 to +20.8 points | The gain stays |
+| New test bugs from the pass | 5, in 4 PR groups | At least 3, in 3 PR groups |
+| Wrong findings of the pass | 1 | None |
+| Judge false positives per run (j) | +0.034 | +0.07 |
+| Cost ratio (c) | 1.29, 90% interval 1.19 to 1.39 | 1.4 |
+| Added cost per change | $1.22 (28.9%) | 40% |
+
+The pass ran in 20 of the 29 changes, because the others change fewer than 200 test lines. Most of these changes have a known bug in a test, so the gain on an average PR is lower.
 
 **Passed, when all hold:**
 
 - The repository verdict is `pass` with class add-on, r7 as design set, and the final block. So d is at least +3 points with a lower bound above 0, and j is at most +0.07. The gain also stays without any one repository.
 - At least 3 new test bugs come from at least 3 PR groups. The lower bound alone is weak here, because an add-on can never score below 0.
-- The added cost is at most one third of the normal review.
+- The added cost is at most one third of the normal review. The user raised this limit to 40% on 2026-12-27, before step 2.
 
 **Failed:** any stop above, or a repository state of harm, no-gain, or fail-fp. **All else is inconclusive:** it stays hidden, and no second try runs on r10.
 
