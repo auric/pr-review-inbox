@@ -2247,10 +2247,11 @@ export function undoTarget(
       ORDER BY id DESC LIMIT 1`,
     )
     .get({ part: part.id }) as { id: number; state: string; detail_json: string } | null;
-  const d = u ? stepDetail.parse(JSON.parse(u.detail_json)).update : null;
+  const { update: d = null, updateFrom } = stepDetail.parse(JSON.parse(u?.detail_json ?? "{}"));
   if (u?.state !== "ok" || !d || d.undone || (d.result !== "green" && d.result !== "red")) return none;
-  // AC-PRG202: a merge by hand came before this step, so there is nothing to take out.
-  if (d.postHeads.every((h) => d.preHeads.some((p) => p.taskRepo === h.taskRepo && p.head === h.head))) return none;
+  // AC-PRG202: a merge by hand came before this step, so there is nothing to take out. An update from the base can still have a mark to
+  // give back (AC-WAR27).
+  if (updateFrom && d.postHeads.every((h) => d.preHeads.some((p) => p.taskRepo === h.taskRepo && p.head === h.head))) return none;
   const push = (where: string) =>
     db.query(`SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND id > $id AND ${where}`).get({ part: part.id, id: u.id });
   if (push("state = 'ok'")) return { error: "The update is on the server now. Undo works only before the next push." };
