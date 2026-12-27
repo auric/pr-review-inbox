@@ -722,11 +722,11 @@ describe("a part without a main PR", () => {
     const text = () => rowStatus(rowDto(h.db, h.row(), ME)).text;
     const hold = { kind: "uncommitted" as const, text: "PROJ/repo has changes." };
     setPartHold(h.db, h.ids[0] as number, hold);
-    expect(text()).toBe("Needs you: commit the changes in the folder");
+    expect(text()).toBe("Needs you: check the folder and the branch of the part");
     expect(taskDto(h.db, h.row()).parts[0]?.hold).toEqual(hold);
     // The app tries again by itself.
     setPartHold(h.db, h.ids[0] as number, { kind: "unread", text: "The app could not read main." });
-    expect(text()).toBe("Waiting for review");
+    expect(text()).toBe("Waiting to check the merge");
     // AC-PRG235: a declined PR merged later, or a reviewer asked for changes before the merge.
     for (const [state, before] of [
       ["declined", "Needs you: the PR was declined"],
@@ -736,9 +736,12 @@ describe("a part without a main PR", () => {
       const now = () => rowStatus(rowDto(d.db, d.row(), ME)).text;
       expect(now()).toBe(before);
       setPartHold(d.db, d.ids[0] as number, hold);
-      expect(now()).toBe("Needs you: commit the changes in the folder");
+      expect(now()).toBe("Needs you: check the folder and the branch of the part");
       setPartHold(d.db, d.ids[0] as number, { kind: "unread", text: "The app could not read main." });
-      expect(now()).toBe("Waiting for review");
+      expect(now()).toBe("Waiting to check the merge");
+      // AC-PRG241: a hold for commits of a colleague that stays from before the decline.
+      setPartHold(d.db, d.ids[0] as number, { kind: "theirs", text: "The branch has commits." });
+      expect(now()).toStartWith("Needs you: ");
     }
     setPartHold(h.db, h.ids[0] as number, null);
     expect(taskDto(h.db, h.row()).parts[0]?.hold).toBeUndefined();

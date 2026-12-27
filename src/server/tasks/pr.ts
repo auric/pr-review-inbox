@@ -509,9 +509,10 @@ const wayOut = (db: Database, t: TaskRow, r: PrRow) => {
   const off = top && !inside ? wayOff(db, t, top.id) : null;
   return off ? `${off}, then ${end}` : "close the task";
 };
-// AC-PRG196: the target has the commits of the part, and a later commit took the change out. A PR of these commits would show no change.
+// AC-PRG196, AC-PRG239: a PR of these commits would show no change, and the target does not have all of it. The last exit is for an update
+// that merged the commit which took the change out, because a revert on Bitbucket does not help there.
 const takenOutText = (name: string, to: string) =>
-  `${to} has the commits of ${name}, but a later commit took the change out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again.`;
+  `The app cannot find the whole change of ${name} in ${to}. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in ${to}, close the task.`;
 
 // spec.md AC-PRG69: the line for a new PR that is not at the commit that the app pushed, else null. The server makes the PR from the
 // branch, and somebody else can push to it. An empty head and the null object ID of git name no commit.

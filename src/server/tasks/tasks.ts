@@ -1584,6 +1584,7 @@ export function rowDtos(
         building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
         held: reasons.filter((k) => k === "held").length,
         checklist: open.get(t.id) ?? 0,
+        ...(facts.some((f) => f.hold?.kind === "unread") && { unread: true as const }),
         spec: all.find((p) => p.kind === "spec")?.state ?? null,
       },
       id: t.id,

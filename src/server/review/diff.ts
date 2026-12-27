@@ -196,7 +196,7 @@ const toFile = (f: DiffFile): DiffFileDto => {
 
 // One merge of `git merge-tree --stdin`. It exits 0 on a conflict too (git-merge-tree docs, "INPUT FORMAT"). Output: "<1 clean, 0
 // conflict>\0<tree>\0", then one "<mode> <hash> <stage>\t<path>\0" for each unmerged stage. conflicts: the paths of these.
-async function mergeTree(c: Cache, from: string, since: string, options: string[]) {
+export async function mergeTree(c: Cache, from: string, since: string, options: string[]) {
   const out = await git([`--git-dir=${c.cache}`, "merge-tree", "--stdin", "--no-messages", ...options], {
     env: c.env,
     stdin: `${from} -- ${since} ${c.mergeBase}\n`,

@@ -1934,7 +1934,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       expect([states(s)[1], s.t().state, await hasB(s)]).toEqual(["self_reviewed", "implementing", false]);
       expect(dto(s, s.pB)?.away).toMatchObject({ state: "gone", reverted: revert });
       const error =
-        "main has the commits of ABC-12, but a later commit took the change out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again.";
+        "The app cannot find the whole change of ABC-12 in main. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in main, close the task.";
       expect(await moveB(s)).toMatchObject({ status: 409, error });
       expect(s.part(s.pB).base_branch).toBe(A);
       // The first way: the revert of the revert.
@@ -1986,7 +1986,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       const before = await s.remoteHead("main");
       await forgeMerge(s.r, { target: "main", source: A, squash: false });
       await revertTo(s, "main", before, await s.remoteHead("main"));
-      expect(((await moveB(s)) as ApiError).error).toContain("a later commit took the change out again");
+      expect(((await moveB(s)) as ApiError).error).toContain("A later commit can have taken it out again.");
       expect([states(s)[1], await hasB(s)]).toEqual(["self_reviewed", false]);
       // The second way: Claude makes the change again.
       await newCommit(s, s.pB, 2, B, { "src/b.txt": "b again\n" });

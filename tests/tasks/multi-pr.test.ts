@@ -16,6 +16,7 @@ import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
 import { rowDto, taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
+import { rowStatus } from "../../src/shared/task-status";
 import { closeConfirm, shownView, taskView } from "../../src/web/tasks/model";
 import { key, type Reply } from "../support/fake-bitbucket";
 import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until } from "./update-fixture";
@@ -1856,7 +1857,10 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await cycle();
       expect([states(), now().parts[0]?.hold]).toEqual([
         ["pr_open", "ready"],
-        { kind: "unread", text: "The app could not read main of PROJ/app. It tries again after each sync." },
+        {
+          kind: "unread",
+          text: "The app could not read main of PROJ/app. It tries again after each sync. If you have no access any more, close the task.",
+        },
       ]);
       renameSync(`${s.appRepo.remote}-away`, s.appRepo.remote);
       await cycle();
@@ -1887,9 +1891,34 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
   );
 
   test(
+    "AC-PRG243: a declined part whose PR merged later names no click that the server refuses",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await start();
+      await click("lib");
+      endPr(s.db, "lib", "declined");
+      await cycle();
+      expect(states()).toEqual(["declined", "ready"]);
+      const { repo } = await s.wt();
+      const file = join(repo, "src", "late.ts");
+      writeFileSync(file, LATE["src/late.ts"]);
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect([states(), waits(), now().parts[0]?.hold?.text]).toEqual([
+        ["declined", "ready"],
+        ["uncommitted"],
+        `PROJ/app has changes in the folder ${repo} that no commit holds. Undo them, or close the task.`,
+      ]);
+      rmSync(file);
+      await cycle();
+      expect(states()).toEqual(["merged", "done"]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG234: the page offers the click that the sentence names, and it takes the commit by hand",
     async () => {
-      const { s, now, click, waits, cycle } = await start();
+      const { s, now, click, states, waits, cycle } = await start();
       // The build ran the checks of the part.
       endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
       await click("lib");
@@ -1904,10 +1933,184 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       const hand = (...a: string[]) => git(["-C", wt.repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env: wt.env });
       await hand("add", "src/late.ts");
       await hand("commit", "-q", "-m", "By hand");
+      // AC-PRG237: a sync before the click finds the commit, and the sentence names the same click.
+      await cycle();
+      expect([states(), waits(), now().parts[0]?.hold?.text]).toEqual([
+        ["pr_open", "ready"],
+        ["uncommitted"],
+        `PROJ/app has commits in the folder ${wt.repo} that the task does not have. Click "Run the checks again" in More.`,
+      ]);
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
       await s.loop.idle(s.task);
       await cycle();
       expect([s.blocked(), waits(), now().parts[0]?.hold]).toEqual([null, ["late-pr"], undefined]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG237: a commit by hand in a repository whose PR merged keeps the part open, also after the app recorded it, and the reset ends it",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await start();
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+      await click("lib");
+      const head = rowOf(now(), "lib").head as string;
+      const wt = (await s.trees()).find((x) => x.row.id === s.libRow)?.wt as Worktree;
+      const hand = (...a: string[]) => git(["-C", wt.repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env: wt.env });
+      const checks = async () => {
+        expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+        await s.loop.idle(s.task);
+      };
+      writeFileSync(join(wt.repo, "lib.c"), "int lib = 9;\n");
+      await hand("commit", "-qam", "By hand");
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      const text = `The PR of PROJ/lib merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. To go on without them, run git reset --keep ${head.slice(0, 12)} in ${wt.repo}.`;
+      expect([states(), waits(), now().parts[0]?.hold]).toEqual([["pr_open", "ready"], ["uncommitted"], { kind: "uncommitted", text }]);
+      await checks();
+      expect(rowOf(now(), "lib").head).not.toBe(head);
+      await cycle();
+      expect([states(), now().parts[0]?.hold?.text]).toEqual([["pr_open", "ready"], text]);
+      await hand("reset", "-q", "--keep", head);
+      await checks();
+      await cycle();
+      expect([states(), rowOf(now(), "lib").head]).toEqual([["merged", "done"], head]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG242: the folder of a repository is gone, and the click of the sentence brings it back",
+    async () => {
+      const { s, now, click, states, cycle } = await start();
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+      await click("lib");
+      const wt = (await s.trees()).find((x) => x.row.id === s.libRow)?.wt as Worktree;
+      renameSync(wt.repo, join(s.root, "lib-gone"));
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      const hold = now().parts[0]?.hold;
+      expect([states(), hold?.kind]).toEqual([["pr_open", "ready"], "uncommitted"]);
+      expect(hold?.text).toEndWith('To repair the folder, click "Run the checks again" in More.');
+      expect(rowStatus(rowDto(s.db, s.t(), null))).toEqual({
+        text: "Needs you: check the folder and the branch of the part",
+        needsYou: true,
+      });
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      await cycle();
+      expect([s.blocked(), states()]).toEqual([null, ["merged", "done"]]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG241: a commit of a colleague on the branch of the unchanged main repository holds the end, and Get their commits takes it",
+    async () => {
+      const { s, now, states, waits, cycle } = await marked();
+      const wt = await s.wt();
+      const { remote } = s.appRepo;
+      const push = (from: string) => git(["-C", wt.repo, "push", "-q", "-f", remote, `${from}:refs/heads/${BRANCH}`], { env: wt.env });
+      await push("HEAD");
+      s.db.query("UPDATE task_part SET pushed = head").run();
+      await remoteCommit(s.appRepo, BRANCH, { "src/theirs.ts": "export const theirs = 1;\n" }, "By a colleague");
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect([states(), waits(), now().parts[0]?.hold]).toEqual([
+        ["pr_open", "ready"],
+        ["theirs"],
+        { kind: "theirs", text: `${BRANCH} of PROJ/app has commits on the server that this task does not have.` },
+      ]);
+      const { view } = shownView(now(), null, { ...OPTS, tracker: "Jira" });
+      expect([view.primary?.kind, view.status]).toEqual([
+        "get-commits",
+        `${BRANCH} has 1 commit on the server that this task does not have.`,
+      ]);
+      // Somebody rewrote the branch: no click takes it, so the sentence says what to do.
+      await push("HEAD~1");
+      await remoteCommit(s.appRepo, BRANCH, { "src/theirs.ts": "export const theirs = 2;\n" }, "Rewritten");
+      await cycle();
+      const odd = shownView(now(), null, { ...OPTS, tracker: "Jira" }).view;
+      expect([states(), waits(), odd.primary]).toEqual([["pr_open", "ready"], ["theirs"], null]);
+      expect(odd.status).toStartWith(`Somebody rewrote ${BRANCH} of PROJ/app. It lost 1 commit that this task has.`);
+      await push("HEAD");
+      await remoteCommit(s.appRepo, BRANCH, { "src/theirs.ts": "export const theirs = 1;\n" }, "By a colleague");
+      await s.loop.checkBases(s.db, s.task);
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version }, "branch")).status).toBe(202);
+      await s.loop.idle(s.task);
+      await cycle();
+      expect([s.blocked(), states(), waits(), now().parts[0]?.hold]).toEqual([null, ["pr_open", "ready"], ["late-pr"], undefined]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG240: a part without a main change stays open while the part below it is open, and the next part starts once, from the merged code",
+    async () => {
+      const { s, op, now, click, cycle } = await start();
+      const { base, remote, env } = s.appRepo;
+      const server = async (...a: string[]) => (await git(["--git-dir", remote, ...a], { env })).trim();
+      await server("update-ref", "refs/heads/feature/low", base);
+      const low = await remoteCommit(s.appRepo, "feature/low", { "src/low.ts": "export const low = 1;\n" });
+      const add = (sql: string, args: Record<string, string | number>) =>
+        (s.db.query(`${sql} RETURNING id`).get(args) as { id: number }).id;
+      const pr = add(
+        "INSERT INTO pull_request (project, repo, pr_id, state, source_branch, target_branch, source_head) VALUES ('PROJ', 'app', 900, 'OPEN', 'feature/low', 'main', $low)",
+        { low },
+      );
+      const b = s.part().id;
+      const a = add(
+        `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, base_commit, head, pushed, pr, remote_pr, state, created_at, updated_at)
+        VALUES ($t, 2, 'part', 'Low', 'feature/low', 'main', $base, $low, $low, $pr, 900, 'pr_open', 1, 1)`,
+        { t: s.task, base, low, pr },
+      );
+      const wt = await s.wt();
+      await git(["-C", wt.repo, "fetch", "-q", remote, "refs/heads/feature/low"], { env: wt.env });
+      await git(["-C", wt.repo, "reset", "-q", "--hard", low], { env: wt.env });
+      s.db
+        .query(
+          "UPDATE task_part SET after_part = $a, base_branch = 'feature/low', base_commit = $low, head = $low, start_mode = 'stack', kind = 'part' WHERE id = $b",
+        )
+        .run({ a, b, low });
+      const c = add(
+        `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, start_mode, after_part, created_at, updated_at)
+        VALUES ($t, 3, 'part', 'Next', 'feature/next', 'main', 'planned', 'merge', $b, 1, 1)`,
+        { t: s.task, b },
+      );
+      s.db
+        .query("UPDATE task SET size = 'large', settings_json = $x WHERE id = $t")
+        .run({ t: s.task, x: JSON.stringify({ planReview: "self", maxOpen: 3, branchPrefix: "feature/" }) });
+      const parts = () => (s.db.query("SELECT state FROM task_part ORDER BY ord").all() as { state: string }[]).map((p) => p.state);
+      await click("lib");
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      await s.loop.idle(s.task);
+      expect(parts()).toEqual(["pr_open", "pr_open", "planned"]);
+
+      // Low merges as a squash. The user updates and moves the part above it.
+      const squash = await server("commit-tree", "refs/heads/feature/low^{tree}", "-p", "refs/heads/main", "-m", "Low");
+      await server("update-ref", "refs/heads/main", squash);
+      s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $pr").run({ pr });
+      syncParts(s.db, [pr]);
+      await s.loop.checkBases(s.db, s.task);
+      expect(parts()).toEqual(["pr_open", "merged", "planned"]);
+      expect((await s.loop.update(s.db, s.task, b, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(rowOf(now(), "app").same).toBe(true);
+      expect((await op.move(s.db, s.task, b, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      s.db.run("CREATE TABLE begun (part INTEGER)");
+      s.db.run(
+        "CREATE TRIGGER begins AFTER UPDATE OF state ON task_part WHEN NEW.state = 'implementing' BEGIN INSERT INTO begun VALUES (NEW.id); END",
+      );
+      await Promise.all([cycle(), cycle()]);
+      await s.loop.idle(s.task);
+      await cycle();
+      await s.loop.idle(s.task);
+      expect(s.db.query("SELECT part FROM begun").all()).toEqual([{ part: c }]);
+      expect(parts()).toEqual(["merged", "merged", "implementing"]);
+      const next = s.db.query("SELECT base_branch, base_commit FROM task_part WHERE id = $c").get({ c });
+      expect(next).toEqual({ base_branch: "main", base_commit: squash });
     },
     SLOW,
   );

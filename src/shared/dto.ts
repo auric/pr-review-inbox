@@ -2569,10 +2569,11 @@ export type TaskPartDto = {
   // spec.md AC-PRG194: the sentence about the commits of a merged part that no server has, also in a done task.
   unsent?: string;
   // no-main-pr.md section 6: each PR of a part without a main PR ended, and the last base check still keeps the part open. uncommitted: the
-  // folder has changes that no commit holds. unread: the app could not read the target or the folder, and it tries again.
+  // user must look at the folder or the branch of the part. theirs: a task branch on the server has commits that the part does not have.
+  // unread: the app could not read a repository, and it tries again.
   hold?: PartHold;
 };
-export type PartHold = { kind: "uncommitted" | "unread"; text: string };
+export type PartHold = { kind: "uncommitted" | "theirs" | "unread"; text: string };
 
 // GET /api/tasks/:id/parts/:part/uncommitted: the repositories ("PROJ/lib") with changes that no commit holds. A push does not send them.
 export type UncommittedDto = { repos: string[] };
@@ -2747,6 +2748,8 @@ export type TaskRowDto = {
     building: number[];
     held: number;
     checklist: number;
+    // The last base check could not read what it needs to end a part or the task.
+    unread?: true;
     spec: PartState | null;
   };
 };

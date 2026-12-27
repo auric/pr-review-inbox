@@ -127,14 +127,14 @@ function eventOf(db: Database, part: LinkedPart, approvals: number): PartEvent["
   return gate === null ? null : gate.pass ? "GATE_PASSED" : "GATE_FAILED";
 }
 
-// no-main-pr.md section 6, the holds of MERGED that the stored rows show: a step or a reason of the part, a pointer to move, and a mark for
-// the branch of another part, because that branch can end without a merge.
+// no-main-pr.md section 6, the holds of MERGED that the stored rows show: a step or a reason of the part, a pointer to move, and a main
+// repository on the branch of another part, because that branch can end without a merge (AC-PRG240).
 function held(db: Database, t: TaskRow, part: PartRow, rows: readonly PrRow[]): boolean {
   const reason = blockedOf(t);
   if (part.blocked_json !== null || (reason && (partOf(db, reason) ?? part.id) === part.id)) return true;
   if (db.query(SQL.busy).get({ task: t.id, part: part.id }) || pointerRow(rows)) return true;
   const main = rows.find((r) => r.role === "main") as PrRow;
-  return !!main.landed && db.query(SQL.inStack).get({ task: t.id, part: part.id, branch: main.baseBranch }) !== null;
+  return db.query(SQL.inStack).get({ task: t.id, part: part.id, branch: main.baseBranch }) !== null;
 }
 
 // no-main-pr.md section 6: the event of a part without a main PR, from the PRs of its other repositories. null while the main repository has
@@ -193,10 +193,10 @@ export function endDue(db: Database, id: number, partId: number): boolean {
   return !!t && !!part && othersEvent(db, t, part, true) === "MERGED";
 }
 
-export function markedRows(db: Database, id: number, partId: number): MarkedRow[] {
-  const part = db.query(SQL.part).get({ part: partId, task: id }) as PartRow;
-  return unsettled(part.state, prRows(db, taskRow(db, id) as TaskRow, part));
-}
+const partRow = (db: Database, id: number, partId: number) => db.query(SQL.part).get({ part: partId, task: id }) as PartRow;
+export const rowsOf = (db: Database, id: number, partId: number) => prRows(db, taskRow(db, id) as TaskRow, partRow(db, id, partId));
+export const markedRows = (db: Database, id: number, partId: number): MarkedRow[] =>
+  unsettled(partRow(db, id, partId).state, rowsOf(db, id, partId));
 
 // no-main-pr.md section 6: the open tasks whose next step is the base check: a part waits for its end, or its last check kept it open, or a
 // merged part has a mark without a confirmation. Each sync cycle asks for that check, so an app stop holds no part for good.

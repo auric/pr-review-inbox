@@ -104,11 +104,15 @@ Holds of MERGED. The part keeps its state while one of them applies. Each sync c
 | A step of the part waits or runs | The step ends | The running step |
 | The task or the part has a reason, for example a question of Claude | The user answers or clicks another exit of the reason | The reason with its exits |
 | A merged submodule needs its pointer moved, and main is not at its base commit | The user clicks "Point PROJ/app at the merged commit". The new commit then gets a late main PR | The wait `pointer` |
-| The mark of main is for the branch of the part below | That part merges, and the user updates and moves this part. Or the user opens the declined PR of that part again, or closes the task | The wait of the part below, then the wait `lower` |
+| Main is based on the branch of the part below, with or without a mark (AC-PRG240) | That part merges, and the user updates and moves this part. Or the user opens the declined PR of that part again, or closes the task | The wait of the part below, then the wait `lower` |
 | The task is stopped | The user clicks "Continue" | "Stopped" |
 | The base check did not confirm each mark yet | The base check: a confirmed mark ends the hold, and a mark that ended gives `late-pr` | The part in review, for one base check |
-| The app could not read a target or the folder | The next sync cycle tries again | `TaskPartDto.hold` of kind `unread`, with its sentence |
-| The folder of the part has changes that no commit holds | The user undoes them, or commits them and clicks "Run the checks again" | The wait `uncommitted`, and `TaskPartDto.hold` with the repositories and the folder |
+| The app could not read a target or a task branch | The next sync cycle tries again. Without access, the user closes the task (AC-PRG242) | `TaskPartDto.hold` of kind `unread`, and "Waiting to check the merge" in the Tasks list |
+| The app could not read the folder | The user clicks "Run the checks again", which puts a missing folder back. For a declined part, the user repairs the folder or closes the task | The wait `uncommitted`, and `TaskPartDto.hold` with the folder and the reason |
+| The folder has commits that the task does not have (AC-PRG237) | The user clicks "Run the checks again" | The wait `uncommitted`, and `TaskPartDto.hold` with the repositories |
+| The folder of a repository whose PR merged has newer commits | The user pushes them with git and opens a PR, then drops them from the folder with `git reset --keep`. Or only the reset | The wait `uncommitted`, and `TaskPartDto.hold` with both ways |
+| A task branch on the server has commits of a colleague, or somebody rewrote it (AC-PRG241) | The user clicks "Get their commits", or follows the sentence for a rewritten branch. For a declined part, the user moves the commits to another branch and closes the task | The wait `theirs`, and `TaskPartDto.hold` of kind `theirs`. For a declined part, the wait `uncommitted` |
+| The folder of the part has changes that no commit holds | The user undoes them, or commits them and clicks "Run the checks again". For a declined part, the user undoes them or closes the task (AC-PRG243) | The wait `uncommitted`, and `TaskPartDto.hold` with the repositories and the folder |
 | Main has a change without a PR | The user opens the late PR | The wait `late-pr` |
 
 The mark of one repository (`StepDetail.landed`):
@@ -117,7 +121,8 @@ The mark of one repository (`StepDetail.landed`):
 |---|---|---|
 | None | A click finds that a PR would be empty | Holds, with the target branch and its commit |
 | Holds | The target moved and still has the change | Holds, with the new target commit |
-| Holds | The target does not have the change now, the target branch is gone, or git cannot compare them | `over`, for good. The next click can make a new mark |
+| None | A click finds commits that change no file, but an update merged the target after earlier commits of the branch (AC-PRG239) | None. The row fails with the text for a change that was taken out |
+| Holds | The target does not have the whole change now (AC-PRG238), the target branch is gone, or git cannot compare them | `over`, for good. The next click can make a new mark |
 | Holds | The part ended, and the same base check confirmed the mark | `final` |
 | Any | The head has a new commit | No mark |
 
@@ -209,6 +214,11 @@ Conflicts:
 
 - A revert in the target after the part ended changes nothing, as for a PR that merged and was reverted.
 - An update can drop a change that the target has already. The head is then the base commit, so no mark exists, and the app does not see a later revert.
+- A newer edit of the same line in the target takes the change out as far as git can tell. The mark ends and the page asks for a PR, although nobody reverted the change.
+- A revert and a newer edit in the same place of a file are one conflict. The app counts them as a newer edit.
+- A new name for an added file in the target counts as a change that was taken out. The page then says to close the task when nothing is missing.
+- A part can have commits in the target from a merge commit, and later update merges. When base..head has only these merges, the app is not sure, also without a revert. The way out is "close the task".
+- With a git before 2.43, the app cannot compare a branch with the target and makes no mark.
 - A marked submodule can end while the main repository points at its task branch commit. That branch must then stay on the server.
 
 - A later part starts from the old commit of PROJ/lib until WAR-6 is built.

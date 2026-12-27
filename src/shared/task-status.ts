@@ -187,15 +187,15 @@ export function partWait(p: PartFacts): PartWait | null {
   }
   // merged-below.md: a tracked part whose PR merged without reaching the target is declined too, and its PR is not.
   if (p.state === "declined" && p.prState === "MERGED") return p.adopted ? wait("lower") : null;
+  // n: the rewritten branches. The server then refuses "Get their commits" for every repository (AC-PRG178).
+  const theirs = () => wait("theirs", p.bases.filter((b) => b.rewrote).length || null);
   // A part without a main PR can hold on after a declined PR merged later. With unread, the app tries again by itself.
-  const held = () => (p.hold?.kind === "uncommitted" ? wait("uncommitted") : null);
+  const held = () => (p.hold?.kind === "uncommitted" ? wait("uncommitted") : p.hold?.kind === "theirs" ? theirs() : null);
   if (p.state === "declined" && p.hold) return held();
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
   const their = new Set(p.bases.filter((b) => b.theirs || b.rewrote).map((b) => b.taskRepo));
   // A click on some rows pushes them and the changed submodules below them (childPushes).
-  // n: the rewritten branches. The server then refuses "Get their commits" for every repository (AC-PRG178).
-  const theirs = () => wait("theirs", p.bases.filter((b) => b.rewrote).length || null);
   const refused = (rows: readonly PrFacts[]) => [...rows, ...childPushes(p.prs, rows)].some((r) => their.has(r.taskRepo));
   if (p.lower) return their.size && unpushed(p) ? theirs() : wait("lower");
   // AC-PRG165: the server refuses each push of the part before this update.
@@ -250,7 +250,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   asked: () => "update from the base branch",
   "late-pr": (n) => `push and open ${plural(n, "more PR")}`,
   push: () => "push the new commits",
-  uncommitted: () => "commit the changes in the folder",
+  uncommitted: () => "check the folder and the branch of the part",
   theirs: (n) => (n ? "commits of the branch are missing" : "get the new commits of the branch"),
   replies: (n) => `${plural(n, "reply", "replies")} to post`,
   sorted: (n) => plural(n, "comment group"),
@@ -327,6 +327,8 @@ export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
   if (r.state === "spec_draft" && p.checking) return { text: "Checking the plan", needsYou: false };
   if (r.state === "spec_draft")
     return p.planReady ? { text: "Needs you: approve the plan", needsYou: true } : { text: "Writing the plan", needsYou: false };
+  // no-main-pr.md section 6: the last base check could not read a repository or a folder, so a part or the task stays open.
+  if (p.unread && !p.building.length) return { text: "Waiting to check the merge", needsYou: false };
   if (r.state === "implementing") {
     // spec-pr-path.md section 3.3: the code parts wait for the spec PR. "Start without approval" starts one before.
     if (!p.building.length) {

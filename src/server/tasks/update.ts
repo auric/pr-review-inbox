@@ -13,6 +13,7 @@ import type { TheirCommitsDto } from "../../shared/dto";
 import type { UpdateDetail } from "../../shared/task";
 import { removePath } from "../remove";
 import { CONTROL } from "../review/connectors";
+import { mergeTree } from "../review/diff";
 import { deniedPath } from "../review/edits";
 import { GitError, git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
@@ -559,16 +560,37 @@ async function addsNothing(dataDir: string, cache: string, target: string, head:
   return tree.trim() === (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${target}^{tree}`])).trim();
 }
 
-// AC-PRG196: true when each file that base..head changes is in target as it was in base, so target has the commits and not the change.
+// AC-PRG196, AC-PRG238: true when target has the commits base..head and not the whole change. The change goes onto target again, with base
+// as the merge base, so the merge changes each file whose change somebody took out. A conflict is a newer edit in target, which stays: -X
+// decides text, and conflicts has the other paths. git before 2.43 has no -X here and throws.
 async function takenOut(dataDir: string, cache: string, base: string, head: string, target: string): Promise<boolean> {
-  const changed = async (to: string) =>
-    (await cacheGit(dataDir, cache, ["diff", "--name-only", "--no-renames", "-z", base, to])).split("\0").filter(Boolean);
-  const files = await changed(head);
-  const there = new Set(await changed(target));
-  return files.length > 0 && files.every((f) => !there.has(f));
+  const { env } = gitSetup(longPath(dataDir));
+  const { tree, conflicts } = await mergeTree({ cache, env, mergeBase: target }, base, head, ["-X", "theirs"]);
+  const names = await cacheGit(dataDir, cache, ["diff-tree", "-r", "-z", "--no-renames", "--name-only", target, tree]);
+  if (names.split("\0").some((f) => f && !conflicts.has(f))) return true;
+  return emptied(dataDir, cache, base, head);
 }
 
-// AC-PRG132, AC-PRG196: whether target has the change base..head. undone: it has the commits, and a later commit took the change out.
+// AC-PRG239: an update can merge the commit that took the change out. base..head then changes no file, so it cannot show the loss. true:
+// target got earlier commits of the branch, because the line of the branch starts at none of the old heads of target, or it has only
+// merges. Commits that cancel each other out, and a change that target got as a squash, start at such a head.
+async function emptied(dataDir: string, cache: string, base: string, head: string): Promise<boolean> {
+  const lines = async (args: string[]) => {
+    const out = (await cacheGit(dataDir, cache, args)).trim();
+    return out ? out.split("\n").map((l) => l.trim().split(" ")) : [];
+  };
+  const [[a], [b]] = (await lines(["rev-parse", `${base}^{tree}`, `${head}^{tree}`])) as [string[], string[]];
+  if (a !== b) return false;
+  const walk = (from: string, to: string) => lines(["rev-list", "--topo-order", "--first-parent", "--parents", `${from}..${to}`]);
+  const own = await walk(base, head);
+  if (!own.some((c) => c.length > 2)) return false;
+  const start = own.at(-1)?.[1];
+  if (!start || !own.some((c) => c.length === 2)) return true;
+  return start !== base && (await walk(start, base)).at(-1)?.[1] !== start;
+}
+
+// AC-PRG132, AC-PRG196: whether target has the change base..head. undone: it has the commits, and at least a part of the change is not
+// there any more, or the app cannot know.
 export async function landedIn(
   dataDir: string,
   cache: string,

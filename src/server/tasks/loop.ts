@@ -84,6 +84,7 @@ import {
   type UpdateDetail,
   updateDetail,
 } from "../../shared/task";
+import { ahead } from "../../shared/task-status";
 import { APP_BUILD } from "../build";
 import { MAX_LOG_BYTES } from "../ci/jenkins";
 import { foundOf } from "../context/task-file";
@@ -115,7 +116,7 @@ import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, error
 import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { partFolders } from "./folders";
-import { endDue, followOthers, markedRows, startable } from "./gates";
+import { endDue, followOthers, markedRows, rowsOf, startable } from "./gates";
 import { keptLine, movedReason } from "./gitstate";
 import {
   appFileSet,
@@ -4947,6 +4948,12 @@ export function createLoop(opts: LoopOptions) {
     return has === "yes" ? at : null;
   }
 
+  // AC-PRG242: a lost access or a removed repository never comes back, so the sentence names the way out.
+  const unreadHold = (branch: string, repo: string): PartHold => ({
+    kind: "unread",
+    text: `The app could not read ${branch} of ${repo}. It tries again after each sync. If you have no access any more, close the task.`,
+  });
+
   // no-main-pr.md section 6: each base check compares the marked rows with their targets again, then ends each part without a main PR that
   // nothing holds. Each write is one transaction, so an app stop leaves the part open, and the next sync cycle asks again (gates.ts
   // endsDue). true: a part ended.
@@ -4968,10 +4975,10 @@ export function createLoop(opts: LoopOptions) {
           patch(r, onto === null ? { end: "over" } : { onto });
         } catch (e) {
           log(`Task ${id}: cannot read ${r.baseBranch} of ${repoName(r)}: ${noUrl((e as Error).message)}`);
-          hold = { kind: "unread", text: `The app could not read ${r.baseBranch} of ${repoName(r)}. It tries again after each sync.` };
+          hold = unreadHold(r.baseBranch, repoName(r));
         }
       const due = endDue(db, id, partId);
-      if (due && !hold) hold = await leftWork(db, id, part);
+      if (due && !hold) hold = (await foreignWork(db, id, part)) ?? (await leftWork(db, id, part));
       if (!hold)
         db.transaction(() => {
           if (followOthers(db, id, partId, now(), true)) moved = true;
@@ -4982,21 +4989,70 @@ export function createLoop(opts: LoopOptions) {
     return moved;
   }
 
-  // no-main-pr.md section 6: the changes of an ending part that no commit holds, in any of its repositories. null: none, or no folder.
+  // AC-PRG241: the commits on the task branches of the server that an ending part does not have, from a new read. "Get their commits" takes
+  // only a built part.
+  async function foreignWork(db: Database, id: number, part: PartRow): Promise<PartHold | null> {
+    const t = taskRow(db, id) as TaskRow;
+    for (const r of updateRepos(db, t, updateBase(db, t, part))) {
+      if (!r.theirs) continue;
+      const { branch } = r.theirs;
+      try {
+        const remote = await review.taskRemote(r.project, r.repo);
+        const heads = await remoteBranches(dataDir, remote, [r.base, branch]);
+        const m = await checkBase(dataDir, id, r, remote, heads, () => ownCommits(db, part.id));
+        if (!m.theirs && !m.rewritten && !m.dropped) continue;
+        const text = `${branch} of ${repoName(r)} has commits on the server that this task does not have.`;
+        if (BUILT_PARTS.has(part.state)) return { kind: "theirs", text };
+        return { kind: "uncommitted", text: `${text} Move them to another branch if you need them. Then close the task.` };
+      } catch (e) {
+        log(`Task ${id}: cannot read ${branch} of ${repoName(r)}: ${noUrl((e as Error).message)}`);
+        return unreadHold(branch, repoName(r));
+      }
+    }
+    return null;
+  }
+
+  // no-main-pr.md section 6 and AC-PRG237: the work in the folders of an ending part that no row holds: changes without a commit, and
+  // commits by hand. null: none, or no folder.
   async function leftWork(db: Database, id: number, part: PartRow): Promise<PartHold | null> {
     const folder = join(partDir(dataDir, db, id, part.ord), "repo");
     if (!existsSync(folder)) return null;
+    const t = taskRow(db, id) as TaskRow;
+    const built = BUILT_PARTS.has(part.state);
+    const click = recordClick(db, id);
+    const go = `${click.startsWith("add") ? "" : "click "}${click}`;
+    const has = (names: string[]) => `${names.join(" and ")} ${names.length === 1 ? "has" : "have"}`;
     try {
-      const names = await uncommitted(db, id, part.id);
-      if (!names.length) return null;
-      const click = recordClick(db, id);
-      const go = `${click.startsWith("add") ? "" : "click "}${click}`;
-      const text = `${names.join(" and ")} ${names.length === 1 ? "has" : "have"} changes in the folder ${folder} that no commit holds. Undo them, or commit them and ${go}.`;
-      return { kind: "uncommitted", text };
+      const c = await context(db, t, part, "build", true);
+      const rows = rowsOf(db, id, part.id);
+      const ended = (repo: number) => rows.find((r) => r.taskRepo === repo && r.role !== "main" && r.state === "merged");
+      const foreign = await unrecorded(db, part.id, c.trees);
+      const late = c.trees.filter((x) => {
+        const r = ended(x.row.id);
+        return r && (foreign.includes(x) || (ahead(r) && !r.same));
+      });
+      const out = late.map(
+        (x) =>
+          `The PR of ${repoLabel(x.row)} merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. To go on without them, run git reset --keep ${ended(x.row.id)?.pushed?.slice(0, 12)} in ${(x.wt as Worktree).repo}.`,
+      );
+      const names = await uncommittedIn(c);
+      if (names.length)
+        out.push(
+          `${has(names)} changes in the folder ${folder} that no commit holds. ${built ? `Undo them, or commit them and ${go}.` : "Undo them, or close the task."}`,
+        );
+      const kept = foreign.filter((x) => !late.includes(x)).map((x) => repoLabel(x.row));
+      if (kept.length)
+        out.push(
+          `${has(kept)} commits in the folder ${folder} that the task does not have. ${built ? `${upper(go)}.` : "Take them out of the branch, or close the task."}`,
+        );
+      return out.length ? { kind: "uncommitted", text: out.join(" ") } : null;
     } catch (e) {
       const why = noUrl((e as Error).message);
       log(`Task ${id}: could not read the folder of part ${part.ord}: ${why}`);
-      return { kind: "unread", text: `The app could not read the folder ${folder}. It tries again after each sync. ${why}` };
+      return {
+        kind: "uncommitted",
+        text: `The app could not read the folder ${folder}. ${why} ${built ? `To repair the folder, ${go}.` : "Repair the folder, or close the task."}`,
+      };
     }
   }
 
@@ -5007,9 +5063,11 @@ export function createLoop(opts: LoopOptions) {
     const t = taskRow(db, id);
     const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
     if (!t || !part?.head || part.adopted) return [];
-    const c = await context(db, t, part, "build", true);
+    return uncommittedIn(await context(db, t, part, "build", true));
+  }
+  async function uncommittedIn(c: Ctx): Promise<string[]> {
     const own = appFiles(c);
-    const made = madeSet(db, partId, c.wt);
+    const made = madeSet(c.db, c.part.id, c.wt);
     const again = new Set(rewrittenFiles(c, await seen(c.trees)));
     // git-status(1) lists a submodule with changes also in its parent.
     const links = new Set(c.trees.map((x) => x.full));
