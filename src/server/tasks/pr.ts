@@ -44,6 +44,7 @@ import {
   ADOPTED,
   advance,
   advancePart,
+  awayOf,
   baseCheckOf,
   docsOf,
   keysOf,
@@ -122,7 +123,7 @@ const Q = {
   // spec.md section 6.20.2: never the branch of a PR that the app did not create.
   branches: "SELECT branch FROM task_part WHERE task = $task AND adopted = 0",
   // A PR that the app tracks on this branch and that no part of a task created.
-  foreignPr: `SELECT p.pr_id, p.state FROM pull_request p WHERE p.project = $project COLLATE NOCASE AND p.repo = $repo COLLATE NOCASE
+  foreignPr: `SELECT p.id, p.pr_id, p.state FROM pull_request p WHERE p.project = $project COLLATE NOCASE AND p.repo = $repo COLLATE NOCASE
     AND p.source_branch = $branch AND NOT EXISTS (SELECT 1 FROM task_part x WHERE x.pr = p.id AND x.adopted = 0)
     AND NOT EXISTS (SELECT 1 FROM task_pr x WHERE x.pr = p.id) ORDER BY p.pr_id DESC`,
   // The commits that the push steps of a repository sent, the newest first. away: 1 when the server did not have it after the failed push.
@@ -422,19 +423,24 @@ const offTargetText = (branch: string, repo: string) =>
 const notPushedText = (branch: string, repo: string) =>
   `The branch ${branch} of ${repo} is not at the commit that the app pushed. Look at the branch, then open the PR.`;
 // Why the click does not make a branch again that is gone from the server (AC-PRG82), or cannot push to it (AC-PRG87).
-const endedText = (pr: { id: number; state: string | null }, branch: string, repo: string) =>
+const endedText = (pr: { id: number; state: string | null }, branch: string, repo: string, way: string) =>
   pr.state === "MERGED"
-    ? `PR #${pr.id} from the branch ${branch} of ${repo} is merged, and the server does not have that branch any more. If the change is complete, close the task. If not, bring the branch back, then try again.`
+    ? `PR #${pr.id} from the branch ${branch} of ${repo} is merged, and the server does not have that branch any more. If the change is complete, ${way}. If not, bring the branch back, then try again.`
     : `PR #${pr.id} uses the branch ${branch} of ${repo}, but the server does not have that branch any more. Bring the branch back, then try again.`;
-// Why "Push and move" does nothing with a PR that merged (AC-PRG115). to: the target that the move wanted.
-const mergedText = (pr: PullRequest, to: string) =>
+// Why "Push and move" does nothing with a PR that merged (AC-PRG115). to: the target that the move wanted. stack: the PR went into the
+// branch of another part, so the sync brings the part back to its PR step when the target does not have the change (AC-PRG153).
+const mergedText = (pr: PullRequest, to: string, stack: boolean) =>
   `PR #${pr.ref.id} is merged into ${pr.targetBranch} already, so the app moved nothing.${
-    pr.targetBranch === to ? "" : ` If ${to} does not have the change, open a PR from ${pr.targetBranch} to ${to} on Bitbucket.`
+    pr.targetBranch === to
+      ? ""
+      : stack
+        ? ` The app reads that PR now. If ${to} does not have the change, move this part to ${to} after that, then open a new PR.`
+        : ` If ${to} does not have the change, open a PR from ${pr.targetBranch} to ${to} on Bitbucket.`
   }`;
 // Why the app opens no second PR for a commit whose PR ended while the branch stays (AC-PRG119).
-const endedAtText = (pr: PullRequest, repo: string) =>
+const endedAtText = (pr: PullRequest, repo: string, way: string) =>
   pr.state === "MERGED"
-    ? `PR #${pr.ref.id} of ${repo} merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`
+    ? `PR #${pr.ref.id} of ${repo} merged this commit already, so a new PR would be empty. If the change is complete, ${way}. If not, add a commit, then try again.`
     : `PR #${pr.ref.id} of ${repo} has this commit and is declined. Open it again on Bitbucket, then try again.`;
 // Why the app opens no PR that shows no change (AC-PRG132). way: what ends the part.
 const emptyText = (branch: string, to: string, repo: string, way: string) =>
@@ -462,6 +468,13 @@ const createSentence = (e: unknown, at: { project: string; repo: string }) =>
   e instanceof ForgeError ? writeProblem(e, "create", at).sentence : `The PR create failed: ${noUrl((e as Error).message)}`;
 
 const nameOf = (r: Pick<PrRow, "project" | "repo">) => `${r.project}/${r.repo}`;
+
+// AC-PRG164: what ends a row whose change is in the target already. Skip takes a part without a PR, and Drop a declined one.
+const wayOut = (t: TaskRow, r: PrRow) => {
+  if (r.role !== "main" || !partsPlan(t)) return "close the task";
+  if (r.remotePr === null) return "skip this part";
+  return r.state === "declined" ? `drop this ${t.subtasks === 1 ? "sub-task" : "part"}` : "close the task";
+};
 
 // spec.md AC-PRG69: the line for a new PR that is not at the commit that the app pushed, else null. The server makes the PR from the
 // branch, and somebody else can push to it. An empty head and the null object ID of git name no commit.
@@ -675,7 +688,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     } catch (e) {
       // The step must end in every case, or the task stays busy.
       log(`Task ${id}: the PR create of ${part.branch} failed: ${noUrl((e as Error).message)}`);
-      return fail(502, await createFailed(e, main[0] as PrRow), prStep);
+      return fail(502, await createFailed(db, t, e, main[0] as PrRow), prStep);
     }
     linkMain(db, t, part, created, prStep);
     void deps.syncNow(fresh(db, id, part.id).part.pr as number);
@@ -852,10 +865,21 @@ export function createPrOpener(deps: OpenPrDeps) {
   const hasTarget = async (r: PrRow) =>
     (await remoteBranches(deps.review.dataDir, await deps.review.taskRemote(r.project, r.repo), r.baseBranch)).has(r.baseBranch);
 
+  // Why a row whose target branch is not on the server gets no PR. AC-PRG166: Bitbucket can delete the branch of a lower part when its PR
+  // merges into another part.
+  function noTarget(db: Database, t: TaskRow, r: PrRow): string {
+    const list = db.query(Q.list).all({ task: t.id }) as ListRow[];
+    const lower = r.role === "main" ? list.find((p) => p.branch === r.baseBranch) : undefined;
+    if (!lower || !awayOf(db, lower.id)) return noTargetText(r.baseBranch, nameOf(r));
+    const names = partNames(t.key, list);
+    const name = (id: number) => names.get(id)?.text ?? t.key;
+    return `The branch of ${name(lower.id)} is gone. Wait until ${t.target_branch} has ${name(lower.id)}, then move ${name(r.part)} to ${t.target_branch}.`;
+  }
+
   // The sentence of a failed create. Bitbucket answers 404 for a missing branch as for a missing repository.
-  const createFailed = async (e: unknown, r: PrRow) =>
+  const createFailed = async (db: Database, t: TaskRow, e: unknown, r: PrRow) =>
     e instanceof ForgeError && e.kind === "not_found" && !(await hasTarget(r).catch(() => true))
-      ? noTargetText(r.baseBranch, nameOf(r))
+      ? noTarget(db, t, r)
       : createSentence(e, r);
 
   // spec.md AC-PRG74: a PR shows each commit that its target branch does not have. So under the PR grant, the target on the server must hold
@@ -873,7 +897,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const at = { project: row.project, repo: row.repo };
       const from = startOf(db, t, part, row);
       try {
-        if (!(await hasTarget(row))) return { row, text: noTargetText(row.baseBranch, nameOf(row)) };
+        if (!(await hasTarget(row))) return { row, text: noTarget(db, t, row) };
         const repo = { row: { id: row.taskRepo }, ...at, base: row.baseBranch } as UpdateRepo;
         const target = await fetchBase(dataDir, id, repo, await deps.review.taskRemote(row.project, row.repo));
         if (!from || (await mergeBase(dataDir, cachePath(longPath(dataDir), { ...at, id }), from, target)) !== from)
@@ -906,17 +930,27 @@ export function createPrOpener(deps: OpenPrDeps) {
     return there || lease === null ? staleText(r.branch, several ? nameOf(r) : null) : goneText(r.branch, nameOf(r), lease);
   }
 
-  // AC-PRG82: why the app does not make the branch of a row again: a PR of somebody else came from it. The app asks the server only when it
-  // tracks no such PR. null: no PR.
-  async function endedPr(db: Database, r: PrRow): Promise<string | null> {
-    const row = db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch }) as {
+  // The PRs that the app tracks on the branch of a row and that are not its own. AC-PRG160: missed holds the IDs of the ones that merged
+  // into the branch of another part while the target did not get the code. They stop nothing. first: the newest other one.
+  function foreignPrs(db: Database, r: PrRow) {
+    const all = db.query(Q.foreignPr).all({ project: r.project, repo: r.repo, branch: r.branch }) as {
+      id: number;
       pr_id: number;
       state: string | null;
-    } | null;
-    if (row) return endedText({ id: row.pr_id, state: row.state }, r.branch, nameOf(r));
+    }[];
+    const missed = r.role === "main" ? all.filter((x) => awayOf(db, r.part, [], x.id)?.state === "gone") : [];
+    return { first: all.find((x) => !missed.includes(x)), missed: new Set(missed.map((x) => x.pr_id)) };
+  }
+
+  // AC-PRG82: why the app does not make the branch of a row again: a PR of somebody else came from it. The app asks the server only when it
+  // tracks no such PR. null: no PR.
+  async function endedPr(db: Database, t: TaskRow, r: PrRow): Promise<string | null> {
+    const { first, missed } = foreignPrs(db, r);
+    if (first) return endedText({ id: first.pr_id, state: first.state }, r.branch, nameOf(r), wayOut(t, r));
     try {
-      const [pr] = await ((await deps.settings.provider()) as ForgeProvider).pullRequestsFrom(r.project, r.repo, r.branch);
-      return pr ? endedText({ id: pr.ref.id, state: pr.state }, r.branch, nameOf(r)) : null;
+      const prs = await ((await deps.settings.provider()) as ForgeProvider).pullRequestsFrom(r.project, r.repo, r.branch);
+      const pr = prs.find((p) => !missed.has(p.ref.id));
+      return pr ? endedText({ id: pr.ref.id, state: pr.state }, r.branch, nameOf(r), wayOut(t, r)) : null;
     } catch (e) {
       log(`Cannot read the PRs from ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
       return unreadPrsText(r.branch, nameOf(r));
@@ -964,7 +998,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         if (r.remotePr !== null || (r.pushed === null && sentOf(db, r).every((x) => x.away))) return true;
         // AC-PRG119: the merge can delete the branch. The click then links that PR.
         if (!grant && (await twinOf(t, r))?.done) return true;
-        const why = grant ? notPushedText(r.branch, nameOf(r)) : await endedPr(db, r);
+        const why = grant ? notPushedText(r.branch, nameOf(r)) : await endedPr(db, t, r);
         if (!why)
           found.push(() => {
             storeLease(db, r, null);
@@ -994,7 +1028,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         return !lease && sentOf(db, r).some((x) => x.sent === head) && ownCommitText(r);
       }
       if (pushRefusal({ branch: r.branch, commit: head, lease: null, task: pushTask(db, t, part, targetBranch(t, r)) })) return idle;
-      if (db.query(Q.foreignPr).get({ project: r.project, repo: r.repo, branch: r.branch })) return idle;
+      if (foreignPrs(db, r).first) return idle;
       found.push(() => {
         // The step of the push ended as failed at the restart, so a new one takes its place on the row.
         const note = (detail: Partial<StepDetail>) =>
@@ -1030,9 +1064,11 @@ export function createPrOpener(deps: OpenPrDeps) {
     halted = stop,
   ): Promise<{ error: string; git: boolean } | null> {
     let first: { error: string; git: boolean } | null = null;
-    const order = fresh(db, id, partId)
-      .rows.filter((r) => want.includes(r.taskRepo))
-      .map((r) => r.taskRepo);
+    const start = fresh(db, id, partId);
+    // AC-PRG165: a push after "Pick a base branch" would publish the commits of the old base.
+    const picked = want.length ? baseChanged(db, start.t, start.part, want) : null;
+    if (picked) return { error: picked, git: false };
+    const order = start.rows.filter((r) => want.includes(r.taskRepo)).map((r) => r.taskRepo);
     for (const taskRepo of order) {
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
@@ -1074,8 +1110,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const target = { row: { id: r.taskRepo }, ...at, base: to } as UpdateRepo;
       const onTo = await fetchBase(dataDir, t.id, target, await deps.review.taskRemote(r.project, r.repo));
       if (!(await addsNothing(dataDir, cachePath(longPath(dataDir), { ...at, id: t.id }), onTo, r.head as string))) return null;
-      const way = partsPlan(t) ? "skip this part" : "close the task";
-      return emptyText(r.branch, to, nameOf(r), r.role === "main" ? way : "close the task after its other PRs merge");
+      return emptyText(r.branch, to, nameOf(r), r.role === "main" ? wayOut(t, r) : "close the task after its other PRs merge");
     } catch (e) {
       log(`Task ${t.id}: cannot compare ${r.branch} of ${nameOf(r)} with ${to}: ${noUrl((e as Error).message)}`);
       return strict ? uncomparedText(r.branch, to, nameOf(r)) : null;
@@ -1090,7 +1125,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     try {
       const provider = (await deps.settings.provider()) as ForgeProvider;
       // The last read before the create.
-      return await twinIn(r, r.baseBranch, await provider.pullRequestsFrom(r.project, r.repo, r.branch), empty);
+      return await twinIn(t, r, r.baseBranch, await provider.pullRequestsFrom(r.project, r.repo, r.branch), empty);
     } catch (e) {
       log(`Cannot read the PRs from ${r.branch} of ${nameOf(r)}: ${noUrl((e as Error).message)}`);
       return strict ? { text: unreadText(r.branch, nameOf(r)), pr: null, done: false } : null;
@@ -1100,14 +1135,14 @@ export function createPrOpener(deps: OpenPrDeps) {
   // AC-PRG119: the newest PR into the target ended at the pushed commit, or it merged the commit that the branch has now. AC-PRG126: an open
   // PR of the branch goes into another target. null for an open PR into the target, because the callers link it. prs: the newest first. empty:
   // the sentence of emptyIn, for a branch without such a PR.
-  async function twinIn(r: PrRow, to: string, prs: readonly PullRequest[], empty: string | null): Promise<Twin | null> {
+  async function twinIn(t: TaskRow, r: PrRow, to: string, prs: readonly PullRequest[], empty: string | null): Promise<Twin | null> {
     const into = prs.filter((p) => p.targetBranch === to);
     if (into.some((p) => p.state === "OPEN")) return null;
     // A newer declined PR takes nothing back from the merge of the pushed commit.
     const last = into.find((p) => p.state === "MERGED" && p.sourceHead === r.pushed) ?? into[0];
     const merged = last?.state === "MERGED";
     if (last && (last.sourceHead === r.pushed || (merged && last.sourceHead === (await headOf(r)))))
-      return { text: endedAtText(last, nameOf(r)), pr: last, done: merged && last.sourceHead === r.pushed };
+      return { text: endedAtText(last, nameOf(r), wayOut(t, r)), pr: last, done: merged && last.sourceHead === r.pushed };
     const open = prs.find((p) => p.state === "OPEN");
     if (open) return { text: otherTargetText(open, to, nameOf(r)), pr: open, done: false };
     return empty ? { text: empty, pr: null, done: false } : null;
@@ -1216,7 +1251,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         if (done) void deps.syncNow(fresh(db, id, partId).rows.find((x) => x.taskRepo === taskRepo)?.pr as number);
       } catch (e) {
         log(`Task ${id}: the PR create of ${r.branch} in ${nameOf(r)} failed: ${noUrl((e as Error).message)}`);
-        const error = provider ? await createFailed(e, r) : (e as Error).message;
+        const error = provider ? await createFailed(db, t, e, r) : (e as Error).message;
         if (!(e instanceof ForgeError && unknownOutcome(e))) patchStep(db, step, { byApp: undefined });
         db.transaction(() => {
           endStep(db, step, "failed", { notes: [error] }, now());
@@ -1664,9 +1699,24 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
   }
 
+  // true: branch is the branch of a part of the task.
+  const inStack = (db: Database, id: number, branch: string) =>
+    (db.query(Q.list).all({ task: id }) as ListRow[]).some((p) => p.branch === branch);
+
+  // merged-below.md rule 5: true when the PR of a part missed the target, and the target head to has the change of the part all the same,
+  // for example after a merge of the lower branch by hand. When git cannot compare, the move goes on.
+  async function arrived(db: Database, id: number, part: PartRow, cache: string, to: string): Promise<boolean> {
+    if (part.remote_pr !== null || awayOf(db, part.id)?.state !== "gone") return false;
+    return addsNothing(deps.review.dataDir, cache, to, part.head as string).catch((e) => {
+      log(`Task ${id}: cannot compare ${part.branch} with its target: ${noUrl((e as Error).message)}`);
+      return false;
+    });
+  }
+
   // POST /api/tasks/:id/parts/:part/move (spec.md section 6.20.10): the part whose lower part merged points at the task base. push: the
   // pushes first. A PR gets one PUT of the new target. A part without a PR moves in the app only. The base commit becomes the merge base of
-  // the part and the newest task base. 409 when the lower part did not merge, or when the PR would show commits of the lower part.
+  // the part and the newest task base. 409 when the lower part did not merge, or when the PR would show commits of the lower part. A part
+  // whose change the target has already ends as merged (arrived).
   async function move(db: Database, id: number, partId: number, input: { version: number; push?: true | undefined }): Promise<TaskResult> {
     const t = ready(db, id, input.version);
     if ("status" in t) return t;
@@ -1696,7 +1746,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         const pr = await provider?.getPullRequest({ project: t.project, repo: t.repo, id: part.remote_pr }).catch(() => null);
         if (pr?.state === "MERGED") {
           void deps.syncNow(part.pr as number);
-          return conflict(db, id, mergedText(pr, t.target_branch));
+          return conflict(db, id, mergedText(pr, t.target_branch, inStack(db, id, pr.targetBranch)));
         }
         const failed = await pushChanged(db, t, part);
         if (failed) return failed;
@@ -1707,13 +1757,24 @@ export function createPrOpener(deps: OpenPrDeps) {
         return conflict(db, id, `The update of ${name} is not on the server yet. Push it and move it in one step.`);
       const base = await mergeBase(dataDir, cache, cur.head as string, head);
       if (!base) return conflict(db, id, `${name} shares no commit with ${t.target_branch}.`);
+      const ends = await arrived(db, id, cur, cache, head);
       if (stopped(db, id)) return conflict(db, id, `You stopped the task. The app did not move ${name}.`);
       if (cur.remote_pr !== null) {
         const failed = await retarget(db, t, cur, lower.branch, t.target_branch);
         if (failed) return failed.status === 409 ? conflict(db, id, failed.error) : failed;
       }
-      db.query(Q.retargeted).run({ id: partId, branch: t.target_branch, base, now: now() });
-      bump(db, id);
+      db.transaction(() => {
+        db.query(Q.retargeted).run({ id: partId, branch: t.target_branch, base, now: now() });
+        if (!ends) return bump(db, id);
+        const step = insertStep(db, { task: id, part: partId, kind: "retarget", item: cur.branch }, now());
+        endStep(db, step, "ok", { notes: [`${t.target_branch} already has ${name}. The app marked it as merged.`] }, now());
+        const { version } = taskRow(db, id) as TaskRow;
+        const p = advancePart(db, { task: id, version, part: partId }, { type: "MERGED" }, {}, now());
+        if (p.status !== 200) throw new Error(p.error);
+        // The next sync cycle sends ALL_MERGED.
+        if (!db.query(Q.unopened).get({ task: id, part: partId }))
+          advance(db, { task: id, version: p.version }, { type: "LAST_PR_OPEN" }, {}, now());
+      })();
       log(`Task ${id}: ${name} moved from ${lower.branch} to ${t.target_branch}.`);
       if (cur.remote_pr !== null) void deps.syncNow();
       return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
@@ -1769,7 +1830,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const empty = pr.state === "DECLINED" ? await emptyIn(t, row, to) : null;
       const prs = (await provider.pullRequestsFrom(t.project, t.repo, part.branch)).filter((p) => p.ref.id !== ref.id);
       // AC-PRG130: the rules of a create also hold here.
-      const twin = pr.state === "MERGED" ? null : await twinIn(row, to, prs, empty);
+      const twin = pr.state === "MERGED" ? null : await twinIn(t, row, to, prs, empty);
       if (twin?.pr?.state === "MERGED") return fail(409, twin.text);
       if (pr.state === "DECLINED") {
         // AC-PRG128: an earlier click can have opened a PR and lost the answer.
@@ -1787,7 +1848,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       }
       if (pr.state === "MERGED") {
         void deps.syncNow(part.pr as number);
-        return fail(409, mergedText(pr, to));
+        return fail(409, mergedText(pr, to, inStack(db, t.id, pr.targetBranch)));
       }
       if (pr.state === "DECLINED") {
         if (twin) return fail(409, twin.text);

@@ -120,7 +120,8 @@ export const partMachine = setup({
   states: {
     planned: { on: { START: "implementing", ABANDON: "abandoned", ADOPT_OPEN: "pr_open", ADOPT_MERGED: "merged" } },
     implementing: { on: { REVIEWED: "self_reviewed", ...restart, ABANDON: "abandoned" } },
-    self_reviewed: { on: { PR_OPENED: "pr_open", ...restart, ABANDON: "abandoned" } },
+    // MERGED: "Move" finds that the target has the code of a part whose PR missed it (merged-below.md rule 5).
+    self_reviewed: { on: { PR_OPENED: "pr_open", MERGED: "merged", ...restart, ABANDON: "abandoned" } },
     // Bitbucket merges or declines a PR whatever the app's review rules say.
     pr_open: {
       on: {

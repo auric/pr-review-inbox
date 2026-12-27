@@ -502,9 +502,10 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   out.sort((a, b) => b.depth - a.depth || a.taskRepo - b.taskRepo);
   const items = [`${t.project}/${t.repo}`, part.branch];
   const last = newest(items);
-  const failed = last?.state === "failed" && part.remote_pr === null;
+  const failed = last?.state === "failed" && part.remote_pr === null && part.state !== "merged";
+  // A part can be merged without a PR of its own (merged-below.md rule 5).
   const state: TaskPrDto["state"] =
-    part.remote_pr !== null
+    part.remote_pr !== null || part.state === "merged"
       ? (PART_PR[part.state] ?? "pr_open")
       : failed
         ? "failed"

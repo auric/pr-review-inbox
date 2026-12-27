@@ -1582,6 +1582,35 @@ describe("a repository that changes for the first time after the main PR opened 
   );
 
   test(
+    "AC-PRG165: Push after a picked base branch of a repository without a push sends nothing, and says to update first",
+    async () => {
+      const s = await multiTask({ forge: true, other: "late" });
+      const { op } = opener(s);
+      await openAll(s, op);
+      await s.commitMore({ "other/other.c": "int other = 3;\n", "lib/lib.c": "int lib = 3;\n" });
+      const heads = async () => [
+        await remoteHead(s.m.app.remote, s.m.app.env),
+        await remoteHead(s.m.lib.remote, s.m.lib.env),
+        await remoteHead(s.m.remotes.other as string, s.m.app.env),
+      ];
+      const before = await heads();
+      const change = (on: number) => s.db.query("UPDATE task_repo SET base_changed = $on WHERE repo = 'other'").run({ on });
+      change(1);
+      const steps = () => (s.db.query("SELECT count(*) AS n FROM task_step WHERE kind = 'push'").get() as { n: number }).n;
+      const n = steps();
+      const click = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      const r = await click();
+      expect([r.status, refusal(r)]).toEqual([409, "The base branch is now main. Update from it first, so the PR has only your commits."]);
+      expect([await heads(), steps()]).toEqual([before, n]);
+      // The update clears the mark.
+      change(0);
+      expect((await click()).status).toBe(202);
+      expect(await heads()).toEqual(["app", "lib", "other"].map((name) => rowOf(dto(s), name).head));
+    },
+    SLOW,
+  );
+
+  test(
     "a parent without its PR: the new commits of its submodule with an open PR go first",
     async () => {
       const s = await multiTask({ forge: true });

@@ -693,7 +693,13 @@ export function createTaskRoutes(opts: {
           if (!db) return c.json(unconfigured, 409);
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, checkRefused(db, id, await prs.move(db, id, part, c.req.valid("json"))));
+          const r = checkRefused(db, id, await prs.move(db, id, part, c.req.valid("json")));
+          // The move can end the part as merged (merged-below.md rule 5), so a part above it can start or needs its base check.
+          if (r.status === 202) {
+            kick(db, id);
+            checkLower(db, id);
+          }
+          return answer(c, r);
         },
       )
       // spec.md section 6.20.6: "Start <key> now" and "Wait for the merge". section 6.20.7: "Drop this sub-task".

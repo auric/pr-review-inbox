@@ -89,11 +89,12 @@ const TASK_TABLE: Record<TaskState, Partial<Record<TaskEventType, TaskState>>> =
 
 // Part states (spec.md section 6.2): planned → implementing → self_reviewed → pr_open → changes_requested → approved → merged, with
 // the side states declined and abandoned. spec.md section 6.20.7: the plan approval follows a PR that the app did not create.
-// merged-below.md: MISSED takes a part back to its PR step when the target did not get its code, so merged is no end state.
+// merged-below.md: MISSED takes a part back to its PR step when the target did not get its code, so merged is no end state. MERGED
+// ends such a part when "Move" finds the code in the target.
 const PART_TABLE: Record<PartState, Partial<Record<PartEventType, PartState>>> = {
   planned: { START: "implementing", ABANDON: "abandoned", ADOPT_OPEN: "pr_open", ADOPT_MERGED: "merged" },
   implementing: { REVIEWED: "self_reviewed", RESTART: "implementing", ABANDON: "abandoned" },
-  self_reviewed: { PR_OPENED: "pr_open", RESTART: "implementing", ABANDON: "abandoned" },
+  self_reviewed: { PR_OPENED: "pr_open", MERGED: "merged", RESTART: "implementing", ABANDON: "abandoned" },
   pr_open: {
     CHANGES_REQUESTED: "changes_requested",
     GATE_PASSED: "approved",
@@ -1214,6 +1215,7 @@ describe("machineMermaid", () => {
   implementing --> implementing: RESTART if unpushed
   implementing --> abandoned: ABANDON
   self_reviewed --> pr_open: PR_OPENED
+  self_reviewed --> merged: MERGED
   self_reviewed --> implementing: RESTART if unpushed
   self_reviewed --> abandoned: ABANDON
   pr_open --> changes_requested: CHANGES_REQUESTED

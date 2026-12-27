@@ -221,6 +221,7 @@ import { groupsOf, liveTaskPart, NO_TASK_PR, type PartPr, partPrs, placeOf, send
 import {
   advance,
   advancePart,
+  awayOf,
   baseCheckOf,
   budgetOf,
   buildsAtOnceOf,
@@ -5809,6 +5810,14 @@ export function createLoop(opts: LoopOptions) {
     const all = parts(db, t.id);
     const names = partNames(t.key, all);
     const name = (p: PartRow) => names.get(p.id)?.text ?? t.key;
+    // merged-below.md rule 5: only the PR of part can bring the code of the part inside it to the target.
+    const inside = all.find((p) => awayOf(db, p.id)?.lower === part.id);
+    if (inside) {
+      const what = `${name(inside)} merged into ${part.branch}`;
+      return part.state === "declined"
+        ? `${what}, but the PR of ${name(part)} is declined. Open that PR again on Bitbucket, or close the task.`
+        : `${what}, the branch of ${name(part)}. Open the PR of ${name(part)}, or close the task.`;
+    }
     const above = all.filter(
       (p) => p.after_part === part.id && p.base_commit !== null && p.base_branch === part.branch && STARTED.has(p.state),
     );

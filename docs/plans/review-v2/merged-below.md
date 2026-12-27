@@ -1,6 +1,6 @@
 # A stacked PR that merged into the branch below
 
-Status: designed on 2026-12-26. ML-0 and ML-1 are built (spec.md AC-PRG151 to AC-PRG159). ML-2 and ML-3 are open. The user answered the question at the end on 2026-12-26.
+Status: designed on 2026-12-26. ML-0, ML-1, and ML-2 are built (spec.md AC-PRG151 to AC-PRG166). ML-3 is open. The user answered the question at the end on 2026-12-26.
 
 Problem: part 2 of a large task has a PR into the branch of part 1. When that PR merges there, the app counts part 2 as merged into the target. Part 3 then starts without the code of part 2, or the task ends as done while the target does not have part 2.
 
@@ -56,8 +56,9 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 
 **5. The wrong end.** The next cycle sends `MISSED`. The user clicks "Move ABC-12 to main", then "Open PR". After a squash merge of part 1, "Update from main" comes first, as today.
 - `move()` sends `MERGED` when `awayOf` says `gone` and the part has no difference to `main`. This covers a merge of the old branch by hand.
-- `endedPr` and `Q.foreignPr` ignore a merged PR whose target differs from the current base of the row. Otherwise a deleted branch of part 2 cannot come back.
-- If part 1 is declined while it holds part 2, part 2 waits with T5. `upperOf` gives the same sentence when the user drops part 1.
+- `endedPr` and the lease check of the pre-flight ignore only the merged PR for which `awayOf` says `gone` (built in ML-2, AC-PRG160). Otherwise a deleted branch of part 2 cannot come back. A merged PR into any other branch still stops the click.
+- "Skip this part" also ends part 2, but only while no started part is on top of it. So the move ends it as `merged` instead.
+- If part 1 is declined while it holds part 2, part 2 waits with T5. `upperOf` gives the same sentence when the user drops part 1 (AC-PRG163).
 
 **6. Texts.** See the table below.
 
@@ -132,7 +133,7 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 |---|---|---|---|---|
 | ML-0 Spec (built) | `spec.md` 6.20.10 and 6.20.11, new AC numbers, AC-PRG115 text | S, `implementer` | none | AC numbers of parallel work |
 | ML-1 Core (built) | migration 079, `db.ts`, `provider.ts` (`listComments`), `sync/engine.ts`, `machine.ts`, `tasks.ts`, `schedule.ts`, `gates.ts`, `routes.ts` (one line), `dto.ts` | M, `implementer-high` | `machine`, `gates`, `schedule`, `stack` (S1, S5, S6), one grant test (G1), sync and provider tests | A sync that meets a running push or move of the part |
-| ML-2 Way out | `pr.ts`, `upperOf` in `loop.ts` | M, `implementer-high` | `stack.test.ts`: each merge kind, deleted branch, nothing left, line 671 | The exceptions for old PRs must not weaken AC-PRG82 and AC-PRG119 |
+| ML-2 Way out (built) | `pr.ts`, `upperOf` in `loop.ts`, `machine.ts`, `awayOf` in `tasks.ts`, the main row in `repos.ts`, the move route in `routes.ts` | M, `implementer-high` | `stack.test.ts`: each merge kind, deleted branch, nothing left, line 671 | The exceptions for old PRs must not weaken AC-PRG82 and AC-PRG119 |
 | ML-3 Page | `model.ts`, `task-status.ts`, web tests, guide, screenshots, `CHANGELOG.md`, `smoke-task.md` | M, `implementer` | One test per text, one e2e | The case `merged` must not win over `away` |
 
 **Overlaps:**

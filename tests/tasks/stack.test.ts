@@ -691,9 +691,15 @@ describe("Push and move when the PR on the server is not as the app shows it", (
       const spy = spyGit();
       expect(await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).toMatchObject({
         status: 409,
-        error: `PR #${pr.id} is merged into ${A} already, so the app moved nothing. If main does not have the change, open a PR from ${A} to main on Bitbucket.`,
+        error: `PR #${pr.id} is merged into ${A} already, so the app moved nothing. The app reads that PR now. If main does not have the change, move this part to main after that, then open a new PR.`,
       });
       expect([spy.pushes().length, s.w.writes.length - writes, ofB(s).length]).toEqual([0, 0, 1]);
+      // release is the branch of no part, so the app cannot bring the change to main.
+      Object.assign(pr.toRef, { id: "refs/heads/release", displayId: "release" });
+      expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({
+        status: 409,
+        error: `PR #${pr.id} is merged into release already, so the app moved nothing. If main does not have the change, open a PR from release to main on Bitbucket.`,
+      });
       Object.assign(pr.toRef, { id: "refs/heads/main", displayId: "main" });
       expect(await s.prs.move(s.db, s.task, s.pB, version(s))).toMatchObject({
         status: 409,
@@ -701,7 +707,7 @@ describe("Push and move when the PR on the server is not as the app shows it", (
       });
       // The app reads this PR at once, also when it read the closed PR some minutes ago.
       const id = s.part(s.pB).pr as number;
-      expect(s.syncs.slice(-2)).toEqual([id, id]);
+      expect(s.syncs.slice(-3)).toEqual([id, id, id]);
     },
     SLOW,
   );
@@ -774,7 +780,7 @@ describe("Push and move when the PR on the server is not as the app shows it", (
         const writes = s.w.writes.length;
         expect(await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).toMatchObject({
           status: 409,
-          error: `PR #${hand.id} of PROJ/repo merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`,
+          error: `PR #${hand.id} of PROJ/repo merged this commit already, so a new PR would be empty. If the change is complete, ${own === "declined" ? "drop this sub-task" : "close the task"}. If not, add a commit, then try again.`,
         });
         expect([ofB(s), s.w.writes.length]).toEqual([before, writes]);
         await newCommit(s, s.pB, 2, B, { "src/b.txt": "b2\n" });
@@ -1293,7 +1299,7 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
 
 // merged-below.md: a person merges the PR of B into the branch of A. The real sync reads the fake Bitbucket, and each PR lists the commits
 // that its source had over its target before the merge, as Bitbucket does.
-describe("the PR of B merged into the branch of A (merged-below.md, ML-1)", () => {
+describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-2)", () => {
   const WAIT = `Waits for ABC-12. Its PR merged into ${A}, and main does not have it yet.`;
   const page = (values: unknown[]): Reply => ({
     status: 200,
@@ -1352,13 +1358,26 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1)", () =
         sync.stop();
         sync = engine();
       },
-      merge: async (id: number, squash: boolean) => {
+      merge: async (id: number, squash: boolean | "rebase") => {
         await refresh();
         const pr = s.prOf(id) as NonNullable<ReturnType<S["prOf"]>>;
-        const m = await forgeMerge(s.r, { target: pr.toRef.displayId, source: pr.fromRef.displayId, squash });
+        const at = { target: pr.toRef.displayId, source: pr.fromRef.displayId };
+        const m = squash === "rebase" ? await rebaseMerge(s, at) : await forgeMerge(s.r, { ...at, squash });
         s.w.merge(pr.id, { activity: m.commit, parents: m.parents });
       },
     };
+  }
+  // The rebase merge of Bitbucket: a copy of each commit of the source on top of the target. The last copy is the merge commit.
+  async function rebaseMerge(s: S, o: { target: string; source: string }) {
+    let tip = await s.remoteHead(o.target);
+    let parent = tip;
+    for (const c of (await s.r.g(["rev-list", "--reverse", `${tip}..refs/heads/${o.source}`])).split("\n")) {
+      const tree = (await s.r.g(["merge-tree", "--write-tree", `--merge-base=${c}^`, tip, c])).split("\n")[0] as string;
+      parent = tip;
+      tip = await s.r.g(["commit-tree", tree, "-p", parent, "-m", "Rebased"]);
+    }
+    await s.r.g(["update-ref", `refs/heads/${o.target}`, tip]);
+    return { commit: tip, parents: [parent] };
   }
   const states = (s: S) => [s.pA, s.pB, s.pC].map((id) => s.part(id).state);
   const dto = (s: S, id: number) => taskDto(s.db, s.t()).parts.find((p) => p.id === id);
@@ -1505,6 +1524,300 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1)", () =
       expect(s.blocked()).toBeNull();
       expect((await s.prs.move(s.db, s.task, s.pC, version(s))).status).toBe(202);
       expect(s.part(s.pC).base_branch).toBe("main");
+    },
+    SLOW,
+  );
+
+  // A merged without B, so B is back at its PR step (AC-PRG153). Its old PR is merged into the branch of A.
+  // The rebase copies two commits of A, so the app cannot match it, and Claude resolves the conflicts of the update.
+  const missed = async (kind: boolean | "rebase" = false) => {
+    const writes = [RESOLVED, { path: "repo/src/only-a.txt", text: "a2\n" }];
+    const s = await setup({ seq: { "implement:resolve": [{ writes }] } });
+    const y = syncOf(s);
+    await y.cycle();
+    if (kind === "rebase") {
+      await newCommit(s, s.pA, 1, A, { "src/only-a.txt": "a2\n" });
+      expect((await s.prs.pushNow(s.db, s.task, s.pA, version(s))).status).toBe(202);
+      await y.cycle();
+    }
+    const old = s.part(s.pB).remote_pr as number;
+    await y.merge(s.pA, kind);
+    await y.merge(s.pB, kind);
+    await y.cycle();
+    expect(states(s)).toEqual(["merged", "self_reviewed", "planned"]);
+    return { s, y, old };
+  };
+  const drop = (s: S, branch: string) => s.r.g(["update-ref", "-d", `refs/heads/${branch}`]);
+  const openB = (s: S) => s.prs.open(s.db, s.task, s.pB, { ...version(s), reviewers: [] });
+  const moveB = (s: S) => s.prs.move(s.db, s.task, s.pB, version(s));
+  const ofB = (s: S) => [...s.w.prs.values()].filter((p) => p.fromRef.id === `refs/heads/${B}`);
+  // A colleague opens a PR of the branch of B by hand, and Bitbucket shows it in this state.
+  const byHand = async (s: S, to: string, state: string) => {
+    const url = `${s.w.path}/pull-requests`;
+    const body = JSON.stringify({ title: "By hand", fromRef: { id: `refs/heads/${B}` }, toRef: { id: `refs/heads/${to}` } });
+    await (s.fake.routes[key("POST", url)] as (r: Request) => Promise<Reply>)(new Request(`${s.fake.url}${url}`, { method: "POST", body }));
+    const pr = [...s.w.prs.values()].at(-1) as NonNullable<ReturnType<S["prOf"]>>;
+    pr.state = state;
+    return pr;
+  };
+
+  test.each([
+    ["a merge commit", false],
+    ["a squash", true],
+    ["a rebase", "rebase"],
+  ] as const)(
+    "AC-PRG160, AC-PRG161: %s for both PRs, and Bitbucket deleted both branches: B gets to main in a new PR with only its own work",
+    async (_, kind) => {
+      const { s, y, old } = await missed(kind);
+      await drop(s, A);
+      await drop(s, B);
+      const spy = spyGit();
+      if (kind !== false) {
+        expect(await moveB(s)).toMatchObject({ status: 409, error: "Update ABC-12 from main first." });
+        expect((await s.update(s.pB)).status).toBe(202);
+        expect([s.blocked(), s.flow().includes("resolve:U1:ok")]).toEqual([null, kind === "rebase"]);
+      }
+      expect((await moveB(s)).status).toBe(202);
+      expect((await openB(s)).status).toBe(200);
+      const pr = s.part(s.pB).remote_pr as number;
+      expect(pr).toBeGreaterThan(old);
+      expect([s.part(s.pB).state, s.prOf(s.pB)?.toRef.displayId, ofB(s).length]).toEqual(["pr_open", "main", 2]);
+      expect((await s.r.g(["diff", "--name-only", `main...${B}`])).split("\n")).toEqual(["src/a.txt", "src/b.txt"]);
+      // The work was on the server before, so the update merges main. The branch is new, so its push has no lease.
+      expect(spy.calls.some((a) => a.includes("rebase"))).toBe(false);
+      await s.r.g(["merge-base", "--is-ancestor", s.bHead, `refs/heads/${B}`]);
+      expect(spy.pushes()).toHaveLength(1);
+      noForce(spy.pushes());
+
+      await y.merge(s.pB, kind !== false);
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "merged", "planned"]);
+      expect(startable(s.db, s.task)).toBe(true);
+      expect(await s.r.g(["show", "main:src/a.txt"])).toContain("b3");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG160: the app ended after the server took the push of B: the click opens the PR and pushes nothing again",
+    async () => {
+      const { s } = await missed(true);
+      expect((await s.update(s.pB)).status).toBe(202);
+      expect((await moveB(s)).status).toBe(202);
+      const head = s.part(s.pB).head as string;
+      const { admin } = await s.wt(2, B, s.aHead);
+      await git([`--git-dir=${admin}`, "push", "-q", s.r.remote, `${head}:refs/heads/${B}`], { env: s.r.env });
+      const spy = spyGit();
+      // A declined PR of a colleague that the app tracks still stops it (AC-PRG76).
+      const hand = await byHand(s, "release", "DECLINED");
+      s.db
+        .query(
+          `INSERT INTO pull_request (project, repo, pr_id, state, source_branch, target_branch, source_head)
+          VALUES ('PROJ', 'repo', $id, 'DECLINED', $b, 'release', $head)`,
+        )
+        .run({ id: hand.id, b: B, head });
+      expect((await openB(s)).status).toBe(409);
+      expect([s.part(s.pB).pushed, ofB(s).length]).toEqual([s.bHead, 2]);
+      s.db.query("DELETE FROM pull_request WHERE pr_id = $id").run({ id: hand.id });
+      expect((await openB(s)).status).toBe(200);
+      expect([s.part(s.pB).pushed, s.prOf(s.pB)?.toRef.displayId, spy.pushes()]).toEqual([head, "main", []]);
+    },
+    SLOW,
+  );
+
+  const track = (s: S, pr: { id: number; state: string; toRef: { displayId: string } }) =>
+    s.db
+      .query(
+        `INSERT INTO pull_request (project, repo, pr_id, state, source_branch, target_branch, source_head, target_head)
+        VALUES ('PROJ', 'repo', $id, $state, $b, $to, $head, $head)`,
+      )
+      .run({ id: pr.id, state: pr.state, b: B, to: pr.toRef.displayId, head: s.bHead });
+  const uses = (pr: { id: number }) =>
+    `PR #${pr.id} uses the branch ${B} of PROJ/repo, but the server does not have that branch any more. Bring the branch back, then try again.`;
+  const isMerged = (pr: { id: number }) =>
+    `PR #${pr.id} from the branch ${B} of PROJ/repo is merged, and the server does not have that branch any more. If the change is complete, skip this part. If not, bring the branch back, then try again.`;
+  test.each([
+    ["merged into a branch of no part, and the app tracks it", "release", "MERGED", true],
+    ["merged into a branch of no part, and the app does not track it", "release", "MERGED", false],
+    ["merged into the branch of A, and the app did not read its commits", A, "MERGED", true],
+    ["merged into the branch of A, and the app does not track it", A, "MERGED", false],
+    ["declined into main", "main", "DECLINED", false],
+    ["open into the branch of A", A, "OPEN", true],
+  ])(
+    "AC-PRG82, AC-PRG160: a second PR of the deleted branch is %s: the app pushes nothing and opens no PR",
+    async (_, to, state, tracked) => {
+      const { s } = await missed();
+      expect((await moveB(s)).status).toBe(202);
+      // Another head than the pushed one, so AC-PRG119 does not answer first.
+      await remoteCommit(s.r, B, { "src/late.txt": "late\n" }, "Late");
+      const pr = await byHand(s, to, state);
+      if (tracked) track(s, pr);
+      await drop(s, B);
+      const spy = spyGit();
+      expect(await openB(s)).toMatchObject({ status: 409, error: state === "MERGED" ? isMerged(pr) : uses(pr) });
+      expect([spy.pushes(), ofB(s).length, s.part(s.pB).pushed]).toEqual([[], 2, s.bHead]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG119, AC-PRG160: a colleague merged the commit of B into main: the click links that PR, not the one of the branch of A",
+    async () => {
+      const { s, y, old } = await missed();
+      expect((await moveB(s)).status).toBe(202);
+      const pr = await byHand(s, "main", "OPEN");
+      const m = await forgeMerge(s.r, { target: "main", source: B, squash: true });
+      s.w.merge(pr.id, { activity: m.commit, parents: m.parents });
+      await drop(s, B);
+      const spy = spyGit();
+      expect((await openB(s)).status).toBe(200);
+      expect(pr.id).not.toBe(old);
+      expect([s.part(s.pB).remote_pr, spy.pushes(), ofB(s).length]).toEqual([pr.id, [], 2]);
+      y.restart();
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "merged", "planned"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG162: a person merged the branch of A again: Move ends B as merged, and the started part C on top of it can move",
+    async () => {
+      const { s, y } = await missed();
+      const w = await s.wt(3, C, s.bHead);
+      await write(w, { "src/c.txt": "c\n" });
+      const head = await commitStep(w, "ABC-13: Add c", WHO, ["src/c.txt"]);
+      s.db
+        .query("UPDATE task_part SET head = $head, base_commit = $base, state = 'self_reviewed' WHERE id = $id")
+        .run({ id: s.pC, head, base: s.bHead });
+      // Skip would leave C on a branch that no part owns.
+      expect(await s.loop.skip(s.db, s.task, s.pB, version(s))).toMatchObject({
+        status: 409,
+        error: "ABC-13 builds on ABC-12. Move or drop ABC-13 first.",
+      });
+      await forgeMerge(s.r, { target: "main", source: A, squash: false });
+      const spy = spyGit();
+      expect((await moveB(s)).status).toBe(202);
+      expect(states(s)).toEqual(["merged", "merged", "self_reviewed"]);
+      expect(s.part(s.pB)).toMatchObject({ base_branch: "main", pr: null, remote_pr: null });
+      expect(s.steps().at(-1)).toMatchObject({
+        kind: "retarget",
+        state: "ok",
+        detail: { notes: ["main already has ABC-12. The app marked it as merged."] },
+      });
+      expect(taskDto(s.db, s.t()).prs.find((r) => r.part === s.pB)?.state).toBe("merged");
+      expect([spy.pushes(), ofB(s).length, dto(s, s.pB)?.away]).toEqual([[], 1, undefined]);
+      expect((await s.prs.move(s.db, s.task, s.pC, version(s))).status).toBe(202);
+      expect(s.part(s.pC).base_branch).toBe("main");
+      expect((await s.prs.open(s.db, s.task, s.pC, { ...version(s), reviewers: [] })).status).toBe(200);
+      expect(s.t().state).toBe("ready");
+      await y.merge(s.pC, true);
+      await y.cycle();
+      expect([states(s), s.t().state]).toEqual([["merged", "merged", "merged"], "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG162: the route of Move starts the next part when B ends as merged, and the last part takes the task to ready and done",
+    async () => {
+      const { s, y } = await missed();
+      s.db.query("UPDATE task_part SET state = 'abandoned' WHERE id = $id").run({ id: s.pC });
+      await forgeMerge(s.r, { target: "main", source: A, squash: false });
+      expect((await moveB(s)).status).toBe(202);
+      expect(s.t().state).toBe("ready");
+      await y.cycle();
+      expect(s.t().state).toBe("done");
+
+      const { s: s2 } = await missed();
+      await forgeMerge(s2.r, { target: "main", source: A, squash: false });
+      // No test command stops the build of C before any Claude step.
+      s2.db.query("UPDATE repo_task_settings SET commands_json = '[]'").run();
+      const app = createApp({ port: PORT, token: SESSION, live: s2.live, settings: s2.settings, review: s2.jobs });
+      const res = await app.request(`${ORIGIN}/api/tasks/${s2.task}/parts/${s2.pB}/move`, {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify(version(s2)),
+      });
+      expect(res.status).toBe(202);
+      const end = Date.now() + 60_000;
+      while (s2.blocked() === null && Date.now() < end) await Bun.sleep(50);
+      expect([s2.part(s2.pC).state, s2.part(s2.pC).base_branch, s2.blocked()?.text]).toEqual(["implementing", "main", NO_TEST]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG164: main gets the change of B after its move: the click opens no empty PR, and Skip this part ends the part",
+    async () => {
+      const { s } = await missed();
+      expect((await moveB(s)).status).toBe(202);
+      await s.r.g(["update-ref", "refs/heads/theirs", s.bHead]);
+      await forgeMerge(s.r, { target: "main", source: "theirs", squash: true });
+      expect(await openB(s)).toMatchObject({
+        status: 409,
+        error: `main of PROJ/repo has the change of ${B} already, so a new PR would be empty. If the change is complete, skip this part. If not, add a commit, then try again.`,
+      });
+      // The page offers "Skip this part" for a failed row.
+      expect(taskDto(s.db, s.t()).prs.find((r) => r.part === s.pB)?.state).toBe("failed");
+      expect(ofB(s)).toHaveLength(1);
+      expect((await s.loop.skip(s.db, s.task, s.pB, version(s))).status).toBe(200);
+      expect(s.part(s.pB).state).toBe("abandoned");
+      await s.loop.idle(s.task);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG166: the merge into the branch of A deleted the branch of B: the click of the built part C says to wait, then to move",
+    async () => {
+      const s = await setup();
+      const w = await s.wt(3, C, s.bHead);
+      await write(w, { "src/c.txt": "c\n" });
+      const head = await commitStep(w, "ABC-13: Add c", WHO, ["src/c.txt"]);
+      s.db
+        .query("UPDATE task_part SET head = $head, base_commit = $base, state = 'self_reviewed' WHERE id = $id")
+        .run({ id: s.pC, head, base: s.bHead });
+      const y = syncOf(s);
+      await y.cycle();
+      await y.merge(s.pB, false);
+      await y.cycle();
+      await drop(s, B);
+      const url = key("POST", `${s.w.path}/pull-requests`);
+      const post = s.fake.routes[url] as NonNullable<(typeof s.fake.routes)[string]>;
+      s.fake.routes[url] = { status: 404, body: { errors: [{ message: "The branch does not exist." }] } };
+      expect(await s.prs.open(s.db, s.task, s.pC, { ...version(s), reviewers: [] })).toMatchObject({
+        status: 502,
+        error: "The branch of ABC-12 is gone. Wait until main has ABC-12, then move ABC-13 to main.",
+      });
+      s.fake.routes[url] = post;
+      await y.merge(s.pA, false);
+      await y.cycle();
+      expect(states(s)).toEqual(["merged", "merged", "self_reviewed"]);
+      expect((await s.prs.move(s.db, s.task, s.pC, version(s))).status).toBe(202);
+      expect((await s.prs.open(s.db, s.task, s.pC, { ...version(s), reviewers: [] })).status).toBe(200);
+      expect(s.prOf(s.pC)?.toRef.displayId).toBe("main");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG163: the PR of B is in the branch of A, and the PR of A is declined: Drop of A says what to do, and B waits",
+    async () => {
+      const s = await setup();
+      const y = syncOf(s);
+      await y.cycle();
+      await y.merge(s.pB, false);
+      (s.prOf(s.pA) as NonNullable<ReturnType<S["prOf"]>>).state = "DECLINED";
+      await y.cycle();
+      expect(states(s)).toEqual(["declined", "pr_open", "planned"]);
+      expect(dto(s, s.pB)?.away?.state).toBe("waits");
+      const text = `ABC-12 merged into ${A}, but the PR of ABC-11 is declined. Open that PR again on Bitbucket, or close the task.`;
+      expect(await s.loop.drop(s.db, s.task, s.pA, version(s))).toMatchObject({ status: 409, error: text });
+      // An older version marked B as merged.
+      s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: s.pB });
+      expect(await s.loop.drop(s.db, s.task, s.pA, version(s))).toMatchObject({ status: 409, error: text });
+      expect(s.part(s.pA).state).toBe("declined");
     },
     SLOW,
   );

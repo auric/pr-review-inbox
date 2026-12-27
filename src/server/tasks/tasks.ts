@@ -1850,20 +1850,20 @@ export function partNames(
 // merged-below.md rule 1: PR pr of a part merged into the branch into of another part, lower, and the stored rows do not show its code in
 // the target. waits: lower did not reach the target. checks: the sync has not read the facts. gone: lower merged without the code. null: no
 // such PR, or the target has the code. A part finds its PR by its branch after MISSED, until it moves. A tracked part that is merged
-// already holds nothing (rule 8).
+// already holds nothing (rule 8). old: the row ID of an earlier PR of the branch, also after the move (AC-PRG160).
 export type Away = { pr: number; into: string; lower: number; state: "waits" | "checks" | "gone" };
 const AWAY = `SELECT r.pr_id AS pr, r.target_branch AS branch, g.hash AS merge, l.id AS lower, l.state AS state, l.pr AS lowerPr,
     m.meta_head = m.source_head || ':' || m.target_head AS listed,
     EXISTS (SELECT 1 FROM pr_commit c WHERE c.pr = l.pr AND c.hash IN (r.source_head, g.hash)) AS holds
   FROM task_part p JOIN task t ON t.id = p.task
-  JOIN pull_request r ON r.id = CASE WHEN p.pr IS NULL AND p.state = 'self_reviewed' THEN (SELECT x.id FROM pull_request x
+  JOIN pull_request r ON r.id = CASE WHEN $old IS NOT NULL THEN $old WHEN p.pr IS NULL AND p.state = 'self_reviewed' THEN (SELECT x.id FROM pull_request x
     WHERE x.project = t.project AND x.repo = t.repo AND x.source_branch = p.branch AND x.target_branch = p.base_branch AND x.state = 'MERGED'
     ORDER BY x.pr_id DESC LIMIT 1) ELSE p.pr END
   JOIN task_part l ON l.task = p.task AND l.id <> p.id AND l.branch = r.target_branch
   LEFT JOIN pull_request m ON m.id = l.pr LEFT JOIN pr_merge_commit g ON g.pr = r.id
   WHERE p.id = $part AND r.state = 'MERGED' AND p.state <> 'abandoned' AND NOT (p.state = 'merged' AND p.adopted = 1)`;
-export function awayOf(db: Database, part: number, below: readonly number[] = []): Away | null {
-  const r = db.query(AWAY).get({ part }) as {
+export function awayOf(db: Database, part: number, below: readonly number[] = [], old: number | null = null): Away | null {
+  const r = db.query(AWAY).get({ part, old }) as {
     pr: number;
     branch: string;
     merge: string | null;
