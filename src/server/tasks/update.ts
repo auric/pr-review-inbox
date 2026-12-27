@@ -578,46 +578,74 @@ async function addsNothing(dataDir: string, cache: string, target: string, head:
   return tree.trim() === (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${target}^{tree}`])).trim();
 }
 
-// AC-PRG196, AC-PRG238: true when target has the commits base..head and not the whole change. The change goes onto target again, with base
-// as the merge base, so the merge changes each file whose change somebody took out. A conflict is a newer edit in target, which stays: -X
-// decides text, and conflicts has the other paths. git before 2.43 has no -X here and throws.
-async function takenOut(dataDir: string, cache: string, base: string, head: string, target: string): Promise<boolean> {
-  const { env } = gitSetup(longPath(dataDir));
-  const { tree, conflicts } = await mergeTree({ cache, env, mergeBase: target }, base, head, ["-X", "theirs"]);
-  const names = await cacheGit(dataDir, cache, ["diff-tree", "-r", "-z", "--no-renames", "--name-only", target, tree]);
-  if (names.split("\0").some((f) => f && !conflicts.has(f))) return true;
-  return emptied(dataDir, cache, base, head);
+// AC-PRG239: the change of a branch that target has, from its start commit to its tip. After an update that merged target, base..head changes
+// no file, also when target lost the change. So this walks back over such updates to the tip before them. starts: the base commit of that
+// tip (repos.ts startsOf). A merge by hand has no entry and does not move base. null: the commits of the branch cancel each other out.
+// undefined: no start commit is known.
+async function ownChange(
+  dataDir: string,
+  cache: string,
+  base: string,
+  head: string,
+  target: string,
+  starts: ReadonlyMap<string, string>,
+): Promise<{ from: string; to: string } | null | undefined> {
+  const read = async (...args: string[]) => (await cacheGit(dataDir, cache, args)).trim().split("\n");
+  const same = async (a: string, b: string) => {
+    const [x, y] = await read("rev-parse", `${a}^{tree}`, `${b}^{tree}`);
+    return x === y;
+  };
+  // An old head of target is on its first-parent line. A commit of a colleague that the branch merged is not.
+  const wasHead = async (c: string) => (await read("rev-list", "--first-parent", target, "--not", `${c}^@`)).includes(c);
+  for (let start = base, tip = head; ; ) {
+    let update: { at: string; before: string; onto: string } | undefined;
+    for (const line of await read("rev-list", "--first-parent", "--merges", "--parents", `${start}..${tip}`)) {
+      const [at = "", before = "", onto] = line.split(" ");
+      if (!onto || (onto !== start && !(await wasHead(onto)))) continue;
+      update = { at, before, onto };
+      break;
+    }
+    const from = update?.onto ?? start;
+    if (!(await same(from, tip))) return { from, to: tip };
+    if (!update || !(await same(from, update.at))) return null;
+    const older = starts.get(update.before) ?? ((await isAncestor(dataDir, cache, start, update.before)) ? start : undefined);
+    if (!older) return undefined;
+    start = older;
+    tip = update.before;
+  }
 }
 
-// AC-PRG239: an update can merge the commit that took the change out. base..head then changes no file, so it cannot show the loss. true:
-// target got earlier commits of the branch, because the line of the branch starts at none of the old heads of target, or it has only
-// merges. Commits that cancel each other out, and a change that target got as a squash, start at such a head.
-async function emptied(dataDir: string, cache: string, base: string, head: string): Promise<boolean> {
-  const lines = async (args: string[]) => {
-    const out = (await cacheGit(dataDir, cache, args)).trim();
-    return out ? out.split("\n").map((l) => l.trim().split(" ")) : [];
-  };
-  const [[a], [b]] = (await lines(["rev-parse", `${base}^{tree}`, `${head}^{tree}`])) as [string[], string[]];
-  if (a !== b) return false;
-  const walk = (from: string, to: string) => lines(["rev-list", "--topo-order", "--first-parent", "--parents", `${from}..${to}`]);
-  const own = await walk(base, head);
-  if (!own.some((c) => c.length > 2)) return false;
-  const start = own.at(-1)?.[1];
-  if (!start || !own.some((c) => c.length === 2)) return true;
-  return start !== base && (await walk(start, base)).at(-1)?.[1] !== start;
+// AC-PRG196, AC-PRG238: true when target has the commits base..head and not the whole change, or the app cannot know. The change goes onto
+// target again, with its start as the merge base, so the merge changes each file whose change somebody took out. A conflict is a newer edit
+// in target, which stays: -X decides text, and conflicts has the other paths. git before 2.43 has no -X here and throws.
+async function takenOut(
+  dataDir: string,
+  cache: string,
+  base: string,
+  head: string,
+  target: string,
+  starts: ReadonlyMap<string, string>,
+): Promise<boolean> {
+  const own = await ownChange(dataDir, cache, base, head, target, starts);
+  if (!own) return own === undefined;
+  const { env } = gitSetup(longPath(dataDir));
+  const { tree, conflicts } = await mergeTree({ cache, env, mergeBase: target }, own.from, own.to, ["-X", "theirs"]);
+  const names = await cacheGit(dataDir, cache, ["diff-tree", "-r", "-z", "--no-renames", "--name-only", target, tree]);
+  return names.split("\0").some((f) => f && !conflicts.has(f));
 }
 
 // AC-PRG132, AC-PRG196: whether target has the change base..head. undone: it has the commits, and at least a part of the change is not
-// there any more, or the app cannot know.
+// there any more, or the app cannot know. starts: repos.ts startsOf.
 export async function landedIn(
   dataDir: string,
   cache: string,
   base: string | null,
   head: string,
   target: string,
+  starts: ReadonlyMap<string, string>,
 ): Promise<"yes" | "no" | "undone"> {
   if (!(await addsNothing(dataDir, cache, target, head))) return "no";
-  return base && (await takenOut(dataDir, cache, base, head, target)) ? "undone" : "yes";
+  return base && (await takenOut(dataDir, cache, base, head, target, starts)) ? "undone" : "yes";
 }
 
 export type LowerMerge = { how: "merge" | "squash" | "other"; s: string | null; parent: string | null };

@@ -218,6 +218,7 @@ import {
   sentBranches,
   sentText,
   sourceOf,
+  startsOf,
   type TaskRepoRow,
   taskRepos,
   type UpdateRepo,
@@ -4949,7 +4950,7 @@ export function createLoop(opts: LoopOptions) {
 
   // no-main-pr.md rule 9: the target commit that has the change of a marked row now. null: the target does not have the change, or the app
   // cannot compare them. It throws when the app cannot read the target.
-  async function confirmed(id: number, r: MarkedRow): Promise<string | null> {
+  async function confirmed(db: Database, id: number, r: MarkedRow): Promise<string | null> {
     const { head, to, onto, base } = r.mark;
     const remote = await review.taskRemote(r.project, r.repo);
     const there = (await remoteBranches(dataDir, remote, r.baseBranch)).get(r.baseBranch);
@@ -4958,7 +4959,7 @@ export function createLoop(opts: LoopOptions) {
     const target = { row: { id: r.taskRepo }, project: r.project, repo: r.repo, base: r.baseBranch } as UpdateRepo;
     const at = await fetchBase(dataDir, id, target, remote);
     const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id });
-    const has = await landedIn(dataDir, cache, base, head, at).catch((e) => {
+    const has = await landedIn(dataDir, cache, base, head, at, startsOf(db, r.part, r.taskRepo)).catch((e) => {
       log(`Task ${id}: cannot compare ${r.branch} of ${repoName(r)} with ${r.baseBranch}: ${noUrl((e as Error).message)}`);
       return "no";
     });
@@ -4988,7 +4989,7 @@ export function createLoop(opts: LoopOptions) {
       let hold: PartHold | null = null;
       for (const r of markedRows(db, id, partId))
         try {
-          const onto = await confirmed(id, r);
+          const onto = await confirmed(db, id, r);
           patch(r, onto === null ? { end: "over" } : { onto });
         } catch (e) {
           log(`Task ${id}: cannot read ${r.baseBranch} of ${repoName(r)}: ${noUrl((e as Error).message)}`);

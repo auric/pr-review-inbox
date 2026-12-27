@@ -606,6 +606,20 @@ export const baseCommitOf = (db: Database, t: TaskRef, r: Pick<PrRow, "id" | "pa
       : db.query("SELECT base_commit AS c FROM task_pr WHERE id = $id").get({ id: r.id })) as { c: string | null } | null
   )?.c ?? t.base_commit;
 
+// The base commit of each tip that a part had in a repository before an update (preHeads). An Undo or a later update changes no old pair.
+export const startsOf = (db: Database, part: number, repo: number): ReadonlyMap<string, string> =>
+  new Map(
+    (
+      db
+        .query(
+          `SELECT json_extract(h.value, '$.head') AS head, COALESCE(json_extract(h.value, '$.partBase'), json_extract(h.value, '$.baseCommit')) AS base
+          FROM task_step s, json_each(s.detail_json, '$.update.preHeads') h
+          WHERE s.part = $part AND json_extract(h.value, '$.taskRepo') = $repo AND base IS NOT NULL ORDER BY s.id`,
+        )
+        .all({ part, repo }) as { head: string; base: string }[]
+    ).map((x) => [x.head, x.base]),
+  );
+
 // One repository that "Update from <base>" can change (spec.md section 6.18.3, Repositories): the main repository, or a submodule or an
 // added repository with access edit and commits of the part. baseCommit: task.base_commit or task_pr.base_commit. head: the task
 // branch head. published: the task branch exists on the server (task_part.pushed or task_pr.pushed; Continue sets it at the start,

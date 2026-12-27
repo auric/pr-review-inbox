@@ -39,7 +39,18 @@ import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan
 import { commitGitlink, keepLeft, leaveOf, noMergeText, notBehind, onServer, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
 import { failedText, type PushInput, type PushResult, pushRefusal, pushTaskBranch } from "./push";
-import { baseCommitOf, fullPath, type PrRow, prRows, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
+import {
+  baseCommitOf,
+  fullPath,
+  type PrRow,
+  prRows,
+  sourceOf,
+  startsOf,
+  type TaskRepoRow,
+  taskRepos,
+  type UpdateRepo,
+  updateRepos,
+} from "./repos";
 import { liveTaskPart } from "./task-pr";
 import {
   ADOPTED,
@@ -1187,7 +1198,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const onTo = await fetchBase(dataDir, t.id, target, await deps.review.taskRemote(r.project, r.repo));
       const cache = cachePath(longPath(dataDir), { ...at, id: t.id });
       const head = r.head as string;
-      const has = await landedIn(dataDir, cache, baseCommitOf(db, t, r), head, onTo);
+      const has = await landedIn(dataDir, cache, baseCommitOf(db, t, r), head, onTo, startsOf(db, r.part, r.taskRepo));
       if (has === "no") return null;
       if (has === "undone") return { text: takenOutText(r.branch, to), pr: null, done: false };
       const text = emptyText(r.branch, to, nameOf(r), r.role === "main" ? wayOut(db, t, r) : "go on without it");
@@ -1835,11 +1846,12 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // merged-below.md rule 5: whether the target head to has the change of a part, for example after a merge of the lower branch by hand.
   // AC-PRG196: a revert leaves the commits in the history of the target, so its files count too. "no" when git cannot compare.
-  async function arrived(id: number, part: PartRow, cache: string, to: string): Promise<"yes" | "no" | "undone"> {
+  async function arrived(db: Database, id: number, part: PartRow, cache: string, to: string): Promise<"yes" | "no" | "undone"> {
     const { dataDir } = deps.review;
     const head = part.head as string;
+    const main = taskRepos(db, taskRow(db, id) as TaskRow).find((r) => r.role === "main") as TaskRepoRow;
     try {
-      return await landedIn(dataDir, cache, part.base_commit, head, to);
+      return await landedIn(dataDir, cache, part.base_commit, head, to, startsOf(db, part.id, main.id));
     } catch (e) {
       log(`Task ${id}: cannot compare ${part.branch} with its target: ${noUrl((e as Error).message)}`);
       return "no";
@@ -1888,7 +1900,7 @@ export function createPrOpener(deps: OpenPrDeps) {
           advance(db, { task: id, version: p.version }, { type: "LAST_PR_OPEN" }, {}, now());
       };
       if (!lower) {
-        const has = await arrived(id, part, cache, head);
+        const has = await arrived(db, id, part, cache, head);
         if (stopped(db, id)) return conflict(db, id, `You stopped the task. The app did not move ${name}.`);
         if (has === "undone") return conflict(db, id, takenOutText(name, t.target_branch));
         if (has === "no")
@@ -1923,7 +1935,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       const base = await mergeBase(dataDir, cache, cur.head as string, head);
       if (!base) return conflict(db, id, `${name} shares no commit with ${t.target_branch}.`);
       const missed = cur.remote_pr === null && awayOf(db, partId)?.state === "gone";
-      const has = missed ? await arrived(id, cur, cache, head) : "no";
+      const has = missed ? await arrived(db, id, cur, cache, head) : "no";
       if (stopped(db, id)) return conflict(db, id, `You stopped the task. The app did not move ${name}.`);
       if (has === "undone") return conflict(db, id, takenOutText(name, t.target_branch));
       if (cur.remote_pr !== null) {

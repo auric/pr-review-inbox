@@ -121,7 +121,7 @@ The mark of one repository (`StepDetail.landed`):
 |---|---|---|
 | None | A click finds that a PR would be empty | Holds, with the target branch and its commit |
 | Holds | The target moved and still has the change | Holds, with the new target commit |
-| None | A click finds commits that change no file, but an update merged the target after earlier commits of the branch (AC-PRG239) | None. The row fails with the text for a change that was taken out |
+| None | A click finds commits that change no file, and the target lost the change from before an update, or its start is not known (AC-PRG239) | None. The row fails with the text for a change that was taken out |
 | Holds | The target does not have the whole change now (AC-PRG238), the target branch is gone, or git cannot compare them | `over`, for good. The next click can make a new mark |
 | Holds | The part ended, and the same base check confirmed the mark | `final` |
 | Any | The head has a new commit | No mark |
@@ -217,7 +217,7 @@ Conflicts:
 - A newer edit of the same line in the target takes the change out as far as git can tell. The mark ends and the page asks for a PR, although nobody reverted the change.
 - A revert and a newer edit in the same place of a file are one conflict. The app counts them as a newer edit.
 - A new name for an added file in the target counts as a change that was taken out. The page then says to close the task when nothing is missing.
-- A part can have commits in the target from a merge commit, and later update merges. When base..head has only these merges, the app is not sure, also without a revert. The way out is "close the task".
+- The target lost a change, an update merged that, and the part then got new commits. The app compares only the new commits.
 - With a git before 2.43, the app cannot compare a branch with the target and makes no mark.
 - A marked submodule can end while the main repository points at its task branch commit. That branch must then stay on the server.
 

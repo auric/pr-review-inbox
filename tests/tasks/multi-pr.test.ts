@@ -853,6 +853,59 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       SLOW,
     );
 
+  for (const [how, reverts] of [
+    ["a fast-forward and two updates", null],
+    ["a merge commit and two updates", null],
+    ["a fast-forward and a revert", { "src/feature.ts": null, "specs/TU-1/plan.md": null }],
+    ["a merge commit and a revert of one file", { "src/feature.ts": null }],
+  ] as const)
+    test(
+      `AC-PRG239: the app knows after an update whether main still has the change (${how})`,
+      async () => {
+        const s = await multiTask({ forge: true });
+        const { click } = clicks(s, opener(s).op);
+        await click(["lib"]);
+        const free = block(s, "app");
+        await click(["app"]);
+        free();
+        const app = await byHand(s, "app");
+        const main = "refs/heads/main";
+        const put = async (tree: string, ...parents: string[]) => {
+          const c = await g(s.m.app, "commit-tree", `${tree}^{tree}`, ...parents.flatMap((p) => ["-p", p]), "-m", "Main");
+          await g(s.m.app, "update-ref", main, c);
+        };
+        if (how.startsWith("a merge")) await put(REF, main, REF);
+        else await g(s.m.app, "update-ref", main, REF);
+        app.state = "MERGED";
+        const merged = await g(s.m.app, "rev-parse", main);
+        if (reverts) {
+          // The submodule pointer stays, because an update writes a new pointer commit for an old one.
+          await remoteCommit(s.m.app, "main", reverts);
+          // The check of the fixture reads the feature that the revert removed.
+          writeFileSync(join(s.root, "check.ts"), "");
+        } else await remoteCommit(s.m.app, "main", { "src/yy.ts": "export const yy = 1;\n" });
+        const update = async () => {
+          expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+          await s.loop.idle(s.task);
+        };
+        await update();
+        if (reverts) {
+          await click(["app"]);
+          const error = `The app cannot find the whole change of ${BRANCH} in main. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in main, close the task.`;
+          expect(rowOf(dto(s), "app")).toMatchObject({ state: "failed", error });
+          await put(merged, main);
+        } else {
+          await remoteCommit(s.m.app, "main", { "src/zz.ts": "export const zz = 1;\n" });
+          await update();
+        }
+        const n = creates(s).length;
+        await click(["app"]);
+        expect(rowOf(dto(s), "app")).toMatchObject({ error: null, same: true, state: "pushed" });
+        expect(creates(s).length).toBe(n);
+      },
+      SLOW,
+    );
+
   test(
     "AC-PRG132: a branch that conflicts with its target has a change, so the click and the grant open its PR",
     async () => {

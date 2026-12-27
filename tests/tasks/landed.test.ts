@@ -24,7 +24,9 @@ const commit = async (files: Files, ...parents: string[]) => {
   return run(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", "c"]);
 };
 const text = (first: string, last: string) => `${first}\n${"x\n".repeat(20)}${last}\n`;
-const landed = (base: string, head: string, target: string) => landedIn(root, cache, base, head, target);
+// starts: the tips before the updates of the app, with their base commits, as repos.ts startsOf reads them.
+const landed = (base: string, head: string, target: string, starts: Record<string, string> = {}) =>
+  landedIn(root, cache, base, head, target, new Map(Object.entries(starts)));
 
 let base: string;
 beforeAll(async () => {
@@ -53,7 +55,7 @@ test("AC-PRG238: target has the change after a merge commit, a squash, and newer
   expect(await landed(base, head, await commit({ a: text("newer", "other"), b: "b 2\n" }, target))).toBe("yes");
   // Somebody renamed the added file. git sees no rename without the file in the base, so the app is not sure.
   expect(await landed(base, head, await commit({ a: text("mine", "other"), c: "b\n" }, target))).toBe("undone");
-});
+}, 60_000);
 
 test("AC-PRG238: a revert counts when somebody else changed the same file, and also for one file or a part of a file", async () => {
   const { head, target } = await merged();
@@ -69,21 +71,94 @@ test("AC-PRG238: a revert counts when somebody else changed the same file, and a
   expect(await landed(base, both, await commit({ a: text("mine", "newer"), b: "b\n" }, at))).toBe("yes");
 });
 
-test("AC-PRG239: an update that merged the revert proves nothing, and commits that cancel each other out need no PR", async () => {
+// The last line is of somebody else, as in merged().
+const MINE = { a: text("mine", "other"), b: "b\n" };
+const PLAIN = { a: text("top", "other") };
+
+test("AC-PRG239: after a merge commit and one or two updates, target has the change until somebody reverts it", async () => {
   const { head, target } = await merged();
-  const reverted = await commit({ a: text("top", "other") }, target);
-  const same = { a: text("top", "other") };
-  const update = await commit(same, head, reverted);
-  expect(await landed(reverted, update, reverted)).toBe("undone");
-  // Two more commits that cancel each other out change nothing about it.
-  const more = await commit(same, await commit({ ...same, c: "c\n" }, update));
-  expect(await landed(reverted, more, reverted)).toBe("undone");
-  // The own commits cancel each other out, without and with an update.
+  const one = await commit(MINE, head, target);
+  expect(await landed(target, one, target, { [head]: base })).toBe("yes");
+  const next = await commit({ ...MINE, c: "c\n" }, target);
+  const two = await commit({ ...MINE, c: "c\n" }, one, next);
+  const starts = { [head]: base, [one]: target };
+  expect(await landed(next, two, next, starts)).toBe("yes");
+  // Reverts after the updates, of all and of one file, and a revert of the revert.
+  const gone = await commit({ ...PLAIN, c: "c\n" }, next);
+  expect(await landed(next, two, gone, starts)).toBe("undone");
+  expect(await landed(next, two, await commit({ ...MINE, a: PLAIN.a, c: "c\n" }, next), starts)).toBe("undone");
+  expect(await landed(next, two, await commit({ ...MINE, c: "c\n" }, gone), starts)).toBe("yes");
+}, 60_000);
+
+test("AC-PRG239: an update that merged a revert, also of a part, after a merge commit, a squash, and a fast-forward", async () => {
+  const { head, target } = await merged();
+  const other = await commit(PLAIN, base);
+  const squash = await commit(MINE, other);
+  for (const [merge, left] of [
+    [target, PLAIN],
+    [squash, PLAIN],
+    [head, { a: text("top", "end") }],
+  ] as const) {
+    const whole = merge === head ? { a: text("mine", "end"), b: "b\n" } : MINE;
+    const starts = { [head]: base };
+    expect(await landed(merge, await commit(whole, head, merge), merge, starts)).toBe("yes");
+    // The whole change, the change of a, and the file b.
+    for (const files of [left, { ...whole, a: left.a }, { a: whole.a }]) {
+      const reverted = await commit(files, merge);
+      expect(await landed(reverted, await commit(files, head, reverted), reverted, starts)).toBe("undone");
+    }
+  }
+}, 60_000);
+
+test("AC-PRG239: a second update and more commits keep the revert, and a revert of the revert ends it", async () => {
+  const { head, target } = await merged();
+  const reverted = await commit(PLAIN, target);
+  const update = await commit(PLAIN, head, reverted);
+  const starts = { [head]: base };
+  const next = await commit({ ...PLAIN, c: "c\n" }, reverted);
+  const two = await commit({ ...PLAIN, c: "c\n" }, update, next);
+  expect(await landed(next, two, next, { ...starts, [update]: reverted })).toBe("undone");
+  // Two commits that cancel each other out.
+  const more = await commit(PLAIN, await commit({ ...PLAIN, d: "d\n" }, update));
+  expect(await landed(reverted, more, reverted, starts)).toBe("undone");
+  // Somebody reverts the revert, after and before the update.
+  const back = await commit(MINE, reverted);
+  expect(await landed(reverted, update, back, starts)).toBe("yes");
+  expect(await landed(back, await commit(MINE, head, back), back, starts)).toBe("yes");
+}, 60_000);
+
+test("AC-PRG239: a merge by hand has no record, and it does not move the base commit of the part", async () => {
+  const { head, target } = await merged();
+  expect(await landed(base, await commit(MINE, head, target), target)).toBe("yes");
+  const reverted = await commit(PLAIN, target);
+  const hand = await commit(PLAIN, head, reverted);
+  expect(await landed(base, hand, reverted)).toBe("undone");
+  // An update of the app after it records the old base commit.
+  const next = await commit({ ...PLAIN, c: "c\n" }, reverted);
+  expect(await landed(next, await commit({ ...PLAIN, c: "c\n" }, hand, next), next, { [hand]: base })).toBe("undone");
+  // No source has the start of the branch: the app is not sure.
+  expect(await landed(target, await commit(MINE, head, target), target)).toBe("undone");
+}, 60_000);
+
+test("AC-PRG239: commits that cancel each other out need no PR, before and after an update", async () => {
   const own = await commit({ a: text("top", "end") }, await commit({ a: text("top", "end"), c: "c\n" }, base));
   expect(await landed(base, own, base)).toBe("yes");
-  const next = await commit({ a: text("top", "end 2") }, base);
-  expect(await landed(next, await commit({ a: text("top", "end 2") }, own, next), next)).toBe("yes");
-  // The target got the change as a squash before the update.
-  const squash = await commit({ a: text("mine", "end"), b: "b\n" }, base);
-  expect(await landed(squash, await commit({ a: text("mine", "end"), b: "b\n" }, head, squash), squash)).toBe("yes");
-});
+  const next = await commit(PLAIN, base);
+  expect(await landed(next, await commit(PLAIN, own, next), next, { [own]: base })).toBe("yes");
+  // The update kept the change, and a later commit took it back.
+  const { head } = await merged();
+  const kept = await commit(PLAIN, await commit(MINE, head, next));
+  expect(await landed(next, kept, next, { [head]: base })).toBe("yes");
+}, 60_000);
+
+test("AC-PRG239: the merge of a commit of a colleague is no update", async () => {
+  const { head } = await merged();
+  const theirs = await commit({ a: text("mine", "end"), b: "b\n", d: "d\n" }, head);
+  const tip = await commit({ a: text("mine", "end"), b: "b\n", d: "d\n" }, head, theirs);
+  const other = await commit(PLAIN, base);
+  const target = await commit({ ...MINE, d: "d\n" }, other, tip);
+  expect(await landed(base, tip, target)).toBe("yes");
+  // Somebody reverts the commit of the colleague, then the other one.
+  expect(await landed(base, tip, await commit(MINE, target))).toBe("undone");
+  expect(await landed(base, tip, await commit({ ...PLAIN, d: "d\n" }, target))).toBe("undone");
+}, 60_000);
