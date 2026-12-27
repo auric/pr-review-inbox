@@ -331,7 +331,7 @@ describe("the request of a run (add-repo.md section 4.1)", () => {
   );
 
   test(
-    "when only the added repository changed, the PR click opens a PR in each repository",
+    "when only the added repository changed, the PR click opens a PR in that repository only",
     async () => {
       const s0 = await addedTask({
         alone: true,
@@ -362,7 +362,12 @@ describe("the request of a run (add-repo.md section 4.1)", () => {
       const open = built.prs.map((p) => ({ taskRepo: p.taskRepo, reviewers: [] }));
       expect((await op.openRows(s.db, s.task, s.part().id, { version: built.version, rows: open })).status).toBe(202);
       await op.idle(s.task);
-      expect([s.t().state, s.forges.lib.prs.size, s.forges.app.prs.size]).toEqual(["ready", 1, 1]);
+      // AC-PRG132: Bitbucket takes no PR without a change, so the main repository gets none.
+      expect([s.t().state, s.forges.lib.prs.size, s.forges.app.prs.size]).toEqual(["implementing", 1, 0]);
+      expect(taskDto(s.db, s.t()).prs.map((p) => [p.repo, p.state, p.error])).toEqual([
+        ["lib", "pr_open", null],
+        ["app", "failed", expect.stringContaining("so a new PR would be empty.")],
+      ]);
     },
     SLOW,
   );
