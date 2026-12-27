@@ -364,6 +364,7 @@ import {
   type StatusEntry,
   saveOutside,
   savePatch,
+  saveSubs,
   saveWork,
   setupHash,
   showEdits,
@@ -6055,7 +6056,9 @@ export function createLoop(opts: LoopOptions) {
             log(`Task ${id}: could not remove the worktree of part ${part.ord}: ${noUrl((e as Error).message)}`);
           try {
             const own = outsideRepo(c.wt, new Map(), ["context", ...addedFolders(c.trees)]);
-            await saveOutside(c.wt, patchFile(dataDir, db, id, last), own, sayOn(db, last));
+            const file = patchFile(dataDir, db, id, last);
+            await saveOutside(c.wt, file, own, sayOn(db, last));
+            await saveSubs(c.trees, file, sayOn(db, last));
           } catch (e) {
             stays(e);
             return null;

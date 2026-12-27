@@ -5,6 +5,8 @@
 - Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, lets Claude resolve conflicts, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail.
 - Build a Jira task: files that you put beside the `repo` folder of a task, and a `.git` folder that you made in it, now move to the patches folder. The page names the new place. Before, the app deleted them.
 - Build a Jira task: a link that you put in the place of a folder no longer lets the app change or move the files behind it. It also no longer makes the task commit the delete of that folder.
+- Build a Jira task: `git stash` in a task folder no longer breaks the folder on Windows. Before, git removed its `.git` link.
+- Build a Jira task: "Skip this part" keeps the edits and commits that you made in a submodule folder, and the page names their new place. Before, the app deleted them.
 - Build a Jira task: when the first checkout of a task folder ends early, Continue makes the folder again. Before, Claude worked in a folder with missing files, and the part could not go on.
 - Build a Jira task: "Update from <base>" no longer drops a change of the base branch without a word. When both sides changed an image, or one side deleted or renamed a file, the update stops and names the file. When a text file has only the version of your task, the page says so before you push.
 - Build a Jira task: "Update from <base>" keeps the executable bit of a file that had a conflict, also on Windows.

@@ -5,7 +5,7 @@
 // or check. The run has no Edit and no Write tool, and the app puts back each tracked file that it changed. The outcomes follow the
 // order of section 5.2. The fake CLI writes the files, and bun scripts stand in for the approved commands.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
@@ -72,6 +72,35 @@ function withSetup(s: S) {
       { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
     ]),
   });
+}
+
+// A part whose repair run the end of the app cut.
+async function cutRepair(s: Awaited<ReturnType<typeof setup>>) {
+  const wt = await s.wt();
+  const part = s.part();
+  // The state that startStep leaves when the app stops in a repair run: a running row with its run, its git snapshot, and the store.
+  const now = Date.now();
+  const run = (
+    s.db
+      .query(
+        `INSERT INTO review_run (task, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+        VALUES ($task, 'implement', 'general', '', 'cut-repair', '', '', 'running', $now) RETURNING id`,
+      )
+      .get({ task: s.task, now }) as { id: number }
+  ).id;
+  const step = insertStep(s.db, { task: s.task, part: part.id, kind: "fix", item: "repair", run, attempt: 1 }, now);
+  const snap = await snapGit([wt]);
+  const json = await cutJson(wt, snap, {
+    allow: [],
+    ignored: [...(await ignoredSnapshot(wt))],
+    shell: "unrestricted",
+    dirtyBefore: [],
+  });
+  stopGit(snap);
+  s.db.query("UPDATE task_step SET cut_json = $json WHERE id = $id").run({ id: step, json });
+  const store = repairStore(s.dataDir, s.db, s.task, part.ord);
+  snapRepair(store, step, [{ full: "", wt, id: null }]);
+  return { wt, step, store };
 }
 
 describe("Let Claude find a fix (fix-setup-checks.md part C1)", () => {
@@ -376,30 +405,7 @@ describe("Let Claude find a fix (fix-setup-checks.md part C1)", () => {
       const s = await setup({ mode: "red", seq: { "implement:build": [{ writes: [TEST_FILE, TODO, readme], ticks: TICK }] } });
       await s.build();
       expect(s.blocked()).toMatchObject({ kind: "question", cause: "red_before" });
-      const wt = await s.wt();
-      const part = s.part();
-      // The state that startStep leaves when the app stops in a repair run: a running row with its run, its git snapshot, and the store.
-      const now = Date.now();
-      const run = (
-        s.db
-          .query(
-            `INSERT INTO review_run (task, kind, profile, note, idem_key, source_head, target_head, status, started_at)
-            VALUES ($task, 'implement', 'general', '', 'cut-repair', '', '', 'running', $now) RETURNING id`,
-          )
-          .get({ task: s.task, now }) as { id: number }
-      ).id;
-      const step = insertStep(s.db, { task: s.task, part: part.id, kind: "fix", item: "repair", run, attempt: 1 }, now);
-      const snap = await snapGit([wt]);
-      const json = await cutJson(wt, snap, {
-        allow: [],
-        ignored: [...(await ignoredSnapshot(wt))],
-        shell: "unrestricted",
-        dirtyBefore: [],
-      });
-      stopGit(snap);
-      s.db.query("UPDATE task_step SET cut_json = $json WHERE id = $id").run({ id: step, json });
-      const store = repairStore(s.dataDir, s.db, s.task, part.ord);
-      snapRepair(store, step, [{ full: "", wt, id: null }]);
+      const { wt, step, store } = await cutRepair(s);
       // Bash commands of the run change a clean file, a file of the build, a new file, and an untracked file of the build. Then the app
       // stops, and the next start runs the recovery.
       writeFileSync(join(wt.repo, "sub", "code.ts"), "bash code\n");
@@ -973,3 +979,38 @@ for (const when of ["before", "during"])
     },
     SLOW,
   );
+
+test(
+  "AC-PRG149: a second put-back of a cut repair run keeps the patch of the first one, and the note and the error name each patch",
+  async () => {
+    const s = await setup({ mode: "red" });
+    await s.build();
+    const { wt, step, store } = await cutRepair(s);
+    const again = join(s.root, "store");
+    cpSync(store, again, { recursive: true });
+    const feature = join(wt.repo, "src", "feature.ts");
+    const patches = join(wt.dir, "..", "patches");
+    const recover = () => {
+      s.db.run("UPDATE task SET blocked_json = NULL WHERE id = ?", [s.task]);
+      s.db.run("BEGIN");
+      recoverTasks(s.db, Date.now(), s.dataDir);
+      const row = s.steps().find((x) => x.id === step) as Step;
+      const { notes } = detail(row);
+      // The app ends before the commit of the recovery.
+      s.db.run("ROLLBACK");
+      cpSync(again, store, { recursive: true });
+      return notes.join(" ");
+    };
+    writeFileSync(join(wt.repo, "mine.txt"), "MY EDIT A\n");
+    expect(recover()).toContain(`${step}.repair.patch holds the changes.`);
+    writeFileSync(feature, "MY EDIT B\n");
+    expect(recover()).toContain(`${step}.repair.1.patch, ${step}.repair.patch hold the changes.`);
+    expect(readFileSync(join(patches, `${step}.repair.patch`), "utf8")).toContain("+MY EDIT A");
+    expect(readFileSync(join(patches, `${step}.repair.1.patch`), "utf8")).toContain("+MY EDIT B");
+    // The copy of the file does not come back. The error names the patches.
+    rmSync(feature);
+    for (const x of [store, again]) rmSync(join(x, "files", "0", "src", "feature.ts"));
+    expect(recover()).toMatch(/could not put back the files.*repair\.patch hold the changes\./);
+  },
+  SLOW,
+);

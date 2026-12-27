@@ -18,7 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import type { RunConflict, RunUsage } from "../../shared/dto";
 import type { RunCut, RunErrorKind } from "../../shared/run-log";
@@ -98,7 +98,6 @@ import {
   addedFolders,
   adminOf,
   CARD,
-  type Copy,
   CopyError,
   clearHooks,
   clearNone,
@@ -534,10 +533,17 @@ async function undoPaths(wt: Worktree, problems: readonly PathProblem[], ignored
 }
 
 // The full reset in every repository: saves a patch per changed worktree first, moves the files outside repo/ away, then resets deepest
-// first. Returns the first saved patch. skip: the app files (appFileSet), which the patches leave out. When no other path changed, the
+// first. Returns the first saved patch, and say gets each sentence when its move ends. skip: the app files (appFileSet), which the patches leave out. When no other path changed, the
 // patches keep them, so the step row names a saved patch and not PATCH_LOST. A patch that fails throws before any change (CopyError).
-async function resetAll(trees: readonly RepoTree[], tc: TreeCheck, last: string, patch: string, skip: ReadonlySet<string>): Promise<Copy> {
-  const out: Copy = { patch: null, moved: [] };
+async function resetAll(
+  trees: readonly RepoTree[],
+  tc: TreeCheck,
+  last: string,
+  patch: string,
+  skip: ReadonlySet<string>,
+  say: Say,
+): Promise<string | null> {
+  let saved: string | null = null;
   const lists = tc.parts.map((p) => (p.check?.changed ?? []).filter((x) => !skip.has(under(p.tree.full, x))));
   const none = lists.every((l) => !l.length);
   for (const [k, p] of tc.parts.entries()) {
@@ -545,34 +551,30 @@ async function resetAll(trees: readonly RepoTree[], tc: TreeCheck, last: string,
     const list = resetPaths(p.tree.wt, p.check, none ? p.check.changed : (lists[k] ?? []));
     if (!list.length) continue;
     const c = await saveTree(p.tree.wt, treePatch(patch, p.tree), list);
-    out.patch ??= c.patch;
-    out.moved.push(...c.moved);
+    saved ??= c.patch;
+    c.moved.forEach(say);
   }
   const main = trees.find((x) => x.row.role === "main")?.wt as Worktree;
-  const say = (n: string) => out.moved.push(n);
-  await saveOutside(main, patch, tc.check.outside, say).catch((e) => {
-    throw withCopies(e, out.moved);
-  });
-  out.moved.push(...(await keepLocked(trees, last)));
+  await saveOutside(main, patch, tc.check.outside, say);
+  (await keepLocked(trees, last)).forEach(say);
   if (tc.check.ignored.length) {
-    out.moved.push(
-      await moveWorktree(
-        main,
-        trees.flatMap((t) => t.wt ?? []),
-        patch,
-      ),
+    await moveWorktree(
+      main,
+      trees.flatMap((t) => t.wt ?? []),
+      patch,
+      say,
     );
-    return out;
+    return saved;
   }
   const links = new Map(tc.parts.flatMap((p) => (p.check ? [[p.tree, p.check.links] as const] : [])));
   await resetTrees(trees, last, links, say);
-  return out;
+  return saved;
 }
 
 // Fails a step in every repository (part-session.md section 2.5). Each worktree saves a patch of its problem paths first (<step>.patch
 // for main, <step>-<task_repo id>.patch for the others). Then only those paths go back. A repository with access read or none goes back
 // as a whole. o: the options of the first check, for the second check. A problem that stays takes the full reset with a new patch.
-// skip: the app files that the patch of the full reset leaves out (resetAll).
+// skip: the app files that the patch of the full reset leaves out (resetAll). told: as in undoStep.
 export async function undoTrees(
   trees: readonly RepoTree[],
   tc: TreeCheck,
@@ -580,17 +582,25 @@ export async function undoTrees(
   patch: string,
   o: TreeOptions,
   skip: ReadonlySet<string> = new Set(),
+  told: Say = () => {},
 ): Promise<Undo> {
   let saved: string | null = null;
   const moved: string[] = [];
-  const say = (n: string) => moved.push(n);
-  for (const p of tc.parts) {
-    if (p.none.length) moved.push(...(await saveNone(trees, p.tree, patch)));
-    if (!p.tree.wt || !p.check) continue;
-    const paths = lockedTree(p.tree) ? p.check.changed : patchPaths(p.tree.wt, p.check, p.own);
-    const c = await saveTree(p.tree.wt, treePatch(patch, p.tree), paths, true);
-    saved ??= c.patch;
-    moved.push(...c.moved);
+  const say = (n: string) => {
+    moved.push(n);
+    told(n);
+  };
+  try {
+    for (const p of tc.parts) {
+      if (p.none.length) (await saveNone(trees, p.tree, patch)).forEach(say);
+      if (!p.tree.wt || !p.check) continue;
+      const paths = lockedTree(p.tree) ? p.check.changed : patchPaths(p.tree.wt, p.check, p.own);
+      const c = await saveTree(p.tree.wt, treePatch(patch, p.tree), paths, true);
+      saved ??= c.patch;
+      c.moved.forEach(say);
+    }
+  } catch (e) {
+    throw withCopies(e, moved);
   }
   const more = () => (moved.length ? { moved } : {});
   let again: TreeCheck | null = null;
@@ -602,7 +612,7 @@ export async function undoTrees(
       } else if (lockedTree(t)) {
         if (!p.check?.changed.length && !p.own.length) continue;
         const at = await lockedAt(trees, t, last);
-        moved.push(...(await keepSub(t, at)));
+        (await keepSub(t, at)).forEach(say);
         await resetWorktree(t.wt, at, p.check?.links, say);
       } else await undoPaths(t.wt, p.own, t.row.role === "main" ? (p.check?.ignored ?? []) : [], patch, say);
     }
@@ -614,9 +624,8 @@ export async function undoTrees(
   } catch (e) {
     log(`Could not undo only the problem paths: ${noUrl((e as Error).message)}`);
   }
-  const c = await resetAll(trees, again ?? tc, last, freePatch(patch, trees), skip).catch(sayUndone(saved, moved));
-  moved.push(...c.moved);
-  return { saved, full: true, reset: c.patch, left: again?.check.problems ?? [], ...more() };
+  const reset = await resetAll(trees, again ?? tc, last, freePatch(patch, trees), skip, say).catch(sayUndone(saved, moved));
+  return { saved, full: true, reset, left: again?.check.problems ?? [], ...more() };
 }
 
 const lockedText = (p: PathProblem) =>
@@ -624,25 +633,27 @@ const lockedText = (p: PathProblem) =>
 
 // The full reset: saves the patch first, moves the files outside repo/ away, removes the links, then resets to last (spec.md section 6.8).
 // A changed ignored file has no copy to restore, so the worktree folder moves to the patches folder. The next step makes it again from the branch, with its setup.
-// skip: as in resetAll. A patch that fails throws before any change (CopyError).
-async function resetStep(wt: Worktree, last: string, check: PathCheck, patch: string, skip: ReadonlySet<string>): Promise<Copy> {
+// skip, say: as in resetAll. A patch that fails throws before any change (CopyError).
+async function resetStep(
+  wt: Worktree,
+  last: string,
+  check: PathCheck,
+  patch: string,
+  skip: ReadonlySet<string>,
+  say: Say,
+): Promise<string | null> {
   const list = check.changed.filter((p) => !skip.has(p));
-  const saved = await saveTree(wt, patch, resetPaths(wt, check, list.length ? list : check.changed));
-  const say = (n: string) => saved.moved.push(n);
-  await saveOutside(wt, patch, check.outside, say).catch((e) => {
-    throw withCopies(e, saved.moved);
-  });
-  if (check.ignored.length) {
-    saved.moved.push(await moveWorktree(wt, [wt], patch));
-    return saved;
-  }
-  await resetWorktree(wt, last, check.links, say);
-  return saved;
+  const c = await saveTree(wt, patch, resetPaths(wt, check, list.length ? list : check.changed));
+  c.moved.forEach(say);
+  await saveOutside(wt, patch, check.outside, say);
+  if (check.ignored.length) await moveWorktree(wt, [wt], patch, say);
+  else await resetWorktree(wt, last, check.links, say);
+  return c.patch;
 }
 
 // Fails a step (part-session.md section 2.5): saves a patch of the problem paths, undoes only them, and runs the path check again with
 // o, the options of the first check. A problem that stays takes the full reset with a new patch of the rest of the work. skip: as in
-// undoTrees.
+// undoTrees. told: gets each sentence of Undo.moved when its move ends, because the app can end before the caller writes the result.
 export async function undoStep(
   wt: Worktree,
   last: string,
@@ -650,21 +661,26 @@ export async function undoStep(
   patch: string,
   o: CheckOptions,
   skip: ReadonlySet<string> = new Set(),
+  told: Say = () => {},
 ): Promise<Undo> {
   const { patch: saved, moved } = await saveTree(wt, patch, patchPaths(wt, check, check.problems), true);
+  moved.forEach(told);
+  const say = (n: string) => {
+    moved.push(n);
+    told(n);
+  };
   const more = () => (moved.length ? { moved } : {});
   let again: PathCheck | null = null;
   try {
-    await undoPaths(wt, check.problems, check.ignored, patch, (n) => moved.push(n));
+    await undoPaths(wt, check.problems, check.ignored, patch, say);
     again = await pathCheck(wt, { ...o, ignored: withoutUndone(o.ignored, check) });
     if (!again.problems.length && (o.only === undefined || !again.changed.length))
       return { saved, full: false, reset: null, left: [], ...more() };
   } catch (e) {
     log(`Could not undo only the problem paths: ${noUrl((e as Error).message)}`);
   }
-  const c = await resetStep(wt, last, again ?? check, freePatch(patch), skip).catch(sayUndone(saved, moved));
-  moved.push(...c.moved);
-  return { saved, full: true, reset: c.patch, left: again?.problems ?? [], ...more() };
+  const reset = await resetStep(wt, last, again ?? check, freePatch(patch), skip, say).catch(sayUndone(saved, moved));
+  return { saved, full: true, reset, left: again?.problems ?? [], ...more() };
 }
 
 // ---------- The snapshot of a run (part-session.md sections 2.5 and 9.5) ----------
@@ -2097,7 +2113,8 @@ function removeUnderSync(root: string, path: string) {
 // Puts back each file that the repair run changed, apart from the command-made set (made), after a patch of the changes per repository
 // in file. A tracked file that was clean goes back to HEAD, and a new untracked file goes. A file that was changed or untracked before
 // gets its bytes and mode from the store, so the work of the part stays. It blocks, so the restart recovery can call it. Returns the
-// note, or null when the run changed no such file.
+// note, or null when the run changed no such file. An app end during the put-back runs it again: the files that are already back are not in
+// the new patch, so the patches of the first try stay, and the note and the error name each one (spec.md AC-PRG149).
 function putBack(store: string, snap: RepairSnap, trees: readonly BackTree[], made: ReadonlySet<string>, file: string): string | null {
   const back: { n: number; path: string; key: string; was: RepairSnap["files"][number] | undefined; untracked: boolean }[] = [];
   trees.forEach((t, n) => {
@@ -2121,43 +2138,48 @@ function putBack(store: string, snap: RepairSnap, trees: readonly BackTree[], ma
     }
   });
   if (!back.length) return null;
-  const saved: string[] = [];
   trees.forEach((t, n) => {
     const paths = back.filter((b) => b.n === n).map((b) => b.path);
-    if (!t.wt || !paths.length) return;
-    const f = savePatchSync(t.wt, t.id === null ? file : file.replace(/\.patch$/, `-${t.id}.patch`), paths);
-    if (f) saved.push(basename(f));
+    if (t.wt && paths.length) savePatchSync(t.wt, freePatch(t.id === null ? file : file.replace(/\.patch$/, `-${t.id}.patch`)), paths);
   });
+  const stem = basename(file, ".patch");
+  const saved = existsSync(dirname(file)) ? readdirSync(dirname(file)).filter((n) => n.startsWith(stem) && n.endsWith(".patch")) : [];
+  const holds = saved.length ? [`${saved.sort().join(", ")} ${saved.length > 1 ? "hold" : "holds"} the changes.`] : [];
   const links: string[] = [];
-  trees.forEach((t, n) => {
-    const wt = t.wt;
-    if (!wt) return;
-    const head: string[] = [];
-    const mine = back.filter((x) => x.n === n);
-    dropLinksSync(wt, [...new Set(mine.flatMap((b) => linksOn(wt.repo, b.path)[0] ?? []))], (s) => links.push(s));
-    for (const b of mine) {
-      if (!b.was && !b.untracked) {
-        head.push(b.path);
-        continue;
+  const put = () =>
+    trees.forEach((t, n) => {
+      const wt = t.wt;
+      if (!wt) return;
+      const head: string[] = [];
+      const mine = back.filter((x) => x.n === n);
+      dropLinksSync(wt, [...new Set(mine.flatMap((b) => linksOn(wt.repo, b.path)[0] ?? []))], (s) => links.push(s));
+      for (const b of mine) {
+        if (!b.was && !b.untracked) {
+          head.push(b.path);
+          continue;
+        }
+        removeUnderSync(wt.repo, b.path);
+        if (b.was && !b.was.gone) {
+          const p = join(wt.repo, ...b.path.split("/"));
+          mkdirSync(join(p, ".."), { recursive: true });
+          copyFileSync(storeFile(store, n, b.path), p);
+          chmodSync(p, b.was.mode & 0o777);
+        }
       }
-      removeUnderSync(wt.repo, b.path);
-      if (b.was && !b.was.gone) {
-        const p = join(wt.repo, ...b.path.split("/"));
-        mkdirSync(join(p, ".."), { recursive: true });
-        copyFileSync(storeFile(store, n, b.path), p);
-        chmodSync(p, b.was.mode & 0o777);
-      }
-    }
-    if (!head.length) return;
-    const list = join(store, `head-${n}`);
-    writeFileSync(list, `${head.join("\0")}\0`);
-    wtGitSync(wt, ["checkout", "-q", "HEAD", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
-    wtGitSync(wt, ["sparse-checkout", "reapply"]);
-  });
+      if (!head.length) return;
+      const list = join(store, `head-${n}`);
+      writeFileSync(list, `${head.join("\0")}\0`);
+      wtGitSync(wt, ["checkout", "-q", "HEAD", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
+      wtGitSync(wt, ["sparse-checkout", "reapply"]);
+    });
+  try {
+    put();
+  } catch (e) {
+    throw new Error([noUrl((e as Error).message).replace(/\.?$/, "."), ...holds, ...links].join(" "));
+  }
   const keys = back.map((b) => b.key).sort();
   const files = keys.length === 1 ? "1 file" : `${keys.length} files`;
-  const patches = saved.length ? [`${saved.join(", ")} holds the changes.`] : [];
-  return [`The app put back ${files} that the run changed: ${listOf(keys)}.`, ...patches, ...links].join(" ");
+  return [`The app put back ${files} that the run changed: ${listOf(keys)}.`, ...holds, ...links].join(" ");
 }
 
 // The patch of the files that a repair run changed, beside the patch files of the steps.
@@ -2356,9 +2378,19 @@ export async function startStep(i: StepInput): Promise<StepStart> {
     }),
     after: async (o, early, servers, gaps) => {
       runOut = o;
+      // spec.md AC-PRG150: finish() writes the notes again, and it takes each sentence of aside once.
+      const told = (n: string) => {
+        if (!step) return;
+        const d = stepDetailOf(db, step);
+        patchStep(db, step, { notes: [...d.notes, n], aside: [...d.aside, n] });
+      };
       // The git state goes back before any other git call of the app reads the cache.
       try {
-        if (snap) moved = await checkGit(snap, { task: i.task, refs: backups }, (n) => gits.push(n));
+        if (snap)
+          moved = await checkGit(snap, { task: i.task, refs: backups }, (n) => {
+            gits.push(n);
+            told(n);
+          });
       } catch (err) {
         broken = `The app could not restore the git state after the step: ${noUrl((err as Error).message)}`;
       }
@@ -2412,10 +2444,10 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             const tc = await treeCheck(trees, o);
             check = tc.check;
             locked = tc.locked;
-            if (check.problems.length) undo = await undoTrees(trees, tc, last, file, o, appFileSet(db, i.part.id, wt, written));
+            if (check.problems.length) undo = await undoTrees(trees, tc, last, file, o, appFileSet(db, i.part.id, wt, written), told);
           } else {
             check = await pathCheck(wt, o);
-            if (check.problems.length) undo = await undoStep(wt, last, check, file, o, appFileSet(db, i.part.id, wt, written));
+            if (check.problems.length) undo = await undoStep(wt, last, check, file, o, appFileSet(db, i.part.id, wt, written), told);
           }
         } catch (err) {
           broken = err instanceof CopyError ? err.message : `The app could not check the changed files: ${noUrl((err as Error).message)}`;
@@ -2428,6 +2460,10 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       const problems = check?.problems ?? [];
       const undone = problems.length > 0 || moved.length > 0;
       const full = undo?.full === true;
+      // spec.md sections 6.18.1 and 6.18.4: a failed or cancelled instruct or resolve step goes back to the loop, which restores the
+      // earlier reason or aborts the update. part-session.md section 9.3.4 (Q-SM1): the loop gives a failed or cut run of the other
+      // kinds its reason. Only a worktree that the app could not check stops the task.
+      const soft = i.mode === "instruct" || i.mode === "resolve";
       const result = undone || broken ? null : ((e.result?.task as ImplementResult | undefined) ?? null);
       const ran = !broken && (e.status === "completed" || e.status === "incomplete");
       const state: StepState = undone || broken ? "failed" : ran ? "ok" : e.status === "cancelled" ? "cancelled" : "failed";
@@ -2461,7 +2497,10 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             // fix-setup-checks.md section 5.4: only a repair run can propose a command change.
             ...(result?.commandChange.length && !i.repair ? [COMMAND_DROPPED] : []),
           ],
-          aside: [...stepDetailOf(d, step).aside, ...gits, ...(undo?.moved ?? [])],
+          // The reason of a stop names the copies of a failed undo itself (CopyError).
+          aside: [...new Set([...stepDetailOf(d, step).aside, ...gits, ...(undo?.moved ?? [])])].filter(
+            (n) => soft || !broken?.includes(n),
+          ),
           summary: result?.summary ?? null,
           needsBase: result?.needsBase && !look ? { reason: result.needsBaseReason } : null,
           written,
@@ -2499,10 +2538,6 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         const sum = addUsage(prev?.usage_json ? (JSON.parse(prev.usage_json) as RunUsage) : null, usage);
         d.query(STEP_SQL.setUsage).run({ id: i.part.id, usage: JSON.stringify(sum), now: now() });
       }
-      // spec.md sections 6.18.1 and 6.18.4: a failed or cancelled instruct or resolve step goes back to the loop, which restores the
-      // earlier reason or aborts the update. part-session.md section 9.3.4 (Q-SM1): the loop gives a failed or cut run of the other
-      // kinds its reason. Only a worktree that the app could not check stops the task.
-      const soft = i.mode === "instruct" || i.mode === "resolve";
       const cur = taskRow(d, i.task);
       if (cur && undone && !broken && !i.resolveCheck && !look) {
         const text = moved.length

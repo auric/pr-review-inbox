@@ -18,7 +18,6 @@ import {
   rmdirSync,
   rmSync,
   statSync,
-  symlinkSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -32,7 +31,18 @@ import { dbStem } from "../context/attachments";
 import { log } from "../log";
 import { removePath, removePathSync } from "../remove";
 import { GitError, git, gitEnv, gitFailed, worktreeConfig } from "../review/git";
-import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
+import {
+  type BranchRemote,
+  cachePath,
+  gitSetup,
+  guardGitLink,
+  locked,
+  longPath,
+  makeGitLink,
+  noUrl,
+  pruneWorktrees,
+  WorkspaceError,
+} from "../review/workspace";
 import { changedPaths, inTheWay, moveText, others, settleMoves } from "./move";
 import { ADDED_ROOT, fullPath, replaced, sourceOf, type TaskRepoRow } from "./repos";
 
@@ -303,12 +313,10 @@ export function gitFileOk(wt: Pick<Worktree, "repo" | "admin">) {
 export async function restoreGitLink(wt: Worktree, say: Say = log) {
   const links = linksOn(wt.dir, relative(wt.dir, wt.repo).replaceAll("\\", "/"));
   for (const l of links) if (statOf(join(wt.dir, l))) dropLink(wt.dir, l, say);
-  const p = join(wt.repo, ".git");
   await dropGit(wt, say);
   // A step can delete the folder of a submodule worktree.
   mkdirSync(wt.repo, { recursive: true });
-  // Node fs.symlink: the type applies on Windows only. A junction needs no privilege and holds an absolute target.
-  symlinkSync(wt.admin, p, "junction");
+  makeGitLink(wt.admin, join(wt.repo, ".git"));
   if (!links.length) return;
   await wtGit(wt, ["checkout-index", "-q", "-a"]);
   await wtGit(wt, ["sparse-checkout", "reapply"]);
@@ -321,7 +329,7 @@ export async function dropGit(wt: Worktree, say: Say) {
   const st = statOf(p);
   if (!st) return;
   if (!st.isDirectory()) return rm(p, { force: true });
-  const to = join(filesOf(freePatch(join(dirname(wt.dir), "patches", `${basename(wt.dir)}.patch`))), ".git");
+  const to = join(partFiles(wt), ".git");
   await moveAside(p, to).catch((e) => {
     throw copyFailed(e, wt.repo);
   });
@@ -389,6 +397,8 @@ async function linkGitFolder(wt: Worktree, say: Say) {
   mkdirSync(hooksDir(wt), { recursive: true });
   // GitPython is_git_dir accepts repo/.git only with an objects folder. git ignores it, because objects is a common path.
   mkdirSync(join(wt.admin, "objects"), { recursive: true });
+  // A link of an older version is not read-only.
+  if (gitLinkOk(wt)) guardGitLink(join(wt.repo, ".git"));
   // The link comes last, so a right link means that an open wrote the config before it. A Claude step cannot keep a change of
   // config.worktree: gitstate.ts puts the file back. This skips one git spawn per open.
   if (gitLinkOk(wt) && existsSync(join(wt.admin, "config.worktree"))) return;
@@ -519,6 +529,9 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
         noteCopy(i, notes, aside);
       }
     }
+    // The prune below deletes this git data.
+    const old = adminOf(cache, repo);
+    if (old) await keepModules({ dir, repo, context, admin: old, cache, branch, env }, note);
     // A .git that is a real folder is a repository of the user.
     if (dirsIn(repo).some((n) => n !== ".git" || !!statOf(join(repo, n))?.isDirectory())) {
       const to = filesOf(freePatch(patch));
@@ -530,7 +543,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
       note(`The app could not use the git data of the folder ${repo}. It moved the files to ${basename(to)} in the patches folder.`);
     }
     await removePath(repo);
-    await c(["worktree", "prune"]);
+    await pruneWorktrees(cache, env);
     await c(["worktree", "add", "--no-checkout", ...(i.detach ? ["--detach", repo, i.base] : [repo, branch])]);
     const admin = adminOf(cache, repo);
     if (!admin) throw new WorkspaceError("git made no worktree entry for the task folder.");
@@ -871,6 +884,8 @@ export function copyFailed(e: unknown, repo: string): CopyError {
 export const treePatch = (file: string, t: RepoTree) => (t.row.role === "main" ? file : file.replace(/\.patch$/, `-${t.row.id}.patch`));
 // No patch can hold a nested repository, so it moves to this folder beside the patch.
 const filesOf = (patch: string) => patch.replace(/\.patch$/, ".files");
+// The first free folder for what an open or a reset moves out of the part, with no step.
+const partFiles = (wt: Pick<Worktree, "dir">) => filesOf(freePatch(join(dirname(wt.dir), "patches", `${basename(wt.dir)}.patch`)));
 // The first free name: <step>.patch, then <step>.1.patch, and so on. No copy replaces another one.
 export function freePatch(first: string, trees: readonly RepoTree[] = []) {
   const taken = (f: string) => [f, ...trees.map((t) => treePatch(f, t))].some((p) => existsSync(p) || existsSync(filesOf(p)));
@@ -898,6 +913,11 @@ async function moveAside(from: string, to: string) {
   await removePath(from, {}, (p) => rename(p, to));
 }
 
+const moveFailed = (e: unknown, from: string) =>
+  new CopyError(
+    `The app could not move "${from}" to the patches folder, so it did not delete it. Close each program that uses it, or move it to another place, then try again. ${noUrl((e as Error).message)}`,
+  );
+
 // spec.md AC-PRG141: moves these paths of the part folder outside repo/ to the folder of the copy patch. The app cannot tell who made
 // them. A rename keeps a large folder fast. A path that does not move stops the call, and nothing is deleted.
 export async function saveOutside(wt: Worktree, patch: string, paths: readonly string[], say: Say) {
@@ -908,9 +928,7 @@ export async function saveOutside(wt: Worktree, patch: string, paths: readonly s
       const from = join(wt.dir, ...p.split("/").filter(Boolean));
       if (!statOf(from)) continue;
       await moveAside(from, join(to, relative(wt.dir, from))).catch((e) => {
-        throw new CopyError(
-          `The app could not move "${from}" to the patches folder, so it did not delete it. Close each program that uses it, or move it to another place, then try again. ${noUrl((e as Error).message)}`,
-        );
+        throw moveFailed(e, from);
       });
       did.push(p);
     }
@@ -1031,6 +1049,7 @@ export async function saveTree(wt: Worktree, file: string, paths: string[], only
     );
     if (gone.length) moved.push(`No patch holds the delete of ${listOf(gone)}, ${tooLargeText(gone)}.`);
     for (const p of paths.filter((x) => x.endsWith("/") && !linksOn(wt.repo, x).length)) {
+      await ownSubs(wt, p);
       await moveAside(join(wt.repo, p), join(filesOf(file), p));
       moved.push(`The app moved ${p} to ${basename(filesOf(file))} in the patches folder, because it is a git repository of its own.`);
     }
@@ -1062,10 +1081,118 @@ export async function saveNone(trees: readonly RepoTree[], t: RepoTree, file: st
   if (up && linksOn(up.repo, posix.dirname(t.row.path ?? "")).length) await dropLinks(up, (n) => notes.push(n));
   if (!statOf(p) || linkTo(trees, t)) return notes;
   const to = filesOf(treePatch(file, t));
-  await moveAside(p, to).catch((e) => {
+  try {
+    if (up) await ownSubs(up, t.row.path ?? "");
+    await moveAside(p, to);
+  } catch (e) {
     throw copyFailed(e, p);
-  });
+  }
   return [...notes, `The app moved the files of ${t.full} to ${basename(to)} in the patches folder.`];
+}
+
+// ---------- Submodules that the user checked out (spec.md AC-PRG148) ----------
+
+// `git submodule update` in a worktree keeps each submodule repository in <admin>/modules/<name>. The .git file of the submodule folder and
+// core.worktree name each other with relative paths, so a move of one side breaks both. Prune deletes <admin> with these commits.
+// Returns the names under root. A name can have slashes.
+function subRepos(root: string, sub = ""): string[] {
+  return dirsIn(join(root, sub)).flatMap((n) => {
+    const p = join(sub, n);
+    if (!statOf(join(root, p))?.isDirectory()) return [];
+    return existsSync(join(root, p, "HEAD")) ? [p] : subRepos(root, p);
+  });
+}
+const subConfig = (wt: Worktree, gitDir: string, ...args: string[]) =>
+  git(["config", "--file", join(gitDir, "config"), ...args], { env: wt.env });
+// The folder of a submodule repository, or null. was: the place of gitDir when git wrote core.worktree.
+async function subFolder(wt: Worktree, gitDir: string, was = gitDir): Promise<string | null> {
+  const at = (await subConfig(wt, gitDir, "--get", "core.worktree").catch(() => "")).trim();
+  return at ? resolve(was, at) : null;
+}
+
+// Moves the repository of each submodule of wt into the .git of its folder, as in a clone. The folder can then move. only: this submodule.
+async function ownSubs(wt: Worktree, only?: string) {
+  const root = join(longPath(wt.admin), "modules");
+  for (const n of subRepos(root)) {
+    const from = join(root, n);
+    const dir = await subFolder(wt, from);
+    if (!dir || !inside(wt.repo, dir) || (only !== undefined && norm(dir) !== norm(join(wt.repo, only)))) continue;
+    const file = join(dir, ".git");
+    if (!statOf(file)?.isFile()) continue;
+    const text = readFileSync(file, "utf8");
+    if (norm(resolve(dir, text.replace(/^gitdir: /, "").trim())) !== norm(from)) continue;
+    await rm(file);
+    await moveAside(from, file).catch((e) => {
+      writeFileSync(file, text);
+      throw e;
+    });
+    await subConfig(wt, file, "--unset", "core.worktree");
+    await relinkSubs(wt, file, from, dir);
+  }
+}
+
+// The repositories of the submodules in a submodule, after gitDir moved from was. dir: the folders under it get the new paths.
+async function relinkSubs(wt: Worktree, gitDir: string, was: string, dir: string | null) {
+  const slash = (p: string) => p.replaceAll("\\", "/");
+  for (const n of subRepos(join(gitDir, "modules"))) {
+    const [now, old] = [join(gitDir, "modules", n), join(was, "modules", n)];
+    const at = await subFolder(wt, now, old);
+    if (dir && at && inside(dir, at) && statOf(join(at, ".git"))?.isFile()) {
+      writeFileSync(join(at, ".git"), `gitdir: ${slash(relative(at, now))}\n`);
+      await subConfig(wt, now, "core.worktree", slash(relative(now, at)));
+    } else if (at) await subConfig(wt, now, "--unset", "core.worktree");
+    await relinkSubs(wt, now, old, dir);
+  }
+}
+
+// Call it before the git data of wt goes. A submodule repository without its folder moves to the patches folder. git refuses to run there
+// while core.worktree names a folder that is gone.
+export async function keepModules(wt: Worktree, say: Say) {
+  const root = join(longPath(wt.admin), "modules");
+  if (!statOf(root)) return;
+  try {
+    await ownSubs(wt);
+    const names = subRepos(root);
+    if (!names.length) return;
+    const to = join(partFiles(wt), "modules");
+    await moveAside(root, to);
+    for (const n of names) if (await subFolder(wt, join(to, n))) await subConfig(wt, join(to, n), "--unset", "core.worktree");
+    for (const n of names) await relinkSubs(wt, join(to, n), join(root, n), null);
+    const list = names.map((n) => n.replaceAll("\\", "/"));
+    say(
+      `The app moved the git data of the submodule ${listOf(list)} to the folder "${to}". Your commits are in it, and git --git-dir="${to}/${list[0]}" log --all shows them.`,
+    );
+  } catch (e) {
+    throw copyFailed(e, wt.repo);
+  }
+}
+
+// spec.md AC-PRG148: before a part folder goes, moves each submodule folder with files that is no worktree of the app, and the git data that
+// keepModules moves. patch: the name of the copy.
+export async function saveSubs(trees: readonly RepoTree[], patch: string, say: Say) {
+  const own = new Set(trees.flatMap((t) => (t.wt ? [norm(t.wt.repo)] : [])));
+  for (const t of trees) {
+    const wt = t.wt;
+    if (!wt) continue;
+    await keepModules(wt, say);
+    const to = filesOf(freePatch(treePatch(patch, t)));
+    const did: string[] = [];
+    try {
+      for (const r of await indexRows(wt)) {
+        const from = join(wt.repo, ...r.path.split("/"));
+        if (r.mode !== "160000" || own.has(norm(from)) || linksOn(wt.repo, r.path).length || !dirsIn(from).length) continue;
+        await moveAside(from, join(to, r.path)).catch((e) => {
+          throw moveFailed(e, from);
+        });
+        did.push(r.path);
+      }
+    } finally {
+      if (did.length)
+        say(
+          `The app moved the submodule ${listOf(did)} from the folder "${wt.repo}" to the folder "${to}". Commits that you made in it moved too.`,
+        );
+    }
+  }
 }
 
 // Saves the work of every repository of a part before a reset (spec.md section 6.16.6): a patch per changed worktree under one free name.
@@ -1299,8 +1426,10 @@ const subOf = (wt: Worktree, p: string): Worktree => {
 async function dropSub(wt: Worktree, p: string, say: Say) {
   const sub = subOf(wt, p);
   if (!statOf(sub.repo)?.isDirectory()) return;
+  if (isTree(wt, p)) await keepModules(sub, say);
   if (!(await holdsWork(sub))) return removePath(sub.repo);
-  const to = filesOf(freePatch(join(dirname(wt.dir), "patches", `${basename(wt.dir)}.patch`)));
+  await ownSubs(wt, p);
+  const to = partFiles(wt);
   if (isTree(wt, p)) await rm(sub.admin, { force: true });
   await moveAside(sub.repo, join(to, p));
   say(`The app moved ${p.replace(/\/$/, "")} to ${basename(to)} in the patches folder, because it has files that no commit holds.`);
@@ -1388,19 +1517,22 @@ export async function restorePaths(wt: Worktree, paths: readonly string[], say: 
 // Deletes the part folder and its worktree entry. The branch stays in the cache.
 export async function removeWorktree(wt: Worktree) {
   await removePath(wt.dir);
-  await locked(wt.cache, () => git([`--git-dir=${wt.cache}`, "worktree", "prune"], { env: wt.env }));
+  await locked(wt.cache, () => pruneWorktrees(wt.cache, wt.env));
 }
 
 // removeWorktree, but the part folder moves to the patches folder with the ignored files that no patch holds. trees: the worktrees in it,
-// whose git links would show the git data of the next worktrees. Returns the sentence for the step.
-export async function moveWorktree(wt: Worktree, trees: readonly Worktree[], patch: string): Promise<string> {
+// whose git links would show the git data of the next worktrees.
+export async function moveWorktree(wt: Worktree, trees: readonly Worktree[], patch: string, say: Say) {
+  for (const t of trees) await keepModules(t, say);
   const to = filesOf(freePatch(patch));
   for (const t of trees) if (linksOn(t.repo, ".git").length) await rm(join(t.repo, ".git"), { force: true });
   await moveAside(wt.dir, to).catch((e) => {
     throw copyFailed(e, wt.dir);
   });
+  say(
+    `The app moved the folder ${basename(wt.dir)} to ${basename(to)} in the patches folder, because a file that git ignores changed. The app makes the folder again.`,
+  );
   await removeWorktree(wt);
-  return `The app moved the folder ${basename(wt.dir)} to ${basename(to)} in the patches folder, because a file that git ignores changed. The app makes the folder again.`;
 }
 
 // ---------- Several repositories (spec.md sections 6.16.5 and 6.16.6) ----------

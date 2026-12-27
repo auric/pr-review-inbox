@@ -11,6 +11,7 @@ import { z } from "zod";
 import { log } from "../log";
 import { removePathSync } from "../remove";
 import { CACHE_FILES, cacheState, exclusive, gitRaw, otherWatches, record, watchCache, worktreeNames } from "../review/git";
+import { makeGitLink } from "../review/workspace";
 import { dropGit, gitSync, headOf, hooksDir, type Say, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
 
 // The files of the git folder of a worktree that git reads, besides the index and SEQUENCER.
@@ -93,7 +94,7 @@ function putLink(path: string, bytes: Buffer | null) {
   if (!text?.startsWith(LINK)) return put(path, bytes);
   removePathSync(path);
   mkdirSync(dirname(path), { recursive: true });
-  symlinkSync(text.slice(LINK.length), path, "junction");
+  makeGitLink(text.slice(LINK.length), path);
 }
 
 const readOf = (f: Omit<FileSnap, "bytes">) => (f.link ? readLink(f.path) : f.tree ? readTree(f.path) : read(f.path));

@@ -3,7 +3,18 @@
 
 // The sanitized, pinned work folder of one review run (plan v3 WP6). The layout matches claude.ts:
 // <dataDir>/runs/<id>/work/{repo,context} is the CLI cwd, <dataDir>/runs/<id>/app holds the app files.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { cp, lstat, readdir, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { indentBlock, oneLine } from "../../shared/consult";
@@ -748,9 +759,45 @@ async function addNested(
   for (const b of beside) await sanitize(b.at, b.links);
 }
 
+// docs/plans/review-v2/spec.md AC-PRG147: git stash ends with rmdir(".git") (dir.c remove_path). compat/mingw.c mingw_rmdir takes a
+// junction for a folder and removes it, except when it is read-only. The attribute is on the junction, not on its target. On POSIX rmdir
+// refuses a symbolic link, and chmod would follow it.
+export function guardGitLink(link: string) {
+  if (process.platform === "win32") chmodSync(link, 0o444);
+}
+
+// Makes the link repo/.git. Node fs.symlink: the type applies on Windows only. A junction needs no privilege and holds an absolute target.
+export function makeGitLink(admin: string, link: string) {
+  symlinkSync(admin, link, "junction");
+  guardGitLink(link);
+}
+
+// git-worktree(1): prune deletes the git data of each worktree with no .git. So the link of a part comes back first when its folder
+// still holds files. hooks: only the worktree of a part has this folder (tasks/worktree.ts linkGitFolder). Without the link, prune does not run.
+export async function pruneWorktrees(cache: string, env: Record<string, string>) {
+  const root = join(cache, "worktrees");
+  for (const n of existsSync(root) ? readdirSync(root) : []) {
+    const admin = join(root, n);
+    const file = join(admin, "gitdir");
+    if (!existsSync(join(admin, "hooks")) || !existsSync(file)) continue;
+    const link = resolve(readFileSync(file, "utf8").trim());
+    const repo = dirname(link);
+    if (lstatSync(link, { throwIfNoEntry: false }) || !lstatSync(repo, { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (!readdirSync(repo).length) continue;
+    try {
+      makeGitLink(admin, link);
+      log(`The .git link of ${repo} was gone. The app made it again.`);
+    } catch (e) {
+      log(`Could not make the .git link of ${repo} again: ${noUrl((e as Error).message)}`);
+      return;
+    }
+  }
+  await git([`--git-dir=${cache}`, "worktree", "prune"], { env });
+}
+
 // Prunes the worktree entries of each cache once.
 async function pruneCaches(caches: string[], env: Record<string, string>) {
-  for (const c of new Set(caches)) await locked(c, () => git([`--git-dir=${c}`, "worktree", "prune"], { env }));
+  for (const c of new Set(caches)) await locked(c, () => pruneWorktrees(c, env));
 }
 
 // The run folder of a task run at the commit at.sourceHead of the cache: a sanitized detached worktree and the context files, in the
@@ -851,6 +898,5 @@ export async function pruneWorkspaces(dataDir: string) {
   for (const project of readdirSync(dir, { withFileTypes: true }))
     if (project.isDirectory())
       for (const c of readdirSync(join(dir, project.name)))
-        if (c.endsWith(".git") && existsSync(join(dir, project.name, c, "HEAD")))
-          await git([`--git-dir=${join(dir, project.name, c)}`, "worktree", "prune"], { env });
+        if (c.endsWith(".git") && existsSync(join(dir, project.name, c, "HEAD"))) await pruneWorktrees(join(dir, project.name, c), env);
 }

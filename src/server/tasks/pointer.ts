@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PointerLeave } from "../../shared/dto";
+import { removePath } from "../remove";
 import { git } from "../review/git";
 import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
 import { listOf, madeSet, patchStep, recordGo, repoLabel, stepDetailOf, unrecorded } from "./implement";
@@ -20,6 +21,7 @@ import {
   freePatch,
   gitlinkAt,
   headOf,
+  keepModules,
   keepSub,
   madeNote,
   openRepoTrees,
@@ -293,12 +295,18 @@ export async function commitGitlink(i: {
       // and it stops the move of the parent.
       for (const { t: x, from, to } of moving.toReversed()) {
         if (to) continue;
+        await keepModules(x.wt, (n) => {
+          i.notes.push(n);
+          patchStep(i.db, i.step, { aside: [...stepDetailOf(i.db, i.step).aside, n] });
+        });
         await wtGit(x.wt, ["read-tree", "-m", "-u", from, await emptyTree(x.wt)]).catch((e) => {
           throw new Error(moveText(e, x.full, x.wt.repo));
         });
-        await removeUnder(x.wt.repo, ".git");
-        // openWorktree finds an entry by its folder, also without the link.
-        await locked(x.wt.cache, () => wtGit(x.wt, ["worktree", "prune"]));
+        // openWorktree finds an entry by its folder, also without the link. A prune would make the link again while files stay in the folder.
+        await locked(x.wt.cache, async () => {
+          await removeUnder(x.wt.repo, ".git");
+          await removePath(x.wt.admin);
+        });
       }
     });
     if (!moved) return { error: `${part.branch} of ${path} changed after the check. Try again.` };

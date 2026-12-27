@@ -4,13 +4,36 @@
 // docs/plans/review-v2/spec.md section 6.18.4, Copy: the files of the user that "Update from <base>" and its Undo move or would replace.
 // Temp bare remotes, the fake CLI, and a bun script as the test command. The update pushes nothing.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { pruneWorktrees } from "../../src/server/review/workspace";
 import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { insertStep, pathCheck, treeCheck, undoStep, undoTrees } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { commitStep, gitlinkAt, resetWorktree, saveOutside, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import {
+  commitStep,
+  gitlinkAt,
+  moveWorktree,
+  openWorktree,
+  resetWorktree,
+  saveNone,
+  saveOutside,
+  status,
+  type Worktree,
+  wtGit,
+} from "../../src/server/tasks/worktree";
 import { patchText, sendOf, shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
 import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
@@ -606,7 +629,7 @@ const gitAt = (dir: string, ...args: string[]) => {
     ["git", "-C", dir, "-c", "core.autocrlf=false", "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...args],
     { timeout: 30_000 },
   );
-  expect([args[0], p.exitCode, p.stderr.toString()]).toEqual([args[0], 0, ""]);
+  expect([args[0], p.exitCode, p.exitCode ? p.stderr.toString() : ""]).toEqual([args[0], 0, ""]);
   return p.stdout.toString().trim();
 };
 const patchesOf = (w: Worktree) => join(w.dir, "..", "patches");
@@ -763,6 +786,188 @@ test(
     expect(readdirSync(join(w.repo, "src"))).toEqual(names);
     expect(readFileSync(join(own, "app.ts"), "utf8")).toBe("my edit\n");
     expect(u.moved?.join(" ")).toContain("The app removed the link src from the folder ");
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG147: git stash keeps the .git link of the part, and a lost link comes back when the app opens another part or prunes for a review",
+  async () => {
+    const s = await builtTask();
+    const w = await s.wt();
+    const link = join(w.repo, ".git");
+    const isLink = () => lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+    const old = read(w, "src/feature.ts");
+    await write(w, { "src/feature.ts": "my edit\n" });
+    // git for Windows asks here before a second try of a delete.
+    const asked = join(s.root, "asked.txt");
+    const ask = join(s.root, "ask.cmd");
+    writeFileSync(ask, `@echo %* >> "${asked}"\r\n@exit /b 1\r\n`);
+    process.env.GIT_ASK_YESNO = ask;
+    try {
+      gitAt(w.repo, "stash");
+      expect([isLink(), read(w, "src/feature.ts"), existsSync(asked)]).toEqual([true, old, false]);
+      gitAt(w.repo, "stash", "pop");
+    } finally {
+      delete process.env.GIT_ASK_YESNO;
+    }
+    expect([isLink(), read(w, "src/feature.ts")]).toEqual([true, "my edit\n"]);
+    // Only the link is read-only, not the git folder behind it.
+    expect((statSync(w.admin).mode & 0o200) !== 0).toBe(true);
+
+    const lost = async (f: () => Promise<unknown>) => {
+      rmSync(link);
+      await f();
+      expect([isLink(), existsSync(join(w.admin, "HEAD"))]).toEqual([true, true]);
+    };
+    const o = { dataDir: s.dataDir, db: s.db, project: "PROJ", repo: "repo", task: s.task, base: s.base };
+    await lost(() => openWorktree({ ...o, ord: 2, branch: "feature/TU-1-part-2" }));
+    await lost(() => pruneWorktrees(w.cache, w.env));
+    await lost(() => s.wt());
+    expect([read(w, "src/feature.ts"), existsSync(patchesOf(w))]).toEqual(["my edit\n", false]);
+    // A folder that is gone loses its git data, as before.
+    renameSync(w.dir, join(s.root, "away"));
+    await pruneWorktrees(w.cache, w.env);
+    expect(existsSync(w.admin)).toBe(false);
+  },
+  SLOW,
+);
+
+const FILE_OK = ["-c", "protocol.file.allow=always"];
+// A repository of the user with one commit. sub: its submodule.
+function own(dir: string, file: string, sub?: { url: string; path: string }) {
+  mkdirSync(dir, { recursive: true });
+  gitAt(dir, "init", "-q");
+  writeFileSync(join(dir, file), "orig\n");
+  if (sub) gitAt(dir, ...FILE_OK, "submodule", "add", "-q", sub.url, sub.path);
+  gitAt(dir, "add", "-A");
+  gitAt(dir, "commit", "-qm", "first");
+  return gitAt(dir, "rev-parse", "HEAD");
+}
+const commitIn = (dir: string, text: string) => {
+  writeFileSync(join(dir, "own.c"), `${text}\n`);
+  gitAt(dir, "add", "-A");
+  gitAt(dir, "commit", "-qm", text);
+};
+
+test(
+  "AC-PRG148: Skip moves a submodule that the user checked out with its edits and commits, and names the git data of one without a folder",
+  async () => {
+    const s = await builtTask();
+    const url = (n: string) => join(s.root, n).replaceAll("\\", "/");
+    own(join(s.root, "deep"), "deep.c");
+    const x = own(join(s.root, "lib"), "lib.c", { url: url("deep"), path: "deep" });
+    const z = own(join(s.root, "zip"), "zip.c");
+    // A colleague adds two submodules on the base branch. The task has no row for them.
+    await remoteCommit(s.r, "main", {
+      ".gitmodules": `[submodule "libs/x"]\n\tpath = libs/x\n\turl = ${url("lib")}\n[submodule "zip"]\n\tpath = zip\n\turl = ${url("zip")}\n`,
+      "libs/x": { gitlink: x },
+      zip: { gitlink: z },
+    });
+    expect((await update(s))?.detail.update?.result).toBe("green");
+    const w = await s.wt();
+    gitAt(w.repo, ...FILE_OK, "submodule", "update", "--init", "--recursive");
+    const sub = join(w.repo, "libs", "x");
+    commitIn(join(sub, "deep"), "deep commit");
+    gitAt(join(sub, "deep"), "checkout", "-q", "HEAD~1");
+    commitIn(sub, "sub commit");
+    writeFileSync(join(sub, "lib.c"), "edit\n");
+    writeFileSync(join(sub, "new.c"), "new\n");
+    commitIn(join(w.repo, "zip"), "zip commit");
+    gitAt(w.repo, "submodule", "deinit", "-f", "zip");
+
+    s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
+    expect((await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+    expect([existsSync(w.dir), existsSync(w.admin)]).toEqual([false, false]);
+    const text = detail(s);
+    const files = /The app moved the submodule libs\/x from the folder "[^"]+" to the folder "([^"]+)"/.exec(text)?.[1] as string;
+    const copy = join(files, "libs", "x");
+    expect(gitAt(copy, "log", "-1", "--format=%s")).toBe("sub commit");
+    expect(
+      gitAt(copy, "status", "--short")
+        .split("\n")
+        .map((l) => l.trim())
+        .sort(),
+    ).toEqual(["?? new.c", "M lib.c"]);
+    expect(gitAt(join(copy, "deep"), "log", "--all", "--reflog", "--format=%s").split("\n")).toContain("deep commit");
+    // The command of the sentence shows the commit of the submodule without a folder.
+    const dir = /git data of the submodule zip to the folder "[^"]+"\. .* git --git-dir="([^"]+)" log --all/.exec(text)?.[1] as string;
+    expect(gitAt(s.root, `--git-dir=${dir}`, "log", "--all", "--format=%s").split("\n")).toContain("zip commit");
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG148: a submodule without access that the user checked out stays a repository when its files move and when the whole part folder moves",
+  async () => {
+    const s = await multiTask();
+    const trees = await s.trees();
+    const w = await s.wt();
+    const src = join(s.root, "vsrc");
+    const pinned = own(src, "v.c");
+    const vendor = join(w.repo, "vendor");
+    const get = () => {
+      gitAt(w.repo, "update-index", "--cacheinfo", `160000,${pinned},vendor`);
+      gitAt(w.repo, ...FILE_OK, "-c", `submodule.vendor.url=${src.replaceAll("\\", "/")}`, "submodule", "update", "--init", "vendor");
+      gitAt(vendor, "checkout", "-qb", "mine");
+      commitIn(vendor, "vendor commit");
+    };
+    const log = (dir: string) => gitAt(dir, "log", "--all", "--format=%s").split("\n");
+    get();
+    const row = trees.find((t) => t.full === "vendor");
+    if (!row) throw new Error("no vendor row");
+    await saveNone(trees, row, join(patchesOf(w), "70.patch"));
+    expect(log(join(patchesOf(w), `70-${row.row.id}.files`))).toContain("vendor commit");
+    mkdirSync(vendor);
+    get();
+    const said: string[] = [];
+    await moveWorktree(
+      w,
+      trees.flatMap((t) => t.wt ?? []),
+      join(patchesOf(w), "71.patch"),
+      (n) => said.push(n),
+    );
+    expect(log(join(patchesOf(w), "71.files", "repo", "vendor"))).toContain("vendor commit");
+    expect(said).toHaveLength(1);
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG150: the step row names each moved path before the end of the step, and once after it",
+  async () => {
+    const s = await builtTask({ seq: { "implement:instruct": [{ writes: [{ path: "repo/new.ts", text: "export {};\n" }] }] } });
+    const w = await s.wt();
+    writeFileSync(join(w.dir, "notes.txt"), "my notes\n");
+    s.db.run("CREATE TEMP TABLE seen (detail TEXT)");
+    s.db.run(
+      "CREATE TEMP TRIGGER see AFTER UPDATE OF detail_json ON task_step WHEN NEW.state = 'running' BEGIN INSERT INTO seen VALUES (NEW.detail_json); END",
+    );
+    s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add a file." });
+    await s.loop.idle(s.task);
+    const count = (list: string[]) => list.filter((n) => n.startsWith("The app moved notes.txt ")).length;
+    const seen = (s.db.query("SELECT detail FROM seen").all() as { detail: string }[]).map((x) => JSON.parse(x.detail));
+    expect([count(seen.at(-1).notes), count(seen.at(-1).aside)]).toEqual([1, 1]);
+    const end = s.steps().at(-1)?.detail;
+    expect([count(end?.notes ?? []), count(end?.aside ?? [])]).toEqual([1, 1]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG191: when the copy of one repository fails, the reason names the files that already moved in another one",
+  async () => {
+    const s = await multiTask();
+    const trees = await s.trees();
+    const w = await s.wt();
+    writeFileSync(join(w.repo, "vendor", "mine.c"), "mine\n");
+    await write(w, { ".claude/x.json": "{}\n" });
+    const tc = await treeCheck(trees, { allow: [] });
+    // git cannot write a patch in the place of a folder.
+    mkdirSync(join(patchesOf(w), "72.patch"), { recursive: true });
+    const err = (await undoTrees(trees, tc, await headOf(w), join(patchesOf(w), "72.patch"), { allow: [] }).catch((e) => e)) as Error;
+    expect(err.message).toContain("The app moved the files of vendor to 72-");
+    expect(existsSync(join(w.repo, ".claude", "x.json"))).toBe(true);
   },
   SLOW,
 );

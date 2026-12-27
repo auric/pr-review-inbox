@@ -217,6 +217,8 @@ After a step changed a path that Claude may not change, the app undoes only that
 
 Keep your own files out of the task folder beside `repo`. After the next step of Claude, the app moves them to the patches folder of the task and waits. The view names the new place.
 
+You can check out a submodule in `repo` yourself and commit in it. When the app moves its folder, your commits move too, and git works in the new place. On Windows, delete a task folder by hand with Explorer or `rd /s /q`, not with `Remove-Item` of Windows PowerShell.
+
 ### Files from Claude
 
 - A long command output can go to the ./scratch folder of the part.
