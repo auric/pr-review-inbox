@@ -197,6 +197,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       };
       await cycle();
       expect([s.part().state, s.t().state, waits()]).toEqual(["pr_open", "ready", ["pointer"]]);
+      expect(primaryOf(s)).toBe(POINT);
       expect((await op.pointer(s.db, s.task, rowOf(dto(s), "lib").id as number, { version: s.t().version })).status).toBe(202);
       await op.idle(s.task);
       expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(merge);

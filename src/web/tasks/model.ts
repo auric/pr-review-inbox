@@ -296,6 +296,7 @@ export const SIZE_LINE: Record<TaskSize, string> = {
 const STOP: Action = { kind: "stop", label: "Stop" };
 const OPEN_PR = "Push and open the PR…";
 const CLOSE: Action = { kind: "close", label: "Close the task" };
+const GO_PR: Action = { kind: "go-pr", label: "Go to the PR" };
 const REOPEN: Action = { kind: "reopen", label: "Reopen the task" };
 // The part states with a worktree (server tasks.ts HAS_WORKTREE).
 const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_reviewed", "pr_open", "changes_requested", "approved"]);
@@ -1578,15 +1579,27 @@ export function taskView(
     const open = t.external.filter((x) => x.state === "open").length;
     const merged =
       prs.length > 0 && prs.every((p) => !p.away && (p.prState === "MERGED" || p.state === "merged" || p.state === "abandoned"));
+    const holds = prs.flatMap((p) => endHold(t, p)?.text ?? []);
     // docs/plans/task-builder-v2.md section 11.1: a merged task waits for its checklist. Each row has its own Done and Waive.
     if (merged && open)
       return {
         ...base,
+        detail: [...holds, base.detail].filter(Boolean).join(" ") || null,
         status: `${endText(t, prs)} Finish your checklist: ${open === 1 ? "1 step is" : `${open} steps are`} open.`,
         primary: null,
         more: [CLOSE],
         screen: "end",
         needsYou: true,
+      };
+    // no-main-pr.md rule 9: the base check confirms these repositories before the task ends.
+    const marked = t.prs.filter((r) => r.role !== "main" && r.landed);
+    if (merged && (holds.length || marked.length))
+      return {
+        ...base,
+        status: `${endText(t, prs)} ${holds.join(" ") || `The app checks that the target still has the change of ${listText(marked.map(prName))}.`}`,
+        primary: null,
+        more: [CLOSE],
+        screen: "end",
       };
     if (merged)
       return {
@@ -1596,6 +1609,9 @@ export function taskView(
         screen: "end",
       };
     if (last?.state === "declined" && withoutMain(t, last)) {
+      const hold = endHold(t, last);
+      if (hold)
+        return { ...base, status: hold.text, primary: null, more: [GO_PR, CLOSE], screen: "pr", needsYou: hold.kind === "uncommitted" };
       const [first] = declinedRows(t, last);
       const go: Action = { kind: "go-pr", label: "Go to the PR", pr: first?.pr ?? undefined };
       return { ...base, status: declinedText(t, last), primary: go, more: [CLOSE], screen: "pr", needsYou: true };
@@ -1605,7 +1621,7 @@ export function taskView(
   }
 
   // implementing, and ready with a send, an update, or a reason of them (spec.md section 6.18).
-  const goPr: Action = { kind: "go-pr", label: "Go to the PR" };
+  const goPr = GO_PR;
   const hasPr = !!part && anyPr(t, part);
   if (b) {
     if (b.kind === "usage") return usageView(b, R, o.now);
@@ -1745,7 +1761,7 @@ export function taskView(
   // merged submodule.
   // no-main-pr.md rule 2: a repository without a change gets no PR, so no list and no count holds it.
   const all = partRows(t, part);
-  const rows = all.filter((r) => !noChange(r));
+  const rows = all.filter((r) => !skipsPr(r));
   const pointAt = (parent: string, sub: TaskPrDto): Action => ({
     kind: "pointer",
     label: o.newest === sub.id ? `Point ${parent} at the newest ${sub.baseBranch} commit` : `Point ${parent} at the merged commit`,
@@ -1781,7 +1797,8 @@ export function taskView(
     const sub = pointerRow(all);
     if (sub && wants !== "theirs" && wants !== "base") {
       const parent = `${t.project}/${t.repo}`;
-      const also = kids(rows.filter((r) => r.role === "main"));
+      // A landed main repository gets the pointer commit too.
+      const also = kids(all.filter((r) => r.role === "main"));
       return {
         ...base,
         status: `The ${prName(sub)} PR merged. ${parent} still points at the task branch commit.${
@@ -1807,9 +1824,8 @@ export function taskView(
   const note =
     sendNote(t, part?.id ?? null, R) ??
     (asked && !moved && part?.grantHold !== GRANT_BASE ? `${R} asked for the newest ${label(t.bases)}. The branch already has it.` : null);
-  const same = t.state === "implementing" && rows.length ? all.find((r) => r.role === "main" && noChange(r)) : undefined;
-  const detail =
-    [same && `${prName(same)} has no change, so it gets no PR.`, note, auto && !auto.opens && auto.text].filter(Boolean).join(" ") || null;
+  const none = t.state === "implementing" && rows.length ? all.filter((r) => r.landed || (r.role === "main" && noChange(r))) : [];
+  const detail = [...none.map(noPrText), note, auto && !auto.opens && auto.text].filter(Boolean).join(" ") || null;
   const why = asked?.reason.trim().replace(/[^.?!]$/, "$&.");
   const askedStatus = asked && `${R} says the branch needs the newest ${label(bases)}${why ? `: ${why}` : "."}`;
   const wait = (status: string, primary: Action | null, more: Action[], screen: Screen, needsYou: boolean): TaskView => ({
@@ -1958,6 +1974,8 @@ export function taskView(
       ...second(sendFix ?? sortNew),
     };
   }
+  const hold = part && (wants === "uncommitted" || !wants) ? endHold(t, part) : null;
+  if (hold) return wait(`${o.name ? `${o.name}: ` : ""}${hold.text}`, null, [goPr, CLOSE], "pr", wants === "uncommitted");
   if (wants === "sorted" || wants === "replies") {
     const post: Action[] = posts ? [{ kind: "post-replies", label: postLabel(posts) }] : [];
     const words = [
@@ -2293,9 +2311,15 @@ export const findingToast = (box: TellBox, runner: string) => ({
 export const NO_REVIEW = "No complete own review ran at this commit.";
 // The same for the confirm of a push, with a space before it. Empty: each repository has its review.
 export const noReviewText = (rows: readonly TaskPrDto[]) => {
-  const list = rows.filter((r) => r.noReview && !noChange(r)).map(prName);
+  const list = rows.filter((r) => r.noReview && !skipsPr(r)).map(prName);
   return list.length ? ` No complete own review of ${listText(list)} ran at this commit.` : "";
 };
+
+// The repository gets no push and no PR: it has no change, or its target has the change already (no-main-pr.md rule 1). Also a submodule
+// with that mark, because the server has its commit.
+export const skipsPr = (r: TaskPrDto) => noChange(r) || !!r.landed;
+export const noPrText = (r: TaskPrDto) =>
+  r.landed ? `${r.baseBranch} already has the change of ${prName(r)}, so it gets no PR.` : `${prName(r)} has no change, so it gets no PR.`;
 
 export const prName = (r: Pick<TaskPrDto, "project" | "repo">) => `${r.project}/${r.repo}`;
 
@@ -2368,6 +2392,10 @@ function otherWait(t: TaskDto, p: TaskPartDto) {
   const text = open.length ? `Waiting for the ${names(open)} ${one ? "PR" : "PRs"}.` : "The app works on the other repositories.";
   return { ...base, text, primary, links, needsYou: false };
 }
+
+// no-main-pr.md section 6: why the last base check kept a part open whose PRs all ended. A done task keeps no hold.
+const endHold = (t: Pick<TaskDto, "state">, p: TaskPartDto) =>
+  t.state === "ready" || t.state === "implementing" ? (p.hold ?? null) : null;
 
 // The merged and declined PRs of the other repositories.
 const endedOthers = (t: Pick<TaskDto, "prs">, parts: TaskPartDto[]): TaskPrDto[] =>
@@ -2481,7 +2509,7 @@ const noTry = (t: Pick<TaskDto, "prs" | "steps">, p: TaskPartDto) =>
 export function grantOf(t: TaskDto, p: TaskPartDto, others = false): { opens: boolean; text: string } | null {
   const wait = t.progress.waits.find((w) => w.part === p.id);
   if (t.settings.autoOpen !== true || (wait?.kind !== "open-pr" && wait?.kind !== "open-failed")) return null;
-  const rows = partRows(t, p).filter((r) => !noChange(r));
+  const rows = partRows(t, p).filter((r) => !skipsPr(r));
   if (wait.auto) {
     const when = needsUser(t.blocked) ? " when the task goes on" : others ? " when the work on the other parts ends" : "";
     return { opens: true, text: `The app opens its ${rows.length > 1 ? "PRs" : "PR"} by itself${when}.` };
@@ -2537,6 +2565,7 @@ export type RowLook = { state: "waiting" | "running" | "open" | "failed"; text: 
 export function prRowLook(r: TaskPrDto, steps: readonly TaskStepDto[], sentAt: number | null): RowLook {
   if (r.running === "push") return { state: "running", text: "Pushing" };
   if (r.running === "pr") return { state: "running", text: "Opening the PR" };
+  if (r.landed) return { state: "waiting", text: `${r.baseBranch} already has this change` };
   if (r.remotePr !== null) {
     const word = r.state === "merged" ? "merged" : r.state === "declined" ? "declined" : "open";
     return { state: "open", text: `PR #${r.remotePr} ${word}` };
@@ -3059,6 +3088,13 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       actor: "You",
       action: lowerAction(t, p)?.action ?? null,
     };
+  const hold = (wants === "uncommitted" || !wants) && !goesOn(t, p) && !reasonOf(t, p) && !partStep(t, p.id) ? endHold(t, p) : null;
+  if (hold)
+    return {
+      text: `${p.state === "merged" ? "Merged. " : ""}${hold.text}`,
+      actor: hold.kind === "uncommitted" ? "You" : "The app",
+      action: null,
+    };
   switch (p.state) {
     case "planned": {
       if (doneInTracker(t, p)) return { text: `Done in ${o.tracker}.`, actor: "No one", action: drop };
@@ -3467,6 +3503,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       needsYou: gone || holderOf(t, p)?.state === "declined",
     };
   }
+  const hold = endHold(t, p);
   switch (p.state) {
     case "planned": {
       const row = partRow(t, p, o);
@@ -3497,7 +3534,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         ...base,
         status: `${name}: ${
           endedOthers(t, [p]).length ? endText(t, [p]).replace(/^./, (x) => x.toLowerCase()) : p.state === "merged" ? "merged." : "dropped."
-        }`,
+        }${hold ? ` ${hold.text}` : ""}`,
         primary: null,
         more: extra,
         screen: "pr",
@@ -3514,6 +3551,15 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
           needsYou: true,
         };
       const only = withoutMain(t, p);
+      if (hold)
+        return {
+          ...base,
+          status: `${name}: ${hold.text}`,
+          primary: null,
+          more: [goPr, ...extra],
+          screen: "pr",
+          needsYou: hold.kind === "uncommitted",
+        };
       return {
         ...base,
         status: only ? `${name}: ${lowerFirst(declinedText(t, p))}` : `${name}: the PR was declined${p.adopted ? " outside the app" : ""}.`,

@@ -118,6 +118,7 @@ import {
   sameWords,
   sendOf,
   shownView,
+  skipsPr,
   startNowConfirm,
   stoppedSend,
   stripSteps,
@@ -903,7 +904,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // spec.md section 6.16.8: the dialog of several rows stays open while the server works, and closes when every row has its PR.
   // While the first PRs open, it holds each repository with a change. After that, it holds the late repositories and the rows that it sent.
   const prList = rows.filter(
-    (r) => !noChange(r) && (part?.state === "self_reviewed" || lateRows.includes(r) || sent[r.taskRepo] !== undefined),
+    (r) => !skipsPr(r) && (part?.state === "self_reviewed" || lateRows.includes(r) || sent[r.taskRepo] !== undefined),
   );
   const allOpen = several && prList.every((r) => r.remotePr !== null);
   useEffect(() => {
@@ -1912,7 +1913,7 @@ export function Content(props: {
 
   // A task whose only part was declined shows no part.
   const several = partRows(t, part ?? t.parts.findLast((p) => withoutMain(t, p)) ?? null);
-  const rows = several.filter((r) => !noChange(r));
+  const rows = several.filter((r) => r.landed || !noChange(r));
   if (screen === "pr" && several.length > 1)
     return box(
       <ul aria-label="Pull requests of the task" className="m-0 grid list-none gap-2.5 p-0 text-sm">
@@ -1938,12 +1939,12 @@ export function Content(props: {
               <span translate="no" className="font-mono text-xs text-ink-2 [overflow-wrap:anywhere]">
                 {r.branch} → {r.baseBranch}
               </span>
-              {r.noReview && <span className="text-xs text-ink-2">{NO_REVIEW}</span>}
+              {r.noReview && !r.landed && <span className="text-xs text-ink-2">{NO_REVIEW}</span>}
             </li>
           );
         })}
       </ul>,
-      rows.length > 1 ? "Pull requests" : "Pull request",
+      rows.filter((r) => !r.landed).length > 1 ? "Pull requests" : "Pull request",
     );
 
   if (screen === "pr") {

@@ -385,7 +385,7 @@ Only the added repository changes. `<KEY34>` is a small Jira task for `<REPO>` w
 21. Build `<KEY34>`. At the request, click "Add the repository". Wait for the end of the build. When Claude also changed `<REPO>`, record it and stop here.
 22. Open the pull request. Check Bitbucket. Expect one new pull request in `<LIB>`. Expect no task branch and no pull request in `<REPO>`. Expect "Waiting for review" in the task list.
 23. Write a comment on the pull request of `<LIB>` in Bitbucket and click "Check now". Sort the comment, send it to Claude, and push. Expect the new commit in `<LIB>` only.
-24. Merge the pull request of `<LIB>` and click "Check now". Expect the task to be done.
+24. Add a new file in the task folder of `<LIB>`, and do not commit it. Merge the pull request of `<LIB>` and click "Check now". Expect "Needs you: commit the changes in the folder" in the task list. Expect the name of `<LIB>` and the folder in the task, and "Run the checks again" in More. Delete the file and click "Check now". Expect the task to be done.
 
 A task with sub-tasks. `<KEY35>` is a Jira task for `<REPO>` with two sub-tasks. Only the second one also needs one changed line in `<LIB>`. Do not name `<LIB>` in the Jira text.
 

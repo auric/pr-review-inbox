@@ -727,6 +727,19 @@ describe("a part without a main PR", () => {
     // The app tries again by itself.
     setPartHold(h.db, h.ids[0] as number, { kind: "unread", text: "The app could not read main." });
     expect(text()).toBe("Waiting for review");
+    // AC-PRG235: a declined PR merged later, or a reviewer asked for changes before the merge.
+    for (const [state, before] of [
+      ["declined", "Needs you: the PR was declined"],
+      ["changes_requested", "Needs you: a reviewer asks for changes"],
+    ] as const) {
+      const d = waitOf(state, [{ pr: true, state: "merged" }]);
+      const now = () => rowStatus(rowDto(d.db, d.row(), ME)).text;
+      expect(now()).toBe(before);
+      setPartHold(d.db, d.ids[0] as number, hold);
+      expect(now()).toBe("Needs you: commit the changes in the folder");
+      setPartHold(d.db, d.ids[0] as number, { kind: "unread", text: "The app could not read main." });
+      expect(now()).toBe("Waiting for review");
+    }
     setPartHold(h.db, h.ids[0] as number, null);
     expect(taskDto(h.db, h.row()).parts[0]?.hold).toBeUndefined();
     h.db.query("UPDATE task_part SET pushed = $old").run({ old: "c".repeat(40) });

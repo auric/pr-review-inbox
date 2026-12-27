@@ -78,6 +78,7 @@ import {
   listText,
   logRows,
   NO_MERGE,
+  noPrText,
   objected,
   openQuestions,
   otherChecksLine,
@@ -132,6 +133,7 @@ import {
   sessionTitle,
   shownView,
   showRepos,
+  skipsPr,
   sortOffered,
   stageBadge,
   startCycle,
@@ -4259,36 +4261,110 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     expect(subtaskView(held, held.parts[1] as TaskPartDto, SUB_OPTS).primary?.kind).toBe("tell");
   });
 
-  test("the list of the PRs leaves the main repository out, also after the decline", () => {
-    const none = () => {};
-    const html = (t: TaskDto, p: TaskPartDto | null) =>
-      renderToStaticMarkup(
-        createElement(
-          QueryClientProvider,
-          { client: new QueryClient() },
-          createElement(Content, {
-            t,
-            runner: R,
-            screen: view(t).screen,
-            running: false,
-            busy: false,
-            limitOpen: false,
-            limit: "",
-            onLimit: none,
-            onSend: none,
-            onBase: async () => {},
-            onRun: none,
-            onPr: none,
-            part: p,
-            tracker: "Tracker",
-            onMove: none,
-            onHold: none,
-            problem: null,
-            onProblem: none,
-            onRunLog: none,
-          }),
-        ),
+  const UNCOMMITTED = {
+    kind: "uncommitted" as const,
+    text: 'PROJ/lib has changes in the folder C:/work/lib that no commit holds. Undo them, or commit them and click "Run the checks again" in More.',
+  };
+  const UNREAD = { kind: "unread" as const, text: "The app could not read main of PROJ/repo. It tries again after each sync." };
+  const merged8 = { ...opened(lib, 8), state: "merged" as const };
+
+  test("AC-PRG234: work that no commit holds: the sentence, the click that it names, and the same words in each list", () => {
+    for (const state of ["pr_open", "changes_requested", "approved"] as const) {
+      const t = open([merged8], { hold: UNCOMMITTED }, { canChecks: true, parts: [at(state, { hold: UNCOMMITTED })] });
+      const v = shownView(t, null, SUB_OPTS).view;
+      expect([v.status, v.primary, v.needsYou]).toEqual([UNCOMMITTED.text, null, true]);
+      expect(v.more.map((a) => a.kind)).toEqual(["go-pr", "rerun", "task-commands", "close"]);
+    }
+    const t = { ...subs("pr_open", [merged8], { hold: UNCOMMITTED }), canChecks: true };
+    const v = shownView(t, 13, SUB_OPTS).view;
+    expect([v.status, v.primary, v.needsYou]).toEqual([`ABC-13 (2 of 2): ${UNCOMMITTED.text}`, null, true]);
+    expect(v.more.map((a) => a.kind)).toContain("rerun");
+    const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13);
+    expect([row?.text, row?.actor, row?.action]).toEqual([UNCOMMITTED.text, "You", null]);
+  });
+
+  test("AC-PRG235: an answer that the app did not get asks for nothing, also after a request for changes, a decline, and a merge", () => {
+    for (const state of ["pr_open", "changes_requested", "declined"] as const) {
+      const v = view(open([merged8], {}, { parts: [at(state, { hold: UNREAD })] }));
+      expect([v.status, v.primary, v.needsYou, v.more.map((a) => a.kind)]).toEqual([UNREAD.text, null, false, ["go-pr", "close"]]);
+      const t = subs(state, [merged8], { hold: UNREAD });
+      const s = shownView(t, 13, SUB_OPTS).view;
+      expect([s.status, s.primary, s.needsYou]).toEqual([`ABC-13 (2 of 2): ${UNREAD.text}`, null, false]);
+      const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13);
+      expect([row?.text, row?.actor, row?.action]).toEqual([UNREAD.text, "The app", null]);
+    }
+    const end = view(open([merged8], { state: "merged", hold: UNREAD }));
+    expect([end.status, end.primary, end.more.map((a) => a.kind)]).toEqual([`All PRs merged. ${UNREAD.text}`, null, ["close"]]);
+    const t = subs("merged", [merged8], { hold: UNREAD });
+    expect(subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS).status).toEndWith(`merged. ${UNREAD.text}`);
+    expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13)?.text).toBe(`Merged. ${UNREAD.text}`);
+    // The user closed the task, and the server still has the last hold.
+    expect(view(open([merged8], { state: "merged", hold: UNREAD }, { state: "done" })).status).toBe("Done. All PRs merged.");
+  });
+
+  test("AC-PRG236: a repository whose target has the change: no push, no PR, and no failure, also for a submodule", () => {
+    const has = "main already has the change of PROJ/lib, so it gets no PR.";
+    for (const own of [lib, LIB]) {
+      const landed: TaskPrDto = { ...own, state: "pushed", pushed: own.head, same: true, landed: true };
+      const v = view(multi([landed, MAIN]));
+      expect([v.detail, v.primary?.label]).toEqual([has, "Push and open the PR for PROJ/repo…"]);
+      expect(skipsPr(landed)).toBe(true);
+      expect(noPrText(landed)).toBe(has);
+      // The user sent this row, and the server found that its PR would be empty.
+      expect(prRowLook(landed, [], 3)).toEqual({ state: "waiting", text: "main already has this change" });
+      const beside = view(multi([landed, opened(MAIN, 7)], { state: "ready", parts: [part(PR_PART)] }));
+      expect([beside.primary?.kind, beside.needsYou]).toEqual(["go-pr", false]);
+      const page = html(multi([landed, opened(MAIN, 7)], { state: "ready", parts: [part(PR_PART)] }), part(PR_PART));
+      expect(page).toContain("main already has this change");
+      expect(page).not.toContain("text-destructive");
+      // The part merged, and the base check did not confirm the mark yet.
+      const end = view(
+        multi([landed, { ...opened(MAIN, 7), state: "merged" }], { state: "ready", parts: [part({ ...PR_PART, state: "merged" })] }),
       );
+      expect([end.status, end.primary, end.more.map((a) => a.kind)]).toEqual([
+        "The PR merged. The app checks that the target still has the change of PROJ/lib.",
+        null,
+        ["close"],
+      ]);
+    }
+  });
+
+  test("AC-PRG236: a landed main repository still takes the pointer of a merged submodule", () => {
+    const pin: TaskPrDto = { ...opened(LIB, 8), state: "merged", pointer: "task_branch" };
+    const v = view(multi([pin, { ...main, landed: true }], { state: "ready", parts: [at("pr_open")] }));
+    expect(v.primary).toEqual({ kind: "pointer", label: "Point PROJ/repo at the merged commit" });
+  });
+
+  const none = () => {};
+  const html = (t: TaskDto, p: TaskPartDto | null) =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(Content, {
+          t,
+          runner: R,
+          screen: view(t).screen,
+          running: false,
+          busy: false,
+          limitOpen: false,
+          limit: "",
+          onLimit: none,
+          onSend: none,
+          onBase: async () => {},
+          onRun: none,
+          onPr: none,
+          part: p,
+          tracker: "Tracker",
+          onMove: none,
+          onHold: none,
+          problem: null,
+          onProblem: none,
+          onRunLog: none,
+        }),
+      ),
+    );
+  test("the list of the PRs leaves the main repository out, also after the decline", () => {
     const t = open([opened(lib, 8)]);
     const no = open([{ ...opened(lib, 8), state: "declined" }], { state: "declined" });
     for (const [h, word] of [

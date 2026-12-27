@@ -29,6 +29,7 @@ import {
   childPushes,
   listText,
   NO_REVIEW,
+  noPrText,
   partRows,
   prName,
   prRowLook,
@@ -532,6 +533,13 @@ export function OpenPrsDialog(props: {
               );
             })}
           </ol>
+          {props.all
+            .filter((r) => r.landed)
+            .map((r) => (
+              <p key={r.taskRepo} className="m-0 text-ink-2">
+                {noPrText(r)}
+              </p>
+            ))}
           <p aria-live="polite" className={cn("m-0 text-ink-2", !note && "sr-only")}>
             {note}
           </p>

@@ -242,6 +242,8 @@ The app pushes no branch and opens no pull request in a repository without a cha
 - When the main repository has no change, the view says "PROJ/app has no change, so it gets no PR." The button names the other repository: "Push and open the PR for PROJ/lib…".
 - The part then follows the pull requests of the other repositories. You sort, answer, and fix their comments in the task, as for a main pull request.
 - The part is done when these pull requests merged. When some merged and others were declined, the view names both. When all were declined, click "Close the task" or drop the part in More.
+- The part stays open while its folder has changes that no commit holds. The view names the repository and the folder. Undo the changes, or commit them and click "Run the checks again" in More.
+- When the target branch of a repository has the change already, the view says "main already has the change of PROJ/lib, so it gets no PR."
 - When Claude changes the main repository later, the button says "Push and open the PR for PROJ/app…".
 - When no repository of a part has a change, the button is "Skip this part". In a task with one part, it is "Close the task". While a started part builds on it, the button is "Tell Claude".
 

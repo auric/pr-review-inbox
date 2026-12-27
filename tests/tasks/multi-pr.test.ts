@@ -16,7 +16,7 @@ import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
 import { rowDto, taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
-import { closeConfirm, taskView } from "../../src/web/tasks/model";
+import { closeConfirm, shownView, taskView } from "../../src/web/tasks/model";
 import { key, type Reply } from "../support/fake-bitbucket";
 import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until } from "./update-fixture";
 
@@ -1887,6 +1887,32 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
   );
 
   test(
+    "AC-PRG234: the page offers the click that the sentence names, and it takes the commit by hand",
+    async () => {
+      const { s, now, click, waits, cycle } = await start();
+      // The build ran the checks of the part.
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+      await click("lib");
+      const wt = await s.wt();
+      writeFileSync(join(wt.repo, "src", "late.ts"), LATE["src/late.ts"]);
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      const { view } = shownView(now(), null, { ...OPTS, tracker: "Jira" });
+      expect(view.status).toEndWith('click "Run the checks again" in More.');
+      expect(view.status).toBe(now().parts[0]?.hold?.text as string);
+      expect(view.more.map((a) => a.kind)).toContain("rerun");
+      const hand = (...a: string[]) => git(["-C", wt.repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env: wt.env });
+      await hand("add", "src/late.ts");
+      await hand("commit", "-q", "-m", "By hand");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      await cycle();
+      expect([s.blocked(), waits(), now().parts[0]?.hold]).toEqual([null, ["late-pr"], undefined]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG216: an added repository whose target has the change gets no PR, and the task ends after the main PR merged and the check confirmed it",
     async () => {
       const { s, now, click, states, waits, cycle } = await start();
@@ -1896,8 +1922,14 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       expect([s.forges.lib.prs.size, s.forges.app.prs.size, waits()]).toEqual([0, 1, []]);
       expect(rowOf(now(), "lib")).toMatchObject({ state: "pushed", error: null, same: true, landed: true });
       expect(await click("lib")).toMatchObject({ status: 409, error: "PROJ/lib has no change, so it gets no PR." });
+      const kinds = () => {
+        const v = taskView(now(), OPTS);
+        return [v.primary, ...v.more].map((a) => a?.kind);
+      };
+      expect(kinds()).not.toContain("open-pr");
       mergeMain(s.db);
       expect(states()).toEqual(["merged", "ready"]);
+      expect(kinds()).toEqual([undefined, "close"]);
       // The target loses the change, so lib needs its PR.
       await remoteCommit(s.lib, "main", { "lib.c": "int lib;\n" });
       await cycle();

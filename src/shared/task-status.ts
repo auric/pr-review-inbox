@@ -187,6 +187,9 @@ export function partWait(p: PartFacts): PartWait | null {
   }
   // merged-below.md: a tracked part whose PR merged without reaching the target is declined too, and its PR is not.
   if (p.state === "declined" && p.prState === "MERGED") return p.adopted ? wait("lower") : null;
+  // A part without a main PR can hold on after a declined PR merged later. With unread, the app tries again by itself.
+  const held = () => (p.hold?.kind === "uncommitted" ? wait("uncommitted") : null);
+  if (p.state === "declined" && p.hold) return held();
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
   const their = new Set(p.bases.filter((b) => b.theirs || b.rewrote).map((b) => b.taskRepo));
@@ -208,7 +211,7 @@ export function partWait(p: PartFacts): PartWait | null {
   // Before the push: the main commit can move the pin of a late submodule.
   if (late.length) return refused(late) ? theirs() : wait("late-pr", late.length);
   if (unpushed(p)) return their.size ? theirs() : wait("push");
-  if (p.hold?.kind === "uncommitted") return wait("uncommitted");
+  if (p.hold) return held();
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);
   if (c.replies) return wait("replies", c.replies);
