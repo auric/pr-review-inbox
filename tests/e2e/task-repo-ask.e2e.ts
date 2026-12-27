@@ -104,10 +104,10 @@ const status = (page: Page) => page.locator("#task-status");
 const form = (page: Page) => page.getByRole("form", { name: /needs another repository$/ });
 
 // Approves the plan of a small task of PROJ1/app. seq: the runs of the build and after it.
-async function build(page: Page, seq: ClaudeScenario["seq"]) {
+async function build(page: Page, seq: ClaudeScenario["seq"], spec = SPEC) {
   await control("claude", {
     stream: "task",
-    spec: SPEC,
+    spec,
     review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
     seq,
   });
@@ -129,8 +129,8 @@ async function build(page: Page, seq: ClaudeScenario["seq"]) {
 }
 // The first run asks, and the second one does the rest.
 const TICKS = { path: "*", ids: ["*"] };
-async function toRequest(page: Page, second: Record<string, unknown>) {
-  await build(page, { "implement:build": [ASKS, { ticks: TICKS, ...second }] });
+async function toRequest(page: Page, second: Record<string, unknown>, spec = SPEC) {
+  await build(page, { "implement:build": [ASKS, { ticks: TICKS, ...second }] }, spec);
   await asks(page);
 }
 const asks = (page: Page) =>
@@ -223,4 +223,35 @@ test("A message on the open PR asks: the form and the list in a ready task, the 
   expect((await taskRepos()).creates).toHaveLength(1);
   await dialog.getByRole("button", { name: /^Push and open/ }).click();
   await expect.poll(async () => (await taskRepos()).creates.length, { timeout: 60_000 }).toBe(2);
+});
+
+// no-main-pr.md: the change is in the added repository only.
+test("Only the added repository changed: one row, one PR, no branch in the main repository, and the merge ends the task", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // The main repository has no test file, so `bun test` would fail there.
+  const spec = { ...SPEC, testing: { ...SPEC.testing, commands: [{ name: "test", kind: "test", argv: ["bun", "--version"] }] } };
+  await toRequest(page, { writes: [{ path: `repos/${ASKED}/client.txt`, text: "app = 2\n" }] }, spec);
+  const before = (await taskRepos()).heads.app;
+  await page.getByRole("button", { name: "Add the repository" }).click();
+  await expect(status(page)).toHaveText(/^Your change is ready/, { timeout: 180_000 });
+  await expect(page.getByText(`${MAIN} has no change, so it gets no PR.`)).toBeVisible();
+  await page.getByRole("button", { name: `Push and open the PR for ${ASKED}…` }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-pr-row]")).toHaveCount(1);
+  await expect(dialog.locator(`[data-pr-row="${ASKED}"] [data-pr-text="done"]`)).toBeVisible({ timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Push and open 1 PR", exact: true }).click();
+  await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+  await expect(status(page)).toHaveText(/^Waiting for /, { timeout: 60_000 });
+  await expect(page.locator("[data-primary]")).toHaveText("Go to the PR");
+  const list = page.getByRole("list", { name: "Pull requests of the task" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).toContainText(ASKED);
+  const after = await taskRepos();
+  expect(after.creates).toHaveLength(1);
+  expect(after.heads.app).toEqual(before);
+
+  await control("task-pr-merge");
+  await expect(status(page)).toHaveText("Done. All PRs merged.", { timeout: 60_000 });
 });

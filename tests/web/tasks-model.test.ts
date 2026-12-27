@@ -4135,6 +4135,161 @@ describe("the files from the runner in the Log", () => {
   });
 });
 
+// docs/plans/review-v2/no-main-pr.md, NM2: the views of section 3 and section 7.
+describe("a part whose main repository has no change (no-main-pr.md)", () => {
+  const lib = { ...LIB, role: "added" as const, path: null };
+  const tools = prRow({ taskRepo: 6, repo: "tools", role: "added" });
+  const main: TaskPrDto = { ...MAIN, same: true };
+  const NONE = "PROJ/repo has no change, so it gets no PR.";
+  const at = (state: TaskPartDto["state"], o: Partial<TaskPartDto> = {}) => part({ state, pr: null, remotePr: null, prState: null, ...o });
+  const open = (prs: TaskPrDto[], o: Partial<TaskPartDto> = {}, task: Partial<TaskDto> = {}) =>
+    multi([...prs, main], { state: "ready", parts: [at("pr_open", o)], ...task });
+  const on8 = (o: Partial<PartCommentsDto> = {}) => [
+    prComments({ project: "PROJ", repo: "lib", prId: 8, pr: 1008, head: "a".repeat(40), ...o }),
+  ];
+  // The part in a task with sub-tasks.
+  const subs = (state: TaskPartDto["state"], prs: TaskPrDto[], o: Partial<TaskPartDto> = {}, more: TaskPartDto[] = []) =>
+    subTask([p12({ state: "merged" }), p13({ state, pr: null, remotePr: null, prState: null, pushed: null, ...o }), ...more], {
+      prs: [...prs, main].map((r) => ({ ...r, part: 13 })),
+    });
+
+  test("the build ended: one PR, its repository on the button, and why the main repository gets none", () => {
+    const v = view(multi([lib, main]));
+    expect([v.status, v.detail, v.primary]).toEqual([
+      expect.stringMatching(/^Your change is ready/),
+      NONE,
+      { kind: "open-pr", label: "Push and open the PR for PROJ/lib…" },
+    ]);
+    const two = view(multi([lib, tools, main]));
+    expect([two.status, two.primary?.label]).toEqual([
+      expect.stringMatching(/^Your change in 2 repositories is ready/),
+      "Push and open 2 PRs…",
+    ]);
+    const s = shownView(subs("self_reviewed", [lib]), 13, SUB_OPTS).view;
+    expect(s.primary?.label).toBe("Push and open the PR for PROJ/lib…");
+    // A failed opening counts no PR of the main repository.
+    const failed = view(multi([{ ...lib, state: "failed", error: "The token cannot push." }, main]));
+    expect([failed.status, failed.primary?.label, failed.detail]).toEqual([
+      "The PR for PROJ/lib failed.",
+      "Try again for PROJ/lib",
+      "The token cannot push.",
+    ]);
+  });
+
+  test("the PR is open: the review wait, the build of its PR, and the row of a sub-task", () => {
+    const t = open([opened(lib, 8)], { waiting: ["Anna Lee"] });
+    expect(shape(view(t))).toEqual({
+      status: "Waiting for Anna Lee's review. Nothing to do.",
+      primary: "Go to the PR",
+      more: ["Close the task"],
+      screen: "pr",
+    });
+    const text = closeConfirm(t, { runner: R, forge: "Bitbucket" })?.text;
+    expect(text).toContain("PR PROJ/lib #8 stays open on Bitbucket.");
+    expect(text).not.toContain("is not on the server");
+    const row = subtaskRows(subs("pr_open", [opened(lib, 8)]), SUB_OPTS).find((r) => r.part?.id === 13);
+    expect([row?.text, row?.action?.kind]).toEqual(["In review.", "go-pr"]);
+  });
+
+  test("comments: the text names the repository, also with one PR", () => {
+    const t = open([opened(lib, 8)], { comments: on8({ fresh: [201, 202] }) });
+    const v = view(t);
+    expect([v.status, v.primary?.label]).toEqual(["2 comments on PR #8 of PROJ/lib wait for you.", "Sort the comments"]);
+  });
+
+  test("a later commit in the main repository: the button for its PR", () => {
+    const v = view(multi([opened(lib, 8), MAIN], { state: "ready", parts: [at("pr_open")] }));
+    expect([v.status, v.primary?.label]).toEqual(["PROJ/repo has commits and no PR yet.", "Push and open the PR for PROJ/repo…"]);
+  });
+
+  test("the end: merged, one merged beside one declined, and all declined", () => {
+    const merged = { ...opened(lib, 8), state: "merged" as const };
+    const declined = { ...opened(tools, 9), state: "declined" as const };
+    for (const state of ["ready", "done"] as const)
+      expect(view(open([merged], { state: "merged" }, { state })).status).toBe("Done. All PRs merged.");
+    expect(view(open([merged, declined], { state: "merged" })).status).toBe(
+      "Done. The PROJ/lib PR merged. The PROJ/tools PR was declined.",
+    );
+    // The target has the pin already, so nothing asks for a move.
+    const pin = { ...opened(LIB, 8), state: "merged" as const };
+    expect(view(open([pin], { state: "merged" })).status).toBe("Done. All PRs merged.");
+    const no = view(open([declined], { state: "declined" }));
+    expect([no.status, no.primary, no.more.map((a) => a.kind)]).toEqual([
+      "The PR of PROJ/tools was declined.",
+      { kind: "go-pr", label: "Go to the PR", pr: 1009 },
+      ["close"],
+    ]);
+    const t = subs("declined", [declined]);
+    const s = subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS);
+    expect([s.status, s.primary?.kind, s.more[0]?.kind]).toEqual(["ABC-13 (2 of 2): the PR of PROJ/tools was declined.", "go-pr", "drop"]);
+  });
+
+  test("no repository has a change: Close, or Skip in a parts plan, never a push", () => {
+    const steps = [step({ id: 4, kind: "implement", part: 7, detail: stepDetail.parse({ summary: "The code is correct already." }) })];
+    const v = view(multi([main], { key: "ABC-12", steps }));
+    expect([v.status, v.detail, v.primary?.kind, v.needsYou]).toEqual([
+      "There is no change to push for ABC-12.",
+      "The code is correct already. If this is correct, close the task. If not, tell Claude what to change.",
+      "close",
+      true,
+    ]);
+    const kinds = (x: TaskView) => [x.primary, ...x.more].map((a) => a?.kind);
+    expect(kinds(v)).not.toContain("open-pr");
+    const t = subs("self_reviewed", []);
+    const s = subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS);
+    expect(s.primary).toEqual({ kind: "skip", label: "Skip this part", part: 13 });
+    expect(kinds(s).filter((k) => k === "skip" || k === "open-pr")).toEqual(["skip"]);
+    const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13);
+    expect([row?.text, row?.action?.kind]).toEqual(["There is no change to push.", "skip"]);
+    // The server refuses the skip under a started part.
+    const top = p14({ state: "pr_open", start: "stack", after: 13, baseBranch: "feature/ABC-13-flush" });
+    const held = subs("self_reviewed", [], {}, [top]);
+    expect(subtaskView(held, held.parts[1] as TaskPartDto, SUB_OPTS).primary?.kind).toBe("tell");
+  });
+
+  test("the list of the PRs leaves the main repository out, also after the decline", () => {
+    const none = () => {};
+    const html = (t: TaskDto, p: TaskPartDto | null) =>
+      renderToStaticMarkup(
+        createElement(
+          QueryClientProvider,
+          { client: new QueryClient() },
+          createElement(Content, {
+            t,
+            runner: R,
+            screen: view(t).screen,
+            running: false,
+            busy: false,
+            limitOpen: false,
+            limit: "",
+            onLimit: none,
+            onSend: none,
+            onBase: async () => {},
+            onRun: none,
+            onPr: none,
+            part: p,
+            tracker: "Tracker",
+            onMove: none,
+            onHold: none,
+            problem: null,
+            onProblem: none,
+            onRunLog: none,
+          }),
+        ),
+      );
+    const t = open([opened(lib, 8)]);
+    const no = open([{ ...opened(lib, 8), state: "declined" }], { state: "declined" });
+    for (const [h, word] of [
+      [html(t, t.parts[0] as TaskPartDto), "open"],
+      [html(no, null), "declined"],
+    ]) {
+      expect(h).toContain(`PR #8 ${word}`);
+      expect(h).not.toContain("PROJ/repo");
+      expect(h).not.toContain("#null");
+    }
+  });
+});
+
 // docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-C, AC-B398: the PR comment rows of a task PR, one test each, at most one primary,
 // in the order of section 2.1.
 describe("AC-B398: the PR comment rows of a task PR", () => {

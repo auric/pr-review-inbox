@@ -228,6 +228,16 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 
 ![The dialog that pushes and opens the pull requests of a repository and its submodule, with a title and a description of Claude in each row, and the reviewers of each row](../screenshots/task-repos-prs.webp)
 
+### Only another repository changed
+
+The app pushes no branch and opens no pull request in a repository without a change.
+
+- When the main repository has no change, the view says "PROJ/app has no change, so it gets no PR." The button names the other repository: "Push and open the PR for PROJ/lib…".
+- The part then follows the pull requests of the other repositories. You sort, answer, and fix their comments in the task, as for a main pull request.
+- The part is done when these pull requests merged. When some merged and others were declined, the view names both. When all were declined, click "Close the task" or drop the part in More.
+- When Claude changes the main repository later, the button says "Push and open the PR for PROJ/app…".
+- When no repository of a part has a change, the button is "Skip this part". In a task with one part, it is "Close the task". While a started part builds on it, the button is "Tell Claude".
+
 ### After the main pull request merged
 
 The task goes on until the pull request of each other repository merges or is declined. This is the same for a submodule and for a repository that you added. The task then ends by itself. Finish an open checklist first.

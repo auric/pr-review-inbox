@@ -1093,9 +1093,14 @@ r[key("POST", "/__control/stack-child")] = async () => {
 };
 // task-builder-v2.md section 11.1: a colleague merges the newest open task PR. One sync reads it. The MERGED activity names no commit.
 r[key("POST", "/__control/task-pr-merge")] = async () => {
-  const pr = [...taskRepo.prs.values()].filter((p) => p.state === "OPEN").at(-1);
-  if (!pr) return NOT_FOUND;
-  taskRepo.merge(pr.id);
+  // Without one in the main repository, the PR of the added repository.
+  const at = [taskRepo, clientForge].flatMap((forge) => {
+    const pr = [...forge.prs.values()].filter((p) => p.state === "OPEN").at(-1);
+    return pr ? [{ forge, pr }] : [];
+  })[0];
+  if (!at) return NOT_FOUND;
+  const { forge, pr } = at;
+  forge.merge(pr.id);
   await app.sync.syncNow();
   return ok({ pr: pr.id });
 };

@@ -367,6 +367,8 @@ When the change is ready, click "Push and open the PR…". The dialog shows the 
 
 "Push and open PR" pushes the branch and opens the pull request.
 
+When Claude changed nothing, the task says "There is no change to push" and shows what Claude said. Click "Close the task" when this is correct. If not, tell Claude what to change.
+
 ![The open-PR dialog of a task part: the key as fixed text before the title that Claude wrote, the description with What changed and why, How to test, and Risks, and the reviewers](../screenshots/task-open-pr.webp)
 
 In My PRs, the row of a task pull request names the task status, the task, and the part. An example is "Waiting for review · Task ABC-42, part 2 of 4". A status that needs you is bold, with a mark. The pull request of a spec has no part number.

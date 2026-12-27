@@ -59,9 +59,11 @@ import {
   openPrs,
   otherChecksLine,
   partLabel,
+  partRows,
   pickedPrefix,
   plannedTasks,
   prefixProblem,
+  prName,
   problemPart,
   proposals,
   repairAnswer,
@@ -77,6 +79,7 @@ import {
   startCycle,
   startLabel,
   trackedKeys,
+  withoutMain,
 } from "./model";
 import { keepPlanForm, loadPlanForm, type PlanForm } from "./plan-form";
 
@@ -1177,6 +1180,15 @@ export function PlanParts({ t, runner, onPr }: { t: TaskDto; runner: string; onP
                 <Badge variant="quiet">{p.away && p.remotePr !== null ? `Merged into ${p.away.into}` : PART_STATE_TEXT[p.state]}</Badge>
                 {stage && <Badge variant="quiet">{stage}</Badge>}
                 {p.remotePr !== null && <span className="text-ink-2">PR #{p.remotePr}</span>}
+                {withoutMain(t, p) &&
+                  partRows(t, p).map(
+                    (r) =>
+                      r.remotePr !== null && (
+                        <span key={r.taskRepo} className="text-ink-2">
+                          PR #{r.remotePr} of {prName(r)}
+                        </span>
+                      ),
+                  )}
                 {p.remotePr !== null && p.descriptionStale ? (
                   <Badge
                     variant="warn"

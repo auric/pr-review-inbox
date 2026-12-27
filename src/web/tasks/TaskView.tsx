@@ -77,6 +77,7 @@ import {
   leaveConfirm,
   NO_MERGE,
   NO_REVIEW,
+  noChange,
   noReviewText,
   noteEditable,
   offersCommits,
@@ -84,6 +85,7 @@ import {
   offersPush,
   offersUpdate,
   openQuestions,
+  openSubPrs,
   overLimit,
   parentHint,
   partLabel,
@@ -127,6 +129,7 @@ import {
   toSort,
   unsentLines,
   WITHOUT_SPEC_CONFIRM,
+  withoutMain,
   withoutSpecConfirm,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput, UncommittedNote } from "./OpenPrDialog";
@@ -754,8 +757,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         // In a parts plan, a part without a PR does not open the PR of another part.
         const p = subs ? undefined : [...t.parts].reverse().find((x) => x.remotePr !== null);
         if (p?.remotePr) return onPr({ project: t.project, repo: t.repo, id: p.remotePr });
-        // The main PR failed, so the first open PR of another repository.
-        const r = rows.find((x) => x.remotePr !== null);
+        // The main PR failed, or the main repository has no change: the first open PR of another repository.
+        const others = target ? partRows(t, target) : t.prs;
+        const r = openSubPrs(others)[0] ?? others.find((x) => x.remotePr !== null);
         return r?.remotePr && onPr({ project: r.project, repo: r.repo, id: r.remotePr });
       }
       case "sort-comments":
@@ -895,10 +899,10 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   }, [at, fresh]);
 
   // spec.md section 6.16.8: the dialog of several rows stays open while the server works, and closes when every row has its PR.
-  // After the main PR opened, the dialog holds the late repositories and the rows that it sent.
-  const prList = rows.some((r) => r.role === "main" && r.remotePr !== null)
-    ? rows.filter((r) => lateRows.includes(r) || sent[r.taskRepo] !== undefined)
-    : rows;
+  // While the first PRs open, it holds each repository with a change. After that, it holds the late repositories and the rows that it sent.
+  const prList = rows.filter(
+    (r) => !noChange(r) && (part?.state === "self_reviewed" || lateRows.includes(r) || sent[r.taskRepo] !== undefined),
+  );
   const allOpen = several && prList.every((r) => r.remotePr !== null);
   useEffect(() => {
     if (allOpen) setPrOpen(false);
@@ -1902,8 +1906,10 @@ export function Content(props: {
     );
   }
 
-  const rows = partRows(t, part);
-  if (screen === "pr" && rows.length > 1)
+  // A task whose only part was declined shows no part.
+  const several = partRows(t, part ?? t.parts.findLast((p) => withoutMain(t, p)) ?? null);
+  const rows = several.filter((r) => !noChange(r));
+  if (screen === "pr" && several.length > 1)
     return box(
       <ul aria-label="Pull requests of the task" className="m-0 grid list-none gap-2.5 p-0 text-sm">
         {rows.map((r) => {
@@ -1933,7 +1939,7 @@ export function Content(props: {
           );
         })}
       </ul>,
-      "Pull requests",
+      rows.length > 1 ? "Pull requests" : "Pull request",
     );
 
   if (screen === "pr") {

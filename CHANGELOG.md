@@ -28,6 +28,7 @@
 - Build a Jira task: after the main pull request merged, Fix and "Judge comments" work on the page of a pull request of another repository. When the task ends, it names each declined pull request and each submodule pin that you must move yourself.
 - Build a Jira task: when only an added repository changed, the app pushes and opens a pull request in that repository only. The task then waits for this pull request: you can answer and fix its comments, and the task ends when it merges. Before, the task stayed at "Push and open the PR" for good.
 - Build a Jira task: when a built task has no change to push, the task list and the notification say so. Before, the app pushed an empty branch.
+- Build a Jira task: for a part without a change, the page offers "Close the task" or "Skip this part" and shows what Claude said. Before, it offered a pull request that Bitbucket refuses.
 - Builds: when another build of the same commit fails later, you get one more notification. Before, only the first failed build of a commit gave one.
 - Builds: when one build gets green and another one fails at nearly the same time, the page names the build that is red now. Before, it could name the old one.
 - Builds: when more builds failed than the app lists, the text says how many are not listed. The app now also finds a failed build among up to 100 builds of a commit. Before, it read 25.
