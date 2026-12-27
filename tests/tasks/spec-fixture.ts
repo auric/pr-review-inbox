@@ -260,6 +260,7 @@ export async function planned(o: {
     root,
     r,
     db,
+    live,
     fake,
     w,
     // The calls of the sync after a route, such as the move of a PR (spec-pr-path.md SP-6).

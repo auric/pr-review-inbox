@@ -366,9 +366,10 @@ export function createGrant(deps: GrantDeps) {
     let files: Hold | null;
     let off: string[];
     try {
+      // AC-PRG265: dueWork compares HEAD, so it comes last. A commit or a merge by hand between these reads then shows in one of them.
+      off = await loop.offCommits(db, id, partId);
+      files = await leftOut(db, g);
       due = await loop.dueWork(db, id, partId);
-      off = due ? [] : await loop.offCommits(db, id, partId);
-      files = due ? null : await leftOut(db, g);
     } catch (e) {
       if (e instanceof OffBranch)
         // A spec part runs no commands.

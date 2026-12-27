@@ -9,6 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { endStep, insertStep, patchStep } from "../../src/server/tasks/implement";
+import { startPrText } from "../../src/server/tasks/pr-text";
 import { grantHoldOf, recoverTasks, setGrantHold, taskDto } from "../../src/server/tasks/tasks";
 import { taskDir } from "../../src/server/tasks/worktree";
 import {
@@ -193,6 +194,58 @@ describe("the PR grant (spec.md section 6.38)", () => {
         const { questions, problems } = grantHoldOf(s.db, s.part()) ?? {};
         expect({ ...(questions && { questions }), ...(problems && { problems }) }).toEqual(open as object);
         await click(s, w);
+      },
+      SLOW,
+    );
+
+  // read: the check of the grant that the work by hand ends. The work comes between it and dueWork, in either sequence.
+  for (const [what, read] of [
+    ["commits a new file", "leftFiles"],
+    ["merges a backup ref", "offCommits"],
+  ] as const)
+    test(
+      `the user ${what} between two reads of the grant: nothing goes out (AC-PRG265)`,
+      async () => {
+        const s = await reviewed(await multiTask({ forge: true }));
+        const w = wire(s);
+        // The PR texts are ready, so no text run brings a second check before the opening.
+        const deps = { review: s.jobs, settings: s.settings, live: s.live };
+        for (const r of taskDto(s.db, s.t()).prs) await startPrText(s.db, deps, s.task, s.part().id, false, r.taskRepo);
+        await w.rest();
+        const wt = await s.wt();
+        writeFileSync(join(wt.repo, "src/late.ts"), "export {};\n");
+        const commit = async () => {
+          await inTree(wt, "add", "src/late.ts");
+          await inTree(wt, "commit", "-q", "-m", "By hand");
+        };
+        let ref = "";
+        if (read === "offCommits") {
+          await commit();
+          const by = await inTree(wt, "rev-parse", "HEAD");
+          ref = `refs/rl/task/${s.task}/backup/off-1-${by.slice(0, 12)}`;
+          await inTree(wt, "update-ref", ref, by);
+          await inTree(wt, "reset", "-q", "--hard", "HEAD~1");
+        }
+        const seen = new Set<string>();
+        const between = <A extends unknown[], R>(name: string, real: (...a: A) => Promise<R>) => {
+          return async (...a: A) => {
+            const first = !seen.size;
+            const r = await real(...a);
+            seen.add(name);
+            if (first) await (ref ? inTree(wt, "merge", "-q", ref) : commit());
+            return r;
+          };
+        };
+        s.loop.dueWork = between("dueWork", s.loop.dueWork);
+        s.loop[read] = between(read, s.loop[read]);
+        setGrant(s, true);
+        poke(s);
+        await w.rest(() => held(s) !== undefined || opening(s).length > 0);
+        expect([seen.size, opening(s), creates(s)]).toEqual([2, [], []]);
+        // The next check names the click that records the commit.
+        poke(s);
+        await w.rest();
+        expect(held(s)).toStartWith("The checks are not up to date with the newest commit and commands.");
       },
       SLOW,
     );

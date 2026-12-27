@@ -7754,7 +7754,9 @@ export function createLoop(opts: LoopOptions) {
     // commit. dueWork sees neither, because a spec part runs no checks.
     async specWork(db: Database, id: number, partId: number): Promise<{ moved: string[]; changed: string[] }> {
       const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow, "build", true);
-      return { moved: await foreignRepos(db, partId, c.trees), changed: await uncommittedIn(c) };
+      // HEAD comes last, so a commit by hand between the two reads shows in one of them.
+      const changed = await uncommittedIn(c);
+      return { moved: await foreignRepos(db, partId, c.trees), changed };
     },
 
     uncommitted,

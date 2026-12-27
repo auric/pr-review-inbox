@@ -24,7 +24,7 @@ import { createPrOpener } from "../../src/server/tasks/pr";
 import { specParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
 import { advancePart, rowDto, SPEC_CI, setPrGrant, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
-import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
+import { commitStep, gitSync, openWorktree } from "../../src/server/tasks/worktree";
 import { branchName, LEFT_CHANGES } from "../../src/shared/task";
 import { shownView } from "../../src/web/tasks/model";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -343,6 +343,43 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       expect((await s.post(`/parts/${spec.id}/pr`, { reviewers: [] })).status).toBe(200);
       const done = partOf(await s.get(), 0);
       expect([done.state, done.pushed]).toEqual(["pr_open", spec.head]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG264: the grant opens no spec PR when the user commits an edit between the reads of the files and of HEAD",
+    async () => {
+      const s = await planned({ size: "large" });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const at = { dataDir: join(s.root, "data"), db: s.db, project: "PROJ", repo: "repo", task: s.task, ord: 0, branch: SPEC_BRANCH };
+      const wt = await openWorktree({ ...at, base: spec.head as string });
+      const file = join(wt.repo, `specs/${KEY}/spec.md`);
+      writeFileSync(file, `${readFileSync(file, "utf8")}By hand.\n`);
+      // The commit comes right before the first read of one kind that follows a read of the other kind.
+      const kinds = ["HEAD^{commit}", "--ignore-submodules=none"];
+      const seen = new Set<string>();
+      const spawn = Bun.spawn;
+      (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: unknown) => {
+        const kind = kinds.find((k) => cmd.includes(k));
+        if (kind && !seen.has(kind) && seen.add(kind).size === 2)
+          gitSync(["-C", wt.repo, "-c", "user.name=U", "-c", "user.email=u@example.com", "commit", "-q", "-am", "By hand"], wt.env);
+        return (spawn as (a: unknown, b: unknown) => unknown)(cmd, o);
+      }) as unknown;
+      setPrGrant(s.db, true);
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      s.live.broadcast("changed", { tasks: [s.task] });
+      try {
+        await until(async () => partOf(await s.get(), 0).grantHold !== undefined || partOf(await s.get(), 0).state === "pr_open");
+      } finally {
+        (Bun as { spawn: unknown }).spawn = spawn;
+      }
+      expect([seen.size, s.w.writes, partOf(await s.get(), 0).grantHold]).toEqual([
+        2,
+        [],
+        "The folder of PROJ/repo is not at the last commit of the app. The spec PR will have only that commit. To go on, open the PR.",
+      ]);
     },
     SLOW,
   );
