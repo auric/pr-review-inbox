@@ -16,6 +16,7 @@ import type { BuildCounts, BuildStatus } from "../../shared/build";
 import { indentBlock, oneLine } from "../../shared/consult";
 import type {
   BuildDto,
+  PartHold,
   TaskAllowInput,
   TaskAnswersInput,
   TaskAskInput,
@@ -114,7 +115,7 @@ import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, error
 import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { partFolders } from "./folders";
-import { startable } from "./gates";
+import { endDue, followOthers, markedRows, startable } from "./gates";
 import { keptLine, movedReason } from "./gitstate";
 import {
   appFileSet,
@@ -203,6 +204,7 @@ import {
   inTask,
   joinRepo,
   liveState,
+  type MarkedRow,
   ownCommits,
   partStart,
   pinsAt,
@@ -272,6 +274,7 @@ import {
   setBaseMoves,
   setBlocked,
   setLowerHow,
+  setPartHold,
   setSettings,
   setTaskCommands,
   setUsageArmed,
@@ -323,6 +326,7 @@ import {
   inMerge,
   inRebase,
   isVersionNote,
+  landedIn,
   lowerMerge,
   markerLeft,
   mergeInto,
@@ -4691,10 +4695,12 @@ export function createLoop(opts: LoopOptions) {
       return false;
     }
     if (mode) modes.set(id, mode);
+    let ended = false;
     const p = f()
       .then(async () => {
         if (closing || stopping.has(id)) return;
         ending.add(id);
+        ended = await endParts(db, id);
         await refreshBases(db, id);
       })
       .catch((e) => log(`Task ${id}: the driver end failed: ${noUrl((e as Error).message)}`))
@@ -4705,6 +4711,7 @@ export function createLoop(opts: LoopOptions) {
         modes.delete(id);
         stopping.delete(id);
         changed(id);
+        if (ended) goNext(db, id);
       });
     drivers.set(id, p);
     return true;
@@ -4916,14 +4923,121 @@ export function createLoop(opts: LoopOptions) {
     const cur = taskRow(db, id);
     if (!closing && !drivers.has(id) && cur?.state === t.state && cur.blocked_json === t.blocked_json) goOnReason(db, cur, b, true);
   }
+
+  // The end of a part lets the next part start.
+  const goNext = (db: Database, id: number) => {
+    if (!closing && startable(db, id)) kick(db, id);
+  };
+
+  // no-main-pr.md rule 9: the target commit that has the change of a marked row now. null: the target does not have the change, or the app
+  // cannot compare them. It throws when the app cannot read the target.
+  async function confirmed(id: number, r: MarkedRow): Promise<string | null> {
+    const { head, to, onto, base } = r.mark;
+    const remote = await review.taskRemote(r.project, r.repo);
+    const there = (await remoteBranches(dataDir, remote, r.baseBranch)).get(r.baseBranch);
+    if (!there) return null;
+    if (there === onto && to === r.baseBranch) return onto;
+    const target = { row: { id: r.taskRepo }, project: r.project, repo: r.repo, base: r.baseBranch } as UpdateRepo;
+    const at = await fetchBase(dataDir, id, target, remote);
+    const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id });
+    const has = await landedIn(dataDir, cache, base, head, at).catch((e) => {
+      log(`Task ${id}: cannot compare ${r.branch} of ${repoName(r)} with ${r.baseBranch}: ${noUrl((e as Error).message)}`);
+      return "no";
+    });
+    return has === "yes" ? at : null;
+  }
+
+  // no-main-pr.md section 6: each base check compares the marked rows with their targets again, then ends each part without a main PR that
+  // nothing holds. Each write is one transaction, so an app stop leaves the part open, and the next sync cycle asks again (gates.ts
+  // endsDue). true: a part ended.
+  async function endParts(db: Database, id: number): Promise<boolean> {
+    if (drivers.has(id) && !ending.has(id)) return false;
+    let moved = false;
+    for (const { id: partId } of parts(db, id)) {
+      const t = taskRow(db, id) as TaskRow;
+      const cur = () => parts(db, id).find((p) => p.id === partId) as PartRow;
+      const part = cur();
+      if (t.state !== "implementing" && t.state !== "ready") return moved;
+      if (part.adopted || (!BUILT_PARTS.has(part.state) && part.state !== "merged" && part.state !== "declined")) continue;
+      const patch = (r: MarkedRow, x: { onto?: string; end?: "over" | "final" }) =>
+        patchStep(db, r.mark.step, { landed: { head: r.mark.head, to: r.baseBranch, onto: r.mark.onto, ...x } });
+      let hold: PartHold | null = null;
+      for (const r of markedRows(db, id, partId))
+        try {
+          const onto = await confirmed(id, r);
+          patch(r, onto === null ? { end: "over" } : { onto });
+        } catch (e) {
+          log(`Task ${id}: cannot read ${r.baseBranch} of ${repoName(r)}: ${noUrl((e as Error).message)}`);
+          hold = { kind: "unread", text: `The app could not read ${r.baseBranch} of ${repoName(r)}. It tries again after each sync.` };
+        }
+      const due = endDue(db, id, partId);
+      if (due && !hold) hold = await leftWork(db, id, part);
+      if (!hold)
+        db.transaction(() => {
+          if (followOthers(db, id, partId, now(), true)) moved = true;
+          if (cur().state === "merged") for (const r of markedRows(db, id, partId)) patch(r, { end: "final" });
+        })();
+      setPartHold(db, partId, due || part.state === "merged" ? hold : null);
+    }
+    return moved;
+  }
+
+  // no-main-pr.md section 6: the changes of an ending part that no commit holds, in any of its repositories. null: none, or no folder.
+  async function leftWork(db: Database, id: number, part: PartRow): Promise<PartHold | null> {
+    const folder = join(partDir(dataDir, db, id, part.ord), "repo");
+    if (!existsSync(folder)) return null;
+    try {
+      const names = await uncommitted(db, id, part.id);
+      if (!names.length) return null;
+      const click = recordClick(db, id);
+      const go = `${click.startsWith("add") ? "" : "click "}${click}`;
+      const text = `${names.join(" and ")} ${names.length === 1 ? "has" : "have"} changes in the folder ${folder} that no commit holds. Undo them, or commit them and ${go}.`;
+      return { kind: "uncommitted", text };
+    } catch (e) {
+      const why = noUrl((e as Error).message);
+      log(`Task ${id}: could not read the folder of part ${part.ord}: ${why}`);
+      return { kind: "unread", text: `The app could not read the folder ${folder}. It tries again after each sync. ${why}` };
+    }
+  }
+
+  // The repositories with changes that a push does not send, the submodules first. The files of the app and of the setup and check
+  // commands do not count, unless something changed them after the commands (fix-setup-checks.md section 4.2, AC-PRG47). It only reads,
+  // as dueWork.
+  async function uncommitted(db: Database, id: number, partId: number): Promise<string[]> {
+    const t = taskRow(db, id);
+    const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
+    if (!t || !part?.head || part.adopted) return [];
+    const c = await context(db, t, part, "build", true);
+    const own = appFiles(c);
+    const made = madeSet(db, partId, c.wt);
+    const again = new Set(rewrittenFiles(c, await seen(c.trees)));
+    // git-status(1) lists a submodule with changes also in its parent.
+    const links = new Set(c.trees.map((x) => x.full));
+    const out: string[] = [];
+    for (const x of deepestFirst(editTrees(c.trees)))
+      for (const e of await status(x.wt as Worktree)) {
+        const p = x.full ? `${x.full}/${e.path}` : e.path;
+        if (links.has(p) || ((e.xy === "??" ? own : made).has(p) && !again.has(p))) continue;
+        out.push(repoLabel(x.row));
+        break;
+      }
+    return out;
+  }
+
   // A base check outside a driver. Each end sends one change notice.
   const check = (db: Database, id: number) => {
+    let ended = false;
     const p = baseBack(db, id)
-      .then(() => refreshBases(db, id))
+      .then(() => endParts(db, id))
+      .then((x) => {
+        ended = x;
+        return refreshBases(db, id);
+      })
       .catch((e) => log(`Task ${id}: the base check failed: ${noUrl((e as Error).message)}`))
       .finally(() => {
         checking.delete(id);
         changed(id);
+        if (ended) goNext(db, id);
       });
     checking.set(id, p);
     return p;
@@ -5244,7 +5358,10 @@ export function createLoop(opts: LoopOptions) {
             throw new UpdateAbort(
               `the branch has a merge commit, and it starts from the old base branch. Run git rebase --rebase-merges --onto ${head.slice(0, 12)} ${r.baseCommit.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
             );
-          plan.set(r.row.id, { newBaseHead: head, mode: r.published || late || joins ? "merge" : "rebase" });
+          // no-main-pr.md rule 10: a branch without a commit goes to the new base commit. A merge commit would look like a change.
+          const at = pre.find((h) => h.taskRepo === r.row.id)?.head;
+          const same = at === r.baseCommit && (await holds(wt, r.baseCommit, head));
+          plan.set(r.row.id, { newBaseHead: head, mode: !same && (r.published || late || joins) ? "merge" : "rebase" });
         }
       }
       if (!plan.size) throw new UpdateAbort(theirs ? NOTHING_NEW : `${label} has no new commits`);
@@ -7490,29 +7607,7 @@ export function createLoop(opts: LoopOptions) {
       return [...out].sort();
     },
 
-    // The repositories with changes that a push does not send, the submodules first. The files of the app and of the setup and check
-    // commands do not count, unless something changed them after the commands (fix-setup-checks.md section 4.2, AC-PRG47). It only reads,
-    // as dueWork.
-    async uncommitted(db: Database, id: number, partId: number): Promise<string[]> {
-      const t = taskRow(db, id);
-      const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
-      if (!t || !part?.head || part.adopted) return [];
-      const c = await context(db, t, part, "build", true);
-      const own = appFiles(c);
-      const made = madeSet(db, partId, c.wt);
-      const again = new Set(rewrittenFiles(c, await seen(c.trees)));
-      // git-status(1) lists a submodule with changes also in its parent.
-      const links = new Set(c.trees.map((x) => x.full));
-      const out: string[] = [];
-      for (const x of deepestFirst(editTrees(c.trees)))
-        for (const e of await status(x.wt as Worktree)) {
-          const p = x.full ? `${x.full}/${e.path}` : e.path;
-          if (links.has(p) || ((e.xy === "??" ? own : made).has(p) && !again.has(p))) continue;
-          out.push(repoLabel(x.row));
-          break;
-        }
-      return out;
-    },
+    uncommitted,
 
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.
     async matchBase(db: Database, id: number, partId: number) {

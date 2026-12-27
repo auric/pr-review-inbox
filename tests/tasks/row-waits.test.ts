@@ -12,7 +12,7 @@ import { listPrs } from "../../src/server/inbox/queries";
 import { openDb } from "../../src/server/storage/db";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { partComments } from "../../src/server/tasks/task-pr";
-import { rowDto, rowDtos, setBaseMoves, setLowerHow, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { rowDto, rowDtos, setBaseMoves, setLowerHow, setPartHold, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
 import type { PartKind, PartState, TaskState } from "../../src/shared/task";
 import { otherOpen, otherState, rowStatus } from "../../src/shared/task-status";
@@ -717,6 +717,22 @@ describe("a part without a main PR", () => {
     expect(of("pr_open", [{ pr: true }], { main: true })).toEqual(["late-pr", "Needs you: push and open 1 more PR"]);
   });
 
+  test("AC-PRG214, AC-PRG218: uncommitted work after the last merge needs the user, and an unchanged main repository waits for no push", () => {
+    const h = waitOf("pr_open", [{ pr: true, state: "merged" }]);
+    const text = () => rowStatus(rowDto(h.db, h.row(), ME)).text;
+    const hold = { kind: "uncommitted" as const, text: "PROJ/repo has changes." };
+    setPartHold(h.db, h.ids[0] as number, hold);
+    expect(text()).toBe("Needs you: commit the changes in the folder");
+    expect(taskDto(h.db, h.row()).parts[0]?.hold).toEqual(hold);
+    // The app tries again by itself.
+    setPartHold(h.db, h.ids[0] as number, { kind: "unread", text: "The app could not read main." });
+    expect(text()).toBe("Waiting for review");
+    setPartHold(h.db, h.ids[0] as number, null);
+    expect(taskDto(h.db, h.row()).parts[0]?.hold).toBeUndefined();
+    h.db.query("UPDATE task_part SET pushed = $old").run({ old: "c".repeat(40) });
+    expect(text()).toBe("Waiting for review");
+  });
+
   test("a failed PR of a changed main repository keeps its failure beside an open library PR", () => {
     const step = (h: { db: Database; id: number; ids: number[] }, detail: object) =>
       h.db
@@ -733,12 +749,21 @@ describe("a part without a main PR", () => {
     expect(main(real)?.same).toBeUndefined();
     // Rule 1: the refusal of an empty PR at this head.
     const empty = waitOf("pr_open", [{ pr: true }], { main: true });
-    step(empty, { empty: HEAD });
+    const landed = { head: HEAD, to: "main", onto: BASE };
+    step(empty, { landed });
     expect(rowDto(empty.db, empty.row(), ME).progress.waits).toEqual([]);
-    expect(main(empty)).toMatchObject({ state: "changed", error: null, same: true });
+    expect(main(empty)).toMatchObject({ state: "changed", error: null, same: true, landed: true });
+    // AC-PRG217: the refusal of an older commit, of another target branch, and of a mark that ended is not true any more.
+    for (const x of [{ head: "c".repeat(40) }, { to: "release" }, { end: "over" }]) {
+      const old = waitOf("pr_open", [{ pr: true }], { main: true });
+      step(old, { landed: { ...landed, ...x } });
+      expect(rowDto(old.db, old.row(), ME).progress.waits.map((w) => w.kind)).toEqual(["late-pr"]);
+      expect(main(old)).toMatchObject({ state: "changed", error: null });
+      expect(main(old)?.same).toBeUndefined();
+    }
     // Without another repository, the sentence of the refusal is the way on.
     const alone = waitOf("self_reviewed", [], { main: true });
-    step(alone, { empty: HEAD });
+    step(alone, { landed });
     expect(rowDto(alone.db, alone.row(), ME).progress.waits[0]?.kind).toBe("open-pr");
   });
 });

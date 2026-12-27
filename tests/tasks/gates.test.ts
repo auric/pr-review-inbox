@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
-import { partGate, startable, syncParts } from "../../src/server/tasks/gates";
+import { endsDue, followOthers, partGate, startable, syncParts } from "../../src/server/tasks/gates";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { defaultReviewers, rowDto, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 
@@ -611,20 +611,19 @@ describe("a stacked PR that merged into the branch below (AC-PRG151 to AC-PRG158
 
 // docs/plans/review-v2/no-main-pr.md section 6: a part whose main repository has no change follows the PRs of its other repositories.
 describe("a part without a main PR", () => {
-  type Lib = { pr?: number; state?: string };
+  type Lib = { pr?: number; state?: string; role?: string; pointer?: string; landed?: object };
   // main: the head of the main repository. HEAD is a change, OLD is the base commit.
-  function aside(state: string, libs: Lib[], o: { task?: string; main?: string; step?: { notes: string[]; empty?: string } } = {}) {
+  function aside(state: string, libs: Lib[], o: { task?: string; main?: string; step?: { notes: string[]; landed?: object } } = {}) {
     const t = task([{ state }]);
     const part = t.parts[0] as number;
     db.query("UPDATE task SET state = $s, base_commit = $b WHERE id = $id").run({ id: t.id, s: o.task ?? "ready", b: OLD });
     db.query("UPDATE task_part SET head = $h WHERE id = $part").run({ part, h: o.main ?? OLD });
-    if (o.step)
-      db.query(`INSERT INTO task_step (task, part, ord, kind, item, state, detail_json, started_at)
-        VALUES ($id, $part, 1, 'push', 'PROJ/repo', 'failed', $detail, 1)`).run({
-        id: t.id,
-        part,
-        detail: JSON.stringify(o.step),
-      });
+    const step = (item: string, detail: object) =>
+      db
+        .query(`INSERT INTO task_step (task, part, ord, kind, item, state, detail_json, started_at)
+        VALUES ($id, $part, 1, 'push', $item, 'failed', $detail, 1)`)
+        .run({ id: t.id, part, item, detail: JSON.stringify(detail) });
+    if (o.step) step("PROJ/repo", o.step);
     const repo = (role: string, name: string) =>
       (
         db
@@ -634,10 +633,12 @@ describe("a part without a main PR", () => {
       ).id;
     repo("main", "repo");
     libs.forEach((l, i) => {
-      db.query(`INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, pr, remote_pr)
-        VALUES ($part, $repo, 'b', 'main', $b, $h, $pushed, $state, $pr, $n)`).run({
+      if (l.landed) step(`PROJ/lib${i + 1}`, { notes: ["Empty."], landed: l.landed });
+      db.query(`INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, pr, remote_pr, pointer_state)
+        VALUES ($part, $repo, 'b', 'main', $b, $h, $pushed, $state, $pr, $n, $pointer)`).run({
+        pointer: l.pointer ?? null,
         part,
-        repo: repo("added", `lib${i + 1}`),
+        repo: repo(l.role ?? "added", `lib${i + 1}`),
         b: OLD,
         h: HEAD,
         pushed: l.pr === undefined ? null : HEAD,
@@ -647,12 +648,21 @@ describe("a part without a main PR", () => {
       });
     });
     const now = () => [stateOf(part), taskRow(db, t.id)?.state] as [string, string];
+    // A sync cycle, then the base check that it asks for (loop.ts endParts) when that check finds nothing against the end.
     const sync = () => {
       syncParts(db, []);
+      if (endsDue(db).includes(t.id)) {
+        expect(stateOf(part)).not.toBe("merged");
+        followOthers(db, t.id, part, 1, true);
+        syncParts(db, []);
+      }
       return now();
     };
     return { ...t, part, now, sync };
   }
+  // StepDetail.landed: main has the change of the head already.
+  const MARK = { head: HEAD, to: "main", onto: OLD };
+  const LANDED: Lib = { state: "pushed", landed: MARK };
   const waits = () => pr("OPEN", [["Anna", "UNAPPROVED"]]);
   const passes = () => pr("OPEN", [["Anna", "APPROVED"]]);
   const asks = () =>
@@ -684,6 +694,7 @@ describe("a part without a main PR", () => {
     ["one PR merged, and the other one is open", "pr_open", () => [merged(), ...libs(waits())], ["pr_open", "ready"]],
     ["one PR merged, and the other repository has no PR yet", "pr_open", () => [merged(), none("failed")], ["pr_open", "ready"]],
     ["one PR merged, and the other one was declined", "pr_open", () => [merged(), declined()], ["merged", "done"]],
+    ["one PR merged, and the target of the other repository has the change", "pr_open", () => [merged(), LANDED], ["merged", "ready"]],
     ["the PR was declined", "pr_open", () => [declined()], ["declined", "ready"]],
     ["each PR was declined", "approved", () => [declined(), declined()], ["declined", "ready"]],
     ["a declined PR is open again", "declined", () => [declined(), ...libs(waits())], ["pr_open", "ready"]],
@@ -702,12 +713,80 @@ describe("a part without a main PR", () => {
     expect(t.sync()).toEqual(["pr_open", "ready"]);
     db.query("UPDATE task_part SET head = $h WHERE id = $part").run({ part: t.part, h: OLD });
     expect(t.sync()).toEqual(["merged", "done"]);
-    expect(aside("pr_open", [merged()], { main: HEAD, step: { notes: ["Empty."], empty: HEAD } }).sync()).toEqual(["merged", "done"]);
-    // A commit after the refusal is a change again.
-    expect(aside("pr_open", [merged()], { main: HEAD, step: { notes: ["Empty."], empty: "c".repeat(40) } }).sync()).toEqual([
-      "pr_open",
-      "ready",
-    ]);
+    const marked = (x: object) =>
+      aside("pr_open", [merged()], { main: HEAD, step: { notes: ["Empty."], landed: { ...MARK, ...x } } }).sync();
+    expect(marked({})).toEqual(["merged", "done"]);
+    // A commit after the refusal is a change again. AC-PRG213: also a mark for another target branch, and one that the base check ended.
+    for (const x of [{ head: "c".repeat(40) }, { to: "release" }, { end: "over" }]) expect(marked(x)).toEqual(["pr_open", "ready"]);
+  });
+
+  test("AC-PRG213 to AC-PRG215: the holds of MERGED, and each way out", () => {
+    const step = { notes: ["Empty."], landed: MARK };
+    const set = (table: string, column: string, id: number, value: string | null) =>
+      db.query(`UPDATE ${table} SET ${column} = $value WHERE id = $id`).run({ id, value });
+    const reason = JSON.stringify({ kind: "question", step: null, text: "Which name?" });
+    type T = ReturnType<typeof aside>;
+    const holds: [string, () => T, (t: T) => void, (t: T) => void][] = [
+      [
+        "a reason of the task",
+        () => aside("pr_open", [merged()]),
+        (t) => set("task", "blocked_json", t.id, reason),
+        (t) => set("task", "blocked_json", t.id, null),
+      ],
+      [
+        "a reason that waits in the part",
+        () => aside("pr_open", [merged()]),
+        (t) => set("task_part", "blocked_json", t.part, reason),
+        (t) => set("task_part", "blocked_json", t.part, null),
+      ],
+      [
+        "the pointer of a merged submodule",
+        () => aside("pr_open", [{ ...merged(), role: "submodule", pointer: "task_branch" }], { main: HEAD, step }),
+        () => {},
+        () => db.query("UPDATE task_pr SET pointer_state = 'merged_commit'").run(),
+      ],
+      [
+        "a mark for the branch of another part",
+        () => aside("pr_open", [merged()], { main: HEAD, step }),
+        (t) =>
+          db
+            .query(
+              `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+                VALUES ($id, 2, 'part', 'Low', 'main', 'x', 'abandoned', 1, 1)`,
+            )
+            .run({ id: t.id }),
+        (t) => db.query("DELETE FROM task_part WHERE task = $id AND ord = 2").run({ id: t.id }),
+      ],
+    ];
+    for (const [name, make, hold, release] of holds) {
+      const t = make();
+      hold(t);
+      expect([name, ...t.sync()]).toEqual([name, "pr_open", "ready"]);
+      expect(endsDue(db)).not.toContain(t.id);
+      release(t);
+      expect([name, ...t.sync()]).toEqual([name, "merged", "done"]);
+    }
+    // At its base commit, the main repository has no pointer to move.
+    expect(aside("pr_open", [{ ...merged(), role: "submodule", pointer: "task_branch" }]).sync()).toEqual(["merged", "done"]);
+    // The reason of another part holds nothing.
+    const t = aside("pr_open", [merged()]);
+    set("task", "blocked_json", t.id, JSON.stringify({ kind: "question", step: null, text: "x", part: t.part + 1000 }));
+    expect(t.sync()[0]).toBe("merged");
+  });
+
+  test("AC-PRG216: a marked repository of a merged part keeps the task open until the base check confirms the mark", () => {
+    const t = aside("merged", [merged(), LANDED]);
+    syncParts(db, []);
+    expect([t.now(), endsDue(db).includes(t.id)]).toEqual([["merged", "ready"], true]);
+    const mark = (end: string) =>
+      db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.landed.end', $end) WHERE task = $id").run({ id: t.id, end });
+    // Over: the repository needs its PR.
+    mark("over");
+    syncParts(db, []);
+    expect([t.now(), endsDue(db).includes(t.id)]).toEqual([["merged", "ready"], false]);
+    mark("final");
+    syncParts(db, []);
+    expect([t.now(), endsDue(db).includes(t.id)]).toEqual([["merged", "done"], false]);
   });
 
   test("a task that got stuck before this rule, with a failed step of the main repository, moves at the next sync", () => {

@@ -39,7 +39,7 @@ import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan
 import { commitGitlink, keepLeft, leaveOf, noMergeText, notBehind, onServer, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
 import { failedText, type PushInput, type PushResult, pushRefusal, pushTaskBranch } from "./push";
-import { fullPath, type PrRow, prRows, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
+import { baseCommitOf, fullPath, type PrRow, prRows, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { liveTaskPart } from "./task-pr";
 import {
   ADOPTED,
@@ -68,7 +68,7 @@ import {
   taskSettingsOf,
   wayOff,
 } from "./tasks";
-import { addsNothing, BranchGone, fetchBase, fetchedBase, takenOut } from "./update";
+import { BranchGone, fetchBase, fetchedBase, landedIn } from "./update";
 import { mergeBase, remoteBranches } from "./worktree";
 
 const MAX_ROWS = 2000;
@@ -478,8 +478,8 @@ const ownCommitText = (r: PrRow) =>
   `The app pushed a commit to ${r.branch} of ${nameOf(r)} that the task does not have now. "Undo the update" can be the cause. Get that commit first.${r.remotePr === null ? " If nobody needs it, delete that branch on the server, then try again." : ""}`;
 // done: the PR merged exactly the pushed commit, so the row takes it instead of a new one. pr: null for no PR, or when the app cannot read the
 // PRs.
-// empty: the target has the change already (AC-PRG132).
-type Twin = { text: string; pr: PullRequest | null; done: boolean; empty?: true };
+// landed: the target has the change already (AC-PRG132).
+type Twin = { text: string; pr: PullRequest | null; done: boolean; landed?: StepDetail["landed"] };
 const unreadPrsText = (branch: string, repo: string) =>
   `The server does not have the branch ${branch} of ${repo} any more, and the app could not read its PRs. Try again, or bring the branch back.`;
 const goneText = (branch: string, repo: string, commit: string) =>
@@ -862,15 +862,17 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // AC-PRG16: the PR grant has one try per part. This failed push step of the main row, or of row, uses it, and the row shows its sentence.
-  // empty: a PR of the row would be empty, so a main row has no change from here on (no-main-pr.md rule 1).
-  function refuse(db: Database, id: number, partId: number, text: string, row?: PrRow, empty = false) {
+  // landed: a PR of the row would be empty, so the row has no change from here on (no-main-pr.md rule 1).
+  function refuse(db: Database, id: number, partId: number, text: string, row?: PrRow, landed?: StepDetail["landed"]) {
     const r = row ?? (fresh(db, id, partId).rows.find((x) => x.role === "main") as PrRow);
-    const mark = empty && r.role === "main" && r.head !== null;
     db.transaction(() => {
       const step = insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now());
-      endStep(db, step, "failed", { notes: [text], ...(mark && { empty: r.head as string }) }, now());
-      if (r.role !== "main") db.query(Q.subFailed).run({ part: partId, repo: r.taskRepo, error: text });
-      else if (mark) followOthers(db, id, partId, now());
+      endStep(db, step, "failed", { notes: [text], ...(landed && { landed }) }, now());
+      // The server has the head of a marked row, so an old error of the row goes.
+      if (landed) {
+        storePush(db, r);
+        followOthers(db, id, partId, now());
+      } else if (r.role !== "main") db.query(Q.subFailed).run({ part: partId, repo: r.taskRepo, error: text });
     })();
     changed(id);
   }
@@ -1173,12 +1175,12 @@ export function createPrOpener(deps: OpenPrDeps) {
       const target = { row: { id: r.taskRepo }, ...at, base: to } as UpdateRepo;
       const onTo = await fetchBase(dataDir, t.id, target, await deps.review.taskRemote(r.project, r.repo));
       const cache = cachePath(longPath(dataDir), { ...at, id: t.id });
-      if (!(await addsNothing(dataDir, cache, onTo, r.head as string))) return null;
-      const { part } = fresh(db, t.id, r.part);
-      if (r.role === "main" && part.base_commit && (await takenOut(dataDir, cache, part.base_commit, r.head as string, onTo)))
-        return { text: takenOutText(r.branch, to), pr: null, done: false };
-      const text = emptyText(r.branch, to, nameOf(r), r.role === "main" ? wayOut(db, t, r) : "close the task after its other PRs merge");
-      return { text, pr: null, done: false, empty: true };
+      const head = r.head as string;
+      const has = await landedIn(dataDir, cache, baseCommitOf(db, t, r), head, onTo);
+      if (has === "no") return null;
+      if (has === "undone") return { text: takenOutText(r.branch, to), pr: null, done: false };
+      const text = emptyText(r.branch, to, nameOf(r), r.role === "main" ? wayOut(db, t, r) : "go on without it");
+      return { text, pr: null, done: false, landed: { head, to, onto: onTo } };
     } catch (e) {
       log(`Task ${t.id}: cannot compare ${r.branch} of ${nameOf(r)} with ${to}: ${noUrl((e as Error).message)}`);
       return strict ? { text: uncomparedText(r.branch, to, nameOf(r)), pr: null, done: false } : null;
@@ -1320,13 +1322,13 @@ export function createPrOpener(deps: OpenPrDeps) {
       const why = halted() ? STOPPED_OPENING : other;
       if (why) {
         // The main PR of a click can be open or merged already.
-        refuse(db, id, partId, why, why === other || !grant ? r : undefined, why === twin?.text && !!twin.empty);
+        refuse(db, id, partId, why, why === other || !grant ? r : undefined, why === twin?.text ? twin.landed : undefined);
         if (opened) void deps.syncNow();
         return;
       }
       if (!takesCreate(r)) continue;
       if (twin && !done) {
-        refuse(db, id, partId, twin.text, r, !!twin.empty);
+        refuse(db, id, partId, twin.text, r, twin.landed);
         continue;
       }
       const step = insertStep(db, { task: id, part: partId, kind: "pr", item: nameOf(r) }, now());
@@ -1823,8 +1825,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const { dataDir } = deps.review;
     const head = part.head as string;
     try {
-      if (!(await addsNothing(dataDir, cache, to, head))) return "no";
-      return (await takenOut(dataDir, cache, part.base_commit as string, head, to)) ? "undone" : "yes";
+      return await landedIn(dataDir, cache, part.base_commit, head, to);
     } catch (e) {
       log(`Task ${id}: cannot compare ${part.branch} with its target: ${noUrl((e as Error).message)}`);
       return "no";

@@ -6,17 +6,20 @@
 import type { Database } from "bun:sqlite";
 import type { BuildState } from "../../shared/build";
 import type { PartKind, PartState } from "../../shared/task";
-import { otherOpen } from "../../shared/task-status";
+import { otherOpen, pointerRow } from "../../shared/task-status";
 import { buildOf } from "../inbox/builds";
 import type { PartEvent } from "./machine";
-import { type PrRow, prRows } from "./repos";
+import { type MarkedRow, type PrRow, prRows, unsettled } from "./repos";
 import {
   advance,
   advancePart,
   awayOf,
+  blockedOf,
   lowerHowOf,
   lowerOf,
   type PartRow,
+  partHoldOf,
+  partOf,
   repoSettings,
   scheduleOf,
   type TaskRow,
@@ -37,6 +40,11 @@ const SQL = {
   others: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.pr IS NULL
     AND p.state IN ('self_reviewed', 'pr_open', 'changes_requested', 'approved', 'declined')
     AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND x.pr IS NOT NULL) ORDER BY p.task, p.ord`,
+  // The merged parts of open tasks with a mark (StepDetail.landed).
+  marked: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.state = 'merged'
+    AND EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.kind = 'push' AND json_extract(s.detail_json, '$.landed') IS NOT NULL)`,
+  // The branch of another part of the task.
+  inStack: "SELECT 1 FROM task_part WHERE task = $task AND id <> $part AND branch = $branch",
   part: "SELECT * FROM task_part WHERE id = $part AND task = $task",
   busy: "SELECT 1 FROM task_step WHERE task = $task AND part = $part AND state IN ('waiting', 'running')",
   unlink: "UPDATE task_part SET pr = NULL, remote_pr = NULL WHERE id = $id",
@@ -119,9 +127,20 @@ function eventOf(db: Database, part: LinkedPart, approvals: number): PartEvent["
   return gate === null ? null : gate.pass ? "GATE_PASSED" : "GATE_FAILED";
 }
 
+// no-main-pr.md section 6, the holds of MERGED that the stored rows show: a step or a reason of the part, a pointer to move, and a mark for
+// the branch of another part, because that branch can end without a merge.
+function held(db: Database, t: TaskRow, part: PartRow, rows: readonly PrRow[]): boolean {
+  const reason = blockedOf(t);
+  if (part.blocked_json !== null || (reason && (partOf(db, reason) ?? part.id) === part.id)) return true;
+  if (db.query(SQL.busy).get({ task: t.id, part: part.id }) || pointerRow(rows)) return true;
+  const main = rows.find((r) => r.role === "main") as PrRow;
+  return !!main.landed && db.query(SQL.inStack).get({ task: t.id, part: part.id, branch: main.baseBranch }) !== null;
+}
+
 // no-main-pr.md section 6: the event of a part without a main PR, from the PRs of its other repositories. null while the main repository has
-// a change, because that change needs its PR first.
-function othersEvent(db: Database, t: TaskRow, part: PartRow): PartEvent["type"] | null {
+// a change, because that change needs its PR first. checked: the base check confirmed each mark and found no uncommitted work. Only then
+// the part can end as merged.
+function othersEvent(db: Database, t: TaskRow, part: PartRow, checked: boolean): PartEvent["type"] | null {
   const rows = prRows(db, t, part);
   if (part.pr !== null || !rows.some((r) => r.role === "main" && r.same)) return null;
   const states = rows.flatMap((r) => (r.role !== "main" && r.pr !== null ? [r.state] : []));
@@ -136,7 +155,7 @@ function othersEvent(db: Database, t: TaskRow, part: PartRow): PartEvent["type"]
   }
   // A repository that still needs its PR.
   if (otherOpen(rows)) return null;
-  if (states.includes("merged")) return db.query(SQL.busy).get({ task: t.id, part: part.id }) ? null : "MERGED";
+  if (states.includes("merged")) return checked && !held(db, t, part, rows) ? "MERGED" : null;
   return states.includes("declined") ? "DECLINED" : null;
 }
 
@@ -149,14 +168,14 @@ function lastOpen(db: Database, id: number, now: number) {
 }
 
 // no-main-pr.md rules 3 and 5: moves a part without a main PR until its machine takes no more event, then its task. pr.ts calls it in the
-// transaction of a new PR, and each sync cycle repeats it, so an app stop loses no event. true: the part moved.
-export function followOthers(db: Database, id: number, partId: number, now = Date.now()): boolean {
+// transaction of a new PR, and each sync cycle repeats it, so an app stop loses no event. true: the part moved. checked: as othersEvent.
+export function followOthers(db: Database, id: number, partId: number, now = Date.now(), checked = false): boolean {
   return db.transaction((): boolean => {
     let moved = false;
     for (;;) {
       const t = taskRow(db, id);
       const part = db.query(SQL.part).get({ part: partId, task: id }) as PartRow | null;
-      const type = t && part && othersEvent(db, t, part);
+      const type = t && part && othersEvent(db, t, part, checked);
       if (!type) break;
       const a = advancePart(db, { task: id, version: t.version, part: partId }, { type }, { gate: type === "GATE_PASSED" }, now);
       if (a.status !== 200) break;
@@ -165,6 +184,29 @@ export function followOthers(db: Database, id: number, partId: number, now = Dat
     if (moved) lastOpen(db, id, now);
     return moved;
   })();
+}
+
+// true: the part ends as merged when its base check finds nothing against it.
+export function endDue(db: Database, id: number, partId: number): boolean {
+  const t = taskRow(db, id);
+  const part = db.query(SQL.part).get({ part: partId, task: id }) as PartRow | null;
+  return !!t && !!part && othersEvent(db, t, part, true) === "MERGED";
+}
+
+export function markedRows(db: Database, id: number, partId: number): MarkedRow[] {
+  const part = db.query(SQL.part).get({ part: partId, task: id }) as PartRow;
+  return unsettled(part.state, prRows(db, taskRow(db, id) as TaskRow, part));
+}
+
+// no-main-pr.md section 6: the open tasks whose next step is the base check: a part waits for its end, or its last check kept it open, or a
+// merged part has a mark without a confirmation. Each sync cycle asks for that check, so an app stop holds no part for good.
+export function endsDue(db: Database): number[] {
+  const out = new Set<number>();
+  for (const p of db.query(SQL.others).all() as { id: number; task: number }[])
+    if (partHoldOf(db, p.id) || endDue(db, p.task, p.id)) out.add(p.task);
+  for (const p of db.query(SQL.marked).all() as { id: number; task: number }[]) if (markedRows(db, p.task, p.id).length) out.add(p.task);
+  // The base check reads no other task state.
+  return [...out].filter((id) => ["implementing", "ready"].includes((taskRow(db, id) as TaskRow).state));
 }
 
 // spec.md section 6.20.11: after a sync cycle, the part events of the parts that follow the changed PRs, then LAST_PR_OPEN of their tasks.

@@ -9,7 +9,7 @@ import type { TaskPrDto, TaskRepoDto } from "../../shared/dto";
 import { REPO_NAME } from "../../shared/dto";
 import { foldCase } from "../../shared/me";
 import { sameRepo } from "../../shared/noted-pr";
-import { type PartState, REPO_REASON, type RepoAccess, type RepoRole, stepDetail } from "../../shared/task";
+import { type PartState, REPO_REASON, type RepoAccess, type RepoRole, type StepDetail, stepDetail } from "../../shared/task";
 import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider, RepoInfo } from "../bitbucket/provider";
 import { git } from "../review/git";
@@ -434,8 +434,20 @@ type TaskPrRow = {
 };
 const PART_PR: Record<string, TaskPrDto["state"]> = { merged: "merged", declined: "declined", abandoned: "declined" };
 
-// A row of the PR dialog with its place in the repository tree.
-export type PrRow = Omit<TaskPrDto, "reviewers" | "build"> & { parent: number | null; depth: number; access: RepoAccess };
+// StepDetail.landed of a row at its head, with its step and the base commit of the row.
+export type LandedMark = NonNullable<StepDetail["landed"]> & { step: number; base: string };
+// A row of the PR dialog with its place in the repository tree. mark: also while it names another target branch than the row has now.
+export type PrRow = Omit<TaskPrDto, "reviewers" | "build"> & {
+  parent: number | null;
+  depth: number;
+  access: RepoAccess;
+  mark: LandedMark | null;
+};
+// no-main-pr.md rule 9: the marked rows that the base check compares again. The merge of a part ends the mark of its main repository, and a
+// merged part keeps its task open until the check confirmed the marks of the others.
+export type MarkedRow = PrRow & { mark: LandedMark };
+export const unsettled = (state: string, rows: readonly PrRow[]): MarkedRow[] =>
+  rows.filter((r): r is MarkedRow => r.mark !== null && !r.mark.end && (r.role !== "main" || state !== "merged"));
 
 // The changed repositories of a part: each task_pr row, the submodules deepest first, then the main repository. The main row takes its
 // state from the part, and its failure from its newest push or pr step (item "<project>/<repo>", or the part branch of the one-PR route).
@@ -443,8 +455,8 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   const rows = taskRepos(db, t);
   const main = rows.find((r) => r.role === "main") as TaskRepoRow;
   const steps = db
-    .query("SELECT kind, state, item, detail_json FROM task_step WHERE part = $part AND kind IN ('push', 'pr') ORDER BY id DESC")
-    .all({ part: part.id }) as { kind: "push" | "pr"; state: string; item: string | null; detail_json: string }[];
+    .query("SELECT id, kind, state, item, detail_json FROM task_step WHERE part = $part AND kind IN ('push', 'pr') ORDER BY id DESC")
+    .all({ part: part.id }) as { id: number; kind: "push" | "pr"; state: string; item: string | null; detail_json: string }[];
   // AC-PRG69: a retarget row counts only when it opened a new PR at another commit. A good push ends the line.
   const ended = db
     .query(
@@ -472,6 +484,15 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     const s = newest(items);
     return s?.state === "running" ? s.kind : null;
   };
+  const landedOf = (s: { detail_json: string }) => (JSON.parse(s.detail_json) as Pick<StepDetail, "landed">).landed;
+  // The newest mark of this head. Only a row without a PR has one.
+  const markOf = (items: string[], r: { remote_pr: number | null; head: string | null }, base: string | null): LandedMark | null => {
+    if (r.remote_pr !== null || r.head === null || base === null || r.head === base) return null;
+    const step = steps.find((s) => s.item !== null && items.includes(s.item) && landedOf(s)?.head === r.head);
+    const mark = step && landedOf(step);
+    return !mark || mark.end === "over" ? null : { ...mark, step: step.id, base };
+  };
+  const holds = (mark: LandedMark | null, to: string) => mark !== null && (mark.to === to || mark.end === "final");
   const prs = db
     .query("SELECT t.*, p.source_head FROM task_pr t LEFT JOIN pull_request p ON p.id = t.pr WHERE t.part = $part")
     .all({ part: part.id }) as TaskPrRow[];
@@ -479,6 +500,8 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   for (const p of prs) {
     const r = rows.find((x) => x.id === p.task_repo);
     if (!r?.project || !r.repo) continue;
+    const mark = markOf([`${r.project}/${r.repo}`], p, p.base_commit);
+    const landed = holds(mark, p.base_branch);
     out.push({
       id: p.id,
       part: part.id,
@@ -501,14 +524,16 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       pointer: p.pointer_state,
       waits: null,
       // The source head of a merged PR is in the merge, also when the user pushed it by hand.
-      ...((p.head === p.base_commit || (p.state === "merged" && p.head !== p.pushed && p.head === p.source_head)) && {
+      ...((landed || p.head === p.base_commit || (p.state === "merged" && p.head !== p.pushed && p.head === p.source_head)) && {
         same: true as const,
       }),
+      ...(landed && { landed: true as const }),
       ...otherHead(p.state, [`${r.project}/${r.repo}`], p.pushed, p.source_head),
       ...movedBack(p.state, [`${r.project}/${r.repo}`], p.pushed === p.head),
       parent: r.parent,
       depth: r.depth,
       access: r.access,
+      mark,
     });
   }
   out.sort((a, b) => b.depth - a.depth || a.taskRepo - b.taskRepo);
@@ -516,15 +541,14 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   const last = newest(items);
   // no-main-pr.md rule 1. Without a change in another repository, the sentence of the empty PR stays, because it names the way out.
   const other = out.some((r) => r.remotePr !== null || !r.same);
-  const same =
-    part.remote_pr === null &&
-    part.head !== null &&
-    (part.head === (part.base_commit ?? t.base_commit) ||
-      (other &&
-        steps.some(
-          (s) => s.item !== null && items.includes(s.item) && (JSON.parse(s.detail_json) as { empty?: string }).empty === part.head,
-        )));
-  const failed = last?.state === "failed" && part.remote_pr === null && part.state !== "merged" && !same;
+  const baseCommit = part.base_commit ?? t.base_commit;
+  const baseBranch = part.base_commit && part.base_branch ? part.base_branch : t.target_branch;
+  const mark = markOf(items, part, baseCommit);
+  const inTarget = holds(mark, baseBranch);
+  const landed = inTarget && other;
+  const same = part.remote_pr === null && part.head !== null && (part.head === baseCommit || landed);
+  // The sentence of an empty PR is true only while its mark holds.
+  const failed = last?.state === "failed" && part.remote_pr === null && part.state !== "merged" && !same && (!landedOf(last) || inTarget);
   // A part can be merged without a PR of its own (merged-below.md rule 5).
   const state: TaskPrDto["state"] =
     part.remote_pr !== null || part.state === "merged"
@@ -545,7 +569,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     repo: t.repo,
     path: null,
     branch: part.branch,
-    baseBranch: part.base_commit && part.base_branch ? part.base_branch : t.target_branch,
+    baseBranch,
     head: part.head,
     pushed: part.pushed,
     files: part.files,
@@ -558,11 +582,13 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     pointer: null,
     waits: null,
     ...(same && { same: true as const }),
+    ...(landed && { landed: true as const }),
     ...otherHead(state, items, part.pushed, own?.source_head ?? null),
     ...movedBack(state, items, part.pushed === part.head),
     parent: null,
     depth: 0,
     access: main.access,
+    mark,
   });
   // A parent commit points at the commit of each changed child. A merged child is on its base branch.
   for (const r of out) {
@@ -571,6 +597,14 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   }
   return out;
 }
+
+// The commit that the changes of a row start from.
+export const baseCommitOf = (db: Database, t: TaskRef, r: Pick<PrRow, "id" | "part">): string | null =>
+  (
+    (r.id === null
+      ? db.query("SELECT base_commit AS c FROM task_part WHERE id = $id").get({ id: r.part })
+      : db.query("SELECT base_commit AS c FROM task_pr WHERE id = $id").get({ id: r.id })) as { c: string | null } | null
+  )?.c ?? t.base_commit;
 
 // One repository that "Update from <base>" can change (spec.md section 6.18.3, Repositories): the main repository, or a submodule or an
 // added repository with access edit and commits of the part. baseCommit: task.base_commit or task_pr.base_commit. head: the task

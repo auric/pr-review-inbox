@@ -1152,8 +1152,9 @@ export const stepDetail = z.object({
   ownCommits: z.array(z.string()).default([]),
   // spec.md AC-PRG69: a pr or retarget row. The line of TaskPrDto.otherHead. It is in notes too.
   otherHead: z.string().optional(),
-  // no-main-pr.md rule 1: a failed row of the main repository. A PR of this head into its target would be empty.
-  empty: z.string().optional(),
+  // no-main-pr.md rule 1: a failed push row. The commit onto of the target branch to has the change of head already, so a PR would be empty.
+  // The base check compares again. end: over = the target does not have the change now, final = it had the change when the part ended.
+  landed: z.object({ head: z.string(), to: z.string(), onto: z.string(), end: z.enum(["over", "final"]).optional() }).optional(),
   // spec.md AC-PRG194: the check of a merged part whose commit head is not on the server. text: the sentence, null for nothing to tell.
   unsent: z.object({ head: z.string(), text: z.string().nullable() }).optional(),
   // spec.md AC-PRG122: a pr row. The PR grant opened this PR, not a click. In a failed row: its create can have reached the server.

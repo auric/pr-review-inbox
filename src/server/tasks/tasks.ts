@@ -21,6 +21,7 @@ import {
   listedOnly,
   MAX_TASK_COMMANDS,
   type PartCiDto,
+  type PartHold,
   type PointerLeave,
   type RepoTaskSettingsDto,
   type RepoTaskSettingsInput,
@@ -227,6 +228,7 @@ import {
   type TaskRepoRow,
   taskRepos,
   type UpdateRepo,
+  unsettled,
   updateRepos,
 } from "./repos";
 import { nextPart, type Schedule } from "./schedule";
@@ -402,7 +404,14 @@ function write(db: Database, sql: string, params: Record<string, string | number
 function otherGoesOn(db: Database, task: number): boolean {
   const merged = db.query(SQL.mergedMulti).all({ task }) as PartRow[];
   const t = merged.length ? taskRow(db, task) : null;
-  if (t !== null && merged.some((p) => otherOpen(prRows(db, t, p)))) return true;
+  if (
+    t !== null &&
+    merged.some((p) => {
+      const rows = prRows(db, t, p);
+      return otherOpen(rows) || unsettled(p.state, rows).length > 0;
+    })
+  )
+    return true;
   return (db.query(SQL.mergedParts).all({ task }) as { id: number }[]).some((p) => (awayOf(db, p.id)?.state ?? "waits") !== "waits");
 }
 
@@ -1500,6 +1509,7 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
       asked: moved && needsBaseOf(stepDtos(db, t.id)) !== null,
       comments: built && p.talks ? partComments(db, p, me) : null,
       build: toBuild(shown, shown.source_head),
+      hold: partHoldOf(db, p.id),
     };
   });
 }
@@ -1762,6 +1772,15 @@ export function setBaseMoves(db: Database, task: number, moves: BaseMoves, at: n
   baseChecks.set(db, m);
 }
 export const baseCheckOf = (db: Database, task: number) => baseChecks.get(db)?.get(task) ?? null;
+// TaskPartDto.hold by part, from the last base check. After a restart, the next sync cycle asks for that check again (gates.ts endsDue).
+const partHolds = new WeakMap<Database, Map<number, PartHold>>();
+export function setPartHold(db: Database, part: number, hold: PartHold | null) {
+  const all = partHolds.get(db) ?? new Map<number, PartHold>();
+  partHolds.set(db, all);
+  if (hold) all.set(part, hold);
+  else all.delete(part);
+}
+export const partHoldOf = (db: Database, part: number) => partHolds.get(db)?.get(part);
 
 // self-approved-plans.md section 5.1: the task builds its plan as several PRs on the part engine. task.subtasks stays 0 for a stack plan,
 // because that flag also means the Jira sub-task reads. spec-pr-path.md section 4.1: a large plan with either plan review, and a medium
@@ -2002,6 +2021,8 @@ export function wayOff(db: Database, t: TaskRow, part: number): string | null {
   const top = onTop(rows, on);
   if (top) return wayOff(db, t, top.id);
   if (rows.some((p) => awayOf(db, p.id)?.lower === on.id)) return null;
+  // no-main-pr.md section 6: a part without a main PR whose other PR merged has no PR to decline.
+  if (on.pr === null && db.query("SELECT 1 FROM task_pr WHERE part = $part AND state = 'merged'").get({ part })) return null;
   if (HAS_PR.has(on.state)) return `decline the PR of ${name} on Bitbucket and drop ${name}`;
   return on.state === "declined" ? `drop ${name}` : `skip ${name}`;
 }
@@ -2478,6 +2499,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       }),
       ...(canSettle(t, p) && { canSettle: true as const }),
       ...(unsent?.text && { unsent: unsent.text }),
+      ...(partHoldOf(db, p.id) && { hold: partHoldOf(db, p.id) as PartHold }),
     };
   });
   const docs = docsOf(t);
@@ -2516,7 +2538,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     prs: partRows
       .filter((p) => p.head !== null)
       .flatMap((p) =>
-        prRows(db, t, p).map(({ parent: _, depth: __, access: ___, ...r }) => ({
+        prRows(db, t, p).map(({ parent: _, depth: __, access: ___, mark: ____, ...r }) => ({
           ...r,
           reviewers: defaultReviewers(db, t, r.project, r.repo),
           build: buildOf(db, r.pr),

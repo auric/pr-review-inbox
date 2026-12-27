@@ -551,7 +551,7 @@ export async function squashCheck(dataDir: string, cache: string, s: string, aFi
 
 // AC-PRG132: true when a merge of head into target changes no file, also after a squash merge. git-merge-tree(1): exit 1 is a conflict, so
 // there is a change. Another failure throws: a git before 2.38 has no --write-tree.
-export async function addsNothing(dataDir: string, cache: string, target: string, head: string): Promise<boolean> {
+async function addsNothing(dataDir: string, cache: string, target: string, head: string): Promise<boolean> {
   const tree = await cacheGit(dataDir, cache, ["merge-tree", "--write-tree", "--no-messages", target, head]).catch((e) => {
     if (e instanceof GitError && e.message.includes("(exit 1)")) return "";
     throw e;
@@ -560,12 +560,24 @@ export async function addsNothing(dataDir: string, cache: string, target: string
 }
 
 // AC-PRG196: true when each file that base..head changes is in target as it was in base, so target has the commits and not the change.
-export async function takenOut(dataDir: string, cache: string, base: string, head: string, target: string): Promise<boolean> {
+async function takenOut(dataDir: string, cache: string, base: string, head: string, target: string): Promise<boolean> {
   const changed = async (to: string) =>
     (await cacheGit(dataDir, cache, ["diff", "--name-only", "--no-renames", "-z", base, to])).split("\0").filter(Boolean);
   const files = await changed(head);
   const there = new Set(await changed(target));
   return files.length > 0 && files.every((f) => !there.has(f));
+}
+
+// AC-PRG132, AC-PRG196: whether target has the change base..head. undone: it has the commits, and a later commit took the change out.
+export async function landedIn(
+  dataDir: string,
+  cache: string,
+  base: string | null,
+  head: string,
+  target: string,
+): Promise<"yes" | "no" | "undone"> {
+  if (!(await addsNothing(dataDir, cache, target, head))) return "no";
+  return base && (await takenOut(dataDir, cache, base, head, target)) ? "undone" : "yes";
 }
 
 export type LowerMerge = { how: "merge" | "squash" | "other"; s: string | null; parent: string | null };

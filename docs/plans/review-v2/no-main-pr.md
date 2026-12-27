@@ -67,7 +67,7 @@ Take (a). Way (c) fails the goal for comments. Way (b) moves the special case in
 
 ## 5. Rules
 
-1. **Mark.** `prRows` sets `same: true` on the main row for an unchanged main. Other rows have this mark already (repos.ts:492). The second proof is a new optional step field `empty`, which holds the head of the empty-PR refusal. A new commit ends the mark by itself.
+1. **Mark.** `prRows` sets `same: true` on the main row for an unchanged main. Other rows have this mark already (repos.ts:492). The second proof is the optional step field `landed`. It holds the head, the target branch, and the target commit of the empty-PR refusal. The row then has `landed: true` too. A new commit or another target branch ends the mark by itself.
 2. **Open.** The dialog and `openRows` drop an unchanged main row. The app pushes no empty branch.
 3. **Start.** The app sends PR_OPENED when three facts hold: the part is `self_reviewed`, main is unchanged, and a library has a PR. LAST_PR_OPEN follows when no part waits for a PR. `linkSub` does it in its own transaction, and each sync cycle repeats the check.
 4. **Real failure.** A main row with a change and a failed PR keeps the behavior of today.
@@ -75,6 +75,8 @@ Take (a). Way (c) fails the goal for comments. Way (b) moves the special case in
 6. **Comments.** `partPrs` returns the library PRs for a send when the part is `pr_open`, `changes_requested`, or `approved`.
 7. **Late main PR.** `latePrs` also returns a changed main row. `linkMain` sends PR_OPENED only from `self_reviewed`. After that, the part follows its main PR as a normal part.
 8. **Text.** PR descriptions of other parts name "PROJ/lib #8". A bare "#8" would link a PR of PROJ/app.
+9. **Confirmed mark.** Each repository of a part can have the mark of rule 1. Each base check compares a marked head with the target again. The target still has the change: the mark takes the new target commit. It does not, or git cannot compare them: the mark ends, and the repository needs its PR. A mark is not enough to end a part or a task. Only the base check ends them, directly after it confirmed each mark.
+10. **Update of an unchanged main.** An update moves a branch at its base commit to the new base commit, also when the server has that branch. It makes no merge commit.
 
 ## 6. Transitions
 
@@ -87,20 +89,45 @@ Part, only while `pr` is null and main is unchanged:
 | pr_open, approved | A reviewer of any open library PR asks for changes | CHANGES_REQUESTED | changes_requested |
 | pr_open, changes_requested | Every open library PR passes the gate | GATE_PASSED | approved |
 | changes_requested, approved | The gate fails, and nobody asks for changes | GATE_FAILED | pr_open |
-| pr_open, changes_requested, approved | No library is open, late, or ahead, one merged, and no step runs | MERGED | merged |
+| pr_open, changes_requested, approved | No library is open, late, or ahead, one merged, and no hold of the table below applies | MERGED, only from the base check | merged |
 | Same | Every library PR is declined | DECLINED | declined |
 | declined | One library PR is open again | REOPENED | pr_open |
-| declined | A declined library PR merged later | MERGED | merged |
+| declined | A declined library PR merged later, and no hold applies | MERGED, only from the base check | merged |
 | declined | The user drops the part | ABANDON | abandoned |
 
 One merged and one declined library give MERGED. The Done line names the declined PR, as add-repo.md section 12 does.
+
+Holds of MERGED. The part keeps its state while one of them applies. Each sync cycle asks for the base check of such a part when only the rows with a base check can apply (gates.ts `endsDue`).
+
+| Hold | Way out | The page shows |
+|---|---|---|
+| A step of the part waits or runs | The step ends | The running step |
+| The task or the part has a reason, for example a question of Claude | The user answers or clicks another exit of the reason | The reason with its exits |
+| A merged submodule needs its pointer moved, and main is not at its base commit | The user clicks "Point PROJ/app at the merged commit". The new commit then gets a late main PR | The wait `pointer` |
+| The mark of main is for the branch of the part below | That part merges, and the user updates and moves this part. Or the user opens the declined PR of that part again, or closes the task | The wait of the part below, then the wait `lower` |
+| The task is stopped | The user clicks "Continue" | "Stopped" |
+| The base check did not confirm each mark yet | The base check: a confirmed mark ends the hold, and a mark that ended gives `late-pr` | The part in review, for one base check |
+| The app could not read a target or the folder | The next sync cycle tries again | `TaskPartDto.hold` of kind `unread`, with its sentence |
+| The folder of the part has changes that no commit holds | The user undoes them, or commits them and clicks "Run the checks again" | The wait `uncommitted`, and `TaskPartDto.hold` with the repositories and the folder |
+| Main has a change without a PR | The user opens the late PR | The wait `late-pr` |
+
+The mark of one repository (`StepDetail.landed`):
+
+| State | Fact | New state |
+|---|---|---|
+| None | A click finds that a PR would be empty | Holds, with the target branch and its commit |
+| Holds | The target moved and still has the change | Holds, with the new target commit |
+| Holds | The target does not have the change now, the target branch is gone, or git cannot compare them | `over`, for good. The next click can make a new mark |
+| Holds | The part ended, and the same base check confirmed the mark | `final` |
+| Any | The head has a new commit | No mark |
 
 Task:
 
 | State | Fact | Event | New state |
 |---|---|---|---|
 | implementing | No part waits for its PR | LAST_PR_OPEN | ready |
-| ready | Every part ended | ALL_MERGED | done |
+| ready | Every part ended, and each marked library of a merged part is `final` | ALL_MERGED | done |
+| ready | Every part ended, and a marked library is not `final` | None. The next base check confirms the mark, or the library shows `late-pr` | ready |
 | ready | The user closes | CLOSE | done |
 
 Special cases:
@@ -122,7 +149,8 @@ App stop:
 | Before the push, or during it | As today: the row shows "Push not confirmed", and the click works again. |
 | After the server made the PR, before the link | As today: the next click finds the open PR and links it. |
 | Between the link and PR_OPENED | Not possible. One transaction holds both. |
-| After a merge, before the event | The next sync sends it, because the check does not need a changed PR. |
+| After a merge, before the event | The next sync asks for the base check, which sends it. This does not need a changed PR. |
+| During the base check, before MERGED | The part is still open. The next sync asks for the base check again. |
 | A task that an older version left stuck | The next sync moves it to `ready`. |
 
 ## 7. A part with no change in any repository
@@ -135,7 +163,7 @@ New wait `no-change`: "Claude changed nothing for ABC-12." The view shows Claude
 
 | Step | Files and symbols | Behavior | Main risk |
 |---|---|---|---|
-| 1 | src/shared/task.ts (`empty`), src/server/tasks/repos.ts (`prRows`) | Mark of rule 1 | A wrong mark hides a needed PR. Test the merge, rebase, and revert cases. |
+| 1 | src/shared/task.ts (`landed`), src/server/tasks/repos.ts (`prRows`) | Mark of rule 1 | A wrong mark hides a needed PR. Test the merge, rebase, and revert cases. |
 | 2 | src/shared/task-status.ts (`failedPrs`, `latePrs`, `partWait`, `rowStatus`), src/shared/dto.ts (`PartWaitKind`) | Waits of sections 3 and 7 | Order of the waits. `failedPrs` must keep a real failure. |
 | 3 | src/server/tasks/pr.ts (`openRows`, `open`, `runRows`, `refuse`, `linkSub`, `linkMain`, `unsent`, `goes`, `stateOf`) | Rules 2, 3, 7, and 8 | `linkSub` must also call `deps.opened`, as `linkMain` does. |
 | 4 | src/server/tasks/gates.ts (`partGate`, `eventOf`, `syncParts`) | Section 6 | Normal parts must take the old path. |
@@ -175,8 +203,13 @@ Conflicts:
 - The scheduler reads part states, not PR numbers (schedule.ts `startOf`, `nextPart`).
 - An update rebases a branch that the server does not have (loop.ts:5073). An unpushed, unchanged main branch then lands on the new base, so the mark holds (NV by a test).
 - A library row keeps `merged` (sync/engine.ts:66-70).
+- A click never sends MERGED for a part without a main PR, apart from "Move" (AC-PRG197). Only `endParts` in loop.ts does.
 
 ## 10. Limits
+
+- A revert in the target after the part ended changes nothing, as for a PR that merged and was reverted.
+- An update can drop a change that the target has already. The head is then the base commit, so no mark exists, and the app does not see a later revert.
+- A marked submodule can end while the main repository points at its task branch commit. That branch must then stay on the server.
 
 - A later part starts from the old commit of PROJ/lib until WAR-6 is built.
 - A branch whose commits cancel out goes to the server once, before the app knows that it is empty.

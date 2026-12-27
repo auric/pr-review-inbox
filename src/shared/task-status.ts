@@ -61,9 +61,15 @@ export function phaseRow<T extends Pick<TaskStepDto, "kind" | "state" | "part">>
 
 // ---------- The wait of a part with a PR (spec.md section 6.12, the part wait table) ----------
 
-type PrFacts = Pick<TaskPrDto, "id" | "taskRepo" | "path" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same">;
+type PrFacts = Pick<
+  TaskPrDto,
+  "id" | "taskRepo" | "path" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same" | "landed"
+>;
 // The facts of one part. The Task view takes them from TaskPartDto, and the server from its rows (tasks.ts partWaits).
-export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "adopted" | "head" | "pushed" | "prState" | "bases"> & {
+export type PartFacts = Pick<
+  TaskPartDto,
+  "id" | "ord" | "kind" | "state" | "adopted" | "head" | "pushed" | "prState" | "bases" | "hold"
+> & {
   // The part holds a reason, or a step of it waits or runs.
   busy: boolean;
   // The lower part merged, and a base check told how.
@@ -111,11 +117,11 @@ export const commentSums = (comments: readonly SortFacts[]) => ({
 export const noChange = (r: Pick<TaskPrDto, "role" | "remotePr" | "same">) => !!r.same && r.remotePr === null && r.role !== "submodule";
 
 // The PR rows that did not open, and the merged submodule PR whose parent still points at the task branch commit. One row is no list. A
-// main repository without a change has no pointer to move.
+// main repository at its base commit has no pointer to move. With landed, the target has the pointer to the task branch commit too.
 export const failedPrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
   rows.length > 1 ? rows.filter((r) => r.state === "failed" && r.remotePr === null && !noChange(r)) : [];
 export const pointerRow = <T extends PrFacts>(rows: readonly T[]): T | null =>
-  rows.length > 1 && !rows.some((r) => r.role === "main" && noChange(r))
+  rows.length > 1 && !rows.some((r) => r.role === "main" && noChange(r) && !r.landed)
     ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
@@ -140,9 +146,11 @@ export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
 export const takesPr = (part: Pick<TaskPartDto, "state">, r: Pick<TaskPrDto, "role">) =>
   BUILT_PARTS.has(part.state) || (part.state === "merged" && r.role !== "main");
 
-// A commit of an added repository moves no head of the main repository, so each row with a live PR counts.
+// A commit of an added repository moves no head of the main repository, so each row with a live PR counts. An update can move the head of
+// a main repository without a change, and the server refuses its push.
 const unpushed = (p: Pick<PartFacts, "head" | "pushed" | "prs">) =>
-  ahead(p) || (p.prs.length > 1 && p.prs.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"));
+  (ahead(p) && !p.prs.some((r) => r.role === "main" && noChange(r))) ||
+  (p.prs.length > 1 && p.prs.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"));
 
 // The submodules below parents with new commits, which go to the server before the push of their parent. A merged or declined PR takes no
 // push. The server pushes these rows, and the Task view names them before the click.
@@ -200,6 +208,7 @@ export function partWait(p: PartFacts): PartWait | null {
   // Before the push: the main commit can move the pin of a late submodule.
   if (late.length) return refused(late) ? theirs() : wait("late-pr", late.length);
   if (unpushed(p)) return their.size ? theirs() : wait("push");
+  if (p.hold?.kind === "uncommitted") return wait("uncommitted");
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);
   if (c.replies) return wait("replies", c.replies);
@@ -238,6 +247,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   asked: () => "update from the base branch",
   "late-pr": (n) => `push and open ${plural(n, "more PR")}`,
   push: () => "push the new commits",
+  uncommitted: () => "commit the changes in the folder",
   theirs: (n) => (n ? "commits of the branch are missing" : "get the new commits of the branch"),
   replies: (n) => `${plural(n, "reply", "replies")} to post`,
   sorted: (n) => plural(n, "comment group"),

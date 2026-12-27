@@ -5,19 +5,20 @@
 // repository and its submodules. Temp bare remotes, the fake Bitbucket, and the fake CLI. Every push and create runs only on the call of
 // the route method, which stands for the user's click. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
-import { syncParts } from "../../src/server/tasks/gates";
+import { endsDue, syncParts } from "../../src/server/tasks/gates";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createPrOpener, type GrantedOpen, withRelated } from "../../src/server/tasks/pr";
 import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
-import { taskDto } from "../../src/server/tasks/tasks";
+import { rowDto, taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key, type Reply } from "../support/fake-bitbucket";
-import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW } from "./update-fixture";
+import { addedTask, BRANCH, cleanup, KEY, multiTask, remoteCommit, SLOW, until } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/repos", "tasks/preflight", "tasks/push", "bitbucket/provider"])
   console.log(`multi-pr.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -1678,14 +1679,37 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
     };
     const heads = async () => [await remoteHead(s.lib.remote, s.lib.env), await remoteHead(s.appRepo.remote, s.appRepo.env)];
     const states = () => [s.part().state, s.t().state];
-    return { s, op, now, click, heads, states };
+    const waits = () => rowDto(s.db, s.t(), null).progress.waits.map((w) => w.kind);
+    // A sync cycle of the routes: the base check that it asks for, and the next cycle.
+    const cycle = async () => {
+      syncParts(s.db, []);
+      if (endsDue(s.db).length) await s.loop.checkBases(s.db, s.task);
+      syncParts(s.db, []);
+    };
+    return { s, op, now, click, heads, states, waits, cycle };
   };
+  const LATE = { "src/late.ts": "export const late = 1;\n" };
+  // app has a change that its target has too, so the click marks it. The PR of lib is open.
+  const marked = async () => {
+    const x = await start();
+    await x.s.commitMore({ app: LATE });
+    await remoteCommit(x.s.appRepo, "main", LATE);
+    await x.click("lib", "app");
+    expect(rowOf(x.now(), "app")).toMatchObject({ same: true, landed: true, error: null });
+    return x;
+  };
+  const markOf = (s: { db: S["db"] }) =>
+    s.db
+      .query(
+        "SELECT detail_json ->> '$.landed.onto' AS onto, detail_json ->> '$.landed.end' AS end FROM task_step WHERE detail_json ->> '$.landed.to' = 'main' ORDER BY id DESC LIMIT 1",
+      )
+      .get();
   const NONE = { status: 409, error: "PROJ/app has no change, so it gets no PR." };
 
   test(
     "AC-PRG206 to AC-PRG208: the PR of lib opens the part, a push and an update leave the main branch alone, and its merge ends the task",
     async () => {
-      const { s, op, now, click, heads, states } = await start();
+      const { s, op, now, click, heads, states, cycle } = await start();
       expect(await click("app")).toMatchObject(NONE);
       expect(await op.open(s.db, s.task, s.part().id, { version: s.t().version, reviewers: [] })).toMatchObject(NONE);
       // An update before the first push: the unchanged branch is at the new base commit.
@@ -1722,7 +1746,8 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
         ["pr_open", "ready"],
       ]);
       endPr(s.db, "lib", "merged");
-      expect([syncParts(s.db, []), states()]).toEqual([[s.task], ["merged", "done"]]);
+      await cycle();
+      expect(states()).toEqual(["merged", "done"]);
       expect(s.steps().some((x) => x.item === "PROJ/app" && ["push", "pr"].includes(x.kind))).toBe(false);
     },
     SLOW,
@@ -1759,6 +1784,151 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       expect(rowOf(now(), "app").same).toBeUndefined();
       endPr(s.db, "lib", "merged");
       expect([syncParts(s.db, []), states()]).toEqual([[], ["pr_open", "ready"]]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG213: the target moves after the mark, and it still has the change: the base check renews the mark and ends the part, also after an app stop",
+    async () => {
+      const { s, states } = await marked();
+      const first = markOf(s);
+      const moved = await remoteCommit(s.appRepo, "main", { "src/zz.ts": "export const zz = 1;\n" });
+      endPr(s.db, "lib", "merged");
+      // The routes of one app run. Their sync listener starts the base check.
+      const run = () => {
+        let cycle = async (_: number[]) => {};
+        const sync = {
+          syncNow: async () => {},
+          onTaskPrs: (f: typeof cycle) => {
+            cycle = f;
+          },
+        };
+        createApp({ port: 7317, token: "session", live: s.live, settings: s.settings, review: s.jobs, sync } as unknown as Parameters<
+          typeof createApp
+        >[0]);
+        return () => cycle([]);
+      };
+      // The app stops at the write that ends the part.
+      s.db.run(
+        "CREATE TRIGGER app_stop BEFORE UPDATE OF state ON task_part WHEN NEW.state = 'merged' BEGIN SELECT RAISE(ABORT, 'stop'); END",
+      );
+      await run()();
+      await until(() => (markOf(s) as { onto: string }).onto === moved);
+      expect([first, states()]).toEqual([{ onto: expect.not.stringContaining(moved), end: null }, ["pr_open", "ready"]]);
+      s.db.run("DROP TRIGGER app_stop");
+      const cycle = run();
+      await cycle();
+      await until(() => s.part().state === "merged");
+      await cycle();
+      expect(states()).toEqual(["merged", "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG213: a revert in the target ends the mark, so the part stays open and the main repository gets its PR",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await marked();
+      const head = await remoteCommit(s.appRepo, "main", { "src/late.ts": null });
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect([states(), waits(), markOf(s)]).toEqual([
+        ["pr_open", "ready"],
+        ["late-pr"],
+        { onto: expect.not.stringContaining(head), end: "over" },
+      ]);
+      expect(rowOf(now(), "app")).toMatchObject({ state: "pushed", error: null });
+      expect((await click("app")).status).toBe(202);
+      expect(rowOf(now(), "app").remotePr).toBe(101);
+      mergeMain(s.db);
+      expect(states()).toEqual(["merged", "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG213: without an answer of the server, the part stays open with its reason, and the next check ends it",
+    async () => {
+      const { s, now, states, cycle } = await marked();
+      endPr(s.db, "lib", "merged");
+      renameSync(s.appRepo.remote, `${s.appRepo.remote}-away`);
+      await cycle();
+      expect([states(), now().parts[0]?.hold]).toEqual([
+        ["pr_open", "ready"],
+        { kind: "unread", text: "The app could not read main of PROJ/app. It tries again after each sync." },
+      ]);
+      renameSync(`${s.appRepo.remote}-away`, s.appRepo.remote);
+      await cycle();
+      expect(states()).toEqual(["merged", "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG214: a change that no commit holds keeps the part open, and the part ends when the folder is clean",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await start();
+      await click("lib");
+      const { repo } = await s.wt();
+      const file = join(repo, "src", "late.ts");
+      writeFileSync(file, LATE["src/late.ts"]);
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect([states(), waits(), now().parts[0]?.hold?.kind]).toEqual([["pr_open", "ready"], ["uncommitted"], "uncommitted"]);
+      expect(now().parts[0]?.hold?.text).toStartWith(
+        `PROJ/app has changes in the folder ${repo} that no commit holds. Undo them, or commit them and`,
+      );
+      rmSync(file);
+      await cycle();
+      expect([states(), now().parts[0]?.hold]).toEqual([["merged", "done"], undefined]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG216: an added repository whose target has the change gets no PR, and the task ends after the main PR merged and the check confirmed it",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await start();
+      await s.commitMore({ app: LATE });
+      await remoteCommit(s.lib, "main", { "lib.c": "int lib = 2;\n" });
+      await click("lib", "app");
+      expect([s.forges.lib.prs.size, s.forges.app.prs.size, waits()]).toEqual([0, 1, []]);
+      expect(rowOf(now(), "lib")).toMatchObject({ state: "pushed", error: null, same: true, landed: true });
+      expect(await click("lib")).toMatchObject({ status: 409, error: "PROJ/lib has no change, so it gets no PR." });
+      mergeMain(s.db);
+      expect(states()).toEqual(["merged", "ready"]);
+      // The target loses the change, so lib needs its PR.
+      await remoteCommit(s.lib, "main", { "lib.c": "int lib;\n" });
+      await cycle();
+      expect([states(), waits()]).toEqual([["merged", "ready"], ["late-pr"]]);
+      await remoteCommit(s.lib, "main", { "lib.c": "int lib = 2;\n" });
+      await click("lib");
+      expect([waits(), states()]).toEqual([[], ["merged", "ready"]]);
+      await cycle();
+      expect([states(), s.forges.lib.prs.size]).toEqual([["merged", "done"], 0]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG218: an update of an unchanged main repository whose branch is on the server is a fast-forward, so no push and no late PR follow",
+    async () => {
+      const { s, op, now, click, heads, states, waits, cycle } = await start();
+      // "Continue on" of a branch at the head of main.
+      const { base, remote, env } = s.appRepo;
+      await git(["--git-dir", remote, "update-ref", `refs/heads/${BRANCH}`, base], { env });
+      s.db.query("UPDATE task_part SET pushed = head").run();
+      await click("lib");
+      const moved = await remoteCommit(s.appRepo, "main", { "src/zz.ts": "export const zz = 1;\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.part().head, rowOf(now(), "app").same, waits()]).toEqual([moved, true, []]);
+      expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(409);
+      expect((await heads())[1]).toBe(base);
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect(states()).toEqual(["merged", "done"]);
     },
     SLOW,
   );

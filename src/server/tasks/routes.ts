@@ -79,7 +79,7 @@ import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
 import { decideFound, type FinderDeps, startFind } from "./find-commands";
 import { partFolders } from "./folders";
-import { lowerUnread, startable, syncParts } from "./gates";
+import { endsDue, lowerUnread, startable, syncParts } from "./gates";
 import { createGrant } from "./grant";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
@@ -303,6 +303,8 @@ export function createTaskRoutes(opts: {
       checkLower(db, id);
       loop.partsMoved(db, id);
     }
+    for (const id of endsDue(db))
+      void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check of an ended part failed: ${noUrl((e as Error).message)}`));
     void loop.noteUnsent(db).catch((e) => log(`The check for commits without a push failed: ${noUrl((e as Error).message)}`));
     for (const id of await tasks.syncStatuses(db)) kick(db, id);
   });

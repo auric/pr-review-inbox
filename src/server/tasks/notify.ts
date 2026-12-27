@@ -95,8 +95,8 @@ const lastRef = (db: Database, sql: string, task: number) => {
 };
 
 const PR = "pr|";
-// The base check of this app run finds these waits (tasks.ts lowerHowOf, baseCheckOf).
-const CHECKED: ReadonlySet<string> = new Set<PartWaitKind>(["lower", "asked", "theirs"]);
+// The base check of this app run finds these waits (tasks.ts lowerHowOf, baseCheckOf, partHoldOf).
+const CHECKED: ReadonlySet<string> = new Set<PartWaitKind>(["lower", "asked", "theirs", "uncommitted"]);
 
 // spec.md section 6.25.7: the part waits that the row status names, without those that part_ready tells of. No count is in a key.
 function prWaits(row: TaskRowDto): { keys: string[]; text: string } | null {

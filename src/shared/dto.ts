@@ -2568,7 +2568,11 @@ export type TaskPartDto = {
   lostPush?: true;
   // spec.md AC-PRG194: the sentence about the commits of a merged part that no server has, also in a done task.
   unsent?: string;
+  // no-main-pr.md section 6: each PR of a part without a main PR ended, and the last base check still keeps the part open. uncommitted: the
+  // folder has changes that no commit holds. unread: the app could not read the target or the folder, and it tries again.
+  hold?: PartHold;
 };
+export type PartHold = { kind: "uncommitted" | "unread"; text: string };
 
 // GET /api/tasks/:id/parts/:part/uncommitted: the repositories ("PROJ/lib") with changes that no commit holds. A push does not send them.
 export type UncommittedDto = { repos: string[] };
@@ -2635,6 +2639,8 @@ export type TaskPrDto = {
   // The head is the base commit or is in the merged PR, so this row has no commit for a PR. On the main row (no-main-pr.md rule 1): it has no
   // PR, and its head is the base commit, or its target has the change already and another repository of the part has one.
   same?: true;
+  // no-main-pr.md rule 1: same is true, because the target has the change already. The head is not the base commit.
+  landed?: true;
   reviewers: string[];
   build: BuildDto | null;
 };
@@ -2695,6 +2701,8 @@ export type PartWaitKind =
   | "late-pr"
   | "theirs"
   | "push"
+  // no-main-pr.md section 6: each PR of a part without a main PR ended, and its folder has changes that no commit holds.
+  | "uncommitted"
   | "replies"
   | "sorted"
   | "comments"

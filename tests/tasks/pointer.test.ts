@@ -10,10 +10,11 @@ import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
 import { createSyncEngine } from "../../src/server/sync/engine";
+import { endsDue, syncParts } from "../../src/server/tasks/gates";
 import { endStep, insertStep, recordGo } from "../../src/server/tasks/implement";
 import { commitGitlink, leaveOf, pointerTarget } from "../../src/server/tasks/pointer";
 import { createPrOpener, STOPPED_FIRST, STOPPED_OPENING, stoppedPush, strayText } from "../../src/server/tasks/pr";
-import { OPENING, taskDto } from "../../src/server/tasks/tasks";
+import { OPENING, rowDto, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep, gitlinkAt, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { pushNeedsYou, staleText } from "../../src/shared/task";
@@ -162,6 +163,47 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       });
       // A second click changes nothing.
       expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(200);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG215: the target has the pointer to the task branch commit, so the part waits for the pointer, and its commit gets a late main PR",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
+      const click = async (repo: string) => {
+        const rows = [{ taskRepo: rowOf(dto(s), repo).taskRepo, reviewers: [] }];
+        expect((await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      const waits = () => rowDto(s.db, s.t(), null).progress.waits.map((w) => w.kind);
+      await click("lib");
+      // A colleague merged the change of the main repository by hand, as a squash of its branch.
+      const wt = await s.wt();
+      const { remote, env } = s.m.app;
+      const g = async (...args: string[]) => (await git(["--git-dir", remote, ...args], { env })).trim();
+      await git([`--git-dir=${wt.admin}`, "push", remote, `${s.part().head}:refs/heads/${BRANCH}`], { env: wt.env });
+      s.db.query("UPDATE task_part SET pushed = head").run();
+      await g("update-ref", "refs/heads/main", await g("commit-tree", `${BRANCH}^{tree}`, "-p", "main", "-m", "Squash"));
+      await click("app");
+      expect(rowOf(dto(s), "app")).toMatchObject({ same: true, landed: true, remotePr: null });
+      const merge = await mergeLib(s, { squash: true });
+      s.db.query("UPDATE task_pr SET state = 'merged'").run();
+      const cycle = async () => {
+        syncParts(s.db, []);
+        if (endsDue(s.db).length) await s.loop.checkBases(s.db, s.task);
+        syncParts(s.db, []);
+      };
+      await cycle();
+      expect([s.part().state, s.t().state, waits()]).toEqual(["pr_open", "ready", ["pointer"]]);
+      expect((await op.pointer(s.db, s.task, rowOf(dto(s), "lib").id as number, { version: s.t().version })).status).toBe(202);
+      await op.idle(s.task);
+      expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(merge);
+      await cycle();
+      expect([s.part().state, waits()]).toEqual(["pr_open", ["late-pr"]]);
+      await click("app");
+      expect(rowOf(dto(s), "app").remotePr).not.toBeNull();
     },
     SLOW,
   );
