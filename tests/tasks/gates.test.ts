@@ -609,6 +609,144 @@ describe("a stacked PR that merged into the branch below (AC-PRG151 to AC-PRG158
   });
 });
 
+// docs/plans/review-v2/no-main-pr.md section 6: a part whose main repository has no change follows the PRs of its other repositories.
+describe("a part without a main PR", () => {
+  type Lib = { pr?: number; state?: string };
+  // main: the head of the main repository. HEAD is a change, OLD is the base commit.
+  function aside(state: string, libs: Lib[], o: { task?: string; main?: string; step?: { notes: string[]; empty?: string } } = {}) {
+    const t = task([{ state }]);
+    const part = t.parts[0] as number;
+    db.query("UPDATE task SET state = $s, base_commit = $b WHERE id = $id").run({ id: t.id, s: o.task ?? "ready", b: OLD });
+    db.query("UPDATE task_part SET head = $h WHERE id = $part").run({ part, h: o.main ?? OLD });
+    if (o.step)
+      db.query(`INSERT INTO task_step (task, part, ord, kind, item, state, detail_json, started_at)
+        VALUES ($id, $part, 1, 'push', 'PROJ/repo', 'failed', $detail, 1)`).run({
+        id: t.id,
+        part,
+        detail: JSON.stringify(o.step),
+      });
+    const repo = (role: string, name: string) =>
+      (
+        db
+          .query(`INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, base_commit, created_at)
+            VALUES ($id, $role, 'PROJ', $name, 0, 'edit', 'main', $b, 1) RETURNING id`)
+          .get({ id: t.id, role, name, b: OLD }) as { id: number }
+      ).id;
+    repo("main", "repo");
+    libs.forEach((l, i) => {
+      db.query(`INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, pr, remote_pr)
+        VALUES ($part, $repo, 'b', 'main', $b, $h, $pushed, $state, $pr, $n)`).run({
+        part,
+        repo: repo("added", `lib${i + 1}`),
+        b: OLD,
+        h: HEAD,
+        pushed: l.pr === undefined ? null : HEAD,
+        state: l.state ?? "pr_open",
+        pr: l.pr ?? null,
+        n: l.pr === undefined ? null : i + 7,
+      });
+    });
+    const now = () => [stateOf(part), taskRow(db, t.id)?.state] as [string, string];
+    const sync = () => {
+      syncParts(db, []);
+      return now();
+    };
+    return { ...t, part, now, sync };
+  }
+  const waits = () => pr("OPEN", [["Anna", "UNAPPROVED"]]);
+  const passes = () => pr("OPEN", [["Anna", "APPROVED"]]);
+  const asks = () =>
+    pr("OPEN", [
+      ["Anna", "APPROVED"],
+      ["Ben", "NEEDS_WORK"],
+    ]);
+  const merged = (): Lib => ({ pr: pr("MERGED"), state: "merged" });
+  const declined = (): Lib => ({ pr: pr("DECLINED"), state: "declined" });
+  const none = (state = "changed"): Lib => ({ state });
+  const libs = (...ids: number[]): Lib[] => ids.map((id) => ({ pr: id }));
+
+  // The state before, the other repositories, and the state of the part and the task after one sync.
+  const cases: [string, string, () => Lib[], [string, string]][] = [
+    ["the first PR opens the part", "self_reviewed", () => libs(waits()), ["pr_open", "ready"]],
+    ["one PR of two opens the part", "self_reviewed", () => [...libs(waits()), none("failed")], ["pr_open", "ready"]],
+    ["no PR leaves the part", "self_reviewed", () => [none(), none("failed")], ["self_reviewed", "implementing"]],
+    ["the only PR merged before the first sync", "self_reviewed", () => [merged()], ["merged", "done"]],
+    ["a reviewer asks", "pr_open", () => libs(asks()), ["changes_requested", "ready"]],
+    ["a reviewer of one PR of two asks", "pr_open", () => libs(passes(), asks()), ["changes_requested", "ready"]],
+    ["a reviewer asks after the approval", "approved", () => libs(asks()), ["changes_requested", "ready"]],
+    ["the PR passes", "pr_open", () => libs(passes()), ["approved", "ready"]],
+    ["each PR passes", "changes_requested", () => libs(passes(), passes()), ["approved", "ready"]],
+    ["one PR of two passes", "pr_open", () => libs(passes(), waits()), ["pr_open", "ready"]],
+    ["a merged PR does not count for the gate", "pr_open", () => [merged(), ...libs(passes())], ["approved", "ready"]],
+    ["the gate fails after the approval", "approved", () => libs(passes(), waits()), ["pr_open", "ready"]],
+    ["the reviewer takes Needs work back", "changes_requested", () => libs(waits()), ["pr_open", "ready"]],
+    ["the PR merged", "approved", () => [merged()], ["merged", "done"]],
+    ["one PR merged, and the other one is open", "pr_open", () => [merged(), ...libs(waits())], ["pr_open", "ready"]],
+    ["one PR merged, and the other repository has no PR yet", "pr_open", () => [merged(), none("failed")], ["pr_open", "ready"]],
+    ["one PR merged, and the other one was declined", "pr_open", () => [merged(), declined()], ["merged", "done"]],
+    ["the PR was declined", "pr_open", () => [declined()], ["declined", "ready"]],
+    ["each PR was declined", "approved", () => [declined(), declined()], ["declined", "ready"]],
+    ["a declined PR is open again", "declined", () => [declined(), ...libs(waits())], ["pr_open", "ready"]],
+    ["a declined PR merged later", "declined", () => [merged(), declined()], ["merged", "done"]],
+  ];
+  test.each(cases)("%s", (_, state, make, want) => {
+    const t = aside(state, make(), { task: state === "self_reviewed" ? "implementing" : "ready" });
+    expect(t.sync()).toEqual(want);
+    // The same facts send no second event.
+    expect(syncParts(db, [])).not.toContain(t.id);
+    expect(t.now()).toEqual(want);
+  });
+
+  test("a change in the main repository sends no event, and its undo or an empty PR of the same head sends it again", () => {
+    const t = aside("pr_open", [merged()], { main: HEAD });
+    expect(t.sync()).toEqual(["pr_open", "ready"]);
+    db.query("UPDATE task_part SET head = $h WHERE id = $part").run({ part: t.part, h: OLD });
+    expect(t.sync()).toEqual(["merged", "done"]);
+    expect(aside("pr_open", [merged()], { main: HEAD, step: { notes: ["Empty."], empty: HEAD } }).sync()).toEqual(["merged", "done"]);
+    // A commit after the refusal is a change again.
+    expect(aside("pr_open", [merged()], { main: HEAD, step: { notes: ["Empty."], empty: "c".repeat(40) } }).sync()).toEqual([
+      "pr_open",
+      "ready",
+    ]);
+  });
+
+  test("a task that got stuck before this rule, with a failed step of the main repository, moves at the next sync", () => {
+    expect(aside("self_reviewed", libs(waits()), { task: "implementing", step: { notes: ["Empty."] } }).sync()).toEqual([
+      "pr_open",
+      "ready",
+    ]);
+    // A changed main repository whose PR failed keeps its part.
+    const real = aside("self_reviewed", libs(waits()), { task: "implementing", main: HEAD, step: { notes: ["Refused."] } });
+    expect(real.sync()).toEqual(["self_reviewed", "implementing"]);
+  });
+
+  test("a step of the part holds MERGED, and a stopped or closed task takes no PR_OPENED", () => {
+    const t = aside("pr_open", [merged()]);
+    const { id: step } = db
+      .query("INSERT INTO task_step (task, part, ord, kind, state, started_at) VALUES ($id, $part, 1, 'fix', 'running', 1) RETURNING id")
+      .get({ id: t.id, part: t.part }) as { id: number };
+    expect(t.sync()).toEqual(["pr_open", "ready"]);
+    db.query("UPDATE task_step SET state = 'ok' WHERE id = $step").run({ step });
+    expect(t.sync()).toEqual(["merged", "done"]);
+    for (const state of ["stopped", "done"])
+      expect(aside("self_reviewed", libs(waits()), { task: state }).sync()).toEqual(["self_reviewed", state]);
+  });
+
+  test("the gate of the DTO names each open PR that fails, and waiting has each reviewer once", () => {
+    const dto = (t: { id: number }) => taskDto(db, taskRow(db, t.id) as TaskRow).parts[0];
+    expect(dto(aside("pr_open", libs(waits())))).toMatchObject({
+      gate: { pass: false, why: "Waits for approvals: 0 of 1." },
+      waiting: ["Anna"],
+      prState: null,
+      remotePr: null,
+    });
+    const two = dto(aside("changes_requested", libs(waits(), asks())));
+    expect(two?.gate).toEqual({ pass: false, why: "PROJ/lib1 #7: Waits for approvals: 0 of 1. PROJ/lib2 #8: Ben asks for changes." });
+    expect(two?.waiting).toEqual(["Anna", "Ben"]);
+    expect(dto(aside("self_reviewed", libs(waits())))).toMatchObject({ gate: null, waiting: [] });
+  });
+});
+
 describe("startable: the sync kicks the loop only for a task with a startable part (AC-B84)", () => {
   // User decision of 2026-12-24: a build of the lower part never holds the next part.
   const BUILDS: [string, Partial<typeof ZERO> | null][] = [

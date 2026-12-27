@@ -106,11 +106,16 @@ export const commentSums = (comments: readonly SortFacts[]) => ({
   fresh: unsorted(comments).reduce((n, c) => n + c.fresh.length, 0),
 });
 
-// The PR rows that did not open, and the merged submodule PR whose parent still points at the task branch commit. One row is no list.
+// no-main-pr.md rule 2: the repository gets no push and no PR, because it has no change. A submodule still goes out, because the push of its
+// parent waits for it.
+export const noChange = (r: Pick<TaskPrDto, "role" | "remotePr" | "same">) => !!r.same && r.remotePr === null && r.role !== "submodule";
+
+// The PR rows that did not open, and the merged submodule PR whose parent still points at the task branch commit. One row is no list. A
+// main repository without a change has no pointer to move.
 export const failedPrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
-  rows.length > 1 ? rows.filter((r) => r.state === "failed" && r.remotePr === null) : [];
+  rows.length > 1 ? rows.filter((r) => r.state === "failed" && r.remotePr === null && !noChange(r)) : [];
 export const pointerRow = <T extends PrFacts>(rows: readonly T[]): T | null =>
-  rows.length > 1
+  rows.length > 1 && !rows.some((r) => r.role === "main" && noChange(r))
     ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
@@ -128,9 +133,9 @@ export function otherState(r: Pick<TaskPrDto, "state" | "remotePr" | "head" | "p
 const GOES_ON: ReadonlySet<OtherState> = new Set<OtherState>(["late", "ahead", "open"]);
 export const otherOpen = (rows: readonly PrFacts[]): boolean => rows.some((r) => r.role !== "main" && GOES_ON.has(otherState(r)));
 
-// The repositories with commits and no PR, after the PR of the main repository opened (add-repo.md, WAR-4).
+// The repositories with commits and no PR, after the first PR of a part opened (add-repo.md, WAR-4). no-main-pr.md rule 7: also the main one.
 export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
-  rows.some((r) => r.role === "main" && r.remotePr !== null) ? rows.filter((r) => r.role !== "main" && otherState(r) === "late") : [];
+  rows.some((r) => r.remotePr !== null) ? rows.filter((r) => otherState(r) === "late") : [];
 // The part can open a PR for this row. A merged part takes nothing for its main repository.
 export const takesPr = (part: Pick<TaskPartDto, "state">, r: Pick<TaskPrDto, "role">) =>
   BUILT_PARTS.has(part.state) || (part.state === "merged" && r.role !== "main");
@@ -185,7 +190,7 @@ export function partWait(p: PartFacts): PartWait | null {
   const failed = failedPrs(p.prs);
   if (failed.length) return refused(failed) ? wait("theirs") : wait("open-failed", failed.length);
   if (pointerRow(p.prs)) return wait(refused(p.prs.filter((r) => r.role === "main")) ? "theirs" : "pointer");
-  if (p.state === "self_reviewed") return wait(their.size ? "theirs" : "open-pr");
+  if (p.state === "self_reviewed") return wait(their.size ? "theirs" : p.prs.length && p.prs.every(noChange) ? "no-change" : "open-pr");
   // The server reports the old conflict until the push of the update, so the push comes first.
   if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait(their.size ? "theirs" : "conflicts");
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
@@ -225,6 +230,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   pointer: () => "point at the merged submodule",
   base: () => "update from the base branch",
   "open-pr": () => "push and open the PR",
+  "no-change": () => "there is no change to push",
   conflicts: () => "conflicts with the base branch",
   asked: () => "update from the base branch",
   "late-pr": (n) => `push and open ${plural(n, "more PR")}`,

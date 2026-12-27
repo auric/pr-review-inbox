@@ -394,7 +394,7 @@ type PartRef = {
   branch: string;
   base_branch?: string;
   // spec.md section 6.20.6: set for a part with its own base, whose PR targets base_branch.
-  base_commit?: string | null;
+  base_commit: string | null;
   state: string;
   head: string | null;
   pushed: string | null;
@@ -502,7 +502,17 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
   out.sort((a, b) => b.depth - a.depth || a.taskRepo - b.taskRepo);
   const items = [`${t.project}/${t.repo}`, part.branch];
   const last = newest(items);
-  const failed = last?.state === "failed" && part.remote_pr === null && part.state !== "merged";
+  // no-main-pr.md rule 1. Without a change in another repository, the sentence of the empty PR stays, because it names the way out.
+  const other = out.some((r) => r.remotePr !== null || !r.same);
+  const same =
+    part.remote_pr === null &&
+    part.head !== null &&
+    (part.head === (part.base_commit ?? t.base_commit) ||
+      (other &&
+        steps.some(
+          (s) => s.item !== null && items.includes(s.item) && (JSON.parse(s.detail_json) as { empty?: string }).empty === part.head,
+        )));
+  const failed = last?.state === "failed" && part.remote_pr === null && part.state !== "merged" && !same;
   // A part can be merged without a PR of its own (merged-below.md rule 5).
   const state: TaskPrDto["state"] =
     part.remote_pr !== null || part.state === "merged"
@@ -535,6 +545,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     running: running(items),
     pointer: null,
     waits: null,
+    ...(same && { same: true as const }),
     ...otherHead(state, items, part.pushed, own?.source_head ?? null),
     ...movedBack(state, items, part.pushed === part.head),
     parent: null,

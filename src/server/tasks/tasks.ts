@@ -152,7 +152,7 @@ import {
   taskFileDtos,
   usedBytes,
 } from "./files";
-import { approvalsOf, partGate } from "./gates";
+import { approvalsOf, gateOf } from "./gates";
 import { type CutStep, clearCutHooks, keepCut } from "./implement";
 import {
   type Answer,
@@ -245,7 +245,7 @@ import {
   subtaskDtos,
   subtaskRows,
 } from "./subtasks";
-import { partComments, taskSorts } from "./task-pr";
+import { partComments, partPrs, taskSorts } from "./task-pr";
 import { firstFree, pathBlock, remoteBranches } from "./worktree";
 
 type TaskSizeInput = z.infer<typeof taskSizeInput>;
@@ -1492,7 +1492,8 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
       bases: built && (p.picked || p.clash || moved) ? partBases(db, t, p) : [],
       busy: p.blocked_json !== null || p.working === 1 || (on && !many),
       lower: many && built && ((lowerHowOf(db, p.id) !== null && lowerOf(db, t, p, all) !== null) || awayOf(db, p.id)?.state === "gone"),
-      prs: p.multi ? prRows(db, t, p).map((r) => ({ ...r, build: buildOf(db, r.pr) })) : [],
+      // The wait "no-change" needs the row of a part with one repository too.
+      prs: p.multi || p.state === "self_reviewed" ? prRows(db, t, p).map((r) => ({ ...r, build: buildOf(db, r.pr) })) : [],
       asked: moved && needsBaseOf(stepDtos(db, t.id)) !== null,
       comments: built && p.talks ? partComments(db, p, me) : null,
       build: toBuild(shown, shown.source_head),
@@ -2425,7 +2426,9 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     const how = lower && lowerHowOf(db, p.id);
     const synced =
       p.pr === null ? null : (db.query(Q.partPr).get({ id: p.pr }) as (DescriptionRow & { reviewers_json: string | null }) | null);
-    const reviewers = synced?.reviewers_json ? (JSON.parse(synced.reviewers_json) as { name: string; status: string }[]) : [];
+    // no-main-pr.md rule 5: without a main PR, the reviewers of the other PRs count.
+    const lists = p.pr === null ? partPrs(db, p.id).map((r) => db.query(Q.partPr).get({ id: r.pr }) as typeof synced) : [synced];
+    const reviewers = lists.flatMap((r) => (r?.reviewers_json ? (JSON.parse(r.reviewers_json) as { name: string; status: string }[]) : []));
     const away = awayOf(db, p.id);
     const unsent = p.state === "merged" ? (db.query(Q.unsent).get({ part: p.id, head: p.head }) as { text: string | null } | null) : null;
     return {
@@ -2443,7 +2446,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       lines: p.lines,
       usage: p.usage_json === null ? null : (JSON.parse(p.usage_json) as RunUsage),
       prState: synced?.state ?? null,
-      waiting: reviewers.filter((r) => r.status !== "APPROVED").map((r) => r.name),
+      waiting: [...new Set(reviewers.filter((r) => r.status !== "APPROVED").map((r) => r.name))],
       build: buildOf(db, p.pr),
       keys: p.keys_json === null ? [] : (JSON.parse(p.keys_json) as string[]),
       start: p.start_mode,
@@ -2452,7 +2455,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       specDir: p.spec_dir,
       bases: partBases(db, t, p),
       lower: lower && how ? { key: lower.name, how } : null,
-      gate: partGate(db, p, approvals),
+      gate: gateOf(db, t, p, approvals),
       wait: schedule?.waits.get(p.id) ?? null,
       points: openPoints(db, p.id).map(({ payload: _, ...x }) => x),
       blocked: parseBlocked(p.blocked_json),

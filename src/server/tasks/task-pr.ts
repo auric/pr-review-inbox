@@ -124,15 +124,17 @@ export type PartPr = { pr: number; project: string; repo: string; prId: number }
 const PART_PRS = `SELECT r.id AS pr, r.project, r.repo, r.pr_id AS prId
   FROM task_pr x JOIN pull_request r ON r.id = x.pr JOIN task_repo t ON t.id = x.task_repo
   WHERE x.part = $part AND r.state = 'OPEN' AND x.state NOT IN ('merged', 'declined') ORDER BY t.depth DESC, t.id`;
+const IN_REVIEW = "SELECT 1 FROM task_part WHERE id = $part AND state IN ('pr_open', 'changes_requested', 'approved')";
 
-// The open PRs of the other repositories of a part, submodules deepest first, then its main PR. []: the part has no live main PR.
-// early: before the main PR opens, the open PRs of the other repositories. A send still needs the main PR.
+// The open PRs of the other repositories of a part, submodules deepest first, then its main PR. []: the part has no live PR in review.
+// early: before the main PR opens, the open PRs of the other repositories. A send needs a part in review, and no-main-pr.md rule 6: such a
+// part can have no main PR.
 export function partPrs(db: Database, part: number, early = false): PartPr[] {
   const main = db
     .query("SELECT r.id AS pr, r.project, r.repo, r.pr_id AS prId FROM task_part p JOIN pull_request r ON r.id = p.pr WHERE p.id = $part")
     .get({ part }) as PartPr | null;
   const others = () => (db.query(PART_PRS).all({ part }) as PartPr[]).filter((r) => liveTaskPart(db, r.pr)?.part === part);
-  if (!main) return early ? others() : [];
+  if (!main) return early || db.query(IN_REVIEW).get({ part }) ? others() : [];
   const live = liveTaskPart(db, main.pr);
   return live?.main && live.part === part ? [...others(), main] : [];
 }

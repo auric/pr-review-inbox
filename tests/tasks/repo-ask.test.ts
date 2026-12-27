@@ -362,12 +362,14 @@ describe("the request of a run (add-repo.md section 4.1)", () => {
       const open = built.prs.map((p) => ({ taskRepo: p.taskRepo, reviewers: [] }));
       expect((await op.openRows(s.db, s.task, s.part().id, { version: built.version, rows: open })).status).toBe(202);
       await op.idle(s.task);
-      // AC-PRG132: Bitbucket takes no PR without a change, so the main repository gets none.
-      expect([s.t().state, s.forges.lib.prs.size, s.forges.app.prs.size]).toEqual(["implementing", 1, 0]);
-      expect(taskDto(s.db, s.t()).prs.map((p) => [p.repo, p.state, p.error])).toEqual([
-        ["lib", "pr_open", null],
-        ["app", "failed", expect.stringContaining("so a new PR would be empty.")],
+      // AC-PRG206: the main repository gets no push and no PR, and the part is in review with the PR of lib.
+      expect([s.t().state, s.part().state, s.forges.lib.prs.size, s.forges.app.prs.size]).toEqual(["ready", "pr_open", 1, 0]);
+      expect(taskDto(s.db, s.t()).prs.map((p) => [p.repo, p.state, p.error, p.same])).toEqual([
+        ["lib", "pr_open", null, undefined],
+        ["app", "changed", null, true],
       ]);
+      expect(s.steps().some((x) => x.item === "PROJ/app" && ["push", "pr"].includes(x.kind))).toBe(false);
+      expect(await git(["--git-dir", s.appRepo.remote, "branch", "--list", BRANCH], { env: s.appRepo.env })).toBe("");
     },
     SLOW,
   );

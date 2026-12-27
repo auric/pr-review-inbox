@@ -10,6 +10,7 @@ import { oneLine } from "../../shared/consult";
 import type { RunSummary } from "../../shared/dto";
 import type { FindingPayload } from "../../shared/review";
 import { GRANT_BASE, type PartKind } from "../../shared/task";
+import { noChange } from "../../shared/task-status";
 import type { Live } from "../live";
 import { log } from "../log";
 import type { ReviewJobs } from "../review/jobs";
@@ -189,11 +190,10 @@ export function createGrant(deps: GrantDeps) {
       return {
         text: `Something other than the app changed the commits of ${names(foreign, "repositories")}. Look at them, then open the PR.`,
       };
-    // G8. The main row has no "same", so its base commit tells.
+    // G8
     const rows = prRows(db, t, part);
-    const base = part.base_commit ?? t.base_commit;
     if (rows.some((r) => r.pushed !== null)) return { text: HOLD.pushed };
-    if (rows.some((r) => !r.head || r.same || (r.role === "main" && r.head === base))) return { text: HOLD.same };
+    if (rows.some((r) => !r.head || r.same)) return { text: HOLD.same };
     const { id: step } = db.query(Q.lastStep).get({ task: id }) as { id: number };
     const gate = db.query(Q.gate).get({ part: partId }) as Ready["gate"];
     return { t, part, rows, gate, unchanged: !!request?.unchanged, stamp: JSON.stringify([t.version, step, rows.map((r) => r.head)]) };
@@ -368,9 +368,9 @@ export function createGrant(deps: GrantDeps) {
       return holds() && !db.query(Q.tried).get({ part: partId }) ? { text: `The app did not open the PR. ${noUrl(r.error)}` } : "again";
     await prs.idle(id);
     const part = db.query(Q.part).get({ part: partId, task: id }) as Part;
-    if (part.remote_pr === null) return "again";
-    // The main PR is the last one, so a row without a PR failed.
-    const open = prRows(db, taskRow(db, id) as TaskRow, part).every((x) => x.remotePr !== null);
+    if (part.state === "self_reviewed") return "again";
+    // The main PR is the last one, so a row without a PR failed, except a main row whose PR would be empty (no-main-pr.md).
+    const open = prRows(db, taskRow(db, id) as TaskRow, part).every((x) => x.remotePr !== null || noChange(x));
     if ((open ? noteOpened : noteUnopened)(db, id, partId, now())) deps.live.broadcast("events", { count: 1 });
     return "wait";
   }

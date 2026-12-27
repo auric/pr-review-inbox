@@ -380,6 +380,13 @@ After the main pull request merged. `<KEY33>` is a small Jira task for `<REPO>` 
 19. Merge the pull request of `<LIB>` and click "Check now". Expect "Done. All PRs merged." When you decline it, expect "Done. The main PR merged. The `<LIB>` PR was declined."
 20. Optional, with a repository that has a submodule: merge the pull request of the main repository first, then the one of the submodule. Expect "The app did not move the pin of" with the folder of the submodule at the end.
 
+Only the added repository changes. `<KEY34>` is a small Jira task for `<REPO>` whose change is only in `<LIB>`. Write in the Jira text that the code of `<REPO>` is correct.
+
+21. Build `<KEY34>`. At the request, click "Add the repository". Wait for the end of the build. When Claude also changed `<REPO>`, record it and stop here.
+22. Open the pull request. Check Bitbucket. Expect one new pull request in `<LIB>`. Expect no task branch and no pull request in `<REPO>`. Expect "Waiting for review" in the task list.
+23. Write a comment on the pull request of `<LIB>` in Bitbucket and click "Check now". Sort the comment, send it to Claude, and push. Expect the new commit in `<LIB>` only.
+24. Merge the pull request of `<LIB>` and click "Check now". Expect the task to be done.
+
 ## PG. The app opens the finished PRs by one tick (Gate UPG)
 
 **Waits for the switch.** The PR grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts), so the plan screen has no tick. Run this part only when a later release turns the switch on. Run it after parts S, N, LS, and AR. In this part, the app pushes and creates pull requests without a click, so use only the personal test repositories. `<KEY26>` to `<KEY29>` are small Jira tasks for `<REPO>`. `<KEY30>` is a task for `<MAIN>` and `<SUB>`, as in part N. `<KEY31>` is a task that gives at least two parts, as in part LS. `<KEY32>` is a task for `<REPO>` that also needs `<LIB>`, as in part AR. Tick at least one test command in every task of this part, also for `<MAIN>`.

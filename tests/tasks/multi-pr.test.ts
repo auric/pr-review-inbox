@@ -800,9 +800,9 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     SLOW,
   );
 
-  for (const how of ["squash", "merge commit"])
+  for (const how of ["squash", "merge commit", "git cannot compare"])
     test(
-      `AC-PRG132: no empty PR after a colleague merged the change (${how}) and the user updated from main; the grant waits when git cannot compare`,
+      `AC-PRG132: no empty PR after a colleague merged the change and the user updated from main (${how})`,
       async () => {
         const s = await multiTask({ forge: true });
         const { click } = clicks(s, opener(s).op);
@@ -811,7 +811,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         await click(["app"]);
         free();
         const app = await byHand(s, "app");
-        if (how === "squash") await squash(s.m.app);
+        if (how !== "merge commit") await squash(s.m.app);
         else {
           const c = await g(s.m.app, "commit-tree", `${REF}^{tree}`, "-p", "refs/heads/main", "-p", REF, "-m", "Merge");
           await g(s.m.app, "update-ref", "refs/heads/main", c);
@@ -820,12 +820,14 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
         await s.loop.idle(s.task);
         const n = creates(s).length;
-        const empty = `main of PROJ/app has the change of ${BRANCH} already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`;
-        for (const grant of [undefined, grantOf(s)]) {
-          await click(["app"], grant);
-          expect([rowOf(dto(s), "app").error, creates(s).length]).toEqual([empty, n]);
+        if (how !== "git cannot compare") {
+          // AC-PRG206: the refusal of an empty PR beside the PR of lib. The part is in review with the PR of lib.
+          await click(["app"], how === "squash" ? undefined : grantOf(s));
+          expect(rowOf(dto(s), "app")).toMatchObject({ error: null, same: true, state: "pushed" });
+          expect([s.part().state, s.t().state, creates(s).length]).toEqual(["pr_open", "ready", n]);
+          expect(await click(["app"])).toMatchObject({ status: 409, error: "PROJ/app has no change, so it gets no PR." });
+          return;
         }
-        expect(taskView(dto(s), OPTS).more.map((a) => a.label)).not.toContain("Skip this part");
 
         // A git without merge-tree --write-tree cannot compare.
         const spawn = Bun.spawn;
@@ -1628,6 +1630,121 @@ describe("a repository that changes for the first time after the main PR opened 
       expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).status).toBe(202);
       await op.idle(s.task);
       expect(s.flow().slice(-3)).toEqual(["push:PROJ/lib:ok", "push:PROJ/app:ok", "pr:PROJ/app:ok"]);
+    },
+    SLOW,
+  );
+});
+
+describe("a part without a change in the main repository (no-main-pr.md)", () => {
+  const start = async () => {
+    const s = await addedTask({ built: "lib" });
+    const { op } = opener(s as unknown as S);
+    const now = () => taskDto(s.db, s.t());
+    const click = async (...repos: string[]) => {
+      const rows = repos.map((r) => ({ taskRepo: rowOf(now(), r).taskRepo, reviewers: [] as string[] }));
+      const r = await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows });
+      await op.idle(s.task);
+      return r;
+    };
+    const heads = async () => [await remoteHead(s.lib.remote, s.lib.env), await remoteHead(s.appRepo.remote, s.appRepo.env)];
+    const states = () => [s.part().state, s.t().state];
+    return { s, op, now, click, heads, states };
+  };
+  const NONE = { status: 409, error: "PROJ/app has no change, so it gets no PR." };
+
+  test(
+    "AC-PRG206 to AC-PRG208: the PR of lib opens the part, a push and an update leave the main branch alone, and its merge ends the task",
+    async () => {
+      const { s, op, now, click, heads, states } = await start();
+      expect(await click("app")).toMatchObject(NONE);
+      expect(await op.open(s.db, s.task, s.part().id, { version: s.t().version, reviewers: [] })).toMatchObject(NONE);
+      // An update before the first push: the unchanged branch is at the new base commit.
+      await remoteCommit(s.appRepo, "main", { "src/zz.ts": "export const zz = 1;\n" });
+      const update = async () => {
+        expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+        await s.loop.idle(s.task);
+      };
+      await update();
+      expect([rowOf(now(), "app").same, s.part().head === s.appRepo.base]).toEqual([true, false]);
+      expect([await heads(), states()]).toEqual([
+        [null, null],
+        ["self_reviewed", "implementing"],
+      ]);
+
+      expect((await click("lib", "app")).status).toBe(202);
+      expect([await heads(), states()]).toEqual([
+        [rowOf(now(), "lib").head, null],
+        ["pr_open", "ready"],
+      ]);
+      expect([s.forges.lib.prs.size, s.forges.app.prs.size]).toEqual([1, 0]);
+      expect(s.forges.lib.prs.get(101)?.description).not.toContain("Related PRs:");
+      expect(now().parts[0]).toMatchObject({ state: "pr_open", remotePr: null, prState: null });
+
+      const push = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      expect((await push()).status).toBe(409);
+      await s.commitMore({ lib: { "lib.c": "int lib = 3;\n" } });
+      expect((await push()).status).toBe(202);
+      await remoteCommit(s.appRepo, "main", { "src/zz.ts": "export const zz = 2;\n" });
+      await update();
+      expect(rowOf(now(), "app").same).toBe(true);
+      expect([await heads(), states()]).toEqual([
+        [rowOf(now(), "lib").head, null],
+        ["pr_open", "ready"],
+      ]);
+      endPr(s.db, "lib", "merged");
+      expect([syncParts(s.db, []), states()]).toEqual([[s.task], ["merged", "done"]]);
+      expect(s.steps().some((x) => x.item === "PROJ/app" && ["push", "pr"].includes(x.kind))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG210: a later commit in the main repository gets its own PR, and the part follows that PR",
+    async () => {
+      const { s, now, click, heads, states } = await start();
+      await click("lib");
+      await s.commitMore({ app: { "src/late.ts": "export const late = 1;\n" } });
+      endPr(s.db, "lib", "merged");
+      expect([syncParts(s.db, []), states()]).toEqual([[], ["pr_open", "ready"]]);
+      expect(rowOf(now(), "app").same).toBeUndefined();
+      expect((await click("app")).status).toBe(202);
+      expect(await heads()).toEqual([rowOf(now(), "lib").pushed, s.part().head]);
+      expect([rowOf(now(), "app").remotePr, states()]).toEqual([101, ["pr_open", "ready"]]);
+      mergeMain(s.db);
+      expect(states()).toEqual(["merged", "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG206: main has the change of the main repository already, so the click opens no PR there and the part moves; a commit is a change again",
+    async () => {
+      const { s, now, click, states } = await start();
+      await s.commitMore({ app: { "src/late.ts": "export const late = 1;\n" } });
+      await remoteCommit(s.appRepo, "main", { "src/late.ts": "export const late = 1;\n" });
+      expect((await click("lib", "app")).status).toBe(202);
+      expect([s.forges.lib.prs.size, s.forges.app.prs.size, states()]).toEqual([1, 0, ["pr_open", "ready"]]);
+      expect(rowOf(now(), "app")).toMatchObject({ state: "pushed", same: true, error: null });
+      await s.commitMore({ app: { "src/late.ts": "export const late = 2;\n" } });
+      expect(rowOf(now(), "app").same).toBeUndefined();
+      endPr(s.db, "lib", "merged");
+      expect([syncParts(s.db, []), states()]).toEqual([[], ["pr_open", "ready"]]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG212: Claude changed nothing in any repository, so no click pushes or opens a PR",
+    async () => {
+      const { s, op, click, heads, states } = await start();
+      s.db.query("UPDATE task_pr SET head = base_commit").run();
+      const none = {
+        status: 409,
+        error: `${BRANCH} has no change against main, so a new PR would be empty. If this is correct, close the task. If not, tell Claude what to change.`,
+      };
+      expect(await click("lib", "app")).toMatchObject(none);
+      expect(await op.open(s.db, s.task, s.part().id, { version: s.t().version, reviewers: [] })).toMatchObject(none);
+      expect([await heads(), creates(s as unknown as S), states()]).toEqual([[null, null], [], ["self_reviewed", "implementing"]]);
     },
     SLOW,
   );

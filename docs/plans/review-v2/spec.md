@@ -1864,10 +1864,11 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 | f | several repositories, a submodule merged, and the parent points at the task branch commit | "Needs you: point at the merged submodule" | Point <repo> at the merged commit |
 | g | the user picked another base branch | "Needs you: update from the base branch" | Update from <base> |
 | h | built, no PR yet | "Needs you: push and open the PR" | Push and open the PR…, or Update from <base> after new base commits (then the push is in More) |
+| h2 | built, and no repository of the part has a change (AC-PRG212) | "Needs you: there is no change to push" | Close the task, or Skip this part |
 | i | the server reports conflicts, and all commits are pushed | "Needs you: conflicts with the base branch" | Update from <base> |
 | j | Claude asked for the newest base, and the base has new commits | "Needs you: update from the base branch" | Update from <base> |
 | k0 | the task branch on the server has commits that the task does not have, and the push of row d, e, f, h, i, k1, or k would be refused (get-commits.md section 5). It stands in the place of that row | "Needs you: get the new commits of the branch" | Get their commits |
-| k1 | the main PR is open, and another repository of the part has commits and no PR; or the main PR merged, and another repository has them (add-repo.md, WAR-4 and section 12) | "Needs you: push and open 1 more PR", "Needs you: push and open 2 more PRs" | Push and open the PR for <repo>…, or Push and open 2 PRs… |
+| k1 | a PR of the part is open, and another repository of the part has commits and no PR, also the main repository after the first PR (AC-PRG210); or the main PR merged, and another repository has them (add-repo.md, WAR-4 and section 12) | "Needs you: push and open 1 more PR", "Needs you: push and open 2 more PRs" | Push and open the PR for <repo>…, or Push and open 2 PRs… |
 | k | commits that are not on the server. After the main PR merged, only the commits of the other open PRs count | "Needs you: push the new commits" | Push to <branch>, or Push and post N replies |
 | l | comment groups that take a choice (task-comments.md section 3.1) | "Needs you: 3 comment groups" | Send N groups to Claude, else Post N replies |
 | m | accepted replies that can post | "Needs you: 2 replies to post" | Post 2 replies |
@@ -1881,7 +1882,7 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 - Row i comes after a local update as row k: the server reports the old conflict until the push, so the push comes first.
 - Several parts: a part that is ready for its PR click comes first, then a part whose lower part merged, then the other waits in part order. The default focus (section 6.20.13) takes the part of the first wait. Examples: part 1 has 3 comments and part 2 builds: "Needs you: 3 comments", and the view shows part 1. Part 1 has a failed build and part 2 has a declined PR: "Needs you: the PR build failed, and 1 more". Part 1 works on the comments and part 2 waits for a review: "Building …" in implementing, "Working on the PR" in ready.
 - A task without parts of its own plan has one part wait: the wait of its current part.
-- Server: one query reads the parts of all listed tasks with their PR, build, and merge result. The comments, the bases, and the PR rows are read only for a part whose row says that it has some. The list sends no request to the forge.
+- Server: one query reads the parts of all listed tasks with their PR, build, and merge result. The comments, the bases, and the PR rows are read only for a part whose row says that it has some. A part that waits for its PR always has its PR rows read, for row h2. The list sends no request to the forge.
 - Rows d and j need the base check of this app run (section 6.18.5). After a restart they show again after the next base check.
 
 ### 6.13 Notifications
@@ -2085,6 +2086,7 @@ blocked.kind adds "preflight". The checks send GET requests and `git ls-remote` 
 - Commits that the pointer move would drop: after the fetch, the app lists the commits of the submodule task branch that are not on the fetched base branch and not in the source commit of the merged PR (`git rev-list <head> ^<base> ^<source>`). After a squash merge, only the source commit names the merged work. When there are such commits, the route answers 409 "PROJ/lib has 2 commits that are not in its merged PR." with leave: the branch head, the count, and the newest 20 commits. The page opens the confirm "Point at the merged commit and leave these commits out", which sends that head. Another head gives 409 with the new list. Before the move, the app keeps the old head at refs/rl/task/<task>/backup/pointer-<12 characters of the hash> in its copy of the submodule, and the step note names both. The move of the branch is a compare-and-swap from the checked head (`git update-ref`), so a commit after the check stops it. Files of the submodule that are not committed stop the move as before.
 - After the main PR merged (add-repo.md section 12.3): the part waits until the PR of each other repository merges or is declined. The status starts with "The main PR merged.", and a part of several starts with its name. Then it says "PROJ/lib has commits and no PR yet." (primary "Push and open the PR for PROJ/lib…"), "PROJ/lib has new commits that are not on the server yet." (primary "Push to <branch>"), or "Waiting for the PROJ/lib PR." (primary "Go to PROJ/lib #8"). The first two add "PROJ/app does not get this change by itself." for a submodule. While such a PR is open, the detail line says "Open the page of the PROJ/lib PR to answer or fix its comments.", because the Task view takes no comments for a merged part.
 - The end (add-repo.md section 12.3): "Done. All PRs merged.", or "Done. The main PR merged. The PROJ/lib PR was declined." For a merged submodule whose parent does not point at the merge, the text adds "The app did not move the pin of lib in PROJ/app. Move it in a new PR when PROJ/app needs this change." Without another repository, the texts stay "Done. The PR merged." and "Done. All 2 PRs merged."
+- Without a change in the main repository (no-main-pr.md, AC-PRG206 to AC-PRG212): the main repository gets no push and no PR. The part is in review with the PRs of its added repositories, and it ends with them.
 
 #### 6.16.9 Data model (the next free migration number)
 
@@ -3433,6 +3435,7 @@ The design file holds the transition tables, the checks of the add, and the cont
 - "Stop" ends the request, and it ends a running add at once. The error or the running add stays at the form when the user opens another view and comes back. After "Continue", Claude can ask again.
 - The route is POST /api/tasks/:id/repo-ask with `{version, step, choice: "add" | "refuse"}`. The choice add also takes `project`, `repo`, and an optional `base`.
 - The PR dialog shows one row per changed repository. The row of an added repository says "No checks ran in this repository."
+- When only the added repository changed, only that repository gets a PR. The part follows this PR as it would follow a main PR (no-main-pr.md, AC-PRG206 to AC-PRG212).
 - Claude's reason never goes into a file that Claude trusts. The app writes its own lines into `step.md` and `answers.md`, and into the plan that the own review reads.
 - No migration is necessary.
 
@@ -3447,7 +3450,7 @@ The design file holds the transition tables, the checks of the add, and the cont
 - AC-WAR7. An app restart keeps an open request.
 - AC-WAR8. "Go on without it" clears the reason. A later request for the same repository does not stop the task.
 - AC-WAR9. A request with instructions in its reason leaves `step.md` and `answers.md` without that text.
-- AC-WAR10. Both PRs open from one dialog. An added repository without a change gets no push and no PR.
+- AC-WAR10. Both PRs open from one dialog. A repository without a change gets no push and no PR, also the main one (AC-PRG206).
 - AC-WAR11. A message, a comment run, and a build fix of a part with an open PR can ask. After the add, the run starts again, and the new repository gets its PR with one click.
 - AC-WAR12. After a merge or a decline, the add writes nothing, and "Go on without it" starts no run.
 - AC-WAR13. After the main PR merged, each added repository and each submodule with commits and no PR has its button. The task waits until the PR of each one merges or is declined. An open checklist row still holds the task (`multi-pr.test.ts`, `row-waits.test.ts`, `machine.test.ts`).
@@ -4400,6 +4403,16 @@ The next criteria are built. AC-PRG173 to AC-PRG176, AC-PRG182, AC-PRG186, AC-PR
 203. AC-PRG203. The line end repair (AC-B171) leaves out each file whose line ends came with a merge commit of the task branch, or with "Get their commits". The commits of the task still get the repair.
 204. AC-PRG204. The marker check also finds markers that are one character longer than the marker size. git writes them when a new name meets another file (merge-ort.c, `extra_marker_size`). The check compares the file with the commits of both sides. An index entry counts only when one of these commits has it, because git can write markers into an entry.
 205. AC-PRG205. A merge commit that the fetched base holds is no merge commit of the task, so before the first push the update still rebases. The rebase replays no commit that this base holds.
+
+A part without a change in the main repository (no-main-pr.md, NM1 built). `task_part.pr` and `remote_pr` stay null, so no migration is necessary.
+
+206. AC-PRG206. The main repository has no change when it has no PR and its head is its base commit. The same holds at the head whose PR the app refused as empty (AC-PRG132), when another repository of the part has a change or a PR. Its row in `TaskDto.prs` then has `same: true` and no error. The next commit ends this. The app pushes no branch and opens no PR for such a repository. A click that names only such a repository gives 409 "PROJ/app has no change, so it gets no PR." before any push. "Push to <branch>" leaves its branch alone. An update moves its unpushed branch to the new base commit, so it still has no change (`multi-pr.test.ts`, `repo-ask.test.ts`).
+207. AC-PRG207. A part in self_reviewed whose main repository has no change goes to pr_open when the first PR of another repository opens, in the transaction that stores this PR. The task goes to ready when no part waits for its PR. A stopped task takes the event in the first sync cycle after "Continue". Each sync cycle checks this again, so a task that got stuck before this rule moves too. A changed main repository whose PR failed keeps the part in self_reviewed (`gates.test.ts`).
+208. AC-PRG208. Such a part follows all PRs of its other repositories. A reviewer of one open PR asks for changes: changes_requested. Each open PR passes its gate: approved. A gate fails and nobody asks: pr_open. No repository has an open PR or commits without one, and one PR merged: merged, after the last step of the part ended. Each PR was declined: declined. A declined PR that opens again or merges later moves the part too. `TaskPartDto.gate` names each open PR that fails, and `waiting` has the reviewers of these PRs (`gates.test.ts`).
+209. AC-PRG209. The comments of the PRs of such a part list, sort, go to Claude, push, and post as with a main PR (`comments-prs.test.ts`).
+210. AC-PRG210. A later commit in the main repository gives the wait `late-pr`, and the part does not merge before the main PR opened. After that, the part follows its main PR. When the change is gone again, the part follows the other PRs again (`multi-pr.test.ts`, `gates.test.ts`).
+211. AC-PRG211. The PR descriptions of the other parts name the PRs of such a part with their repository, for example "PROJ/lib #8 (in review)". They never show a bare number of another repository (`subparts.test.ts`).
+212. AC-PRG212. No repository of a built part has a change, because Claude changed nothing, or because an update dropped a change that the base branch has already. The part has the wait `no-change`. The click to open a PR gives 409 "<branch> has no change against <base>, so a new PR would be empty. If this is correct, skip this part. If not, tell Claude what to change." With one part, the way out is "close the task". There is no part_ready event. The app does not end the part by itself (`row-waits.test.ts`, `multi-pr.test.ts`).
 
 ### 6.39 Waiting reviews, and a hint on your own PR (docs/plans/review-v2/review-queue.md, approved on 2026-12-24)
 

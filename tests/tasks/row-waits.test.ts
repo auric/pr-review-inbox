@@ -646,6 +646,92 @@ describe("a late repository without a PR", () => {
   });
 });
 
+// docs/plans/review-v2/no-main-pr.md: the main repository has no change, so its head is the base commit. The page is package NM2.
+describe("a part without a main PR", () => {
+  type Row = { state?: string; pr?: boolean; pushed?: string; same?: boolean };
+  // rows: the added repositories lib1, lib2. main: the main repository has a commit.
+  const waitOf = (state: PartState, rows: Row[], o: { main?: boolean } = {}) => {
+    const h = setup(state === "self_reviewed" ? "implementing" : "ready", "one", [{ state, pr: null }]);
+    if (!o.main) h.db.query("UPDATE task_part SET head = base_commit").run();
+    rows.forEach((r, i) => {
+      const { id: repo } = h.one(
+        `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, base_commit, created_at)
+          VALUES ($id, 'added', 'PROJ', $repo, 0, 'edit', 'main', $b, 1) RETURNING id`,
+        { id: h.id, repo: `lib${i + 1}`, b: BASE },
+      );
+      const link = r.pr ? h.pr() : null;
+      h.db
+        .query(
+          `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, pr, remote_pr)
+            VALUES ($part, $repo, 'b', 'main', $b, $head, $pushed, $state, $link, $n)`,
+        )
+        .run({
+          part: h.ids[0] as number,
+          repo,
+          b: BASE,
+          head: r.same ? BASE : HEAD,
+          pushed: r.pushed ?? (r.pr ? HEAD : null),
+          state: r.state ?? (r.pr ? "pr_open" : "changed"),
+          link,
+          n: link === null ? null : i + 7,
+        });
+    });
+    const d = rowDto(h.db, h.row(), ME);
+    const w = d.progress.waits[0];
+    return { ...h, kind: w?.kind ?? null, text: rowStatus(d).text };
+  };
+
+  test("nothing changed: the part waits for a click, and no notice says that it is ready for its PR", () => {
+    for (const rows of [[], [{ same: true }]]) {
+      const h = waitOf("self_reviewed", rows);
+      expect([h.kind, h.text]).toEqual(["no-change", "Needs you: there is no change to push"]);
+      noteTaskWaits(h.db, [h.id], 10, { me: ME });
+      expect(claimTaskEvents(h.db, 11, ME).map((e) => e.text)).toEqual(["Needs you: there is no change to push"]);
+    }
+    expect(waitOf("self_reviewed", [{}]).kind).toBe("open-pr");
+    expect(waitOf("self_reviewed", [], { main: true }).kind).toBe("open-pr");
+  });
+
+  test("the part follows its other repositories: a review, a late one, a failed one, and a push", () => {
+    const of = (...a: Parameters<typeof waitOf>) => {
+      const h = waitOf(...a);
+      return [h.kind, h.text];
+    };
+    expect(of("pr_open", [{ pr: true }])).toEqual([null, "Waiting for review"]);
+    expect(of("pr_open", [{ pr: true }, {}])).toEqual(["late-pr", "Needs you: push and open 1 more PR"]);
+    expect(of("pr_open", [{ pr: true }, { state: "failed" }])).toEqual(["open-failed", "Needs you: a PR did not open"]);
+    expect(of("pr_open", [{ pr: true, pushed: BASE }])[0]).toBe("push");
+    expect(of("declined", [{ pr: true, state: "declined" }])).toEqual(["declined", "Needs you: the PR was declined"]);
+    // Rule 7: a commit in the main repository after the PR of lib1 opened.
+    expect(of("pr_open", [{ pr: true }], { main: true })).toEqual(["late-pr", "Needs you: push and open 1 more PR"]);
+  });
+
+  test("a failed PR of a changed main repository keeps its failure beside an open library PR", () => {
+    const step = (h: { db: Database; id: number; ids: number[] }, detail: object) =>
+      h.db
+        .query(
+          `INSERT INTO task_step (task, part, ord, kind, item, state, detail_json, started_at)
+            VALUES ($id, $part, 1, 'push', 'PROJ/repo', 'failed', $d, 1)`,
+        )
+        .run({ id: h.id, part: h.ids[0] as number, d: JSON.stringify({ notes: ["Refused."], ...detail }) });
+    const main = (h: { db: Database; row: () => TaskRow }) => taskDto(h.db, h.row()).prs.find((r) => r.role === "main");
+    const real = waitOf("self_reviewed", [{ pr: true }], { main: true });
+    step(real, {});
+    expect(rowDto(real.db, real.row(), ME).progress.waits[0]?.kind).toBe("open-failed");
+    expect(main(real)).toMatchObject({ state: "failed", error: "Refused." });
+    expect(main(real)?.same).toBeUndefined();
+    // Rule 1: the refusal of an empty PR at this head.
+    const empty = waitOf("pr_open", [{ pr: true }], { main: true });
+    step(empty, { empty: HEAD });
+    expect(rowDto(empty.db, empty.row(), ME).progress.waits).toEqual([]);
+    expect(main(empty)).toMatchObject({ state: "changed", error: null, same: true });
+    // Without another repository, the sentence of the refusal is the way on.
+    const alone = waitOf("self_reviewed", [], { main: true });
+    step(alone, { empty: HEAD });
+    expect(rowDto(alone.db, alone.row(), ME).progress.waits[0]?.kind).toBe("open-pr");
+  });
+});
+
 describe("the list query", () => {
   test("five tasks take no more queries than one, when no part has comments or several repositories", () => {
     const h = setup("ready", "one", [open({ build: "failed" })]);

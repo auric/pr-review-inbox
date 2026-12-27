@@ -17,6 +17,7 @@ import {
   checksAgain,
   click,
   creates,
+  events,
   FOREIGN,
   held,
   inTree,
@@ -203,12 +204,12 @@ describe("the PR grant (spec.md section 6.38)", () => {
   };
   const rowOf = (s: S, repo: string) => taskDto(s.db, s.t()).prs.find((r) => r.repo === repo);
   // Runs f once, when the create of a repository comes to the server, before the server makes the PR.
-  const atCreate = (s: S, repo: string, f: () => void) => {
+  const atCreate = (s: S, repo: string, f: () => unknown) => {
     const url = key("POST", `/rest/api/1.0/projects/PROJ/repos/${repo}/pull-requests`);
     const post = s.fake.routes[url] as (req: Request) => Promise<Reply>;
     s.fake.routes[url] = async (req) => {
       s.fake.routes[url] = post;
-      f();
+      await f();
       return post(req);
     };
   };
@@ -336,6 +337,26 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await click(s, w);
       // One failed comparison per PR (AC-PRG132).
       expect(reads).toBe(4);
+    },
+    SLOW,
+  );
+
+  test(
+    "the main branch gets the change while the grant opens the PR of lib: no empty PR, no hold, and the notice counts one PR (AC-PRG206)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const { app } = s.m;
+      const g = async (...args: string[]) => (await git(["--git-dir", app.remote, ...args], { env: app.env })).trim();
+      atCreate(s, "lib", async () => {
+        const squash = await g("commit-tree", `refs/heads/${BRANCH}^{tree}`, "-p", "refs/heads/main", "-m", "Squash");
+        await g("update-ref", "refs/heads/main", squash);
+      });
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open" && events(s.db).length > 0);
+      expect([s.t().state, creates(s).length, rowOf(s, "app")?.error, held(s)]).toEqual(["ready", 1, null, undefined]);
+      expect(texts(s)).toEqual(["The app opened the PR of part 1 of 1. Read its text."]);
     },
     SLOW,
   );

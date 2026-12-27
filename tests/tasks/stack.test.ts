@@ -848,7 +848,8 @@ describe("Push and move when the PR on the server is not as the app shows it", (
       const n = s.w.prs.size;
       expect(await s.prs.open(s.db, s.task, s.pA, { ...version(s), reviewers: [] })).toMatchObject({
         status: 409,
-        error: `main of PROJ/repo has the change of ${A} already, so a new PR would be empty. If the change is complete, skip this part. If not, add a commit, then try again.`,
+        // AC-PRG212: the update dropped the change, so the branch is at main.
+        error: `${A} has no change against main, so a new PR would be empty. If this is correct, skip this part. If not, tell Claude what to change.`,
       });
       expect(s.w.prs.size).toBe(n);
       expect((await s.loop.skip(s.db, s.task, s.pA, version(s))).status).toBe(200);

@@ -1,6 +1,6 @@
 # Parts without a change in the main repository
 
-Status: design of 2026-12-27 against 11e0f750. Not built. The two questions of section 12 take the recommended answers until the user changes them. "NV" marks a fact that nobody verified in code.
+Status: design of 2026-12-27 against 11e0f750. NM0 and NM1 are built. NM2 is open. The two questions of section 12 take the recommended answers until the user changes them. "NV" marks a fact that nobody verified in code.
 
 ## 1. Recommendation
 

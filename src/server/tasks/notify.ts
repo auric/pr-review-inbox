@@ -37,8 +37,8 @@ const SQL = {
     AND NOT EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')) ORDER BY p.ord`,
   // spec-pr-path.md section 4.4: the spec part after the spec gate passed.
   spec: "SELECT head FROM task_part WHERE task = $task AND kind = 'spec' AND state = 'approved' ORDER BY ord LIMIT 1",
-  opened: `SELECT ord, kind, 1 + (SELECT COUNT(*) FROM task_pr x WHERE x.part = p.id AND x.remote_pr IS NOT NULL) AS prs
-    FROM task_part p WHERE id = $part AND remote_pr IS NOT NULL`,
+  opened: `SELECT ord, kind, (remote_pr IS NOT NULL) + (SELECT COUNT(*) FROM task_pr x WHERE x.part = p.id AND x.remote_pr IS NOT NULL) AS prs
+    FROM task_part p WHERE id = $part AND state <> 'self_reviewed'`,
   part: "SELECT id, ord, head, kind, state FROM task_part WHERE id = $part",
   told: "SELECT 1 FROM task_event WHERE task = $task AND kind = 'part_ready' AND ref = $ref",
   // An opening after the newest commit of the part.
@@ -55,6 +55,12 @@ type Ready = { id: number; ord: number; head: string | null; kind: PartKind; sta
 // parts: the count of the code parts.
 const readyText = (key: string, p: Ready, parts: number) =>
   p.kind === "spec" ? specReadyText(key) : `Part ${p.ord} of ${parts} is ready for its PR.`;
+// no-main-pr.md section 7: a part without a change waits for no PR. Its own wait tells of it.
+const readyParts = (db: Database, t: TaskRow): Ready[] => {
+  const all = db.query(SQL.ready).all({ task: t.id }) as Ready[];
+  const waits = all.length ? rowDto(db, t, null).progress.waits : [];
+  return all.filter((p) => !waits.some((w) => w.part === p.id && w.kind === "no-change"));
+};
 // spec.md section 6.13: the ref of part_ready is the part ID and its head, so a new head after a fix notifies again.
 const readyRef = (p: Pick<Ready, "id" | "head">) => `${p.id}@${p.head ?? ""}`;
 
@@ -167,7 +173,7 @@ export function noteTaskWaits(
     const grant = t !== null && hasGrant(db, t);
     if (t && t.closed_at === null) {
       // AC-PRG28: no notice while the app can still open the PR by itself.
-      for (const p of db.query(SQL.ready).all({ task: id }) as Ready[])
+      for (const p of readyParts(db, t))
         if (!opensItself(db, t, p) && !told(db, id, p) && insert(db, id, "part_ready", readyRef(p), now)) added = true;
       const spec = approvedSpec(db, id);
       if (spec && insert(db, id, "spec_approved", spec.head ?? "", now)) added = true;
@@ -223,7 +229,7 @@ function eventText(db: Database, t: TaskRow, r: EventRow, me: string | null): st
       : `The app could not open a PR of part ${p.ord} of ${parts}.`;
   }
   if (r.kind === "part_ready") {
-    const p = (db.query(SQL.ready).all({ task: t.id }) as Ready[]).find((x) => readyRef(x) === r.ref);
+    const p = readyParts(db, t).find((x) => readyRef(x) === r.ref);
     return p ? readyText(t.key, p, rowDto(db, t, me).progress.parts) : null;
   }
   if (r.ref.startsWith(`${RESTART_REF}@`)) return t.state === "stopped" ? RESTART_TEXT : null;

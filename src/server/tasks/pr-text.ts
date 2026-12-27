@@ -11,7 +11,7 @@ import type { RunConflict, TaskPrTextDto } from "../../shared/dto";
 import { titleEnds } from "../../shared/pr-title";
 import { describeResult } from "../../shared/review";
 import type { PartKind, PartState } from "../../shared/task";
-import { takesPr } from "../../shared/task-status";
+import { noChange, takesPr } from "../../shared/task-status";
 import { log } from "../log";
 import { git } from "../review/git";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
@@ -172,7 +172,7 @@ export async function startPrText(
     const f = find(db, id, partId, taskRepo);
     if ("status" in f) return f;
     // The run serves the open-PR dialog only, as pr.ts openRows() checks.
-    if (!takesPr({ state: f.part.state as PartState }, f.row) || f.row.remotePr !== null)
+    if (!takesPr({ state: f.part.state as PartState }, f.row) || f.row.remotePr !== null || noChange(f.row))
       return { status: 409, error: "This part is not ready for its PR." };
     const now = textOf(db, f);
     if (now.proposal && (now.proposal.state === "running" || !again)) return { status: 200, text: now };
@@ -205,7 +205,7 @@ export async function startPrTexts(db: Database, deps: { review: ReviewJobs; set
     const t = taskRow(db, id);
     const part = db.query(Q.part).get({ part: partId, task: id }) as PartRow | null;
     if (!t || !part?.head) return;
-    for (const r of prRows(db, t, part)) {
+    for (const r of prRows(db, t, part).filter((x) => !noChange(x))) {
       const s = await startPrText(db, deps, id, partId, false, r.taskRepo).catch((e: unknown) => ({
         status: 500,
         error: noUrl((e as Error).message),

@@ -2496,7 +2496,8 @@ export type PartCommentsDto = {
 };
 
 // pushed: the lease of the next push. prState and waiting: the synced PR row of pr (OPEN, MERGED, DECLINED), and the names of its
-// reviewers who have not approved yet. null and [] before the first sync of the PR.
+// reviewers who have not approved yet. null and [] before the first sync of the PR. A part in review without a main PR (pr null) has the
+// names and the gate of the open PRs of its other repositories (no-main-pr.md).
 export type TaskPartDto = {
   id: number;
   ord: number;
@@ -2629,7 +2630,8 @@ export type TaskPrDto = {
   pointer: "task_branch" | "merged_commit" | null;
   // The changed submodule of this row that is not on the server yet, as "PROJ/lib". The push of this row waits for it (pr.ts pushRows).
   waits: string | null;
-  // The head is the base commit or is in the merged PR, so this row has no commit for a PR.
+  // The head is the base commit or is in the merged PR, so this row has no commit for a PR. On the main row (no-main-pr.md rule 1): it has no
+  // PR, and its head is the base commit, or its target has the change already and another repository of the part has one.
   same?: true;
   reviewers: string[];
   build: BuildDto | null;
@@ -2684,6 +2686,8 @@ export type PartWaitKind =
   | "pointer"
   | "base"
   | "open-pr"
+  // no-main-pr.md section 7: the build ended, and no repository of the part has a change.
+  | "no-change"
   | "conflicts"
   | "asked"
   | "late-pr"

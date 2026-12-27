@@ -6,8 +6,10 @@
 import type { Database } from "bun:sqlite";
 import type { BuildState } from "../../shared/build";
 import type { PartKind, PartState } from "../../shared/task";
+import { otherOpen } from "../../shared/task-status";
 import { buildOf } from "../inbox/builds";
 import type { PartEvent } from "./machine";
+import { type PrRow, prRows } from "./repos";
 import {
   advance,
   advancePart,
@@ -31,6 +33,11 @@ const SQL = {
   linked: `SELECT p.id, p.task, p.pr, p.kind, p.state, p.adopted, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
     WHERE t.state NOT IN ('done', 'failed') AND (p.pr IN (SELECT value FROM json_each($prs)) OR (r.state = 'MERGED'
       AND EXISTS (SELECT 1 FROM task_part l WHERE l.task = p.task AND l.id <> p.id AND l.branch = r.target_branch))) ORDER BY p.task, p.ord`,
+  // The parts of open tasks that have no main PR, while another repository has one (no-main-pr.md).
+  others: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.pr IS NULL
+    AND p.state IN ('self_reviewed', 'pr_open', 'changes_requested', 'approved', 'declined')
+    AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND x.pr IS NOT NULL) ORDER BY p.task, p.ord`,
+  part: "SELECT * FROM task_part WHERE id = $part AND task = $task",
   busy: "SELECT 1 FROM task_step WHERE task = $task AND part = $part AND state IN ('waiting', 'running')",
   unlink: "UPDATE task_part SET pr = NULL, remote_pr = NULL WHERE id = $id",
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
@@ -40,11 +47,14 @@ const SQL = {
 };
 
 const WAITS_PR = new Set<PartState>(["planned", "implementing", "self_reviewed"]);
+const IN_REVIEW = new Set<PartState>(["pr_open", "changes_requested", "approved"]);
 
 type Reviewer = { name: string; status: string };
 
 const reviewersOf = (json: string | null): Reviewer[] => (json === null ? [] : (JSON.parse(json) as Reviewer[]));
 const asksOf = (list: Reviewer[]) => list.filter((r) => r.status === "NEEDS_WORK").map((r) => r.name);
+const asked = (db: Database, pr: number) =>
+  asksOf(reviewersOf((db.query(SQL.pr).get({ id: pr }) as { reviewers_json: string | null } | null)?.reviewers_json ?? null)).length > 0;
 
 const BUILD_WHY: Record<BuildState, string> = {
   none: "No builds reported.",
@@ -73,6 +83,25 @@ export function partGate(db: Database, part: { pr: number | null; kind?: PartKin
   return { pass: true, why: `Approved. ${build ? BUILD_WHY[build.state] : "The app has not read the builds of the newest commit yet."}` };
 }
 
+// The open PRs that a part without a main PR follows.
+const followed = (rows: readonly PrRow[]) =>
+  rows.flatMap((r) => (r.role !== "main" && r.pr !== null && r.state === "pr_open" ? [{ ...r, pr: r.pr }] : []));
+
+// no-main-pr.md: the gate of a part, without a main PR the one over all open PRs of its other repositories. It passes when each of them
+// passes. null also while the sync did not read one of them.
+export function gateOf(db: Database, t: TaskRow, part: PartRow, approvals: number): PartGate | null {
+  if (part.pr !== null || !IN_REVIEW.has(part.state)) return partGate(db, part, approvals);
+  const open = followed(prRows(db, t, part));
+  const gates = open.flatMap((r) => {
+    const gate = partGate(db, { pr: r.pr }, approvals);
+    return gate ? [{ ...gate, name: `${r.project}/${r.repo} #${r.remotePr}` }] : [];
+  });
+  const failing = gates.filter((g) => !g.pass);
+  if (!gates.length || (!failing.length && gates.length < open.length)) return null;
+  const shown = failing.length ? failing : gates;
+  return { pass: !failing.length, why: shown.map((g) => (open.length > 1 ? `${g.name}: ${g.why}` : g.why)).join(" ") };
+}
+
 type LinkedPart = { id: number; task: number; pr: number; kind: PartKind; state: PartState; adopted: number; pr_state: string | null };
 
 // The event of one part for the synced PR. The part machine refuses an event that its state does not take. A PR in the branch of another
@@ -85,10 +114,57 @@ function eventOf(db: Database, part: LinkedPart, approvals: number): PartEvent["
     return away.state !== "gone" ? null : part.adopted === 1 ? "DECLINED" : "MISSED";
   }
   if (part.pr_state === "DECLINED") return "DECLINED";
-  const pr = db.query(SQL.pr).get({ id: part.pr }) as { reviewers_json: string | null } | null;
-  if (asksOf(reviewersOf(pr?.reviewers_json ?? null)).length) return "CHANGES_REQUESTED";
+  if (asked(db, part.pr)) return "CHANGES_REQUESTED";
   const gate = partGate(db, part, approvals);
   return gate === null ? null : gate.pass ? "GATE_PASSED" : "GATE_FAILED";
+}
+
+// no-main-pr.md section 6: the event of a part without a main PR, from the PRs of its other repositories. null while the main repository has
+// a change, because that change needs its PR first.
+function othersEvent(db: Database, t: TaskRow, part: PartRow): PartEvent["type"] | null {
+  const rows = prRows(db, t, part);
+  if (part.pr !== null || !rows.some((r) => r.role === "main" && r.same)) return null;
+  const states = rows.flatMap((r) => (r.role !== "main" && r.pr !== null ? [r.state] : []));
+  // A stopped task takes no LAST_PR_OPEN, so the part waits for the sync after Continue.
+  if (part.state === "self_reviewed") return states.length && t.state !== "stopped" ? "PR_OPENED" : null;
+  const open = followed(rows);
+  if (open.length) {
+    if (part.state === "declined") return "REOPENED";
+    if (open.some((r) => asked(db, r.pr))) return "CHANGES_REQUESTED";
+    const gate = gateOf(db, t, part, approvalsOf(db, t));
+    return gate === null ? null : gate.pass ? "GATE_PASSED" : "GATE_FAILED";
+  }
+  // A repository that still needs its PR.
+  if (otherOpen(rows)) return null;
+  if (states.includes("merged")) return db.query(SQL.busy).get({ task: t.id, part: part.id }) ? null : "MERGED";
+  return states.includes("declined") ? "DECLINED" : null;
+}
+
+function lastOpen(db: Database, id: number, now: number) {
+  const t = taskRow(db, id);
+  if (!t) return;
+  const states = (db.query(SQL.states).all({ id }) as { state: PartState }[]).map((p) => p.state);
+  if (t.state === "implementing" && !states.some((s) => WAITS_PR.has(s)))
+    advance(db, { task: id, version: t.version }, { type: "LAST_PR_OPEN" }, {}, now);
+}
+
+// no-main-pr.md rules 3 and 5: moves a part without a main PR until its machine takes no more event, then its task. pr.ts calls it in the
+// transaction of a new PR, and each sync cycle repeats it, so an app stop loses no event. true: the part moved.
+export function followOthers(db: Database, id: number, partId: number, now = Date.now()): boolean {
+  return db.transaction((): boolean => {
+    let moved = false;
+    for (;;) {
+      const t = taskRow(db, id);
+      const part = db.query(SQL.part).get({ part: partId, task: id }) as PartRow | null;
+      const type = t && part && othersEvent(db, t, part);
+      if (!type) break;
+      const a = advancePart(db, { task: id, version: t.version, part: partId }, { type }, { gate: type === "GATE_PASSED" }, now);
+      if (a.status !== 200) break;
+      moved = true;
+    }
+    if (moved) lastOpen(db, id, now);
+    return moved;
+  })();
 }
 
 // spec.md section 6.20.11: after a sync cycle, the part events of the parts that follow the changed PRs, then LAST_PR_OPEN of their tasks.
@@ -118,14 +194,9 @@ export function syncParts(db: Database, prIds: readonly number[], now = Date.now
       db.query(SQL.unlink).run({ id: r.id });
       if (t.state === "ready") advance(db, { task: t.id, version: a.version }, { type: "START_BUILDING" }, {}, now);
     })();
-  for (const id of changed)
-    db.transaction(() => {
-      const t = taskRow(db, id);
-      if (!t) return;
-      const states = (db.query(SQL.states).all({ id }) as { state: PartState }[]).map((p) => p.state);
-      if (t.state === "implementing" && !states.some((s) => WAITS_PR.has(s)))
-        advance(db, { task: id, version: t.version }, { type: "LAST_PR_OPEN" }, {}, now);
-    })();
+  for (const id of changed) db.transaction(() => lastOpen(db, id, now))();
+  for (const p of db.query(SQL.others).all() as { id: number; task: number }[])
+    if (followOthers(db, p.task, p.id, now)) changed.add(p.task);
   for (const t of db.query(SQL.ended).all() as { id: number; version: number }[])
     if (advance(db, { task: t.id, version: t.version }, { type: "ALL_MERGED" }, {}, now).status === 200) changed.add(t.id);
   return [...changed];

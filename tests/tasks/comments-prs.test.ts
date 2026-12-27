@@ -170,11 +170,11 @@ describe("the comments of a submodule PR and a main PR", () => {
       ]);
       answers(101);
       s.db.query("DELETE FROM comment WHERE pr = $pr AND comment_id IN (105, 106, 107)").run({ pr: h.lib });
-      // Before the main PR opens, the list shows the submodule PR, and a send still needs the main PR.
-      s.db.query("UPDATE task_part SET pr = NULL WHERE id = $id").run({ id: s.part().id });
+      // Before the main PR opens, the list shows the submodule PR, and a send still needs a part in review.
+      s.db.query("UPDATE task_part SET pr = NULL, state = 'self_reviewed' WHERE id = $id").run({ id: s.part().id });
       expect(list(s)?.map((c) => [c.pr, c.groups.length])).toEqual([[h.lib, 2]]);
       expect(send(s, [{ pr: h.lib, threads: [101] }]).status).toBe(409);
-      s.db.query("UPDATE task_part SET pr = $pr WHERE id = $id").run({ pr: h.app, id: s.part().id });
+      s.db.query("UPDATE task_part SET pr = $pr, state = 'pr_open' WHERE id = $id").run({ pr: h.app, id: s.part().id });
       // Only a thread with a draft can go.
       const no = (r: ReturnType<typeof send>) => [r.status, (r as { error: string }).error];
       expect(no(send(s, [{ pr: h.app, threads: [101] }]))).toEqual([409, CHANGED]);
@@ -300,6 +300,42 @@ describe("the comments of a submodule PR and a main PR", () => {
       expect(await blocked(s, h.app, 101)).toEqual(["unpushed"]);
       synced(s, h.lib, commit);
       expect(await blocked(s, h.app, 101)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG209: without a main PR, the comments of an added repository list, go to Claude, push, and post",
+    async () => {
+      const s = await addedTask({
+        built: "lib",
+        seq: {
+          "implement:comments": [
+            {
+              writes: [{ path: "repos/PROJ/lib/lib.c", text: "int lib = 3;\n" }],
+              implement: points({ id: 101, verdict: "fixed", reason: "Raised the value." }),
+            },
+          ],
+        },
+      });
+      const h = await opened(s);
+      expect([s.part().state, h.app]).toEqual(["pr_open", null as unknown as number]);
+      comment(s, h.lib, 101);
+      expect(list(s)?.map((c) => [`${c.project}/${c.repo}`, c.fresh])).toEqual([["PROJ/lib", [101]]]);
+      const sort = sorted(s, h.lib, [101]);
+      const head = s.part().head;
+      expect(send(s, [{ pr: h.lib, threads: [101] }]).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.part().head, s.part().pushed]).toEqual([head, null]);
+      const commit = subHead(s);
+      expect(draft(s, h.lib, 101)?.body).toBe(`Agreed on 101.\n\nFixed in ${shortHash(commit)}: Raised the value.`);
+      s.db.query("UPDATE review_item SET status = 'accepted' WHERE run = $run AND status = 'new'").run({ run: sort });
+      expect(await blocked(s, h.lib, 101)).toEqual(["unpushed"]);
+      expect((await h.op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      expect((await git(["--git-dir", s.lib.remote, "rev-parse", `refs/heads/${BRANCH}`], { env: s.lib.env })).trim()).toBe(commit);
+      expect(s.part().pushed).toBeNull();
+      synced(s, h.lib, commit);
+      expect(await blocked(s, h.lib, 101)).toEqual([]);
     },
     SLOW,
   );

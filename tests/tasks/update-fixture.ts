@@ -393,13 +393,13 @@ export async function multiTask(
 }
 
 // PROJ/app with the added repository PROJ/lib (spec.md section 6.16.5, Proposals: the user clicked Add), and the fake Bitbucket as the
-// configured server. The spec-run resolve fetched the base of lib. built: one part with one commit in app and lib; else no part, so the
-// loop builds it. alone: lib is on the server but not in the task, libRow is 0, and a run can resume the last session. asked: runs before each remote lookup, and a URL
+// configured server. The spec-run resolve fetched the base of lib. built: one part with one commit in app and lib, or with "lib" only in lib;
+// else no part, so the loop builds it. alone: lib is on the server but not in the task, libRow is 0, and a run can resume the last session. asked: runs before each remote lookup, and a URL
 // that it returns replaces the remote.
 export async function addedTask(
   o: {
     seq?: FakeScenario["seq"];
-    built?: boolean;
+    built?: boolean | "lib";
     prTexts?: boolean;
     alone?: boolean;
     asked?: (repo: string) => Promise<string | undefined>;
@@ -437,33 +437,60 @@ export async function addedTask(
   const snapshot = await resolveTaskRepos(db, deps, t(), appRepo.base);
   const wt = () => openWorktree({ dataDir, db, project: "PROJ", repo: "app", task, ord: 1, branch: BRANCH, base: appRepo.base });
   const trees = async () => openRepoTrees({ dataDir, db, task, ord: 1, branch: BRANCH, main: await wt(), rows: taskRepos(db, t()) });
-  if (o.built) {
-    const part = (
-      db
-        .query(
-          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
-          VALUES ($task, 1, 'single', 'Add the feature', $branch, 'main', 'self_reviewed', 1, 1) RETURNING id`,
-        )
-        .get({ task, branch: BRANCH }) as { id: number }
-    ).id;
+  // A commit of the task in app and lib. No files: no change in that repository.
+  const commitMore = async (
+    files: { app?: Record<string, string | null>; lib?: Record<string, string | null> },
+    message = `${KEY}: more`,
+  ) => {
     const all = await trees();
     const main = all[0]?.wt as Worktree;
-    await write(main, { [`specs/${KEY}/plan.md`]: plan, "src/feature.ts": "export const feature = 'works';\n" });
-    await write(all.find((x) => x.row.id === libRow)?.wt as Worktree, { "lib.c": "int lib = 2;\n" });
+    if (files.app) await write(main, files.app);
+    if (files.lib) await write(all.find((x) => x.row.id === libRow)?.wt as Worktree, files.lib);
+    const { id: part } = db.query("SELECT id FROM task_part WHERE task = $task").get({ task }) as { id: number };
     const r = await commitTask({
       db,
       task,
       part,
       wt: main,
       item: "T1.1",
-      message: `${KEY}: Add the plan`,
+      message,
       who: WHO,
       allow: [],
       // The fixture stands in for the steps that wrote these files.
-      own: [`specs/${KEY}/plan.md`, "src/feature.ts"].map((p) => join(main.repo, ...p.split("/"))),
+      own: Object.keys(files.app ?? {}).map((p) => join(main.repo, ...p.split("/"))),
       trees: all,
     });
     if (r.status !== "committed") throw new Error(`The fixture commit failed: ${JSON.stringify(r)}`);
+  };
+  if (o.built) {
+    db.query(
+      `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+          VALUES ($task, 1, 'single', 'Add the feature', $branch, 'main', 'self_reviewed', 1, 1)`,
+    ).run({ task, branch: BRANCH });
+    if (o.built === "lib") {
+      // The card is outside the repository, so the plan makes no commit in it. The check of the feature has nothing to see.
+      const parsed = toPlan(SPEC, appRepo.base, [false], []);
+      const docs = { ...renderLevel(KEY, "Add the feature", "card", parsed, "small"), version: 1, parsed, approved: true };
+      db.query("UPDATE task SET docs_json = $docs WHERE id = $task").run({ task, docs: JSON.stringify(docs) });
+      writeFileSync(join(root, "check.ts"), "process.exit(0);\n");
+    }
+    const app = { [`specs/${KEY}/plan.md`]: plan, "src/feature.ts": "export const feature = 'works';\n" };
+    await commitMore({ ...(o.built === true && { app }), lib: { "lib.c": "int lib = 2;\n" } }, `${KEY}: Add the plan`);
   }
-  return { root, fake, forges, appRepo, lib, libRow, snapshot, deps, ...a, task, wt, trees, ...views(root, db, task, wt, appRepo.base) };
+  return {
+    root,
+    fake,
+    forges,
+    appRepo,
+    lib,
+    libRow,
+    snapshot,
+    deps,
+    commitMore,
+    ...a,
+    task,
+    wt,
+    trees,
+    ...views(root, db, task, wt, appRepo.base),
+  };
 }

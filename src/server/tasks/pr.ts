@@ -13,7 +13,7 @@ import type { PointerLeave, TaskDiffDto } from "../../shared/dto";
 import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
 import { MAX_PR_TITLE } from "../../shared/review";
 import { BUILT_PARTS, type PartKind, type PartState, type StepDetail, staleText, TASK_STATE_TEXT } from "../../shared/task";
-import { childPushes, otherState, takesPr } from "../../shared/task-status";
+import { childPushes, noChange, otherState, takesPr } from "../../shared/task-status";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { unknownOutcome, writeProblem } from "../bitbucket/errors";
@@ -32,6 +32,7 @@ import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { partFolders } from "./folders";
+import { followOthers } from "./gates";
 import { endStep, insertStep, patchStep, recordGo } from "./implement";
 import { moveText } from "./move";
 import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
@@ -77,6 +78,7 @@ const RELATED = "Related PRs:";
 const BUSY = "Claude is still working on this task. Wait for the step to end.";
 // spec.md section 6.20.10: a lower branch deleted at its merge declines the PR on top of it (Gate G5), and the move opens it again.
 const MOVABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "declined"]);
+const IN_OTHERS: ReadonlySet<string> = new Set(["pr_open", "changes_requested", "approved", "merged", "declined"]);
 // add-repo.md section 12.4: the other repositories of a merged part still push. Its main branch never does.
 const PUSHABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "merged"]);
 
@@ -126,6 +128,8 @@ const Q = {
   list: `SELECT id, ord, kind, title, branch, base_branch, state, remote_pr, keys_json, start_mode, after_part, spec_dir FROM task_part
     WHERE task = $task ORDER BY ord`,
   rows: "SELECT * FROM task_part WHERE task = $task ORDER BY ord",
+  others: `SELECT r.project, r.repo, x.remote_pr AS pr FROM task_pr x JOIN task_repo r ON r.id = x.task_repo
+    WHERE x.part = $part AND x.remote_pr IS NOT NULL ORDER BY r.id`,
   // AC-PRG198: the part ends as merged without a PR, as after MISSED.
   unlink: "UPDATE task_part SET pr = NULL, remote_pr = NULL WHERE id = $id",
   // spec.md section 6.20.2: never the branch of a PR that the app did not create.
@@ -275,8 +279,11 @@ function subtaskParts(db: Database, t: TaskRow, partId: number, format: string):
   );
   const stateOf = (p: ListRow) => {
     if (p.id === part.id) return "this PR";
-    if (p.remote_pr !== null)
-      return `#${p.remote_pr} (${p.state === "merged" ? "merged" : p.state === "declined" ? "declined" : "in review"})`;
+    // no-main-pr.md rule 8: a part without a main PR. A bare number would link a PR of the main repository.
+    const own =
+      p.remote_pr !== null || !IN_OTHERS.has(p.state) ? [] : (db.query(Q.others).all({ part: p.id }) as (RepoKey & { pr: number })[]);
+    const prs = p.remote_pr !== null ? `#${p.remote_pr}` : own.map((r) => `${nameOf(r)} #${r.pr}`).join(", ");
+    if (prs) return `${prs} (${p.state === "merged" ? "merged" : p.state === "declined" ? "declined" : "in review"})`;
     if (p.after_part !== part.id) return "next";
     return p.start_mode === "merge" ? "next, after this PR merges" : "next, builds on this PR";
   };
@@ -453,6 +460,12 @@ const endedAtText = (pr: PullRequest, repo: string, way: string) =>
 // Why the app opens no PR that shows no change (AC-PRG132). way: what ends the part.
 const emptyText = (branch: string, to: string, repo: string, way: string) =>
   `${to} of ${repo} has the change of ${branch} already, so a new PR would be empty. If the change is complete, ${way}. If not, add a commit, then try again.`;
+// no-main-pr.md rule 2 and section 7: why the app pushes nothing. An update can drop a change that the base branch has already, so the text
+// does not say that Claude changed nothing.
+const noChangeText = (db: Database, t: TaskRow, r: PrRow, rows: readonly PrRow[]) =>
+  rows.every(noChange)
+    ? `${r.branch} has no change against ${r.baseBranch}, so a new PR would be empty. If this is correct, ${wayOut(db, t, rows.find((x) => x.role === "main") as PrRow)}. If not, tell Claude what to change.`
+    : `${nameOf(r)} has no change, so it gets no PR.`;
 const uncomparedText = (branch: string, to: string, repo: string) =>
   `The app could not compare ${branch} of ${repo} with ${to}. Open the PR to go on.`;
 // Why the app opens no PR beside an open one that goes into another branch (AC-PRG126).
@@ -463,7 +476,8 @@ const ownCommitText = (r: PrRow) =>
   `The app pushed a commit to ${r.branch} of ${nameOf(r)} that the task does not have now. "Undo the update" can be the cause. Get that commit first.${r.remotePr === null ? " If nobody needs it, delete that branch on the server, then try again." : ""}`;
 // done: the PR merged exactly the pushed commit, so the row takes it instead of a new one. pr: null for no PR, or when the app cannot read the
 // PRs.
-type Twin = { text: string; pr: PullRequest | null; done: boolean };
+// empty: the target has the change already (AC-PRG132).
+type Twin = { text: string; pr: PullRequest | null; done: boolean; empty?: true };
 const unreadPrsText = (branch: string, repo: string) =>
   `The server does not have the branch ${branch} of ${repo} any more, and the app could not read its PRs. Try again, or bring the branch back.`;
 const goneText = (branch: string, repo: string, commit: string) =>
@@ -637,6 +651,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (!docs) return conflict(db, id, "The task has no approved plan.");
     const moved = baseChanged(db, t, part) ?? movedFirst(db, t, part);
     if (moved) return conflict(db, id, moved);
+    const rows = prRows(db, t, part);
+    const main = rows.find((r) => r.role === "main") as PrRow;
+    if (noChange(main)) return conflict(db, id, noChangeText(db, t, main, rows));
     opening.add(id);
     try {
       await matchBase(db, id, partId);
@@ -717,6 +734,7 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // The PR of the main repository: the task follows it, so the sync reads it (spec.md section 6.10), and the part and the task move.
+  // no-main-pr.md rule 7: a part that followed its other PRs moved already. The next sync gives it the state of this PR.
   function linkMain(db: Database, t: TaskRow, part: PartRow, created: Created, prStep: number) {
     const id = t.id;
     const row = followKey(db, { project: t.project, repo: t.repo, pr_id: created.prId });
@@ -725,6 +743,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (created.head) recordDescriptionHead(db, row.id, created.head);
       endStep(db, prStep, "ok", openedDetail(created, targetOf(t, part)), now());
       const cur = taskRow(db, id) as TaskRow;
+      if (fresh(db, id, part.id).part.state !== "self_reviewed") return null;
       const p = advancePart(db, { task: id, version: cur.version, part: part.id }, { type: "PR_OPENED" }, {}, now());
       if (p.status !== 200) return p.error;
       if (db.query(Q.unopened).get({ task: id, part: part.id })) return null;
@@ -789,9 +808,13 @@ export function createPrOpener(deps: OpenPrDeps) {
     for (const x of ids)
       if (!all.some((r) => r.taskRepo === x)) return { status: 400, error: `Repository ${x} has no change in this part.` };
     const want = all
-      .filter((r) => ids.includes(r.taskRepo) && (merged ? otherState(r) === "late" : r.remotePr === null))
+      .filter((r) => ids.includes(r.taskRepo) && !noChange(r) && (merged ? otherState(r) === "late" : r.remotePr === null))
       .map((r) => r.taskRepo);
-    if (!want.length) return merged ? conflict(db, id, `${part.branch} has no new commits.`) : { status: 200, task: taskDto(db, t) };
+    if (!want.length) {
+      if (merged) return conflict(db, id, `${part.branch} has no new commits.`);
+      const none = all.find((r) => ids.includes(r.taskRepo) && noChange(r));
+      return none ? conflict(db, id, noChangeText(db, t, none, all)) : { status: 200, task: taskDto(db, t) };
+    }
     opening.add(id);
     if (grant) yields.add(id);
     let pf: Awaited<ReturnType<typeof preflight>>;
@@ -830,11 +853,15 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // AC-PRG16: the PR grant has one try per part. This failed push step of the main row, or of row, uses it, and the row shows its sentence.
-  function refuse(db: Database, id: number, partId: number, text: string, row?: PrRow) {
+  // empty: a PR of the row would be empty, so a main row has no change from here on (no-main-pr.md rule 1).
+  function refuse(db: Database, id: number, partId: number, text: string, row?: PrRow, empty = false) {
     const r = row ?? (fresh(db, id, partId).rows.find((x) => x.role === "main") as PrRow);
+    const mark = empty && r.role === "main" && r.head !== null;
     db.transaction(() => {
-      endStep(db, insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now()), "failed", { notes: [text] }, now());
+      const step = insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now());
+      endStep(db, step, "failed", { notes: [text], ...(mark && { empty: r.head as string }) }, now());
       if (r.role !== "main") db.query(Q.subFailed).run({ part: partId, repo: r.taskRepo, error: text });
+      else if (mark) followOthers(db, id, partId, now());
     })();
     changed(id);
   }
@@ -1125,7 +1152,7 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // AC-PRG132: why a PR of the row into the target `to` would show no change. null: it has a change, or the app cannot compute it. strict: the
   // last case gives a sentence.
-  async function emptyIn(db: Database, t: TaskRow, r: PrRow, to: string, strict = false): Promise<string | null> {
+  async function emptyIn(db: Database, t: TaskRow, r: PrRow, to: string, strict = false): Promise<Twin | null> {
     const at = { project: r.project, repo: r.repo };
     const { dataDir } = deps.review;
     try {
@@ -1137,11 +1164,12 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (!(await addsNothing(dataDir, cache, onTo, r.head as string))) return null;
       const { part } = fresh(db, t.id, r.part);
       if (r.role === "main" && part.base_commit && (await takenOut(dataDir, cache, part.base_commit, r.head as string, onTo)))
-        return takenOutText(r.branch, to);
-      return emptyText(r.branch, to, nameOf(r), r.role === "main" ? wayOut(db, t, r) : "close the task after its other PRs merge");
+        return { text: takenOutText(r.branch, to), pr: null, done: false };
+      const text = emptyText(r.branch, to, nameOf(r), r.role === "main" ? wayOut(db, t, r) : "close the task after its other PRs merge");
+      return { text, pr: null, done: false, empty: true };
     } catch (e) {
       log(`Task ${t.id}: cannot compare ${r.branch} of ${nameOf(r)} with ${to}: ${noUrl((e as Error).message)}`);
-      return strict ? uncomparedText(r.branch, to, nameOf(r)) : null;
+      return strict ? { text: uncomparedText(r.branch, to, nameOf(r)), pr: null, done: false } : null;
     }
   }
 
@@ -1162,14 +1190,14 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // AC-PRG119: the newest PR into the target ended at the pushed commit, or it merged the commit that the branch has now. AC-PRG126: an open
   // PR of the branch goes into another target. null for an open PR into the target, because the callers link it. prs: the newest first. empty:
-  // the sentence of emptyIn, for a branch without such a PR.
+  // the result of emptyIn, for a branch without such a PR.
   async function twinIn(
     db: Database,
     t: TaskRow,
     r: PrRow,
     to: string,
     prs: readonly PullRequest[],
-    empty: string | null,
+    empty: Twin | null,
   ): Promise<Twin | null> {
     const into = prs.filter((p) => p.targetBranch === to);
     if (into.some((p) => p.state === "OPEN")) return null;
@@ -1180,7 +1208,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       return { text: endedAtText(last, nameOf(r), wayOut(db, t, r)), pr: last, done: merged && last.sourceHead === r.pushed };
     const open = prs.find((p) => p.state === "OPEN");
     if (open) return { text: otherTargetText(open, to, nameOf(r)), pr: open, done: false };
-    return empty ? { text: empty, pr: null, done: false } : null;
+    return empty;
   }
 
   const headOf = async (r: PrRow) =>
@@ -1280,13 +1308,13 @@ export function createPrOpener(deps: OpenPrDeps) {
       const why = halted() ? STOPPED_OPENING : other;
       if (why) {
         // The main PR of a click can be open or merged already.
-        refuse(db, id, partId, why, why === other || !grant ? r : undefined);
+        refuse(db, id, partId, why, why === other || !grant ? r : undefined, why === twin?.text && !!twin.empty);
         if (opened) void deps.syncNow();
         return;
       }
       if (!takesCreate(r)) continue;
       if (twin && !done) {
-        refuse(db, id, partId, twin.text, r);
+        refuse(db, id, partId, twin.text, r, !!twin.empty);
         continue;
       }
       const step = insertStep(db, { task: id, part: partId, kind: "pr", item: nameOf(r) }, now());
@@ -1334,14 +1362,17 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (opened) void deps.syncNow();
   }
 
-  // The PR of a submodule or an added repository (spec.md section 6.16.9, task_pr).
+  // The PR of a submodule or an added repository (spec.md section 6.16.9, task_pr). no-main-pr.md rule 3: without a change in the main
+  // repository, the part moves in the same transaction.
   function linkSub(db: Database, id: number, r: PrRow, created: Created, step: number) {
     const row = followKey(db, { project: r.project, repo: r.repo, pr_id: created.prId });
     db.transaction(() => {
       db.query(Q.subLinked).run({ part: r.part, repo: r.taskRepo, pr: row.id, remote: created.prId });
       if (created.head) recordDescriptionHead(db, row.id, created.head);
       endStep(db, step, "ok", openedDetail(created, `${r.baseBranch} of ${nameOf(r)}`), now());
+      followOthers(db, id, r.part, now());
     })();
+    deps.opened?.(db, id);
     deps.live.broadcast("changed", { prs: [row.id], tasks: [id] });
   }
 
@@ -1687,7 +1718,7 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // After the pointer move, the head of a merged submodule is the merge commit, which is on the server already.
-  const unsent = (r: PrRow) => !!r.head && r.pushed !== r.head && !(r.state === "merged" && r.same);
+  const unsent = (r: PrRow) => !!r.head && r.pushed !== r.head && !noChange(r) && !(r.state === "merged" && r.same);
   // A declined PR takes no push. Only the main row can be declined here: "Push and move" opens its PR again after the push. A merged part
   // sends only new commits of the open PRs of its other repositories.
   const goes = (part: PartRow) => (r: PrRow) =>
@@ -1707,7 +1738,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       db,
       t,
       part,
-      rows.filter((r) => open(r) || out(r)),
+      rows.filter((r) => !noChange(r) && (open(r) || out(r))),
     );
     if (pf) return conflict(db, t.id, pf.text);
     // AC-PRG85: the pre-flight can find that a row has to go out again.
@@ -1752,7 +1783,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     try {
       // AC-PRG84: without a new commit, the server can still be behind the last push.
       if (!merged && !prRows(db, t, part).some(unsent)) {
-        const pf = await beforePush(db, t, part, prRows(db, t, part), false);
+        const sent = prRows(db, t, part).filter((r) => !noChange(r));
+        const pf = await beforePush(db, t, part, sent, false);
         if (pf) return conflict(db, id, pf.text);
         if (!fresh(db, id, partId).rows.some(unsent)) return conflict(db, id, `${part.branch} has no new commits.`);
       }

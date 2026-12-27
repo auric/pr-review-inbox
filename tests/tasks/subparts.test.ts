@@ -413,6 +413,28 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       expect(text1?.description).toContain("Please keep this branch until ABC-13 moves to the new target.");
       expect(text1?.description).toContain(`ABC-13: #${s.part(s.p3).remote_pr} (in review)`);
       expect(subtaskPrText(s.db, s.t(), s.p2, false)?.description).not.toContain("Please keep this branch");
+      // AC-PRG211: a part whose only PRs are in other repositories. The number of such a PR names its repository.
+      s.db.run("BEGIN");
+      const { id: tools } = s.db
+        .query(
+          `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, created_at)
+            VALUES ($task, 'added', 'PROJ', 'tools', 0, 'edit', 'main', 1) RETURNING id`,
+        )
+        .get({ task: s.task }) as { id: number };
+      s.db
+        .query(
+          `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, remote_pr)
+            VALUES ($part, $tools, 'b', 'main', 'b', 'h', 'h', 'pr_open', 8)`,
+        )
+        .run({ part: s.p3, tools });
+      for (const [state, says] of [
+        ["pr_open", "in review"],
+        ["merged", "merged"],
+      ] as const) {
+        s.db.query("UPDATE task_part SET pr = NULL, remote_pr = NULL, state = $state WHERE id = $id").run({ id: s.p3, state });
+        expect(subtaskPrText(s.db, s.t(), s.p1, false)?.description).toContain(`ABC-13: PROJ/tools #8 (${says})`);
+      }
+      s.db.run("ROLLBACK");
 
       // The base check of part 3 sees new commits on the branch of part 1.
       await remoteCommit(s.r, pr1.branch, { "src/extra.ts": "export const extra = 1;\n" }, "More work on part 1");

@@ -4447,7 +4447,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
         ...two({ groups: finals(1) }, {}),
         prs: [
           { ...row, head },
-          { ...MAIN, part: 7 },
+          { ...MAIN, part: 7, remotePr: 101, state: "pr_open" as const },
         ],
       });
       expect(view(at("d".repeat(40))).primary?.kind).toBe("push-post");
