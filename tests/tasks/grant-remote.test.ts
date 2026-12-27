@@ -570,7 +570,7 @@ describe("the PR of the part below, read before the opening (AC-PRG199)", () => 
       const w = wire(s);
       setGrant(s, true);
       poke(s);
-      await w.rest();
+      await w.rest(() => (count ? s.part().state === "pr_open" : held(s) !== undefined));
       expect(creates(s)).toHaveLength(count);
       if (text === null) return;
       expect(held(s)).toContain(text);
