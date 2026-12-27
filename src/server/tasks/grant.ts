@@ -323,13 +323,21 @@ export function createGrant(deps: GrantDeps) {
         };
       return null;
     }
-    const files = await loop.leftFiles(db, g.t.id, g.part.id);
-    if (!files.length) return null;
-    const text =
-      files.length === 1
-        ? `The checks used a new file that is not in the commit: ${files[0]}. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.`
-        : `The checks used new files that are not in the commit: ${names(files, "files")}. The PR will not have them. If they belong to the change, tell Claude to add them. If not, open the PR.`;
-    return { text, folder };
+    const { fresh, changed, goes } = await loop.leftFiles(db, g.t.id, g.part.id);
+    const n = fresh.length + changed.length;
+    if (!n) return null;
+    // One text for both, because the click opens the PR without both.
+    const lead = [
+      fresh.length === 1 && `The checks used a new file that is not in the commit: ${fresh[0]}. `,
+      fresh.length > 1 && `The checks used new files that are not in the commit: ${names(fresh, "files")}. `,
+      changed.length === 1 && `The change in ${changed[0]} is not in the commit. `,
+      changed.length > 1 && `The changes in ${names(changed, "files")} are not in the commit. `,
+    ].filter(Boolean);
+    const to = changed.length ? "PR" : "change";
+    const [it, belongs] = n === 1 ? ["it", "it belongs"] : ["them", "they belong"];
+    const add = goes ? goOf(db, g.t.id) : `tell Claude to add ${it}`;
+    const tail = `The PR will not have ${it}. If ${belongs} to the ${to}, ${add}. If not, open the PR.`;
+    return { text: lead.join("") + tail, folder };
   }
 
   // G10: the commands run in the work tree of the main repository. A submodule sits inside it, and an added repository does not.

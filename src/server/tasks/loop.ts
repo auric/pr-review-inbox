@@ -5132,18 +5132,24 @@ export function createLoop(opts: LoopOptions) {
     return uncommittedIn(await context(db, t, part, "build", true));
   }
   async function uncommittedIn(c: Ctx): Promise<string[]> {
+    const edits: readonly RepoTree[] = editTrees(c.trees);
+    return [...new Set((await leftIn(c)).flatMap((l) => (edits.includes(l.x) ? [repoLabel(l.x.row)] : [])))];
+  }
+  // fresh: git does not track the file. goes: the next commit of the app takes the change (commitStep), so "Run the checks again" does.
+  async function leftIn(c: Ctx): Promise<{ x: RepoTree; p: string; fresh: boolean; goes: boolean }[]> {
     const own = appFiles(c);
     const made = madeSet(c.db, c.part.id, c.wt);
     const again = new Set(rewrittenFiles(c, await seen(c.trees)));
     // git-status(1) lists a submodule with changes also in its parent.
     const links = new Set(c.trees.map((x) => x.full));
-    const out: string[] = [];
-    for (const x of deepestFirst(editTrees(c.trees)))
-      for (const e of await status(x.wt as Worktree)) {
+    const edits: readonly RepoTree[] = editTrees(c.trees);
+    const out: Awaited<ReturnType<typeof leftIn>> = [];
+    for (const x of deepestFirst(c.trees))
+      for (const e of x.wt ? await status(x.wt) : []) {
         const p = x.full ? `${x.full}/${e.path}` : e.path;
-        if (links.has(p) || ((e.xy === "??" ? own : made).has(p) && !again.has(p))) continue;
-        out.push(repoLabel(x.row));
-        break;
+        const fresh = e.xy === "??";
+        if (!links.has(p) && (!(fresh ? own : made).has(p) || again.has(p)))
+          out.push({ x, p, fresh, goes: !fresh && !made.has(p) && edits.includes(x) });
       }
     return out;
   }
@@ -7721,13 +7727,14 @@ export function createLoop(opts: LoopOptions) {
       return facts.setup ? "setup" : facts.review && !facts.checks ? "review" : "checks";
     },
 
-    // spec.md section 6.38, AC-PRG33: the new files that the last checks saw and that HEAD does not hold, also when they are gone now, and
-    // the untracked files on disk. Without the files of the app and of the setup and check commands, unless their content changed after the
-    // commands (AC-PRG47). A push does not send them.
-    async leftFiles(db: Database, id: number, partId: number): Promise<string[]> {
+    // spec.md section 6.38, AC-PRG33: fresh: the new files that the last checks saw and that HEAD does not hold, also when they are gone
+    // now, and the untracked files on disk. changed: the tracked files with a change on disk (AC-PRG266). goes: see leftIn. Without the files of the app and
+    // of the setup and check commands, unless their content changed after the commands (AC-PRG47). A push does not send them.
+    async leftFiles(db: Database, id: number, partId: number): Promise<{ fresh: string[]; changed: string[]; goes: boolean }> {
       const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow, "build", true);
-      const own = appFiles(c);
-      const out = new Set((await dirty(c.trees, true)).filter((p) => !own.has(p)));
+      const left = await leftIn(c);
+      const paths = (fresh: boolean) => new Set(left.filter((l) => l.fresh === fresh).map((l) => l.p));
+      const out = paths(true);
       const gate = db.query(Q.lastGate).get({ part: partId }) as { id: number } | null;
       const rest = new Set(gate ? stepDetailOf(db, gate.id).newFiles.filter((p) => !out.has(p)) : []);
       // The deepest repository first, so the main repository takes the paths of no other one.
@@ -7740,8 +7747,8 @@ export function createLoop(opts: LoopOptions) {
           if (!held.has(t.full ? p.slice(t.full.length + 1) : p)) out.add(p);
         }
       }
-      for (const p of [...rest, ...rewrittenFiles(c, await seen(c.trees))]) out.add(p);
-      return [...out].sort();
+      for (const p of rest) out.add(p);
+      return { fresh: [...out].sort(), changed: [...paths(false)].sort(), goes: !out.size && left.every((l) => l.goes) };
     },
 
     // spec.md AC-PRG258. It only reads, as dueWork. No click of a spec part records a merge by hand, so its text names none.

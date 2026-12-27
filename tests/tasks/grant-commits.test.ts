@@ -355,7 +355,11 @@ describe("the PR grant (spec.md section 6.38)", () => {
         setGrant(s, true);
         poke(s);
         await w.rest(() => held(s) !== undefined);
-        const hold = `The checks used a new file that is not in the commit: ${file}. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR.`;
+        const [what, to] =
+          by === "setup"
+            ? [`The checks used a new file that is not in the commit: ${file}.`, "change"]
+            : [`The change in ${file} is not in the commit.`, "PR"];
+        const hold = `${what} The PR will not have it. If it belongs to the ${to}, tell Claude to add it. If not, open the PR.`;
         expect([opening(s), held(s)]).toEqual([[], hold]);
         // A new run of the checks does not forget it.
         await checksAgain(s);
@@ -364,6 +368,95 @@ describe("the PR grant (spec.md section 6.38)", () => {
       },
       SLOW,
     );
+
+  test(
+    "an edit by hand of a tracked file holds the opening until it is taken back (AC-PRG266)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const file = join((await s.wt()).repo, "src/feature.ts");
+      const old = readFileSync(file);
+      writeFileSync(file, "export const feature = 'mine';\n");
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined || opening(s).length > 0);
+      expect([opening(s), held(s)]).toEqual([
+        [],
+        "The change in src/feature.ts is not in the commit. The PR will not have it. If it belongs to the PR, click Run the checks again in More. If not, open the PR.",
+      ]);
+      writeFileSync(file, old);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open");
+      expect(opening(s)).toHaveLength(4);
+    },
+    SLOW,
+  );
+
+  test(
+    "an edit in a submodule counts once, and Run the checks again takes it into the PR and takes back line ends (AC-PRG266, AC-PRG268)",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const wt = await s.wt();
+      const file = join(wt.repo, "src/feature.ts");
+      writeFileSync(file, readFileSync(file, "utf8").replaceAll("\n", "\r\n"));
+      const lib = (await s.tree("lib")).wt as W;
+      writeFileSync(join(lib.repo, "lib.c"), "int lib = 77;\n");
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined || opening(s).length > 0);
+      expect([opening(s), held(s)]).toEqual([
+        [],
+        "The changes in lib/lib.c and src/feature.ts are not in the commit. The PR will not have them. If they belong to the PR, click Run the checks again in More. If not, open the PR.",
+      ]);
+      const main = await inTree(wt, "show", "HEAD:src/feature.ts");
+      await checksAgain(s);
+      await w.rest(() => s.part().state === "pr_open");
+      const head = (await remoteHead(s.m.lib)) as string;
+      expect([await inTree(lib, "show", `${head}:lib.c`), await pointer(s, "lib")]).toEqual(["int lib = 77;", head]);
+      expect([await inTree(wt, "status", "--porcelain"), await inTree(wt, "show", "HEAD:src/feature.ts")]).toEqual(["", main]);
+    },
+    SLOW,
+  );
+
+  test(
+    "an edit in an added repository and a new file hold together, and the click opens the PRs without them (AC-PRG266, AC-PRG268)",
+    async () => {
+      const s = await reviewed(await addedTask({ built: true }));
+      const lib = (await s.trees()).find((x) => x.row.id === s.libRow)?.wt as W;
+      writeFileSync(join(lib.repo, "lib.c"), "int lib = 77;\n");
+      writeFileSync(join((await s.wt()).repo, "new.ts"), "export {};\n");
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined || opening(s).length > 0);
+      expect([opening(s), held(s)]).toEqual([
+        [],
+        "The checks used a new file that is not in the commit: new.ts. The change in ../repos/PROJ/lib/lib.c is not in the commit. The PR will not have them. If they belong to the PR, tell Claude to add them. If not, open the PR.",
+      ]);
+      await click(s, w);
+      expect(readFileSync(join(lib.repo, "lib.c"), "utf8")).toBe("int lib = 77;\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a tracked file that only a check command changes holds nothing (AC-PRG267)",
+    async () => {
+      const s = await multiTask({ forge: true });
+      await s.commitMore({ "src/stamp.ts": "export const at = 0;\n" });
+      const stamp = 'require("node:fs").writeFileSync("src/stamp.ts", "export const at = " + process.hrtime.bigint() + ";\\n");';
+      writeFileSync(join(s.root, "check.ts"), `${stamp}\nconsole.log("1 pass");`);
+      await reviewed(s);
+      expect(await inTree(await s.wt(), "status", "--porcelain")).toContain("src/stamp.ts");
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => held(s) !== undefined || s.part().state === "pr_open");
+      expect([held(s), opening(s).length]).toEqual([undefined, 4]);
+    },
+    SLOW,
+  );
 
   test(
     "a request that changes no file holds the opening until a newer one does (AC-PRG48)",

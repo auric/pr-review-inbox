@@ -237,7 +237,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
           };
         };
         s.loop.dueWork = between("dueWork", s.loop.dueWork);
-        s.loop[read] = between(read, s.loop[read]);
+        Object.assign(s.loop, { [read]: between(read, s.loop[read] as (...a: Parameters<typeof s.loop.dueWork>) => Promise<unknown>) });
         setGrant(s, true);
         poke(s);
         await w.rest(() => held(s) !== undefined || opening(s).length > 0);

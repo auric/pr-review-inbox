@@ -72,7 +72,7 @@ Two points of the old row are out of date:
 | G10 | A check ran for each changed repository that the push covers. A spec part passes | The last gate row and the PR rows, see below |
 | G11 | No build run moved a plan task of this part to the user's checklist | `task_external.plan_task` |
 | G12 | An own review at the pushed commit of each row, complete, with each blocker and major point confirmed or refuted, without an open question, and without "Go on without these fixes" | `review_run`, `review_item` |
-| G13 | No untracked, not ignored file that the last checks saw or that is on disk now, except those in the commit, of the app, and of the setup and check commands. No file of these commands that changed after them | `StepDetail.newFiles` of the last gate row, `loop.leftFiles`, `git status`, the file `rl-made` in the git folder of the worktree |
+| G13 | No untracked, not ignored file that the last checks saw or that is on disk now, except those in the commit, of the app, and of the setup and check commands. No file of these commands that changed after them. No tracked file with a change that is not in a commit, except those that only these commands changed (AC-PRG266) | `StepDetail.made`, `StepDetail.newFiles` of the last gate row, `loop.leftFiles`, `git status`, the file `rl-made` in the git folder of the worktree |
 | G14 | The newest request for this part (Tell Claude, a changed decision, "Fix these too", "Fix it anyway") was not stopped or failed, and it changed a file | `StepDetail.undone`, `task_step.state`, `StepDetail.instruct.result` |
 | G15 | The PR of the part below is not declined, while its branch is the target of this part | `task_part.state` |
 | G16 | Only the app changed the commits of each editable repository of the part since its start or the last "Start again" | `StepDetail.foreign` of the commit and update rows |
@@ -88,7 +88,14 @@ Two points of the old row are out of date:
 - **G12** also holds on each blocker or major point that the check step could not settle: the verdict "unsure", or none. The app stores an unsure point as minor (`judge.ts` `capOf`), so the severities of the finder and of the check count too. A confirmed, refuted, or minor point does not hold here.
 - **G12** is no part of GO. Another review at the same commit gives the same result, so GO would never end. An unchanged submodule keeps its review at its head, so it holds nothing.
 - **G13** exists because the checks run in the work tree, and the push sends the commit. The commit leaves out a new file that Claude's Bash made (`implement.ts` `commitTask`). A file that is gone after the checks still holds, until new checks run without it.
-- **G13 limit.** A file that `.gitignore` names never holds the PR, although the checks can use it.
+- **G13 limits.** These changes never hold the PR, and the page does not name them:
+  - A file that `.gitignore` names, although the checks can use it.
+  - A change to a tracked file while a setup or check command runs. It looks like a change of the command (AC-PRG267).
+  - A file in the folder of a submodule that the task has no access to. No git call of the app lists it.
+  - A file that the user hid from git with `git update-index` (`--assume-unchanged` or `--skip-worktree`).
+  - Work that is in a stash or on another local branch, while the folder is on its branch again.
+  - A change after the last read of the check (AC-PRG265).
+- **G13, tracked files** (AC-PRG266). "Run the checks again" commits the change of the user. A file that Claude wrote and that a check command changes again holds too. When the command gives a new content on each run, only your click opens the PR.
 - **G13** also covers a file that a setup or check command made and that Claude changed after it. The commit leaves such a file out (fix-setup-checks.md section 4.2), so the app stores the content hash after the commands and compares it before the next ones.
 - **G14** also holds after a pure question. The app cannot tell a question from a request that Claude did not do, because both end with "no change". Your click opens the PR.
 - **G14** exists because a Stop puts back the old commit with its green checks. A newer request ends the hold, and your click opens the PR. A Stop that undoes a changed decision makes it an assumption again.
@@ -156,6 +163,10 @@ Two points of the old row are out of date:
 | G12, without fixes | You went on without fixes for some review points. Look at them, then open the PR. |
 | G13, one file | The checks used a new file that is not in the commit: <file>. The PR will not have it. If it belongs to the change, tell Claude to add it. If not, open the PR. |
 | G13, more files | The checks used new files that are not in the commit: <files>. The PR will not have them. If they belong to the change, tell Claude to add them. If not, open the PR. |
+| G13, one tracked file (AC-PRG266) | The change in <file> is not in the commit. The PR will not have it. If it belongs to the PR, click Run the checks again in More. If not, open the PR. |
+| G13, more tracked files | The changes in <files> are not in the commit. The PR will not have them. If they belong to the PR, click Run the checks again in More. If not, open the PR. |
+| G13, one file of the setup or check commands that changed after them, and git tracks it (AC-PRG47) | The change in <file> is not in the commit. The PR will not have it. If it belongs to the PR, tell Claude to add it. If not, open the PR. |
+| G13, new files and tracked files (AC-PRG268) | The checks used a new file that is not in the commit: <file>. The change in <file> is not in the commit. The PR will not have them. If they belong to the PR, tell Claude to add them. If not, open the PR. |
 | G13, spec part at another commit (AC-PRG264) | The folder of <repo> is not at the last commit of the app. The spec PR will have only that commit. To go on, open the PR. |
 | G13, spec part with changes (AC-PRG264) | The folder of <repo> has changes that are not in a commit. The spec PR will not have them. To go on without them, open the PR. |
 | G4, the reason of the failed opening is old, and no other guard holds (AC-PRG261) | The app tries to open a PR by itself only once. Open the PR to go on. |
