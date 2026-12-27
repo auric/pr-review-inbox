@@ -56,6 +56,8 @@ const allowedKey = (key: string, value: string | undefined) => {
 };
 // provider.ts gitConfig: the token goes in as an http.extraHeader value, scoped to the server origin.
 const TOKEN_KEY = /^http\.(?:.+\.)?extraheader$/i;
+// git-stash(1): refs/stash is the newest stash, and only its reflog names the others.
+export const STASH_LOG = "logs/refs/stash";
 // The files of a cache that git reads besides the refs and the objects. A Claude step may change none of them (tasks/gitstate.ts).
 export const CACHE_FILES = [
   "config",
@@ -67,6 +69,7 @@ export const CACHE_FILES = [
   "info/grafts",
   "shallow",
   "objects/info/alternates",
+  STASH_LOG,
 ];
 
 // The entries of <cache>/worktrees: each is a worktree that git knows.

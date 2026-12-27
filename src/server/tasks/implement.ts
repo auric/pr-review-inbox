@@ -2392,7 +2392,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             told(n);
           });
       } catch (err) {
-        broken = `The app could not restore the git state after the step: ${noUrl((err as Error).message)}`;
+        broken = `The app could not restore the git state after the step: ${noUrl((err as Error).message)}${keptLine(backups)}`;
       }
       try {
         if (snap) hooked = restoreHooks(snap);

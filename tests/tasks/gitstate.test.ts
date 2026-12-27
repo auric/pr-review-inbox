@@ -22,7 +22,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { git } from "../../src/server/review/git";
-import { checkGit, diskDiff, diskSnapOf, restoreHooks, snapGit, stopGit } from "../../src/server/tasks/gitstate";
+import { checkGit, diskDiff, diskSnapOf, keptLine, restoreHooks, snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import { clearHooks, gitLinkOk, hooksDir, openWorktree } from "../../src/server/tasks/worktree";
 import { taskCache, taskRemote } from "./fixture";
 
@@ -60,7 +60,17 @@ async function setup() {
   const at = (ref: string) => claude(["rev-parse", "--verify", "-q", ref]);
   const tree = claude(["rev-parse", `${base}^{tree}`]);
   const planted = claude(["-c", "user.name=p", "-c", "user.email=p@example.invalid", "commit-tree", tree, "-p", base, "-m", "planted"]);
-  return { cache, base, a, b, open, app, claude, at, planted, root };
+  // The user in the folder of part 1.
+  const own = (args: string[]) => {
+    const p = Bun.spawnSync(["git", "-C", a.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...args], {
+      env: a.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+    return p.stdout.toString().trim();
+  };
+  return { cache, base, a, b, open, app, claude, at, planted, root, own };
 }
 
 describe("fix F: who changed a ref during the step", () => {
@@ -123,15 +133,7 @@ describe("AC-PRG56: a commit that the restore takes away", () => {
     "a commit on the branch, on a detached HEAD, and on a new branch gets a backup ref of the task; a commit that a ref still holds gets none",
     async () => {
       const s = await setup();
-      const own = (args: string[]) => {
-        const p = Bun.spawnSync(["git", "-C", s.a.repo, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", ...args], {
-          env: s.a.env,
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        if (p.exitCode !== 0) throw new Error(p.stderr.toString());
-        return p.stdout.toString().trim();
-      };
+      const { own } = s;
       const by = (how: string) => {
         if (how === "detached") own(["checkout", "-q", "--detach"]);
         if (how === "new branch") own(["checkout", "-q", "-b", "mine"]);
@@ -154,6 +156,81 @@ describe("AC-PRG56: a commit that the restore takes away", () => {
       const refs: string[] = [];
       expect(await checkGit(snap, { task: 7, refs })).toEqual(["refs/heads/feature/K-1-part-2"]);
       expect(refs).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+describe("AC-PRG192: git stash of the user during a step", () => {
+  test(
+    "each new stash gets a backup ref that git stash apply takes, and the stash list of the step start comes back after a push, a pop, a drop, and a clear",
+    async () => {
+      const s = await setup();
+      const file = join(s.a.repo, "mine.txt");
+      const push = (text: string) => {
+        writeFileSync(file, text);
+        s.own(["stash", "push", "-q", "-u", "-m", text]);
+        return s.own(["rev-parse", "stash@{0}"]);
+      };
+      const list = () => s.own(["stash", "list", "--format=%H"]).split("\n").filter(Boolean);
+      const step = async (f: () => string[]) => {
+        const snap = await snapGit([s.a]);
+        const beside = await snapGit([s.b]);
+        const made = f();
+        const refs: string[] = [];
+        const moved = await checkGit(snap, { task: 7, refs });
+        expect(await checkGit(beside)).toEqual([]);
+        const want = made.map((h) => `refs/rl/task/7/backup/stash-${h.slice(0, 12)}`);
+        expect([refs.toSorted(), want.map(s.at)]).toEqual([want.toSorted(), made]);
+        expect(keptLine(refs)).toBe(
+          refs.length
+            ? ` The app keeps each new stash, but not in the list of git stash. To get one back, run "git stash apply <name>" in the folder where you made it. ${refs.length > 1 ? "The names are" : "The name is"} ${refs.join(", ")}.`
+            : "",
+        );
+        return moved;
+      };
+
+      // No stash at the step start: two new ones.
+      let first = "";
+      const two = () => {
+        first = push("one");
+        return [first, push("two")];
+      };
+      expect(await step(two)).toEqual(["refs/stash (new)"]);
+      expect(list()).toEqual([]);
+      s.own(["stash", "apply", "-q", `refs/rl/task/7/backup/stash-${first.slice(0, 12)}`]);
+      expect(readFileSync(file, "utf8")).toBe("one");
+      rmSync(file);
+
+      // Two stashes at the step start.
+      const old = [push("old one"), push("old two")].reverse();
+      expect(await step(() => [push("three"), push("four")])).toEqual(["refs/stash"]);
+      expect(list()).toEqual(old);
+      const pop = () => {
+        s.own(["stash", "pop", "-q"]);
+        rmSync(file);
+        return [];
+      };
+      const drop = (n: number) => () => {
+        s.own(["stash", "drop", "-q", `stash@{${n}}`]);
+        return [];
+      };
+      const clear = () => {
+        s.own(["stash", "clear"]);
+        return [];
+      };
+      for (const [f, moved] of [
+        [pop, "refs/stash"],
+        [drop(0), "refs/stash"],
+        [drop(1), "refs/stash"],
+        [clear, "refs/stash (deleted)"],
+      ] as const) {
+        expect(await step(f)).toEqual([moved]);
+        expect(list()).toEqual(old);
+      }
+      // The user drops both, and the new one is the only one left.
+      expect(await step(() => [...clear(), push("five")])).toEqual(["refs/stash"]);
+      expect(list()).toEqual(old);
     },
     SLOW,
   );

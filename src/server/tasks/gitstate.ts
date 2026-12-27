@@ -10,7 +10,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { log } from "../log";
 import { removePathSync } from "../remove";
-import { CACHE_FILES, cacheState, exclusive, gitRaw, otherWatches, record, watchCache, worktreeNames } from "../review/git";
+import { CACHE_FILES, cacheState, exclusive, gitRaw, otherWatches, record, STASH_LOG, watchCache, worktreeNames } from "../review/git";
 import { makeGitLink } from "../review/workspace";
 import { dropGit, gitSync, headOf, hooksDir, type Say, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
 
@@ -160,6 +160,12 @@ export async function snapGit(wts: readonly Worktree[]): Promise<GitSnap> {
   }
 }
 
+// The commits in the reflog of refs/stash. b64: a value of cacheState. A line is "<old> <new> <who> <time> <zone>TAB<text>".
+const stashesOf = (b64 = "") =>
+  Buffer.from(b64, "base64")
+    .toString()
+    .match(/(?<=^[0-9a-f]{40,64} )[0-9a-f]{40,64}(?= )/gm) ?? [];
+
 // Puts the state of snap back and returns what the step changed, as short labels: file paths, and refs with "(new)" or "(deleted)". The
 // expected value of a key is the last one that an app git call gave it during the step, else the one of the snapshot. Throws when the
 // state does not come back, for example when the step deleted an object that a ref needs. keep: a commit that the restore takes away gets
@@ -201,7 +207,8 @@ export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[]
           const now = read(join(c.cache, f));
           if (now !== null) before.set(`file ${f}`, now.toString("base64"));
           const b = want.get(`file ${f}`);
-          if (now?.toString("base64") === b || (now === null && b === undefined)) continue;
+          // An update of refs/stash changes its reflog, so the reflog comes after the refs.
+          if (f === STASH_LOG || now?.toString("base64") === b || (now === null && b === undefined)) continue;
           moved.push(`${basename(c.cache)}/${f}`);
           put(join(c.cache, f), b === undefined ? null : Buffer.from(b, "base64"));
         }
@@ -224,9 +231,9 @@ export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[]
         const raw = (args: string[], stdin = "") => gitRaw([`--git-dir=${c.cache}`, ...args], { env: c.env, stdin });
         const held = [...want].flatMap(([k, v]) => (k.startsWith("ref ") ? [`^${v}`] : []));
         // false: the backup failed.
-        const backup = async (hash: string) => {
+        const backup = async (hash: string, kind = "head") => {
           if (!keep || (await raw(["cat-file", "-t", hash]).catch(() => "")).trim() !== "commit") return true;
-          const ref = `refs/rl/task/${keep.task}/backup/head-${hash.slice(0, 12)}`;
+          const ref = `refs/rl/task/${keep.task}/backup/${kind}-${hash.slice(0, 12)}`;
           try {
             if (!(await raw(["rev-list", "-1", "--ignore-missing", "--stdin"], `${[hash, ...held].join("\n")}\n`)).trim()) return true;
             await raw(["update-ref", ref, hash]);
@@ -238,13 +245,21 @@ export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[]
           }
         };
         for (const hash of loose.get(c.cache) ?? []) await backup(hash);
+        // spec.md AC-PRG192: each stash of the step gets a backup ref, because the next stash list holds only the stashes of the step start.
+        const [stash, stashLog] = ["ref refs/stash", `file ${STASH_LOG}`];
+        const known = new Set([want.get(stash), ...stashesOf(want.get(stashLog))]);
+        let stashed = true;
+        for (const h of new Set([...stashesOf(before.get(stashLog)), refs.get(stash) ?? ""]))
+          if (h && !known.has(h) && !(await backup(h, "stash"))) stashed = false;
+        const relist = stashed && [stash, stashLog].some((k) => before.get(k) !== want.get(k));
+        if (before.get(stashLog) !== want.get(stashLog) && refs.get(stash) === want.get(stash)) moved.push("refs/stash");
         for (const k of new Set([...refs.keys(), ...want.keys()])) {
           const now = refs.get(k);
           const was = want.get(k);
           if (!k.startsWith("ref ") || now === was) continue;
           const ref = k.slice("ref ".length);
           moved.push(was === undefined ? `${ref} (new)` : now === undefined ? `${ref} (deleted)` : ref);
-          if (now !== undefined && !(await backup(now))) continue;
+          if (k === stash ? !stashed : now !== undefined && !(await backup(now))) continue;
           lines.push(
             was === undefined ? `delete ${ref} ${now}` : now === undefined ? `create ${ref} ${was}` : `update ${ref} ${was} ${now}`,
           );
@@ -255,6 +270,8 @@ export async function checkGit(s: GitSnap, keep?: { task: number; refs: string[]
           await gitRaw([`--git-dir=${c.cache}`, "update-ref", "--no-deref", "--stdin"], { env: c.env, stdin: `${l}\n` }).catch((e) =>
             failed.push((e as Error).message),
           );
+        const list = want.get(stashLog);
+        if (relist) put(join(c.cache, STASH_LOG), list === undefined ? null : Buffer.from(list, "base64"));
         // The steps beside this one count the restore as a change of the app.
         const others = otherWatches(c.cache, c.watch.app);
         if (others.length) {
@@ -337,8 +354,17 @@ export function movedReason(moved: readonly string[]) {
   return `the git state changed during the step, by Claude or by you: ${moved.slice(0, 3).join(", ")}${more}. The app restored it`;
 }
 // refs: from checkGit.
-export const keptLine = (refs: readonly string[]) =>
-  refs.length ? ` The app keeps the commit that it took away at ${refs.join(", ")} in its copy of the repository.` : "";
+export const keptLine = (refs: readonly string[]) => {
+  const stashes = refs.filter((r) => r.includes("/backup/stash-"));
+  const heads = refs.filter((r) => !stashes.includes(r));
+  return [
+    heads.length ? ` The app keeps the commit that it took away at ${heads.join(", ")} in its copy of the repository.` : "",
+    // git-stash(1): show and apply take any commit that git stash made.
+    stashes.length
+      ? ` The app keeps each new stash, but not in the list of git stash. To get one back, run "git stash apply <name>" in the folder where you made it. ${stashes.length > 1 ? "The names are" : "The name is"} ${stashes.join(", ")}.`
+      : "",
+  ].join("");
+};
 
 // spec.md section 6.8: the reason of a task whose step changed the git state.
 export const movedText = (moved: readonly string[]) => `Needs you: ${movedReason(moved)}.`;
