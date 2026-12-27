@@ -2188,6 +2188,68 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       SLOW,
     );
 
+  test(
+    "AC-PRG244: a paused rebase holds the end, and the user follows the sentence to the end of the task",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await start();
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+      await click("lib");
+      const { repo, env } = await s.wt();
+      const hand = async (...a: string[]) =>
+        (await git(["-C", repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env })).trim();
+      for (const [file, text] of [
+        ["one.ts", "1"],
+        ["two.ts", "mine"],
+      ] as const) {
+        writeFileSync(join(repo, "src", file), `${text}\n`);
+        await hand("add", `src/${file}`);
+        await hand("commit", "-q", "-m", "By hand");
+      }
+      const tip = await hand("rev-parse", "HEAD");
+      await remoteCommit(s.appRepo, "main", { "src/two.ts": "theirs\n" });
+      await hand("fetch", "-q", s.appRepo.remote, "refs/heads/main");
+      await expect(hand("rebase", "FETCH_HEAD")).rejects.toThrow();
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect([states(), waits(), now().parts[0]?.hold?.text]).toEqual([
+        ["pr_open", "ready"],
+        ["uncommitted"],
+        `The folder of PROJ/app is not on the branch ${BRANCH}. A rebase is paused there. Run git -C "${repo}" rebase --abort, then click "Run the checks again" in More.`,
+      ]);
+      await hand("rebase", "--abort");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      await cycle();
+      expect([s.blocked(), waits(), now().parts[0]?.hold, s.part().head]).toEqual([null, ["late-pr"], undefined, tip]);
+      // The commits by hand need a PR of the main repository, and its merge ends the task.
+      expect((await click("app")).status).toBe(202);
+      s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = (SELECT pr FROM task_part)").run();
+      syncParts(s.db, [(s.db.query("SELECT pr FROM task_part").get() as { pr: number }).pr]);
+      await cycle();
+      expect(states()).toEqual(["merged", "done"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG249: a late commit takes back a line of the merged PR, and a newer edit of that line in the target does not hide it",
+    async () => {
+      const { s, now, click, states, waits, cycle } = await start();
+      // The text of the target before the PR, so a merge of the late commit changes no file there.
+      const old = "int lib;\n";
+      await s.commitMore({ lib: { "lib.c": "int lib = 8;\n" } });
+      await click("lib");
+      await s.commitMore({ lib: { "lib.c": old } });
+      await remoteCommit(s.lib, "main", { "lib.c": "int lib = 8;\n" }, "The squash of the PR");
+      await remoteCommit(s.lib, "main", { "lib.c": "int lib = 10;\n" }, "A newer edit");
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect([states(), waits()]).toEqual([["pr_open", "ready"], ["uncommitted"]]);
+      expect(now().parts[0]?.hold?.text).toStartWith("The PR of PROJ/lib merged without the newest commits in its folder");
+    },
+    SLOW,
+  );
+
   for (const fetched of [true, false])
     test(
       `AC-PRG246: main has the change, and a merge of main by hand moved the base commit (${fetched ? "the app had main" : "the app did not have main"})`,

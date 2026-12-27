@@ -449,10 +449,10 @@ export type WorktreeInput = {
 };
 
 export class OffBranch extends WorkspaceError {
-  // loose: the HEAD of the folder repo, when it has commits that the branch does not have.
+  // loose: the HEAD of the folder repo, when it has commits that the branch does not have. rebase: git refuses to leave a paused rebase.
   constructor(
     readonly input: Pick<WorktreeInput, "project" | "repo" | "branch" | "detach">,
-    readonly loose: { repo: string; head: string } | null = null,
+    readonly loose: { repo: string; head: string; rebase: boolean } | null = null,
   ) {
     super(`The folder of ${input.project}/${input.repo} is not ${input.detach ? "as the app left it" : `on the branch ${input.branch}`}.`);
   }
@@ -489,7 +489,8 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     if (!wt || !existsSync(join(wt.admin, "index"))) throw new OffBranch(i);
     if (head === (i.detach ? "" : `refs/heads/${branch}`)) return wt;
     const loose = i.detach ? "" : (await wtGit(wt, ["rev-list", "-1", "HEAD", "--not", `refs/heads/${branch}`]).catch(() => "")).trim();
-    throw new OffBranch(i, loose ? { repo, head: loose } : null);
+    const rebase = ["rebase-merge", "rebase-apply"].some((f) => existsSync(join(wt.admin, f)));
+    throw new OffBranch(i, loose ? { repo, head: loose, rebase } : null);
   }
   mkdirSync(context, { recursive: true });
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });

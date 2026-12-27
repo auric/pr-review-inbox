@@ -629,6 +629,7 @@ async function ownChange(
 // AC-PRG196, AC-PRG238: true when target has the commits base..head and not the whole change, or the app cannot know. The change goes onto
 // target again, with its start as the merge base, so the merge changes each file whose change somebody took out. A conflict is a newer edit
 // in target, which stays: -X decides text, and conflicts has the other paths. git before 2.43 has no -X here and throws.
+// strict (AC-PRG249): a conflict counts as taken out too.
 async function takenOut(
   dataDir: string,
   cache: string,
@@ -636,11 +637,13 @@ async function takenOut(
   head: string,
   target: string,
   starts: readonly Start[],
+  strict: boolean,
 ): Promise<boolean> {
   const own = await ownChange(dataDir, cache, base, head, target, starts);
   if (!own) return own === undefined;
   const { env } = gitSetup(longPath(dataDir));
-  const { tree, conflicts } = await mergeTree({ cache, env, mergeBase: target }, own.from, own.to, ["-X", "theirs"]);
+  const { tree, conflicts } = await mergeTree({ cache, env, mergeBase: target }, own.from, own.to, strict ? [] : ["-X", "theirs"]);
+  if (strict && conflicts.size) return true;
   const names = await cacheGit(dataDir, cache, ["diff-tree", "-r", "-z", "--no-renames", "--name-only", target, tree]);
   return names.split("\0").some((f) => f && !conflicts.has(f));
 }
@@ -654,9 +657,10 @@ export async function landedIn(
   head: string,
   target: string,
   starts: readonly Start[],
+  strict = false,
 ): Promise<"yes" | "no" | "undone"> {
   if (!(await addsNothing(dataDir, cache, target, head))) return "no";
-  return base && (await takenOut(dataDir, cache, base, head, target, starts)) ? "undone" : "yes";
+  return base && (await takenOut(dataDir, cache, base, head, target, starts, strict)) ? "undone" : "yes";
 }
 
 export type LowerMerge = { how: "merge" | "squash" | "other"; s: string | null; parent: string | null };

@@ -4966,12 +4966,19 @@ export function createLoop(opts: LoopOptions) {
     return heldBy(db, id, r, base, head);
   }
   // The newest commit of the base branch of a row, when it has the change base..head. It throws when the app cannot read the branch.
-  async function heldBy(db: Database, id: number, r: Omit<MarkedRow, "mark">, base: string | null, head: string): Promise<string | null> {
+  async function heldBy(
+    db: Database,
+    id: number,
+    r: Omit<MarkedRow, "mark">,
+    base: string | null,
+    head: string,
+    strict = false,
+  ): Promise<string | null> {
     const remote = await review.taskRemote(r.project, r.repo);
     const target = { row: { id: r.taskRepo }, project: r.project, repo: r.repo, base: r.baseBranch } as UpdateRepo;
     const at = await fetchBase(dataDir, id, target, remote);
     const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id });
-    const has = await landedIn(dataDir, cache, base, head, at, startsOf(db, r.part, r.taskRepo)).catch((e) => {
+    const has = await landedIn(dataDir, cache, base, head, at, startsOf(db, r.part, r.taskRepo), strict).catch((e) => {
       log(`Task ${id}: cannot compare ${r.branch} of ${repoName(r)} with ${r.baseBranch}: ${noUrl((e as Error).message)}`);
       return "no";
     });
@@ -5061,8 +5068,9 @@ export function createLoop(opts: LoopOptions) {
       for (const x of c.trees) {
         const r = ended(x.row.id);
         if (!r || !(foreign.includes(x) || (ahead(r) && !r.same))) continue;
-        // AC-PRG248: a PR by hand can have brought the commits to the target.
-        if (await heldBy(db, id, r, r.pushed, await headOf(x.wt as Worktree)).catch(() => null)) foreign = foreign.filter((y) => y !== x);
+        // AC-PRG248: a PR by hand can have brought the commits to the target. AC-PRG249: a conflict does not prove it.
+        if (await heldBy(db, id, r, r.pushed, await headOf(x.wt as Worktree), true).catch(() => null))
+          foreign = foreign.filter((y) => y !== x);
         else late.push(x);
       }
       const out = late.map(
@@ -5092,6 +5100,8 @@ export function createLoop(opts: LoopOptions) {
       if (e instanceof OffBranch && e.loose) {
         const { branch } = e.input;
         const at = `git -C "${e.loose.repo}"`;
+        if (e.loose.rebase)
+          return { kind: "uncommitted", text: `${why} A rebase is paused there. Run ${at} rebase --abort${built ? `, then ${go}` : ""}.` };
         return {
           kind: "uncommitted",
           text: `${why} It has commits that ${branch} does not have. To keep them, run ${at} switch ${branch}, then ${at} merge ${e.loose.head.slice(0, 12)}${built ? `, then ${go}` : ""}. To go on without them, run only ${at} switch ${branch}.`,

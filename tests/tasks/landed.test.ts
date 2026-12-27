@@ -82,6 +82,20 @@ test("AC-PRG238: a revert counts when somebody else changed the same file, and a
 const MINE = { a: text("mine", "other"), b: "b\n" };
 const PLAIN = { a: text("top", "other") };
 
+test("AC-PRG249: a strict comparison takes a newer edit of the same place as a change that is not there", async () => {
+  const { head, target } = await merged();
+  const strict = (at: string) => landedIn(root, cache, base, head, at, [], true);
+  expect(await strict(target)).toBe("yes");
+  // Of a line, and of the added file.
+  for (const files of [
+    { ...MINE, a: text("newer", "other") },
+    { ...MINE, b: "b 2\n" },
+  ]) {
+    const newer = await commit(files, target);
+    expect([await landed(base, head, newer), await strict(newer)]).toEqual(["yes", "undone"]);
+  }
+}, 60_000);
+
 test("AC-PRG239: after a merge commit and one or two updates, target has the change until somebody reverts it", async () => {
   const { head, target } = await merged();
   const one = await commit(MINE, head, target);
