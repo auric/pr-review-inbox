@@ -1541,16 +1541,19 @@ export const appFileSet = (db: Database, part: number, wt: Worktree, written: re
 
 const START = {
   pr: "SELECT base_commit, head FROM task_pr WHERE part = $part AND task_repo = $repo",
-  moved: `SELECT DISTINCT json_extract(h.value, '$.baseCommit') AS c FROM task_step s, json_each(s.detail_json, '$.update.preHeads') h
-    WHERE s.task = (SELECT task FROM task_repo WHERE id = $repo) AND s.kind = 'update' AND json_extract(h.value, '$.taskRepo') = $repo
-    AND c IS NOT NULL`,
+  moved: `WITH steps AS (SELECT detail_json AS d FROM task_step WHERE task = (SELECT task FROM task_repo WHERE id = $repo) AND kind = 'update')
+    SELECT json_extract(h.value, '$.baseCommit') AS c FROM steps, json_each(d, '$.update.preHeads') h
+      WHERE json_extract(h.value, '$.taskRepo') = $repo AND c IS NOT NULL
+    UNION SELECT json_extract(h.value, '$.newBaseHead') FROM steps, json_each(d, '$.update.repos') h
+      WHERE json_extract(h.value, '$.taskRepo') = $repo AND json_extract(d, '$.updateFrom') IS NULL AND json_extract(h.value, '$.newBaseHead') IS NOT NULL`,
   main: `SELECT COALESCE(p.head, p.pushed, p.base_commit, t.base_commit) AS head FROM task_part p JOIN task t ON t.id = p.task
     WHERE p.id = $part`,
 };
 
-// The start of a part of an older version in an added repository: the newest commit of its branch that the row holds now or held before an
-// update of a part (preHeads). "Pick a base branch" can move the row behind that start, and the commits of the old base then look like
-// commits of the part. A commit by hand is in none of them, so it stays a change. base: `git merge-base` of the branch with the commits.
+// The start of a part of an older version in an added repository: the newest commit of its branch that the row holds now or held around an
+// update of a part (preHeads, and newBaseHead, which only the step holds after an Undo). An update from the task branch has no base there.
+// "Pick a base branch" can move the row behind that start, and the commits of the old base then look like commits of the part. A commit by
+// hand is in none of them, so it stays a change. base: `git merge-base` of the branch with the commits.
 export async function oldStart(
   db: Database,
   row: Pick<TaskRepoRow, "id" | "base_commit" | "pinned">,

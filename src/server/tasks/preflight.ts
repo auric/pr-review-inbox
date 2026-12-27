@@ -64,6 +64,25 @@ export function pickRefusal(db: Database, task: number, row: Pick<TaskRepoRow, "
 
 const blocked = (text: string): TaskBlocked => ({ kind: "preflight", step: null, text });
 
+// The reason of a base branch that is gone, with the pick or with the way out (AC-WAR35). found: the branches on the server. A push without
+// an answer can have made one of sentBranches, and the pick of another base refuses then (AC-PRG233).
+export function goneReason(
+  db: Database,
+  task: number,
+  row: Pick<TaskRepoRow, "id" | "role">,
+  name: string,
+  base: string,
+  found: ReadonlyMap<string, string>,
+): TaskBlocked {
+  const at = { taskRepo: row.id, branch: base };
+  const [project, repo] = name.split("/") as [string, string];
+  const late = sentBranches(db, task, { project, repo }, row.role === "main").find((x) => found.has(x));
+  const refusal = pickRefusal(db, task, row, name, base);
+  const no = refusal ? `${refusal}.` : late && sentText(late, name, "try");
+  if (no) return { ...blocked(`Needs you: ${base} no longer exists in ${name}. ${no}`), base: { ...at, held: true } };
+  return { ...blocked(baseGoneText(base, name)), base: at };
+}
+
 // The heads of names on the remote (`git ls-remote --heads`).
 async function heads(dataDir: string, remote: BranchRemote, names: string[]): Promise<Map<string, string>> {
   const { empty } = gitSetup(longPath(dataDir));
@@ -113,7 +132,9 @@ export async function preflight(
 ): Promise<TaskBlocked | null> {
   const now = deps.now ?? Date.now;
   const p = await deps.provider();
-  let rows = editRows(taskRepos(db, t), leases);
+  const all = editRows(taskRepos(db, t), leases);
+  // AC-WAR43: a push needs only the repositories of its list. The start of a part needs all.
+  let rows = leases ? all.filter((r) => leases.has(r.id)) : all;
   // Step 1: write permission (Gate G15). The REPO_WRITE filter is the only write check.
   if (p) {
     const keep: TaskRepoRow[] = [];
@@ -147,12 +168,7 @@ export async function preflight(
       return blocked(`Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
     }
     if (!base || !found.has(base)) {
-      const at = { taskRepo: r.id, branch: base };
-      const late = sent.find((x) => found.has(x));
-      const refusal = pickRefusal(db, t.id, r, name, base);
-      const no = refusal ? `${refusal}.` : late && sentText(late, name, "try");
-      if (no) return { ...blocked(`Needs you: ${base} no longer exists in ${name}. ${no}`), base: { ...at, held: true } };
-      return { ...blocked(baseGoneText(base, name)), base: at };
+      return goneReason(db, t.id, r, name, base, found);
     }
     // Step 3: the branch rules, only when the token can read them.
     if (p) {
@@ -169,7 +185,7 @@ export async function preflight(
     if (typeof on === "string") return blocked(on);
     if (on) continue;
     if (head && lease === null && leases?.has(r.id)) return blocked(existsText(branch));
-    if (head && lease !== null && head !== lease) return blocked(staleText(branch, rows.length > 1 ? name : null));
+    if (head && lease !== null && head !== lease) return blocked(staleText(branch, all.length > 1 ? name : null));
   }
   return null;
 }

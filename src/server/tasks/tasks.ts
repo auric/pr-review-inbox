@@ -61,6 +61,7 @@ import {
   branchName,
   byKind,
   type CiLook,
+  clickReason,
   INTERVIEW_QUESTIONS,
   INTERVIEW_TURNS,
   type InstructDetail,
@@ -2225,7 +2226,7 @@ export function instructTarget(db: Database, t: TaskRow, partId?: number): { par
   // spec.md section 6.25.5: a send to a part goes on only after each waiting reason.
   if (waitingOf(db, t.id)) return { error: WAITING };
   const b = blockedOf(t);
-  if (b && !BOX_REASONS.has(b.kind)) return { error: b.text };
+  if (b && !BOX_REASONS.has(b.kind) && !clickReason(b)) return { error: b.text };
   const live = !!part && sessionRunning(db, part.id);
   if (!live && db.query(Q.busy).get({ id: t.id })) return { error: WORKING };
   if (!part || !HAS_WORKTREE.has(part.state))
@@ -2233,7 +2234,7 @@ export function instructTarget(db: Database, t: TaskRow, partId?: number): { par
   const inside = inLower(db, t, part);
   if (inside) return { error: inside };
   // No reason and a part in the build: the loop works on it.
-  if (!b && !BUILT_PARTS.has(part.state) && !live) return { error: WORKING };
+  if ((!b || clickReason(b)) && !BUILT_PARTS.has(part.state) && !live) return { error: WORKING };
   return { part };
 }
 
@@ -2242,7 +2243,7 @@ export function updateTarget(db: Database, t: TaskRow, partId: number): { part: 
   if (t.state !== "implementing" && t.state !== "ready") return { error: TASK_STATE_TEXT[t.state] };
   if (currentPart(db, t, partId)?.adopted) return { error: ADOPTED };
   const b = blockedOf(t);
-  if (b && b.kind !== "update") return { error: b.text };
+  if (b && b.kind !== "update" && (!clickReason(b) || waitingOf(db, t.id))) return { error: b.text };
   if (db.query(Q.busy).get({ id: t.id })) return { error: WORKING };
   const part = currentPart(db, t, partId);
   if (part?.state === "merged") return { error: "The main PR of this part merged, so the app cannot merge new commits into it." };

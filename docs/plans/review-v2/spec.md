@@ -3486,6 +3486,23 @@ The design file holds the transition tables, the checks of the add, and the cont
 - AC-WAR40. A merged part takes no update. After a pick, the refusal of its late PR names `git rebase --onto <new base head> <base commit>`, because a merge keeps the commits of the old base. It says "Then close the task." only when no other part is open.
 - AC-WAR41. A declined PR of a merged part does not stop the pick, and its row keeps the old base branch.
 - AC-WAR42. A part without a stored start in an added repository starts at the newest commit of its branch that the task row holds now or held before an update (`preHeads`). A commit by hand is in none of these commits, so it stays a change.
+- AC-WAR43. The pre-flight of a push or of a PR click checks only the repositories that the click sends. The start of a part checks every editable repository of the task.
+- AC-WAR44. The reason of AC-WAR39 names the part of the click (`part`). It stops only the work that needs the missing branch, as the table below shows. The work on a built part clears the reason, and the reason comes back after that work. The next click replaces it. A click of the same part that passes ends it. A Skip or a drop of its part ends it.
+- AC-WAR45. While the base branch is missing, the base check reads again whether the task can take another base. It changes the reason only when the answer changed, for example after the PR that held the base ended.
+- AC-WAR46. The text of AC-WAR40 names the newest commit of the old base that the branch holds, and not always the base commit. A merge by hand can bring a newer one. When a merge commit follows it, the text adds "make the edits of each merge commit again". It does not name `--rebase-merges`, because that option brings the old base back.
+- AC-WAR47. The start of AC-WAR42 also counts the new base heads of the update steps (`repos[].newBaseHead`), because after an Undo only the step has them. An update from the task branch does not count.
+
+What the reason of a PR click stops (AC-WAR44). A reason of a start names no part, and it stops all of these.
+
+| Action | With the reason of a PR click |
+|---|---|
+| Tell Claude, send comments, fix a red build, fix the review points, on a built part | works |
+| Update, Get their commits | works. An update that needs the missing branch names it |
+| Run the checks again, Run setup again, on a built part | works |
+| Open a PR, push, move a PR, move the pointer | works. Its own pre-flight decides |
+| Undo the update | stops |
+| Start or go on with the build of a part | stops, because a start needs each base branch |
+| The PR grant | stops |
 
 ### 6.25 Reasons of parts that build at the same time (docs/plans/review-v2/queued-reasons.md, audit fix 6)
 
@@ -4415,7 +4432,7 @@ The next criteria are built. AC-PRG173 to AC-PRG176, AC-PRG182, AC-PRG186, AC-PR
 181. AC-PRG181. After the main PR merged, a refused push of another repository says to merge the branch in its folder and to push with git. The next push click finds that the server holds the commit of the task, and it sends nothing. "Get their commits" answers that the main PR merged.
 182. AC-PRG182. When the other side removed a submodule that the task changed, the action stops with a sentence, and every repository goes back.
 183. AC-PRG183. Red checks after "Get their commits", then a fix of the colleague: "Leave their commits out" and "Get their commits" again take all the commits.
-184. AC-PRG184. A branch with a merge commit after its base commit takes "Update from <base>" as a merge, also before the first push. So a merge by hand and each edit in it stay. The base commit is the new base head. When the user picked another base and the branch still holds commits of the old one, the update stops. The reason gives the `git rebase --rebase-merges` command and the clicks after it.
+184. AC-PRG184. A branch with a merge commit after its base commit takes "Update from <base>" as a merge, also before the first push. So a merge by hand and each edit in it stay. The base commit is the new base head. When the user picked another base and the branch still holds commits of the old one, the update stops. The reason gives the `git rebase --onto` command with the commits of AC-WAR46 and the clicks after it.
 185. AC-PRG185. An amend, a rebase, or a reset by hand can drop commits that the server branch still has, and with them the last pushed commit. The base check and "Get their commits" then give the number of these commits, the folder, the `git merge` command, and the clicks after it. The page shows it as the sentence of AC-PRG178. The server branch stays as it is. "Get their commits" records the merge (AC-PRG180) only when the head of the folder holds the server commit.
 186. AC-PRG186. A path that is a file on one side and a folder on the other stops the update before a run of Claude. The reason names the path and gives the way by hand of AC-PRG101. No text of git with "hint:" reaches the user.
 187. AC-PRG187. The base check moves the base commit to the fetched base head when the task head holds it and it holds the old base commit. It then counts the lines again, also in a submodule. This covers a merge by hand of a base that the app had not fetched. It does not move the base commit when that head holds the last pushed commit, because the PR then merged. A picked base moves only with its update.
@@ -4447,7 +4464,7 @@ A part without a change in the main repository (no-main-pr.md, NM1 built with th
 230. AC-PRG230. The page offers no click that the server refuses in these cases. After a push without an answer: no "Start this part again" (`TaskPartDto.lostPush`). A repository request of a part that merged, was declined, or merged into the branch of another part: only "Go on without it". The task branch on the server has commits that the task does not have: no "Point <repo> at the merged commit".
 231. AC-PRG231. "Get their commits" stops because the new branch points a merged submodule at a commit of another line, and the pointer move is open. The reason then names the merge by hand in the submodule and the pointer on the branch, not "Point <repo> at the merged commit", which the server refuses in that state. After these steps "Get their commits" goes on.
 232. AC-PRG232. The branch of another open submodule has commits that the task does not have. The server refuses "Point <repo> at the merged commit" before any commit, so the page shows "Get their commits". After that click the pointer move works.
-233. AC-PRG233. The base branch is gone, and a push without an answer made the task branch on the server. The reason has `held: true`, names that branch, and says to delete it when nobody needs it. The page offers "Try again" and no pick. After the delete, "Try again" offers "Pick a base branch".
+233. AC-PRG233. The base branch is gone, and a push without an answer made the task branch on the server. The reason has `held: true`, names that branch, and says to delete it when nobody needs it. The page offers "Try again" and no pick. After the delete, "Try again" or the next base check offers "Pick a base branch". A base check before the delete keeps the reason.
 234. AC-PRG234. `TaskPartDto.hold` of kind `uncommitted`: the status and the part row show its sentence, and the Tasks row says "Needs you: check the folder and the branch of the part". There is no main button. More has "Run the checks again", and the server takes it after a commit by hand (`tasks-model.test.ts`, `multi-pr.test.ts`).
 235. AC-PRG235. `TaskPartDto.hold` of kind `unread`: the status and the part row show its sentence, and nothing asks for the user. The Tasks row says "Waiting to check the merge". With a hold, a part gives no wait for a declined PR or for a request for changes, because a PR of it merged. A done task shows no hold (`tasks-model.test.ts`, `row-waits.test.ts`).
 236. AC-PRG236. A row with `landed: true` of any repository, also a submodule, is in no push, in no PR click, and in no count of PRs. The PR list says "main already has this change". The PR dialog and the detail line say "main already has the change of PROJ/lib, so it gets no PR." When all parts merged and a base check must still confirm such a row, the page says so and not "Done." (`tasks-model.test.ts`, `multi-pr.test.ts`).

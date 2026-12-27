@@ -12,7 +12,7 @@ import type { Database } from "bun:sqlite";
 import type { PointerLeave, TaskDiffDto } from "../../shared/dto";
 import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
 import { MAX_PR_TITLE } from "../../shared/review";
-import { BUILT_PARTS, type PartKind, type PartState, type StepDetail, staleText, TASK_STATE_TEXT } from "../../shared/task";
+import { BUILT_PARTS, clickReason, type PartKind, type PartState, type StepDetail, staleText, TASK_STATE_TEXT } from "../../shared/task";
 import { childPushes, noChange, otherState, takesPr } from "../../shared/task-status";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
@@ -48,6 +48,7 @@ import {
   awayLoop,
   awayOf,
   baseCheckOf,
+  blockedOf,
   canSettle,
   docsOf,
   type PartRow as FullPart,
@@ -68,7 +69,7 @@ import {
   taskSettingsOf,
   wayOff,
 } from "./tasks";
-import { BranchGone, fetchBase, fetchedBase, landedIn } from "./update";
+import { BranchGone, fetchBase, landedIn, ontoFrom } from "./update";
 import { mergeBase, remoteBranches } from "./worktree";
 
 const MAX_ROWS = 2000;
@@ -622,12 +623,13 @@ export function createPrOpener(deps: OpenPrDeps) {
     const merged = part.state === "merged";
     const list = updateRepos(db, t, part).filter((r) => r.picked && (!merged || ids.includes(r.row.id)));
     const [first] = list;
-    // AC-WAR40: a merge keeps the commits of the old base, so only a rebase helps.
+    // AC-WAR40: a merge keeps the commits of the old base, so only a rebase helps. AC-WAR46: with --rebase-merges, a merge of the old base
+    // brings its commits back.
     if (merged && first) {
       const end = db.query(Q.otherOpen).get({ task: t.id, part: part.id }) ? "" : " Then close the task.";
-      return fetchedBase(deps.review.dataDir, t.id, first).then(
-        (head) =>
-          `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Run git rebase --onto ${head.slice(0, 12) || first.base} ${first.baseCommit.slice(0, 12)} in the folder of ${nameOf(first)}, push the branch, and open its PR in Bitbucket.${end}`,
+      return ontoFrom(deps.review.dataDir, t.id, first, part.branch).then(
+        ({ head, from, merges }) =>
+          `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Run git rebase --onto ${head.slice(0, 12) || first.base} ${from.slice(0, 12)} in the folder of ${nameOf(first)}, ${merges ? "make the edits of each merge commit again, " : ""}push the branch, and open its PR in Bitbucket.${end}`,
       );
     }
     return list.length
@@ -654,7 +656,8 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (part.remote_pr !== null && part.state !== "self_reviewed") return { status: 200, task: taskDto(db, t) };
     if (t.version !== input.version) return conflict(db, id, TASK_CHANGED);
     if (opening.has(id)) return conflict(db, id, "The PR of this part opens now.");
-    if (t.state !== "implementing" || t.blocked_json !== null || part.state !== "self_reviewed" || !part.head)
+    const b = blockedOf(t);
+    if (t.state !== "implementing" || (b && !clickReason(b)) || part.state !== "self_reviewed" || !part.head)
       return conflict(db, id, "This part is not ready for its PR.");
     if (deps.working(id) || db.query(Q.busy).get({ id })) return conflict(db, id, BUSY);
     const docs = docsOf(t);
@@ -785,7 +788,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     if (t.version !== version) return conflict(db, id, TASK_CHANGED);
     if (opening.has(id)) return conflict(db, id, OPENING);
     if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
-    if (t.blocked_json !== null) return conflict(db, id, (JSON.parse(t.blocked_json) as { text: string }).text);
+    const b = blockedOf(t);
+    // The pre-flight of the click finds a base branch that this part needs.
+    if (b && !clickReason(b)) return conflict(db, id, b.text);
     if (deps.working(id) || db.query(Q.busy).get({ id })) return conflict(db, id, BUSY);
     return t;
   }
@@ -1112,9 +1117,14 @@ export function createPrOpener(deps: OpenPrDeps) {
       db.transaction(() => {
         for (const store of found) store();
       })();
-    // AC-WAR39: "Pick a base branch" and "Try again" need the reason.
-    const cur = pf?.base && !grant ? taskRow(db, t.id) : null;
-    if (pf && cur && (cur.state === "implementing" || cur.state === "ready")) holdBlocked(db, cur, pf, now());
+    // AC-WAR39: "Pick a base branch" and "Try again" need the reason. The newest click replaces the reason of an earlier one.
+    const cur = grant ? null : taskRow(db, t.id);
+    if (cur && (cur.state === "implementing" || cur.state === "ready")) {
+      const old = blockedOf(cur);
+      const next = pf?.base ? { ...pf, part: part.id } : null;
+      if (clickReason(old) && (next || (!pf && old.part === part.id))) setBlocked(db, { task: t.id, version: cur.version }, next, now());
+      else if (next) holdBlocked(db, cur, next, now());
+    }
     return pf;
   }
 
@@ -1768,7 +1778,10 @@ export function createPrOpener(deps: OpenPrDeps) {
 
   // The version moves, so a second tab gets 409.
   const bump = (db: Database, id: number) =>
-    db.transaction(() => setBlocked(db, { task: id, version: (taskRow(db, id) as TaskRow).version }, null, now()))();
+    db.transaction(() => {
+      const t = taskRow(db, id) as TaskRow;
+      setBlocked(db, { task: id, version: t.version }, blockedOf(t), now());
+    })();
 
   async function syncWait() {
     let timer: ReturnType<typeof setTimeout> | undefined;

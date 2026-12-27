@@ -182,8 +182,9 @@ test("a first-level submodule without REPO_WRITE gets access read with its reaso
   repoWrites(fake2, "PROJ", "lib");
   expect(await preflight(db, deps, t(), BRANCH)).toBeNull();
   expect(m.remoteCalls).toEqual(["PROJ/app"]);
+  // AC-WAR43: a push reads only the repositories of its list.
   expect(await preflight(db, deps, t(), BRANCH, new Map([[lib.id, null]]))).toBeNull();
-  expect(m.remoteCalls).toEqual(["PROJ/app", "PROJ/app", "PROJ/lib"]);
+  expect(m.remoteCalls).toEqual(["PROJ/app", "PROJ/lib"]);
   setAccess(db, lib.id, "edit", null);
   const fake3 = startFakeBitbucket();
   fakes.push(fake3);

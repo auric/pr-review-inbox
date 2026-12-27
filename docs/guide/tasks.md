@@ -594,7 +594,9 @@ The base branch of a task can be deleted on the server. Then the build, or your 
 
 The update moves only your commits onto the new branch, also when it is behind the old one.
 
-When a part has its branch or its pull request on the server, the task cannot take another base branch. The message then names that pull request or branch. Create the base branch on the server again, then click "Try again".
+When a part has its branch or its pull request on the server, the task cannot take another base branch. The message then names that pull request or branch. Create the base branch on the server again, then click "Try again". When that pull request merges, or when you drop its part, the message offers the pick.
+
+A click to open a PR checks only the repositories of that PR. When it stops, the other built parts still take messages, updates, checks, and their own PRs.
 
 ## Close a task
 

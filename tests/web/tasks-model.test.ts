@@ -1191,6 +1191,14 @@ describe("AC-B52: the Tell Claude box shows in the states of spec.md section 6.1
       "blocked red in the build": blockedAs("red", { parts: [part()] }),
     };
     for (const [name, t] of Object.entries(withBox)) expect([name, tellBox(t)]).toEqual([name, "open"]);
+    // AC-WAR44: the reason of a PR click names its part. The same reason at a start names none, and it stops every part.
+    const click = { kind: "preflight" as const, step: null, text: "Needs you: x.", base: { taskRepo: 2, branch: "main" } };
+    const at = (part?: number) => ({ ...rows.ready, canChecks: true, canSetup: true, blocked: { ...click, ...(part && { part }) } });
+    const more = (t: TaskDto) => withSetup(t, t.parts[0] ?? null, view(t)).more.map((a) => a.label);
+    expect([tellBox(at(7)), tellBox(at())]).toEqual(["open", "none"]);
+    expect(more(at(7))).toEqual(expect.arrayContaining(["Run the checks again", "Run setup again"]));
+    expect(more(at())).not.toEqual(expect.arrayContaining(["Run the checks again"]));
+    expect(more(at())).not.toEqual(expect.arrayContaining(["Run setup again"]));
   });
 
   test("while a send, an update, or a check of them runs, the box stays and waits", () => {

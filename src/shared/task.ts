@@ -593,6 +593,10 @@ export const taskBlocked = z.object({
   armed: z.boolean().optional(),
 });
 export type TaskBlocked = z.infer<typeof taskBlocked>;
+// AC-WAR44: the reason of a click that pushes or opens a PR, about a missing base branch. Only this preflight reason names a part. It does
+// not stop the work that needs no base branch.
+export const clickReason = (b: TaskBlocked | null | undefined): b is TaskBlocked & { part: number } =>
+  b?.kind === "preflight" && b.part !== undefined;
 
 // An exit of a reason (part-session.md section 9.4). route: "<METHOD> <path>" of src/server/tasks/routes.ts, or a new route of section
 // 9.3.6. option: the resume option or input field of the exit. planned: the package that adds the route or the option. app: the driver

@@ -44,6 +44,7 @@ import {
   CI_LINES_MAX,
   type CiLook,
   type CommandKind,
+  clickReason,
   DEFAULT_TEST_GLOBS,
   EXCERPT_CUT,
   FAILURE_TAIL,
@@ -194,7 +195,7 @@ import {
 } from "./plan-changes";
 import { moveSpecPr } from "./pr";
 import { startPrTexts } from "./pr-text";
-import { ENDED_PR, type PreflightDeps, pickRefusal, preflight } from "./preflight";
+import { ENDED_PR, goneReason, type PreflightDeps, pickRefusal, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { buildRecord } from "./record";
 import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, REPO_ASK_ENDED, rowsRefuse } from "./repo-ask";
@@ -301,6 +302,7 @@ import {
   WAITING,
   WORK_COMMIT,
   WORKING,
+  waitingOf,
   waitingPart,
   wayOff,
   workCommit,
@@ -331,6 +333,7 @@ import {
   lowerMerge,
   markerLeft,
   mergeInto,
+  ontoFrom,
   pointerFor,
   pointerText,
   resetToPre,
@@ -4807,6 +4810,13 @@ export function createLoop(opts: LoopOptions) {
     if (cur && (cur.state === "implementing" || cur.state === "ready")) setBlocked(db, { task: id, version: cur.version }, b, now());
   };
 
+  // AC-WAR44: the work on a built part cleared the reason of a PR click, and the reason comes back after that work.
+  const giveBack = (db: Database, id: number, b: TaskBlocked | null) => {
+    if (clickReason(b) && free(db, id) && !stopping.has(id) && !partEnded(db, id, b.part)) setReason(db, id, b);
+  };
+  const clickFree = (db: Database, t: TaskRow, part: PartRow) =>
+    clickReason(blockedOf(t)) && BUILT_PARTS.has(part.state) && !waitingOf(db, t.id);
+
   // AC-PRG102.
   const rewroteText = (r: UpdateRepo, branch: string, lost: number, folder?: string) =>
     `somebody rewrote ${branch} of ${repoName(r)}. It lost ${plural(lost, "commit")} that this task has. Open the folder ${folder} and choose which commits stay.`;
@@ -4914,15 +4924,22 @@ export function createLoop(opts: LoopOptions) {
     if (!t || b?.kind !== "preflight" || !b.base) return;
     const { taskRepo, branch } = b.base;
     const row = taskRepos(db, t).find((r) => r.id === taskRepo);
+    const project = row?.project ?? t.project;
+    const repo = row?.repo ?? t.repo;
+    let found: Map<string, string>;
     try {
-      const remote = await review.taskRemote(row?.project ?? t.project, row?.repo ?? t.repo);
-      if (!(await remoteBranches(dataDir, remote, branch)).has(branch)) return;
+      const remote = await review.taskRemote(project, repo);
+      found = await remoteBranches(dataDir, remote, [branch, ...sentBranches(db, id, { project, repo }, row?.role === "main")]);
     } catch (e) {
       log(`Task ${id}: cannot read ${branch}: ${noUrl((e as Error).message)}`);
       return;
     }
     const cur = taskRow(db, id);
-    if (!closing && !drivers.has(id) && cur?.state === t.state && cur.blocked_json === t.blocked_json) goOnReason(db, cur, b, true);
+    if (closing || drivers.has(id) || cur?.state !== t.state || cur.blocked_json !== t.blocked_json) return;
+    if (found.has(branch)) return goOnReason(db, cur, b, true);
+    // AC-WAR45: the PR that held the base can have ended.
+    const next = row && { ...goneReason(db, id, row, `${project}/${repo}`, branch, found), part: b.part };
+    if (next && next.text !== b.text) setBlocked(db, { task: id, version: cur.version }, next, now());
   }
 
   // The end of a part lets the next part start.
@@ -5227,6 +5244,7 @@ export function createLoop(opts: LoopOptions) {
       }
       leave(active, id, partId);
       mine = false;
+      giveBack(db, id, (c.follow === null ? null : stepDetailOf(db, c.follow).instruct?.blockedBefore) ?? before);
       if (taskRow(db, id)?.state === "implementing" && free(db, id) && !stopping.has(id)) {
         // The driver becomes a build driver, so Stop sends STOP as for a build.
         modes.delete(id);
@@ -5412,10 +5430,12 @@ export function createLoop(opts: LoopOptions) {
           // merge commit of the base itself is no edit of this task (AC-PRG205).
           const wt = ctx.trees.find((x) => x.row.id === r.row.id)?.wt as Worktree;
           const joins = !!(await wtGit(wt, ["rev-list", "--merges", "--max-count=1", "HEAD", `^${r.baseCommit}`, `^${head}`])).trim();
-          if (joins && r.picked && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head)))
+          if (joins && r.picked && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head))) {
+            const { from } = await ontoFrom(dataDir, id, r, part.branch);
             throw new UpdateAbort(
-              `the branch has a merge commit, and it starts from the old base branch. Run git rebase --rebase-merges --onto ${head.slice(0, 12)} ${r.baseCommit.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
+              `the branch has a merge commit, and it starts from the old base branch. Run git rebase --onto ${head.slice(0, 12)} ${from.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
             );
+          }
           // no-main-pr.md rule 10: a branch without a commit goes to the new base commit. A merge commit would look like a change.
           const at = pre.find((h) => h.taskRepo === r.row.id)?.head;
           const same = at === r.baseCommit && (await holds(wt, r.baseCommit, head));
@@ -5988,7 +6008,8 @@ export function createLoop(opts: LoopOptions) {
     if (!taskCommands(db, id).some((x) => x.kind === "setup")) return conflict(db, id, "This task has no setup command.");
     // spec.md section 6.25.5: a part with a waiting reason or on hold acts on that reason first.
     if (part.blocked_json !== null) return conflict(db, id, SETUP_WAITS);
-    const b = blockedOf(t);
+    const click = clickFree(db, t, part) ? blockedOf(t) : null;
+    const b = click ? null : blockedOf(t);
     const of = partOf(db, b);
     const row = b?.step == null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null);
     const missing =
@@ -6006,8 +6027,9 @@ export function createLoop(opts: LoopOptions) {
     if (admin) dropSetupMark({ admin } as Worktree);
     if (b) goOnReason(db, t, b, true, missing && row ? () => patchStep(db, row.id, { rerun: true }) : undefined);
     else {
-      bump(db, id, t.version);
-      goOn(db, id, partId, false);
+      if (click) setBlocked(db, { task: id, version: t.version }, null, now());
+      else bump(db, id, t.version);
+      goOn(db, id, partId, false, click);
       changed(id);
     }
     return { status: 202, task: dto(db, id) };
@@ -6027,12 +6049,14 @@ export function createLoop(opts: LoopOptions) {
     const inside = inLower(db, t, part);
     if (inside) return conflict(db, id, inside);
     if (!taskCommands(db, id).some((x) => CHECK_KINDS.includes(x.kind))) return conflict(db, id, NO_CHECK_COMMAND);
-    if (part.blocked_json !== null || blockedOf(t)) return conflict(db, id, SETUP_WAITS);
+    const click = clickFree(db, t, part) ? blockedOf(t) : null;
+    if (part.blocked_json !== null || (blockedOf(t) && !click)) return conflict(db, id, SETUP_WAITS);
     db.transaction(() => {
-      bump(db, id, t.version);
+      if (click) setBlocked(db, { task: id, version: t.version }, null, now());
+      else bump(db, id, t.version);
       patchStep(db, gate.id, { rerun: true });
     })();
-    goOn(db, id, partId, false);
+    goOn(db, id, partId, false, click);
     changed(id);
     return { status: 202, task: dto(db, id) };
   }
@@ -6107,7 +6131,9 @@ export function createLoop(opts: LoopOptions) {
       if (step && (isFollow(step) || isRepair(step)) && step.state !== "ok") runAgain(db, id, step);
       return free(db, id);
     })();
-    if (go) goOn(db, id, partOf(db, b), reset, b);
+    // The part of a PR click has no work of its own. A task with one PR has nothing else to build then.
+    if (go && !clickReason(b)) goOn(db, id, partOf(db, b), reset, b);
+    else if (go && partsPlan(t)) goOn(db, id, null, reset);
     changed(id);
   }
 
@@ -6118,6 +6144,7 @@ export function createLoop(opts: LoopOptions) {
   // on the reason update (part-session.md section 9.4) start it. from: the row keeps it before the driver runs, so "Try again" knows it also
   // after an app end.
   function beginUpdate(db: Database, id: number, partId: number, version: number, from: UpdateFrom) {
+    const before = blockedOf(taskRow(db, id) as TaskRow);
     const row = db.transaction(() => {
       const n = (db.query(Q.sends).get({ task: id, kind: "update" }) as { n: number }).n + 1;
       const r = insertStep(db, { task: id, part: partId, kind: "update", item: `U${n}`, state: "running" }, now());
@@ -6125,7 +6152,7 @@ export function createLoop(opts: LoopOptions) {
       setBlocked(db, { task: id, version }, null, now());
       return r;
     })();
-    start(db, id, () => driveUpdate(db, id, partId, row), "update");
+    start(db, id, () => driveUpdate(db, id, partId, row).then(() => giveBack(db, id, before)), "update");
     changed(id);
   }
 
@@ -6993,10 +7020,11 @@ export function createLoop(opts: LoopOptions) {
     fixPoints(db: Database, id: number, partId: number, input: { version: number; points?: number[] }): TaskResult {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
-      if (t.state !== "implementing" || t.blocked_json !== null) return conflict(db, id, TASK_STATE_TEXT[t.state]);
+      const part = parts(db, id).find((p) => p.id === partId);
+      const click = part && clickFree(db, t, part) ? blockedOf(t) : null;
+      if (t.state !== "implementing" || (t.blocked_json !== null && !click)) return conflict(db, id, TASK_STATE_TEXT[t.state]);
       if (drivers.has(id)) return conflict(db, id, BUSY);
-      if (parts(db, id).find((p) => p.id === partId)?.state !== "self_reviewed")
-        return conflict(db, id, "This part does not wait for its PR.");
+      if (part?.state !== "self_reviewed") return conflict(db, id, "This part does not wait for its PR.");
       const open = new Set(openPoints(db, partId).map((p) => p.id));
       if (!open.size) return conflict(db, id, NO_POINTS);
       const bad = input.points?.find((p) => !open.has(p));
@@ -7004,7 +7032,8 @@ export function createLoop(opts: LoopOptions) {
       const attempt = (db.query(Q.attempt).get({ part: partId, kind: "fix", item: "points" }) as { n: number }).n;
       const row = insertStep(db, { task: id, part: partId, kind: "fix", item: "points", attempt, state: "waiting" }, now());
       if (input.points) patchStep(db, row, { findings: [...new Set(input.points)] });
-      goPart(db, id, partId);
+      if (click) setBlocked(db, { task: id, version: t.version }, null, now());
+      goPart(db, id, partId, click);
       changed(id);
       return { status: 202, task: dto(db, id) };
     },

@@ -33,6 +33,7 @@ import {
   linksInPlace,
   linksOn,
   matchEol,
+  mergeBase,
   noneChanges,
   type RepoTree,
   refusePaused,
@@ -112,6 +113,23 @@ const refHead = (dataDir: string, cache: string, ref: string) =>
   );
 // The base head of the last fetch, or "".
 export const fetchedBase = (dataDir: string, task: number, r: UpdateRepo) => refHead(dataDir, repoCache(dataDir, r), baseRef(task, r));
+
+// AC-WAR46: where a rebase by hand onto the new base starts: the newest commit of the branch that a fetched base of the repository holds.
+// The branch can hold a newer commit of the old base than the base commit, after a merge by hand. merges: a merge commit follows it, and
+// git-rebase(1) drops the edits in it.
+export async function ontoFrom(dataDir: string, task: number, r: UpdateRepo, branch: string) {
+  const cache = repoCache(dataDir, r);
+  const at = `refs/heads/${branch}`;
+  const list = (args: string[]) =>
+    cacheGit(dataDir, cache, args).then(
+      (x) => x.split("\n").filter(Boolean),
+      () => [],
+    );
+  const bases = await list(["for-each-ref", "--format=%(refname)", `refs/rl/task/${task}/update/${r.row.id}-*`]);
+  const from = (await mergeBase(dataDir, cache, at, r.baseCommit, ...bases)) ?? r.baseCommit;
+  const merges = (await list(["rev-list", "--merges", "--max-count=1", at, `^${from}`])).length > 0;
+  return { head: await fetchedBase(dataDir, task, r), from, merges };
+}
 
 // spec.md section 6.18.5, Base check. heads: the branches of the server (`git ls-remote --heads`), with the picked base and the task branch.
 // A base head that differs from base_commit is fetched into its ref (baseRef). The base moved when that head is no ancestor of the task

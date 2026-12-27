@@ -41,6 +41,7 @@ import {
   CHECK_STOPS,
   type CiCause,
   type CiCaused,
+  clickReason,
   type FoundItem,
   GRANT_BASE,
   GRANT_BASE_HERE,
@@ -322,10 +323,11 @@ export function withSetup(
   if (v.running || t.working || (t.state !== "implementing" && t.state !== "ready")) return v;
   const add: Action[] = [];
   const own = part && !part.adopted && !part.blocked && part.kind !== "spec" && !inLower(part) ? part : null;
-  if (t.canChecks && !t.blocked && own && BUILT.has(own.state)) add.push({ kind: "rerun", label: "Run the checks again", part: own.id });
+  const reason = clickReason(t.blocked) ? null : t.blocked;
+  if (t.canChecks && !reason && own && BUILT.has(own.state)) add.push({ kind: "rerun", label: "Run the checks again", part: own.id });
   let detail = v.detail;
   if (t.canSetup && own && HAS_WORKTREE.has(own.state)) {
-    const b = t.blocked;
+    const b = BUILT.has(own.state) ? reason : t.blocked;
     const row = b ? t.steps.find((s) => s.id === b.step) : undefined;
     const mine = blockedPart(t) === own.id;
     const missing = b && mine && row?.kind === "check" && CHECK_STOP_KEYS.has(reasonKey(b)) ? setupMissing(row.detail.commands) : null;
@@ -380,7 +382,7 @@ export function redBuilds(t: RedTask, part: TaskPartDto): { list: RedBuild[]; co
     const named = namedBuilds(b);
     count += Math.max(b.counts.failed, named.length);
     // Until the sync reads the new PR head, the build is of an older commit than the pushed one.
-    const askable = !part.adopted && !inLower(part) && !t.blocked && r.head === r.pushed && r.pushed === b.head;
+    const askable = !part.adopted && !inLower(part) && (!t.blocked || clickReason(t.blocked)) && r.head === r.pushed && r.pushed === b.head;
     const repo = prs.length > 1 ? `${prName(r)} ` : "";
     if (!named.length) {
       const last = ci[0]?.build;
@@ -738,7 +740,7 @@ function theirText(t: TaskDto, p: TaskPartDto): string {
 }
 // The list of the commits, and the button in More when no wait gave it the main place. The server refuses the click while a reason waits.
 function withTheirs(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView {
-  if (!part || inLower(part) || v.running || t.blocked || part.blocked) return v;
+  if (!part || inLower(part) || v.running || (t.blocked && !clickReason(t.blocked)) || part.blocked) return v;
   if (t.state !== "implementing" && t.state !== "ready") return v;
   const list = partBases(t, part);
   const text = theirText(t, part);
@@ -955,7 +957,7 @@ export function tellBox(t: TaskDto, part = currentPart(t)): TellBox {
   // spec.md section 6.25.5: no box while the reason of a part waits behind the first one.
   if ((t.state !== "implementing" && t.state !== "ready") || t.queued > 0) return "none";
   const b = t.blocked;
-  if (b && !BOX_REASONS.has(b.kind)) return "none";
+  if (b && !BOX_REASONS.has(b.kind) && !clickReason(b)) return "none";
   // A held part goes on by Continue only. The app never changes the branch of a tracked PR.
   if (!part || !HAS_WORKTREE.has(part.state) || part.blocked || part.adopted || inLower(part)) return "none";
   if (part.instructRun) return part.instructRun;
@@ -993,7 +995,7 @@ export function gitNote(
     kind: "refused",
     text: `${runner} does not run git. Update from ${base} cannot start now. ${why}`,
   });
-  if (t.blocked && (t.blocked.kind !== "update" || getStopped(t))) return no(t.blocked.text);
+  if (t.blocked && !clickReason(t.blocked) && (t.blocked.kind !== "update" || getStopped(t))) return no(t.blocked.text);
   if (box !== "open") return no(`${runner} or the checks are working.`);
   if (!BUILT_PARTS.has(part.state)) return no("This part is not built yet.");
   return moved.length ? { kind: "offer", base } : { kind: "current", branch: part.branch, base };
@@ -2246,7 +2248,10 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
     };
     // The groups show with their own buttons, so each choice moves the main button.
     const sorted =
-      !part.blocked && !t.blocked && !v.running && (!v.primary || ACTS_ON_GROUPS.has(v.primary.kind) || v.second?.kind === "send-comments");
+      !part.blocked &&
+      (!t.blocked || clickReason(t.blocked)) &&
+      !v.running &&
+      (!v.primary || ACTS_ON_GROUPS.has(v.primary.kind) || v.second?.kind === "send-comments");
     // The line of a running sort names its comments.
     const fresh = unsorted(cs);
     const n = fresh.reduce((sum, c) => sum + c.fresh.length, 0);
@@ -3446,6 +3451,8 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     parts: [p],
     bases: p.bases,
     prs: t.prs.filter((r) => r.part === p.id),
+    // AC-WAR44: the reason of a PR click of another part does not stop this part.
+    blocked: clickReason(t.blocked) && t.blocked.part !== p.id ? null : t.blocked,
   };
   // codeParts leaves out the spec part, so the view of the spec part names it as its part.
   const own = { ...o, name, others: t.working && !narrow.working, skip: skipOf(t, p)[0], ...(p.kind === "spec" && { part: p }) };

@@ -18,7 +18,7 @@ import { useFocusBack } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 import type { MetaDto, PartCommentsDto, TaskDto, TaskPartDto, TaskPrDto } from "../../shared/dto";
 import { taskUrl } from "../../shared/links";
-import { type TaskDoc, taskProfileId } from "../../shared/task";
+import { clickReason, type TaskDoc, taskProfileId } from "../../shared/task";
 import type { Layer } from "../keys";
 import { formatRoute, listRoute, type PrRef } from "../lib/route";
 import { BuildLine, webLink } from "../pr/Header";
@@ -627,7 +627,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       return partAction(kind, target);
     // The actions that send at once, such as Continue, its options, Hold, and Push (model.ts sendOf).
     // A red check reason has its own "Run the checks again", which sends no part (task-commands.md section 3.5).
-    const direct = sendOf(kind, kind === "rerun" && t.blocked ? null : (target?.id ?? null));
+    const direct = sendOf(kind, kind === "rerun" && t.blocked && !clickReason(t.blocked) ? null : (target?.id ?? null));
     if (direct?.kind === "close") {
       const c = closeConfirm(t, { runner, forge: meta.forge.name });
       const go = () => send(direct, closed);

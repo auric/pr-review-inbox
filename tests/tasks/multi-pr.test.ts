@@ -1004,7 +1004,11 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         return [v.primary, ...v.more].map((a) => a?.kind);
       };
       expect(shown()).not.toContain("pick-base");
-      expect(s.blocked()?.text).toBe(`Needs you: develop no longer exists in PROJ/app. ${text("try")}`);
+      const reason = `Needs you: develop no longer exists in PROJ/app. ${text("try")}`;
+      expect(s.blocked()?.text).toBe(reason);
+      // AC-WAR45: the base check asks for the reason again and knows that branch too.
+      await s.loop.checkBases(s.db, s.task);
+      expect([s.blocked()?.text, shown().includes("pick-base")]).toEqual([reason, false]);
       const sent = await g(s.m.app, "rev-parse", REF);
       await g(s.m.app, "update-ref", "-d", REF);
       expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);

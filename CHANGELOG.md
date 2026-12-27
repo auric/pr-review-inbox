@@ -47,7 +47,7 @@
 - Esc closes the run log also right after it opens. Before, Esc could close the talk behind the log, and the log stayed open.
 - Build a Jira task: in a task with sub-tasks, Claude can now ask for another repository in each sub-task, also after an earlier sub-task merged. Each sub-task starts from the newest commit of that repository.
 - Build a Jira task: after "Pick a base branch", each part asks for its own update before its pull request. A merged part no longer stops the pick.
-- Build a Jira task: when the base branch is gone, the start of a later part and the click to open the PR now offer "Pick a base branch" or say how to go on. An update names the missing branch instead of a git error.
+- Build a Jira task: when the base branch is gone, the start of a later part and the click to open the PR now offer "Pick a base branch" or say how to go on. An update names the missing branch instead of a git error. A missing base branch stops only the pull requests that need it.
 - Build a Jira task: Claude can now ask for another repository while the pull request is open. This works from your message, from a run on the comments, and from a build fix. After "Add the repository", the run starts again, and the new repository gets its own pull request button.
 - Build a Jira task: Claude can change files and then ask a question or ask to run a command. The app now checks and commits these files also when the next run changes nothing more. Before, they stayed in the folder of the task.
 - Build a Jira task: when the pull request merged or was declined before your answer, your answer starts no new run. The page tells you when changes of Claude are not committed and where to find them.

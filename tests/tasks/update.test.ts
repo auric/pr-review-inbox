@@ -1116,7 +1116,7 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
       const head = await headOf(w);
       s.db.query("UPDATE task_part SET head = $head").run({ head });
       expect((await update(s)).status).toBe(202);
-      const go = `--rebase-merges --onto ${s.base.slice(0, 12)} ${old.slice(0, 12)}`;
+      const go = `--onto ${s.base.slice(0, 12)} ${old.slice(0, 12)}`;
       expect(s.blocked()?.text).toContain(`Run git rebase ${go} in the folder ${w.repo}, and make the edits of each merge commit again.`);
       expect(await headOf(w)).toBe(head);
       await wtGit(w, [...ids, "rebase", "-q", ...go.split(" ")]);
@@ -1128,7 +1128,7 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
       await s.loop.idle(s.task);
       expect((await update(s)).status).toBe(202);
       expect([s.blocked(), s.t().base_commit, existsSync(join(w.repo, "develop.txt"))]).toEqual([null, s.base, false]);
-      expect((await wtGit(w, ["rev-list", "--count", "--merges", `${s.base}..HEAD`])).trim()).toBe("1");
+      expect((await wtGit(w, ["rev-list", "--count", "--merges", `${s.base}..HEAD`])).trim()).toBe("0");
     },
     SLOW,
   );
