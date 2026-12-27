@@ -17,17 +17,19 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { cachePath, gitSetup } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
+import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { partDiff } from "../../src/server/tasks/pr";
 import { resolveTaskRepos, type TaskRepoRow, taskRepos } from "../../src/server/tasks/repos";
 import { advancePart, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { type PartState, specResult } from "../../src/shared/task";
-import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
+import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { point, review, until } from "./loop-fixture";
-import { depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
+import { bareRepo, depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
+import { implement, remoteCommit } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/schedule", "tasks/tasks", "tasks/repos", "tasks/worktree"])
   console.log(`start-commits.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -66,12 +68,16 @@ afterEach(async () => {
 });
 
 // A task K-10 in PROJ/app with the submodule lib and its nested submodule lib/deep. Part 1 (K-11) is started in the state one. Parts 2 and
-// 3 (K-12, K-13) are planned from main. seq: the runs of the fake CLI, over the default ones.
+// 3 (K-12, K-13) are planned from main. seq: the runs of the fake CLI, over the default ones. PROJ/tools is on the server, and joinTools
+// adds it to the task.
 async function setup(one: PartState, o: MultiOptions & { seq?: FakeScenario["seq"] } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-pin-")));
   dirs.push(root);
   const fake = startFakeBitbucket();
   const m = await multiRepo(root, fake, o);
+  const tools = await bareRepo(root, "tools", { "tool.c": "int tool;\n" });
+  m.remotes.tools = tools.remote;
+  repoWrites(fake, "PROJ", "tools", { remote: tools });
   const runner = fakeRunner(root);
   runner.write({
     fixture: claudeStream(root, "pin", "claude-synthetic/review-flat.jsonl"),
@@ -213,6 +219,14 @@ async function setup(one: PartState, o: MultiOptions & { seq?: FakeScenario["seq
     (await git([`--git-dir=${cachePath(dataDir, { project: "PROJ", repo, id })}`, "ls-tree", commit, path], { env })).split(/\s/)[2];
   return {
     m,
+    tools,
+    joinTools: () =>
+      db
+        .query(
+          `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, base_commit, proposal, created_at)
+          VALUES ($id, 'added', 'PROJ', 'tools', 0, 'edit', 'main', $base, 'added', 1)`,
+        )
+        .run({ id, base: tools.base }),
     db,
     id,
     base,
@@ -236,6 +250,9 @@ async function setup(one: PartState, o: MultiOptions & { seq?: FakeScenario["seq
     wait: (p: number) => taskDto(db, t()).parts.find((x) => x.id === p)?.wait ?? null,
     runs: () =>
       readRecords<{ argv: string[] }>(join(root, "calls.jsonl")).filter((c) => Array.isArray(c.argv) && c.argv.includes("-p")).length,
+    // The text of one context file in each run.
+    contexts: (name: string) =>
+      readRecords<{ context?: Record<string, string> }>(join(root, "calls.jsonl")).flatMap((c) => c.context?.[name] ?? []),
     // Part 3 from main, as part 2.
     third: () =>
       db
@@ -508,6 +525,206 @@ test(
     expect(s.loop().resume(s.db, s.id, { version: s.t().version }).status).toBeLessThan(300);
     await s.loop().idle(s.id);
     await built(s, s.parts[1], to);
+  },
+  SLOW,
+);
+
+// ---------- An added repository in each part (add-repo.md WAR-6) ----------
+
+type Build = NonNullable<NonNullable<FakeScenario["seq"]>[string]>[number];
+const ALL = { path: "*", ids: ["*"] };
+const file = (n: string) => ({ path: `repo/src/${n}.ts`, text: `export const ${n} = 1;\n` });
+const toolFile = (n: string) => ({ path: `repos/PROJ/tools/${n}.c`, text: `int ${n};\n` });
+// Each build changes PROJ/app, and PROJ/tools too when both is true.
+const makes = (n: string, both = true): Build => ({
+  writes: [file(n), ...(both ? [toolFile(n)] : [])],
+  ticks: ALL,
+  implement: implement(),
+});
+const asks = (n: string): Build => ({
+  writes: [file(n)],
+  implement: implement({ done: false, needsRepo: { repo: "PROJ/tools", why: "The tool lives there." } }),
+});
+const TWO = "feature/K-12-two";
+const toolsRow = (s: S) => taskRepos(s.db, s.t()).find((r) => r.role === "added") as TaskRepoRow;
+const toolsPr = (s: S, p: number) =>
+  s.db
+    .query("SELECT base_commit AS base, head, files, lines FROM task_pr WHERE part = $p AND task_repo = $r")
+    .get({ p, r: toolsRow(s).id }) as {
+    base: string;
+    head: string;
+    files: number;
+    lines: number;
+  } | null;
+const startIn = (s: S, p: number) =>
+  (s.db.query("SELECT base_commit AS c FROM task_part_start WHERE part = $p").get({ p }) as { c: string } | null)?.c ?? null;
+const toolsGit = async (s: S, ...args: string[]) =>
+  (
+    await git([`--git-dir=${cachePath(s.dataDir, { project: "PROJ", repo: "tools", id: s.id })}`, ...args], {
+      env: gitSetup(s.dataDir).env,
+    })
+  ).trim();
+const moveTools = (s: S, n: string) => remoteCommit(s.tools, "main", { [`${n}.h`]: `int ${n};\n` });
+const blockedOf = (s: S) => JSON.parse(s.t().blocked_json ?? "null");
+const addTools = (s: S) =>
+  s.loop().repoAsk(s.db, s.id, { version: s.t().version, step: blockedOf(s)?.step, choice: "add", project: "PROJ", repo: "tools" });
+
+test(
+  "AC-WAR21: a later part asks after an earlier part merged; it starts at the newest base head, and the merged part stays as it was",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [asks("two"), makes("two")] } });
+    const one = s.db.query("SELECT * FROM task_part WHERE id = $id").get({ id: s.parts[0] });
+    // The branch of the merged part is no branch that the add makes.
+    await s.tools.g(["update-ref", "refs/heads/feature/K-11-one", s.tools.base]);
+    const newest = await moveTools(s, "merged");
+    await s.build();
+    expect(blockedOf(s)).toMatchObject({ kind: "repo", text: "Needs you: Claude needs another repository: PROJ/tools." });
+    expect((await addTools(s)).status).toBe(202);
+    await s.loop().idle(s.id);
+    expect([s.t().blocked_json, s.part(s.parts[1]).state]).toEqual([null, "self_reviewed"]);
+    expect([toolsRow(s).base_commit, startIn(s, s.parts[1]), toolsPr(s, s.parts[1])]).toEqual([
+      newest,
+      newest,
+      expect.objectContaining({ base: newest, files: 1, lines: 1 }),
+    ]);
+    expect(await toolsGit(s, "rev-parse", `refs/heads/${TWO}^`)).toBe(newest);
+    expect(s.db.query("SELECT * FROM task_part WHERE id = $id").get({ id: s.parts[0] })).toEqual(one);
+    expect([toolsPr(s, s.parts[0]), startIn(s, s.parts[0])]).toEqual([null, null]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR22: two parts change the added repository from their own start commits; an update and Start again of one leave the diff of the other",
+  async () => {
+    const s = await setup("self_reviewed", {
+      seq: {
+        "implement:build": [makes("two"), makes("two", false)],
+        "implement:instruct": [{ writes: [toolFile("one")] }, { writes: [toolFile("more")] }],
+      },
+    });
+    s.joinTools();
+    const [one, two] = s.parts;
+    const newest = await moveTools(s, "second");
+    // Part 1 started before the repository joined, so it takes the commit of the add. Part 2 starts at the newest head, and does not wait.
+    await s.build();
+    await say(s, one, "Change the tool.");
+    expect([s.t().blocked_json, s.part(two).state, s.wait(two)]).toEqual([null, "self_reviewed", null]);
+    expect([startIn(s, one), startIn(s, two), toolsRow(s).base_commit]).toEqual([s.tools.base, newest, s.tools.base]);
+    const before = toolsPr(s, one);
+    expect(before).toMatchObject({ base: s.tools.base, files: 1, lines: 1 });
+    expect(toolsPr(s, two)).toMatchObject({ base: newest, files: 1, lines: 1 });
+
+    const third = await moveTools(s, "third");
+    await update(s, two);
+    expect(toolsPr(s, two)).toMatchObject({ base: third, files: 1, lines: 1 });
+    expect(await toolsGit(s, "rev-parse", `refs/heads/${TWO}^`)).toBe(third);
+    expect(toolsPr(s, one)).toEqual(before);
+    await say(s, one, "Change it again.");
+    expect(toolsPr(s, one)).toMatchObject({ base: s.tools.base, files: 2, lines: 2 });
+
+    // The update moved the start of part 2, and Start again drops the row that held it.
+    expect(await s.loop().restart(s.db, s.id, two, { version: s.t().version })).toMatchObject({ status: 200 });
+    await s.loop().idle(s.id);
+    expect([s.t().blocked_json, s.part(two).state, startIn(s, two), toolsPr(s, two)]).toEqual([null, "self_reviewed", third, null]);
+    expect(await toolsGit(s, "rev-parse", `refs/heads/${TWO}`)).toBe(third);
+  },
+  2 * SLOW,
+);
+
+test(
+  "AC-WAR23: a part that changes nothing in the added repository gets no PR row there, also when the shared row has an older commit",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two", false)] } });
+    s.joinTools();
+    const newest = await moveTools(s, "second");
+    await s.build();
+    expect([s.t().blocked_json, s.part(s.parts[1]).state]).toEqual([null, "self_reviewed"]);
+    expect([toolsRow(s).base_commit, startIn(s, s.parts[1]), toolsPr(s, s.parts[1])]).toEqual([s.tools.base, newest, null]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR24: a failed fetch starts nothing, and a base branch that is gone gets its pick; the part then starts at the picked branch",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two")] } });
+    s.joinTools();
+    const two = s.parts[1];
+    const url = s.m.remotes.tools as string;
+    s.m.remotes.tools = `${url}.gone`;
+    await s.build();
+    expect([blockedOf(s)?.kind, s.part(two).state, startIn(s, two), s.runs()]).toEqual(["preflight", "planned", null, 0]);
+    expect(blockedOf(s).text).toStartWith("Needs you: Cannot read the branches of PROJ/tools.");
+    s.m.remotes.tools = url;
+    await s.tools.g(["update-ref", "refs/heads/next", s.tools.base]);
+    const next = await remoteCommit(s.tools, "next", { "next.h": "int next;\n" });
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(s.loop().resume(s.db, s.id, { version: s.t().version }).status).toBe(200);
+    await s.loop().idle(s.id);
+    expect([blockedOf(s)?.base, s.part(two).state, s.runs()]).toEqual([{ taskRepo: toolsRow(s).id, branch: "main" }, "planned", 0]);
+    expect((await s.loop().base(s.db, s.id, { version: s.t().version, taskRepo: toolsRow(s).id, branch: "next" })).status).toBe(200);
+    await s.loop().idle(s.id);
+    expect([s.t().blocked_json, s.part(two).state, toolsPr(s, two)?.base]).toEqual([null, "self_reviewed", next]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR25: Continue on a branch of the added repository takes its fork point from the newest base head, and no part waits for it",
+  async () => {
+    const s = await setup("pr_open", { seq: { "implement:build": [makes("two")] } });
+    s.joinTools();
+    const newest = await moveTools(s, "second");
+    s.db.query("UPDATE task_subtask SET found_json = $f WHERE key = 'K-12'").run({
+      f: JSON.stringify([{ kind: "branch", name: TWO, ref: null, head: null, subjects: ["Old work"], stat: "", error: null }]),
+    });
+    await s.tools.g(["update-ref", `refs/heads/${TWO}`, newest]);
+    const mine = await remoteCommit(s.tools, TWO, { "mine.c": "int mine;\n" });
+    await s.build();
+    expect([s.t().blocked_json, s.part(s.parts[1]).state, s.wait(s.parts[1])]).toEqual([null, "self_reviewed", null]);
+    expect([toolsRow(s).base_commit, toolsPr(s, s.parts[1])]).toEqual([
+      s.tools.base,
+      expect.objectContaining({ base: newest, files: 2, lines: 2 }),
+    ]);
+    expect(await toolsGit(s, "rev-parse", `refs/heads/${TWO}^`)).toBe(mine);
+  },
+  SLOW,
+);
+
+test(
+  "AC-WAR26: the add checks the branch of each started part; the same request of a second part then needs one click and no second add",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [asks("two"), makes("two"), makes("three")] } });
+    s.third();
+    await s.build();
+    expect(blockedOf(s)?.kind).toBe("repo");
+    // Part 3 built at the same time, and its request waits in its row.
+    const three = s.parts[2];
+    const step = insertStep(s.db, { task: s.id, part: three, kind: "implement", item: "build", state: "ok" });
+    patchStep(s.db, step, { checked: true, repoAsk: { repo: "tools", why: "Too.", state: "open" } });
+    const wait = { kind: "repo", step, text: "Needs you: Claude needs another repository: tools." };
+    s.db
+      .query("UPDATE task_part SET state = 'implementing', base_commit = $base, blocked_json = $b WHERE id = $id")
+      .run({ id: three, base: s.base, b: JSON.stringify(wait) });
+    await s.tools.g(["update-ref", "refs/heads/feature/K-13-three", s.tools.base]);
+    expect(await addTools(s)).toMatchObject({
+      status: 409,
+      error: "PROJ/tools already has the branch feature/K-13-three. Rename or delete it on the server, or go on without PROJ/tools.",
+    });
+    await s.tools.g(["update-ref", "-d", "refs/heads/feature/K-13-three"]);
+    expect((await addTools(s)).status).toBe(202);
+    expect(blockedOf(s)).toEqual(wait);
+    expect(await addTools(s)).toMatchObject({ status: 202, task: { blocked: null, repoAsk: null } });
+    await s.loop().idle(s.id);
+    expect([s.t().blocked_json, s.part(s.parts[1]).state, s.part(three).state]).toEqual([null, "self_reviewed", "self_reviewed"]);
+    expect([toolsPr(s, s.parts[1])?.base, toolsPr(s, three)?.base]).toEqual([s.tools.base, s.tools.base]);
+    expect(s.db.query("SELECT COUNT(*) AS n FROM task_repo WHERE role = 'added'").get()).toEqual({ n: 1 });
+    // Each part reads its own branch only, also for the request of the other part.
+    const lines = s.contexts("step.md").filter((x) => x.includes("The user added PROJ/tools"));
+    const branches = lines.map((x) => [...x.matchAll(/The user added PROJ\/tools .* on the branch (\S+) from main\./g)].map((m) => m[1]));
+    expect(branches.every((b) => b.length === 1)).toBe(true);
+    expect([...new Set(branches.flat())].sort()).toEqual([TWO, "feature/K-13-three"].sort());
   },
   SLOW,
 );

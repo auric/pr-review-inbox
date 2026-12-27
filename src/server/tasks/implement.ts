@@ -91,7 +91,7 @@ import {
 } from "./gitstate";
 import { MARK } from "./machine";
 import { RECORD_FILE } from "./record";
-import { fullPath, reposFile, type TaskRepoRow, taskRepos } from "./repos";
+import { fullPath, partStart, reposFile, type TaskRepoRow, taskRepos } from "./repos";
 import type { StepShell } from "./shell";
 import { dropSessions, holdBlocked, type SessionHeads, saveSession, stopForRun, taskCommands, taskRow } from "./tasks";
 import {
@@ -1549,13 +1549,16 @@ const START = {
 // of a task share the task_repo row, and an update or a pointer move of another part changes it. So the row is the last resort only.
 // 1. task_pr.base_commit, when the part has commits there, or the worktree is still at that commit.
 // 2. A submodule: its gitlink in the recorded head of its parent. A commit that a crash left out of the rows still counts as a change.
-// 3. An added repository: the commit of its base branch that the part branch holds.
+// 3. An added repository: task_part_start of the part. A part of an older version has none, so it takes the commit of the base branch
+//    that the part branch holds. Nothing but an update moves the branch there, and an update writes task_pr.
 export async function startOf(db: Database, part: number, trees: readonly RepoTree[], t: RepoTree): Promise<string | null> {
   const recorded = (repo: number) => db.query(START.pr).get({ part, repo }) as { base_commit: string; head: string | null } | null;
   const { row, wt } = t;
   const pr = recorded(row.id);
   if (pr && (pr.head !== pr.base_commit || (wt && (await headOf(wt)) === pr.base_commit))) return pr.base_commit;
   const shared = row.base_commit ?? row.pinned;
+  const own = row.role === "added" ? (pr?.base_commit ?? partStart(db, part, row.id)) : null;
+  if (own) return own;
   if (row.role === "added")
     return shared && wt ? (await wtGit(wt, ["merge-base", shared, "HEAD"]).catch(() => "")).trim() || shared : shared;
   const up = trees.find((x) => x.row.id === row.parent);

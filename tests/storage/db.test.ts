@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 76;
+const LATEST = 77;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2501,6 +2501,24 @@ test("078_grant_clear.sql keeps a row with NULL settings", () => {
   db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/078_grant_clear.sql"), "utf8"));
   expect(db.query("SELECT settings_json AS s FROM task ORDER BY id").all()).toEqual([{ s: null }, { s: "{}" }]);
   db.close();
+});
+
+test("080_task_part_start.sql: a part has one start commit per repository, and a delete of the part or the repository clears it", () => {
+  const db = openDb(join(dir, "part-start.sqlite"));
+  try {
+    db.exec(`INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+      VALUES (1, 'P', 'r', 'K-1', 'T', 'implementing', 'main', 's/', 1, 1);
+      INSERT INTO task_part (id, task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+      VALUES (1, 1, 1, 'single', 'A', 'a', 'main', 'planned', 1, 1), (2, 1, 2, 'single', 'B', 'b', 'main', 'planned', 1, 1);
+      INSERT INTO task_repo (id, task, role, project, repo, depth, access, created_at)
+      VALUES (1, 1, 'added', 'P', 'x', 0, 'edit', 1), (2, 1, 'added', 'P', 'y', 0, 'edit', 1);
+      INSERT INTO task_part_start VALUES (1, 1, 'a1'), (1, 2, 'a2'), (2, 1, 'b1')`);
+    expect(() => db.exec("INSERT INTO task_part_start VALUES (1, 1, 'z')")).toThrow(/UNIQUE/);
+    db.exec("DELETE FROM task_part WHERE id = 2; DELETE FROM task_repo WHERE id = 2");
+    expect(db.query("SELECT * FROM task_part_start").all()).toEqual([{ part: 1, task_repo: 1, base_commit: "a1" }]);
+  } finally {
+    db.close();
+  }
 });
 
 test("079_merge_commit.sql: a merged PR has no stored commit after the upgrade, empty is a value, and a PR delete clears its row", () => {

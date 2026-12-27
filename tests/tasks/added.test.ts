@@ -10,13 +10,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
-import { treeCheck } from "../../src/server/tasks/implement";
+import { startOf, treeCheck } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { prTextOf } from "../../src/server/tasks/pr-text";
+import { partStart } from "../../src/server/tasks/repos";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { clearHooks, gitLinkOk, headOf, type Worktree } from "../../src/server/tasks/worktree";
+import { clearHooks, commitStep, gitLinkOk, headOf, type RepoTree, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
-import { addedTask, BRANCH, type Call, cleanup, KEY, remoteCommit, SLOW } from "./update-fixture";
+import { addedTask, BRANCH, type Call, cleanup, KEY, remoteCommit, SLOW, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/worktree", "tasks/implement", "tasks/loop", "tasks/repos", "tasks/pr", "tasks/pr-text", "review/workspace"])
   console.log(`added.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -199,6 +200,20 @@ describe("an added repository (spec.md section 6.16.5)", () => {
     },
     SLOW,
   );
+
+  test("the base of the PR row wins over the start of the part, also when an update dropped every commit of the part", async () => {
+    const s = await addedTask({ built: true });
+    const part = s.part().id;
+    const trees = await s.trees();
+    const lib = trees.find((x) => x.row.id === s.libRow) as RepoTree & { wt: Worktree };
+    const moved = await headOf(lib.wt);
+    expect([partStart(s.db, part, s.libRow), await startOf(s.db, part, trees, lib)]).toEqual([s.lib.base, s.lib.base]);
+    // The new base holds every commit of the part, so the update writes the same head and base.
+    s.db.query("UPDATE task_pr SET base_commit = $c, head = $c WHERE part = $p").run({ c: moved, p: part });
+    await write(lib.wt, { "hand.c": "int hand;\n" });
+    await commitStep(lib.wt, "By hand", WHO, ["hand.c"]);
+    expect(await startOf(s.db, part, trees, lib)).toBe(moved);
+  });
 
   test(
     "the update rebases the added repository onto its moved base, and its base commit moves",

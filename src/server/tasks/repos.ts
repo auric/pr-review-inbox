@@ -250,6 +250,9 @@ const Q = {
     VALUES ($task, 'added', $project, $repo, 0, 'edit', $base, $commit, 'added', $now)
     ON CONFLICT (task, project, repo) WHERE project IS NOT NULL DO UPDATE SET access = 'edit', base_branch = excluded.base_branch,
       base_commit = excluded.base_commit, proposal = 'added' WHERE role = 'added' AND proposal <> 'added'`,
+  start: "SELECT base_commit FROM task_part_start WHERE part = $part AND task_repo = $repo",
+  saveStart: `INSERT INTO task_part_start (part, task_repo, base_commit) VALUES ($part, $repo, $commit)
+    ON CONFLICT (part, task_repo) DO UPDATE SET base_commit = excluded.base_commit`,
 };
 
 type TaskRef = { id: number; project: string; repo: string; target_branch: string; base_commit: string | null; created_at: number };
@@ -314,6 +317,13 @@ export function setAccess(db: Database, id: number, access: RepoAccess, reason: 
   db.query(Q.access).run({ id, access, reason });
 }
 
+// add-repo.md WAR-6: the commit where the branch of this part starts in an added repository. Commits of the part have their base in
+// task_pr, which an update moves, so that base comes first (startOf in implement.ts).
+export const partStart = (db: Database, part: number, repo: number) =>
+  (db.query(Q.start).get({ part, repo }) as { base_commit: string } | null)?.base_commit ?? null;
+export const savePartStart = (db: Database, part: number, repo: number, commit: string) =>
+  db.query(Q.saveStart).run({ part, repo, commit });
+
 // Every row of the task, the proposals too, for the plan screen.
 export function repoDtos(db: Database, t: TaskRef): TaskRepoDto[] {
   const own = taskRepos(db, t);
@@ -354,8 +364,9 @@ export const refusedRepo = (db: Database, task: number, name: string) =>
 export const repoAskCount = (db: Database, task: number, part: number) => repoAsks(db, task).filter((r) => r.part === part).length;
 
 // add-repo.md section 5.5: the lines of the decided requests for step.md and answers.md. Claude trusts both files, so the reason of
-// Claude never goes in, and its name goes in only as a valid repository name.
-export function repoAskLines(db: Database, t: TaskRef): string[] {
+// Claude never goes in, and its name goes in only as a valid repository name. own: the branch of the part that reads the lines, because
+// each part has its own branch in an added repository. Absent: the branch of the part that asked.
+export function repoAskLines(db: Database, t: TaskRef, own?: string): string[] {
   const rows = taskRepos(db, t);
   const out = repoAsks(db, t.id).flatMap(({ branch, ask }): string[] => {
     if (ask.state === "added") {
@@ -367,7 +378,7 @@ export function repoAskLines(db: Database, t: TaskRef): string[] {
       const name = r && `${r.project}/${r.repo}`;
       return r
         ? [
-            `The user added ${name} to the task. Its folder is ./${ADDED_ROOT}/${name}, with access edit, on the branch ${branch} from ${r.base_branch}.`,
+            `The user added ${name} to the task. Its folder is ./${ADDED_ROOT}/${name}, with access edit, on the branch ${own ?? branch} from ${r.base_branch}.`,
           ]
         : [];
     }
@@ -796,7 +807,8 @@ export async function usesRow(dataDir: string, t: TaskRef, rows: readonly TaskRe
 
 // Reads the gitlinks of the main repository at head, maps and fetches each submodule, writes the task_repo rows, and returns the
 // folders of the task snapshot. The main cache already holds head. Nothing goes to a URL of another server. After the first approval
-// ("Add to plan") the rows stay, because a delete takes their task_pr rows with it, and an added repository keeps its base commit.
+// ("Add to plan") the rows stay, because a delete takes their task_pr rows with it, and an added repository keeps its base commit. The
+// snapshot has the new base head of an added repository, because the next part starts there (startPart in loop.ts).
 export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef, head: string): Promise<SnapshotRepo[]> {
   const now = deps.now ?? Date.now;
   const dataDir = longPath(deps.dataDir);
@@ -898,7 +910,7 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
   // spec.md section 6.16.5, Fetch: an added repository fetches its base branch into its own cache. Its base head is the start of the
   // task branch there.
   const approved = db.query(Q.approved).get({ task: t.id }) !== null;
-  const added: { id: number; full: string; cache: string; head: string }[] = [];
+  const added: { id: number; full: string; cache: string; head: string; base: string }[] = [];
   for (const r of db.query(Q.added).all({ task: t.id }) as TaskRepoRow[]) {
     if (!r.project || !r.repo || !r.base_branch) continue;
     const ref = `refs/rl/task/${t.id}/added/${r.id}`;
@@ -906,11 +918,11 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
     const cache = await fetchInto(deps.dataDir, r.project, r.repo, remote, [`+refs/heads/${r.base_branch}:${ref}`], deps.long);
     const at = (await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }).catch(() => "")).trim();
     if (!HASH.test(at)) throw new WorkspaceError(`${r.base_branch} has no commit in ${r.project}/${r.repo}.`);
-    added.push({ id: r.id, full: fullPath([], r), cache, head: (approved && r.base_commit) || at });
+    added.push({ id: r.id, full: fullPath([], r), cache, head: at, base: (approved && r.base_commit) || at });
   }
   db.transaction(() => {
     saveMainRepo(db, t, t.target_branch, head, now());
-    for (const a of added) db.query(Q.addedBase).run({ id: a.id, commit: a.head });
+    for (const a of added) db.query(Q.addedBase).run({ id: a.id, commit: a.base });
     if (!approved) db.query(Q.dropSubs).run({ task: t.id });
     const mainId = (db.query(Q.main).get({ task: t.id }) as { id: number }).id;
     const live = db.query(Q.live).get({ task: t.id }) !== null;

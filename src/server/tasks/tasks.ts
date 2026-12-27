@@ -2590,9 +2590,15 @@ export const taskFilesOf = (db: Database, dataDir: string, t: TaskRow, o: TaskFi
 
 // context/answers.md of a build step: the plan changes, the interview answers, the answered questions of the loop, and the answers of the
 // other tasks of the key (docs/plans/task-builder-v2.md section 7.5). The repository requests that the user decided come too.
-export function stepAnswers(db: Database, id: number): ContextFile | null {
+export function stepAnswers(db: Database, id: number, branch?: string): ContextFile | null {
   const t = taskRow(db, id);
-  return answersFile(answered(db, id), interviewOf(db, id), t && earlierOf(db, t), planChanges(db, id), t ? repoAskLines(db, t) : []);
+  return answersFile(
+    answered(db, id),
+    interviewOf(db, id),
+    t && earlierOf(db, t),
+    planChanges(db, id),
+    t ? repoAskLines(db, t, branch) : [],
+  );
 }
 const answered = (db: Database, id: number) =>
   (db.query(Q.questions).all({ id }) as FullQuestionRow[]).filter(

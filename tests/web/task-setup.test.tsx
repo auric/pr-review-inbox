@@ -63,11 +63,11 @@ const task = (o: Partial<TaskDto> = {}) =>
     ...o,
   });
 
-function html(o: Partial<TaskDto> = {}, client = new QueryClient()) {
+function html(o: Partial<TaskDto> = {}, client = new QueryClient(), at: model.TaskAt | null = null) {
   client.setQueryData(["task", 1], task(o));
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <TaskView id={1} meta={meta} at={null} onPr={() => {}} onSection={() => {}} />
+      <TaskView id={1} meta={meta} at={at} onPr={() => {}} onSection={() => {}} />
     </QueryClientProvider>,
   );
 }
@@ -109,6 +109,16 @@ describe("the answer to a repository request (add-repo.md section 5.3)", () => {
     const { client, done } = sent(4, refuse);
     await done;
     expect(html(asks, client)).not.toContain("cannot push");
+  });
+  test("the form names the branch of the sub-task that asked, also while the user looks at another one", () => {
+    const parts = [
+      { ...part, keys: ["ABC-11"], state: "implementing" as const },
+      { ...part, id: 8, ord: 2, keys: ["ABC-12"], branch: "feature/ABC-12-other", state: "self_reviewed" as const },
+    ];
+    const h = html({ ...asks, parts, subtasks: [] }, new QueryClient(), { part: 8, pr: 1, by: null });
+    const form = h.slice(h.indexOf("creates the branch"));
+    expect(form.slice(0, 300)).toContain("feature/ABC-12-trim");
+    expect(form.slice(0, 300)).not.toContain("feature/ABC-12-other");
   });
 });
 

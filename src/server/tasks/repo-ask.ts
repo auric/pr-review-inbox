@@ -48,13 +48,13 @@ export type AddDeps = {
   remote: (project: string, repo: string) => Promise<BranchRemote>;
   now: () => number;
 };
-// base: the pick of the user. last: the last base pick for the repository. branch: the branch of the part. An abort of signal ends the
-// checks at once.
+// base: the pick of the user. last: the last base pick for the repository. branches: the branch of each started part, because each one gets
+// a worktree of the repository at its next run. An abort of signal ends the checks at once.
 export type AddInput = {
   task: number;
   step: number;
   rows: readonly TaskRepoRow[];
-  branch: string;
+  branches: readonly string[];
   project: string;
   repo: string;
   base?: string;
@@ -79,7 +79,7 @@ export async function checkAdd(d: AddDeps, i: AddInput): Promise<Addition | AddR
 }
 
 async function run(d: AddDeps, i: AddInput): Promise<Addition | AddRefusal> {
-  const { signal, branch } = i;
+  const { signal, branches } = i;
   const asked = `${i.project}/${i.repo}`;
   const first = rowsRefuse(i.rows, asked);
   if (first) return first;
@@ -121,16 +121,18 @@ async function run(d: AddDeps, i: AddInput): Promise<Addition | AddRefusal> {
       signal,
     ).catch(read));
   if (typeof base !== "string") return base;
-  const heads = await remoteBranches(d.dataDir, remote, [branch, base], true, signal).catch(read);
+  const heads = await remoteBranches(d.dataDir, remote, [...branches, base], true, signal).catch(read);
   if ("error" in heads) return heads;
   if (!heads.has(base)) return no(`${base} does not exist in ${name}.`);
-  if (heads.has(branch))
-    return no(`${name} already has the branch ${branch}. Rename or delete it on the server, or go on without ${name}.`);
-  const block = pathBlock(branch, heads.keys());
-  if (block) return no(`${name} has the branch ${block}, so git cannot create ${branch}.`);
-  const ruled = await within(ruledName(p, project, repo, [branch]), signal).catch(read);
+  for (const branch of branches) {
+    if (heads.has(branch))
+      return no(`${name} already has the branch ${branch}. Rename or delete it on the server, or go on without ${name}.`);
+    const block = pathBlock(branch, heads.keys());
+    if (block) return no(`${name} has the branch ${block}, so git cannot create ${branch}.`);
+  }
+  const ruled = await within(ruledName(p, project, repo, branches), signal).catch(read);
   if (ruled && typeof ruled !== "string") return ruled;
-  if (ruled) return no(`A branch rule in ${name} forbids pushes to ${branch}.`);
+  if (ruled) return no(`A branch rule in ${name} forbids pushes to ${ruled}.`);
 
   // No row ID exists yet, so the ref has the step. It keeps the base commit from gc.
   const ref = `refs/rl/task/${i.task}/added/ask-${i.step}`;
@@ -147,7 +149,7 @@ async function run(d: AddDeps, i: AddInput): Promise<Addition | AddRefusal> {
   const refs = await g(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).catch(or("fetch", name));
   if (typeof refs !== "string") return refs;
   const local = refs.split("\n").filter(Boolean);
-  const old = local.includes(branch) ? branch : pathBlock(branch, local);
+  const old = branches.map((b) => (local.includes(b) ? b : pathBlock(b, local))).find((b) => b);
   if (old) return no(`The app copy of ${name} still has the branch ${old} of an earlier task.`);
   return { project, repo, base, commit: commit.trim() };
 }

@@ -2056,7 +2056,7 @@ Constants: BRANCH_MAX = 100 (characters of the whole branch name, with a suffix)
 - Path check after each Claude step: `git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none` in every worktree, deepest first. A change in a repository with access read or none fails the step and resets it (section 6.8): blocked denied_path with "Needs you: Claude changed <path>, which the task cannot change. <reason>". In a parent, the gitlink path of an editable submodule is allowed. Any other rule of section 6.8 applies in each repository.
 - Commit step: deepest repository first. In each repository with changes: `git add -u` and the new files of section 6.7, then the commit with the same message. The parent's `git add -u` takes the new gitlink of a changed submodule, so the parent commit points the submodule at its task branch commit. Claude cannot move a gitlink: it has no git write tool, and `.gitmodules` is a denied path. An added repository is no child of the main repository: a step that changes only the added repository commits there, and the main head stays.
 - Reset: per repository, deepest first. The reset of a parent keeps the folder of each submodule that the target commit has.
-- Start commit (loop.ts and implement.ts, startOf): the parts of a task share the task_repo rows, and an update or a pointer move of one part writes them. So no part reads its own start commit from them. The start commit of a part in another repository is task_pr.base_commit when the part has commits there. Else a submodule starts at its gitlink in the last recorded commit of its parent in this part, and an added repository starts at the merge base of its base commit and the part branch. A submodule with access read goes back to its gitlink in this part. The task_repo row only says where a part that starts later begins, and it is the fallback when a commit has no gitlink. preHeads of an update holds both values, so an abort and Undo restore both.
+- Start commit (loop.ts and implement.ts, startOf): the parts of a task share the task_repo rows, and an update or a pointer move of one part writes them. So no part reads its own start commit from them. The start commit of a part in another repository is task_pr.base_commit when the part has commits there. Else a submodule starts at its gitlink in the last recorded commit of its parent in this part, and an added repository starts at the commit in task_part_start (add-repo.md WAR-6). A part of an older version has no such row and takes the merge base of the task_repo commit and the part branch. A submodule with access read goes back to its gitlink in this part. The task_repo row says where a part that starts later begins in a submodule, and it is the fallback when a commit has no gitlink. preHeads of an update holds both values, so an abort and Undo restore both.
 - Changed repositories: after the build, a repository counts as changed when its task branch head differs from its start commit and `git diff --numstat <start commit>..<head>` is not empty. A parent whose only change is a gitlink counts as changed, because the submodule changed. An update that only follows a gitlink changes no submodule.
 - Line budget: the sum over the changed repositories of the section 6.1 count. Gitlink entries do not count.
 
@@ -3411,13 +3411,13 @@ Check agent (`planCheckAgent(p, budget, subtasks)`; description "Read-only check
 
 ### 6.24 Add a repository to a running task (docs/plans/review-v2/add-repo.md, user answers of 2026-12-23)
 
-The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: WAR-0 to WAR-5. WAR-4 has the button for the PR of a late repository (section 6.12, row k1) and the request while the PR is open (WAR-4b).
+The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: WAR-0 to WAR-6. WAR-4 has the button for the PR of a late repository (section 6.12, row k1) and the request while the PR is open (WAR-4b). WAR-6 has the request in the parts of a task with sub-tasks.
 
 #### 6.24.1 Decisions
 
 - The repository joins the task on the user's click, without a new plan approval (Q11).
 - An added repository has access edit. There are no read-only added repositories for now (Q12).
-- A small or medium task can ask before its first PR and while its PR is open (WAR-4b). Sub-task parts come later (WAR-6). A large task stays in one repository (Q13).
+- A small or medium task can ask before its first PR and while its PR is open (WAR-4b). Each part of a task with sub-tasks can ask too, also after an earlier part merged (WAR-6). A large task stays in one repository (Q13).
 - No checks run in the added repository at first, and the app says so (Q14). The commands of the task run in the main repository.
 - A task takes at most 10 added repositories. A part asks at most 10 times.
 
@@ -3437,7 +3437,8 @@ The design file holds the transition tables, the checks of the add, and the cont
 - The PR dialog shows one row per changed repository. The row of an added repository says "No checks ran in this repository."
 - When only the added repository changed, only that repository gets a PR. The part follows this PR as it would follow a main PR (no-main-pr.md, AC-PRG206 to AC-PRG212).
 - Claude's reason never goes into a file that Claude trusts. The app writes its own lines into `step.md` and `answers.md`, and into the plan that the own review reads.
-- No migration is necessary.
+- Each part has its own start commit in an added repository (table `task_part_start`, migration 080). A part starts at the newest head of the base branch there. A part that runs when the repository joins starts there at the commit of the add. An update, Undo, or Start again of one part changes no start of another part. A failed fetch starts nothing.
+- The add checks the branch name of each started part. When two parts asked for the same repository, the second "Add the repository" checks and fetches nothing.
 
 #### 6.24.3 Acceptance criteria (tests/tasks/repo-ask.test.ts)
 
@@ -3461,6 +3462,12 @@ The design file holds the transition tables, the checks of the add, and the cont
 - AC-WAR18. After the main PR merged, a click for a repository with another base branch gives 409 with the steps by hand. It pushes nothing.
 - AC-WAR19. After the main PR merged, the Task view, the row of the part, and the Tasks list tell the same wait of the other repositories, from `partWait`. The main button fits the wait. "Go to PROJ/lib #8" opens that PR in the app (`tasks-model.test.ts`, `row-waits.test.ts`).
 - AC-WAR20. The Done line names each declined PR of another repository and each submodule pin that the app did not move (`tasks-model.test.ts`, `multi-pr.test.ts`).
+- AC-WAR21. A part of a task with sub-tasks can ask after an earlier part merged. It starts at the newest base head, and the merged part does not change (`start-commits.test.ts`, as AC-WAR22 to AC-WAR26).
+- AC-WAR22. Two parts that change the same added repository keep their own start commits. An update and Start again of one part leave the diff of the other part.
+- AC-WAR23. A part that changes nothing in an added repository gets no PR row there, also when the task row has an older commit.
+- AC-WAR24. A failed fetch of an added repository starts no part and no run. A base branch that is gone gives "Pick a base branch", and the part then starts at the picked branch.
+- AC-WAR25. "Continue on <branch>" in an added repository takes its fork point from the newest base head. No part waits for an added repository.
+- AC-WAR26. The add gives 409 when the repository has the branch of any started part. A second request for the repository that joined takes one click. Each part reads its own branch name in `step.md`.
 
 ### 6.25 Reasons of parts that build at the same time (docs/plans/review-v2/queued-reasons.md, audit fix 6)
 

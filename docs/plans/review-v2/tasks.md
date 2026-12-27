@@ -21,7 +21,7 @@ Update (2026-11-20): review packages outside this file. review-ledger.md holds t
 
 Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md. Later on 2026-12-10, the user moved stage 2 into the first release, so WP-LR4 runs before WP-LR3.
 
-Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1 to WAR-5 are built, with the last step of WAR-4 (WAR-4b). WAR-6 comes later.
+Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1 to WAR-6 are built, with the last step of WAR-4 (WAR-4b).
 
 ## 0. Rules for every work package
 
@@ -611,7 +611,7 @@ Claude can ask for another repository during a build, and the user adds it with 
 - WAR-3. Web (implementer): the request form, the Log lines, the PR dialog line, the guide, the changelog, and screenshots. Built.
 - WAR-4. PR of a late repository (implementer). The first part is built: the wait `late-pr`, the button, the dialog, and the push order. The last step lets a run with an open PR ask. It is built as WAR-4b (add-repo.md section 12.6).
 - WAR-5. "Add to plan" keeps the rows (implementer-high). add-repo.md holds its state.
-- WAR-6. Sub-task tasks (implementer-high). Later. Needs WAR-2, WAR-4, and WAR-5.
+- WAR-6. Sub-task tasks (implementer-high): each part can ask, and it keeps its own start commit. AC-WAR21 to AC-WAR26. Built. add-repo.md section 7 holds the decisions and the transition table.
 - Gate UAR (user): docs/smoke-task.md part AR. Open.
 
 ### WP-B6. Spec PR flow (implementer-xhigh, W10; done by SP-1 and SP-2, 0445f38d and 76d60c3f)

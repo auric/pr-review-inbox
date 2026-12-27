@@ -292,7 +292,7 @@ describe("a resolve after the first approval (spec.md section 6.16.5, Resolve af
     return { main, trees: await openRepoTrees({ ...i, main, rows: taskRepos(s.db, s.t()) }) };
   };
 
-  test("the base commit of an added repository stays when its base branch moves, and the plan run reads that commit", async () => {
+  test("the base commit of an added repository stays when its base branch moves, and the plan run reads the start of the next part", async () => {
     const s = await setup();
     const tools = await bareRepo(s.root, "tools", { "tool.c": "int tool;\n" });
     s.m.remotes.tools = tools.remote;
@@ -315,10 +315,10 @@ describe("a resolve after the first approval (spec.md section 6.16.5, Resolve af
     await s.resolve();
     expect(added().base_commit).toBe(second);
     addPart(s, 1, "planned");
-    await move("int third;\n");
+    const third = await move("int third;\n");
     const snap = await s.resolve();
     expect(added().base_commit).toBe(second);
-    expect(snap.find((x) => x.path === "../repos/PROJ/tools")?.commit).toBe(second);
+    expect(snap.find((x) => x.path === "../repos/PROJ/tools")?.commit).toBe(third);
   });
 
   test("a submodule row keeps its ID and its PR; its pinned commit moves only while no part works on it", async () => {

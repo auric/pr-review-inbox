@@ -207,6 +207,7 @@ import {
   repoAskCount,
   repoAskLines,
   saveMainRepo,
+  savePartStart,
   sentBranches,
   sentText,
   sourceOf,
@@ -1101,9 +1102,9 @@ const Q = {
     WHERE s.part = $part AND s.id > COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit'), 0) ORDER BY s.id`,
   allowBlocks: "SELECT COUNT(*) AS n FROM task_step WHERE part = $part AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
   allowAsks: "SELECT detail_json FROM task_step WHERE task = $task AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
-  // add-repo.md section 4.1: a part whose runs may ask for a repository. WAR-6 lifts the sub-task limit.
+  // add-repo.md section 4.1: a part whose runs may ask for a repository. A task with sub-tasks has the size small.
   mayAskRepo: `SELECT 1 FROM task_part p JOIN task t ON t.id = p.task WHERE p.id = $part AND t.size IN ('small', 'medium')
-    AND t.subtasks = 0 AND p.kind <> 'spec'`,
+    AND p.kind <> 'spec'`,
   // spec.md section 6.7, Baseline: the checks on the part base, and whether the part ran them or a Claude step already.
   baseline: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'check' AND item = 'base' AND state IN ('ok', 'failed')
     ORDER BY id DESC LIMIT 1`,
@@ -1869,7 +1870,7 @@ export function createLoop(opts: LoopOptions) {
       const follow = isFollow({ kind: mode, item });
       const finishes = !!o.extra?.length || (follow && keptWork(c.db, c.part.id, mode, item));
       const snap = (mode === "fix" || mode === "instruct") && !repair && !look ? await seen(c.trees) : null;
-      const answers = stepAnswers(c.db, c.id);
+      const answers = stepAnswers(c.db, c.id, c.part.branch);
       // spec.md section 6.17: the task text and the included files as they are at this step. Section 6.20.3: a part gets the files of the
       // task and of its own sub-tasks only.
       const task = taskFilesOf(c.db, dataDir, c.t, filesFor(c));
@@ -1891,7 +1892,7 @@ export function createLoop(opts: LoopOptions) {
       const kept = mode === "fix" && !repair && c.db.query(Q.undrafted).get({ part: c.part.id }) !== null;
       const extra = [
         ...refused,
-        ...(SESSION_MODES.has(mode) && !look ? repoAskLines(c.db, c.t) : []),
+        ...(SESSION_MODES.has(mode) && !look ? repoAskLines(c.db, c.t, c.part.branch) : []),
         ...rejectedLines(c, item),
         ...(kept ? [ORDER_KEPT] : []),
         ...(userChanges(c.db, c.id).length ? [planChanged(c.part.kind === "spec")] : []),
@@ -3373,7 +3374,7 @@ export function createLoop(opts: LoopOptions) {
       const changes = changesText(userChanges(c.db, c.id));
       if (changes) plans.unshift(changes);
       // add-repo.md section 5.5: without the lines, the review reports the change of an added repository as outside the plan.
-      const asks = repoAskLines(c.db, c.t);
+      const asks = repoAskLines(c.db, c.t, c.part.branch);
       if (asks.length) plans.unshift(`## Repositories\n\n${asks.map((l) => `- ${l}`).join("\n")}`);
       const goals = c.plan.parts.map((x) => `- Part ${x.n}: ${oneLine(x.title)}. ${oneLine(x.goal)}`);
       type Ended = {
@@ -3649,8 +3650,16 @@ export function createLoop(opts: LoopOptions) {
 
   // The branch of a part from its planned name (spec.md section 6.16.4). A name that exists on the server: Continue builds on its remote
   // head and leases the first push on it. New takes the first free suffix. from: the start commit in the main repository. label: its
-  // branch, for the error text.
-  async function branchOf(db: Database, t: TaskRow, name: string, existing: "continue" | "new" | undefined, from: string, label: string) {
+  // branch, for the error text. tips: the fetched base heads of the added repositories. The part starts there, and the shared rows stay.
+  async function branchOf(
+    db: Database,
+    t: TaskRow,
+    name: string,
+    existing: "continue" | "new" | undefined,
+    from: string,
+    label: string,
+    tips: ReadonlyMap<number, string> = new Map(),
+  ) {
     const id = t.id;
     const remote = await review.taskRemote(t.project, t.repo);
     const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id });
@@ -3663,7 +3672,7 @@ export function createLoop(opts: LoopOptions) {
     const rows = taskRepos(db, t);
     const deps = { dataDir, remote: review.taskRemote };
     let pins: ReadonlyMap<number, string> = new Map();
-    const startOf = (r: TaskRepoRow) => pins.get(r.id) ?? r.pinned ?? r.base_commit;
+    const startOf = (r: TaskRepoRow) => tips.get(r.id) ?? pins.get(r.id) ?? r.pinned ?? r.base_commit;
     const subs = editRows(rows).filter((r) => r.role !== "main" && startOf(r));
     const subRemotes = await Promise.all(subs.map((r) => review.taskRemote(r.project as string, r.repo as string)));
     const subHeads = await Promise.all(subRemotes.map((r) => remoteBranches(dataDir, r, name)));
@@ -3703,15 +3712,17 @@ export function createLoop(opts: LoopOptions) {
     for (const x of subLeases) starts.set(x.row.id, { pinned: x.pinned, base: x.base });
     const moved = rows.flatMap((row) => {
       const to = starts.get(row.id);
-      return to && (to.pinned !== row.pinned || to.base !== row.base_commit) ? [{ row, ...to }] : [];
+      return to && !tips.has(row.id) && (to.pinned !== row.pinned || to.base !== row.base_commit) ? [{ row, ...to }] : [];
     });
-    return { branch, lease, base, subLeases, rows, moved };
+    const added = [...tips].map(([repo, tip]) => ({ repo, commit: starts.get(repo)?.base ?? tip }));
+    return { branch, lease, base, subLeases, rows, moved, added };
   }
 
   // The new start commits of the task_repo rows, and the lease of each repository that continues a remote branch (spec.md section 6.16.4).
-  // In the transaction of the part start.
+  // The start commits of the added repositories are of this part only (add-repo.md WAR-6). In the transaction of the part start.
   function saveStarts(db: Database, part: number, b: Awaited<ReturnType<typeof branchOf>>) {
     for (const x of b.moved) db.query(Q.repoPin).run({ id: x.row.id, pinned: x.pinned, base: x.base });
+    for (const x of b.added) savePartStart(db, part, x.repo, x.commit);
     for (const x of b.subLeases) {
       db.query(Q.subLease).run({ part, repo: x.row.id, branch: b.branch, base: x.row.base_branch ?? "", commit: x.base, lease: x.lease });
     }
@@ -3754,6 +3765,7 @@ export function createLoop(opts: LoopOptions) {
 
   // spec.md section 6.20.6, Start of a part: the part that the scheduler picks. A part on top of another part branches from the pushed
   // head of the lower part, or from the fetched head of a tracked lower branch. Else it branches from the fetched head of the task base.
+  // In each added repository it branches from the fetched head of the base branch there (add-repo.md WAR-6). A failed fetch starts nothing.
   // Its branch continues the found branch of its key that the plan approval took (Continue), else it takes the first free suffix.
   // Returns the part in state implementing, or null when no part starts.
   async function startPart(db: Database, id: number): Promise<PartRow | null> {
@@ -3788,7 +3800,22 @@ export function createLoop(opts: LoopOptions) {
           );
     const found = db.query(Q.found).get({ task: id, key: keysOf(part)[0] ?? t.key }) as { found_json: string } | null;
     const picked = !!found && foundOf(found.found_json).some((f) => f.kind === "branch" && f.error === null && f.name === part.branch);
-    const b = await branchOf(db, t, part.branch, picked ? "continue" : "new", from, baseBranch);
+    const tips = new Map<number, string>();
+    for (const row of editRows(taskRepos(db, t))) {
+      if (row.role !== "added" || !row.base_branch) continue;
+      const { project, repo } = row as { project: string; repo: string };
+      try {
+        const at = { row, project, repo, base: row.base_branch } as UpdateRepo;
+        tips.set(row.id, await fetchBase(dataDir, id, at, await review.taskRemote(project, repo)));
+      } catch (e) {
+        // The pre-flight names a lost access and a base branch that is gone, with their ways out.
+        const pf = await preflight(db, preflightDeps, t, part.branch, null);
+        if (!pf) throw new Error(`Cannot fetch ${project}/${repo}. ${(e as Error).message}`);
+        reason(db, id, pf);
+        return null;
+      }
+    }
+    const b = await branchOf(db, t, part.branch, picked ? "continue" : "new", from, baseBranch, tips);
     // add-repo.md WAR-5, Start commits: a part that works on the old commits keeps them, so this part waits in the scheduler. A reason of
     // the task would stop that part too. The next call skips this part, so the calls end.
     const live = all.filter((p) => p.adopted === 0 && liveState(p.state));
@@ -6270,6 +6297,11 @@ export function createLoop(opts: LoopOptions) {
             endStep(db, step, "ok", { notes }, now());
             db.query(Q.restartPart).run({ id: partId, now: now() });
             db.query(Q.dropPrs).run({ part: partId });
+            // An update can have moved the start, and its base was in the dropped rows.
+            for (const { row } of c.trees) {
+              const at = row.role === "added" ? starts.get(row.id) : undefined;
+              if (at) savePartStart(db, partId, row.id, at);
+            }
             dropReasons(db, id, partId, r.version);
             return null;
           });
@@ -6558,28 +6590,33 @@ export function createLoop(opts: LoopOptions) {
       };
       const over = input.choice === "add" ? ended() : null;
       if (over) return conflict(db, id, over);
+      // Two parts can ask for the same repository before the user answers. The first add checked and fetched it for every started part.
+      const added = taskRepos(db, t).filter((r) => r.role === "added");
+      const joined =
+        input.choice === "add" && inTask(added, ask.repo) ? added.find((r) => inTask([r], `${input.project}/${input.repo}`)) : undefined;
       const decide = (add: Addition | null) =>
         db.transaction(() => {
           const cur = taskRow(db, id) as TaskRow;
           const refusal = add && rowsRefuse(taskRepos(db, cur), `${add.project}/${add.repo}`);
           if (refusal) return refusal;
-          const state = decideRepoAsk(ask.state, add ? "ADD" : "REFUSE", { live: waits(cur) !== null, ready: add !== null });
+          const to = add ?? joined;
+          const state = decideRepoAsk(ask.state, to ? "ADD" : "REFUSE", { live: waits(cur) !== null, ready: !!to });
           if (state === null) return { status: 409 as const, error: TASK_CHANGED };
           const over = ended();
-          if (add && over) return { status: 409 as const, error: over };
+          if (to && over) return { status: 409 as const, error: over };
           const at = now();
           if (add) {
             if (!joinRepo(db, id, add, at)) throw new Error(`Task ${id} has a row of ${add.project}/${add.repo} already.`);
             saveLastBase(db, add.project, add.repo, add.base, at);
           }
-          patchStep(db, input.step, { repoAsk: { ...ask, state, ...(add && { project: add.project, slug: add.repo }) } });
+          patchStep(db, input.step, { repoAsk: { ...ask, state, ...(to && { project: to.project as string, slug: to.repo as string }) } });
           setBlocked(db, { task: id, version: cur.version }, null, at);
           // A follow-up runs again as a new row, as after an answer (spec.md section 6.18.2).
           if (isFollow(asked)) runAgain(db, id, asked, at);
           return { go: free(db, id) };
         })();
       let out: ReturnType<typeof decide>;
-      if (input.choice === "refuse") out = decide(null);
+      if (input.choice === "refuse" || joined) out = decide(null);
       else {
         // Stop and the app stop abort it.
         const ac = new AbortController();
@@ -6597,7 +6634,9 @@ export function createLoop(opts: LoopOptions) {
                 task: id,
                 step: input.step,
                 rows: taskRepos(db, t),
-                branch: (parts(db, id).find((p) => p.id === partId) as PartRow).branch,
+                branches: parts(db, id)
+                  .filter((p) => p.id === partId || (p.adopted === 0 && liveState(p.state)))
+                  .map((p) => p.branch),
                 project: input.project,
                 repo: input.repo,
                 base: input.base,

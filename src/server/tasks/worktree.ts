@@ -44,7 +44,7 @@ import {
   WorkspaceError,
 } from "../review/workspace";
 import { changedPaths, inTheWay, moveText, others, settleMoves } from "./move";
-import { ADDED_ROOT, fullPath, replaced, sourceOf, type TaskRepoRow } from "./repos";
+import { ADDED_ROOT, fullPath, partStart, replaced, savePartStart, sourceOf, type TaskRepoRow } from "./repos";
 
 // spec.md section 6.8: the sparse patterns of a task worktree, in this order. The matching paths are absent on disk, and a commit keeps
 // them unchanged.
@@ -1561,13 +1561,14 @@ export async function lockedAt(trees: readonly RepoTree[], t: RepoTree, mainLast
   return (up?.wt && last && (await gitlinkAt(up.wt, last, t.row.path as string))) || (t.row.pinned as string);
 }
 
+const PART_ID = "SELECT id FROM task_part WHERE task = $task AND ord = $ord";
 const PART_ROW = `SELECT 1 FROM task_pr r JOIN task_part p ON p.id = r.part
   WHERE p.task = $task AND p.ord = $ord AND r.task_repo = $repo`;
 
 // The worktrees of the submodules inside the main worktree, parents first: `git worktree add` from the cache of each repository at its
 // gitlink in the HEAD of the parent, on the task branch for access edit, detached for access read. The gitlink folder that the parent
 // checkout made takes the worktree. An added repository gets its worktree at repos/<project>/<slug> of the part folder, on the task branch
-// from its base commit. A submodule row gets no tree when the commit of the part has no gitlink for it: the main repository gained it after the part
+// from its start commit in this part (add-repo.md WAR-6). A submodule row gets no tree when the commit of the part has no gitlink for it: the main repository gained it after the part
 // started, or lost it before. A worktree that exists stays.
 export async function openRepoTrees(i: {
   dataDir: string;
@@ -1592,6 +1593,8 @@ export async function openRepoTrees(i: {
         continue;
       }
       const at = join(i.main.dir, ADDED_ROOT, row.project, row.repo);
+      const part = (i.db.query(PART_ID).get({ task: i.task, ord: i.ord }) as { id: number } | null)?.id;
+      const start = part === undefined ? null : partStart(i.db, part, row.id);
       // The task got the repository after this part started, and the part has nothing there.
       if (i.look && !existsSync(at) && !i.db.query(PART_ROW).get({ task: i.task, ord: i.ord, repo: row.id })) continue;
       const wt = await openWorktree({
@@ -1602,10 +1605,13 @@ export async function openRepoTrees(i: {
         task: i.task,
         ord: i.ord,
         branch: i.branch,
-        base: row.base_commit,
+        base: start ?? row.base_commit,
         at,
         look: !!i.look,
       });
+      // The task got the repository after this part started. An update of another part can move the row later.
+      if (part !== undefined && !start && !i.look && (await headOf(wt)) === row.base_commit)
+        savePartStart(i.db, part, row.id, row.base_commit);
       out.push({ row, full, wt });
       continue;
     }

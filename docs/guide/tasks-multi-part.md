@@ -204,6 +204,12 @@ Claude can also ask while the pull request is open: from your message, from a ru
 - After "Go on without it", that run starts again without the new repository.
 - When the pull request merged or was declined before your answer, the app adds nothing. "Go on without it" then only removes the request.
 
+In a task with sub-tasks, Claude can ask in each sub-task, also after an earlier sub-task merged.
+
+- The other sub-tasks that build halt until your answer, as for each reason.
+- The repository joins the whole task, so a later sub-task can change it too. "Go on without it" also counts for the whole task.
+- Each sub-task starts from the newest commit of the base branch of the added repository. It gets the change of another sub-task there only after that pull request merges.
+
 ### See the change in a submodule
 
 The Diff tab of the task shows one group of files per repository. The main repository comes first, then each submodule that the part changes. The gitlink row of the main repository has "See the changes in <path>", which moves to the group of that submodule.

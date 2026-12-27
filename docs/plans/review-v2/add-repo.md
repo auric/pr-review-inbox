@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5), and the request of a run while the PR is open (WAR-4b, section 12.6). WAR-6 is not built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5), and the request of a run while the PR is open (WAR-4b, section 12.6). WAR-6 is built: the parts of a task with sub-tasks can ask, and each part keeps its own start commit. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -85,7 +85,7 @@ Yes, it is smaller than the old design. It has one request, one form, one route,
 Stored in `StepDetail.repoAsk.state`: open, added, refused. A request is live only while the reason of the task has kind repo and names its step. An open request without that reason has lapsed, and nothing is written for it. "adding" exists in memory only.
 
 A run may ask when all of these are true:
-- The task is small or medium and has no sub-tasks.
+- The task is small or medium. A task with sub-tasks has the size small, so each of its parts may ask (WAR-6).
 - The part is a code part. Its PR can be open (WAR-4b).
 - The run is an implement, fix, or instruct run, but not a repair run.
 
@@ -94,6 +94,7 @@ A run may ask when all of these are true:
 | none | run ends with needsRepo | the run may ask | open | Stores the request, sets the reason, keeps the changes |
 | none | run ends with needsRepo | the run may not ask, the repository is in the task or was refused, or the part asked 10 times | none | Writes a Log note; the run counts as without a request |
 | open | Add | no driver works on the task | adding | Runs the checks of section 4.2 |
+| open | Add | the request of another part added the same repository meanwhile (WAR-6) | added | No check and no fetch: the first add did both for every started part. The run goes on. |
 | open | Add or Go on without it | a driver works | open | 409 |
 | open | Go on without it | - | refused | Clears the reason; the run goes on |
 | open | Continue | - | open | 409 "Add or refuse the repository first." |
@@ -135,6 +136,7 @@ In code, `repoAskMachine` (`machine.ts`) holds open, added, and refused with the
 | Task branch in the app copy | left from an earlier task, or an old branch blocks the name | 409 "The app copy of PROJ/lib still has the branch <branch> of an earlier task." |
 | Transaction: task still implementing, same live request | no | 409 "The task changed on another page. Check it again." |
 
+- The three rows of the task branch check the branch of each started part, not only of the part that asks, because each one gets a worktree of the repository at its next run (WAR-6). A planned part takes a free name at its start.
 - The first row uses the existing sentences: the changed page has TASK_CHANGED (`tasks.ts`), and the busy task has BUSY (`loop.ts`). No live request gives "No repository request waits for your choice."
 - The transaction checks the request, not the version. A note that the user saves during a long fetch must not throw the fetch away.
 - A dirty or missing clone cannot occur. The app never uses the user's clone here. The fetch makes a missing app copy.
@@ -182,7 +184,7 @@ The state comes from task_repo, task_pr, and the worktree. No new column stores 
 - An added repository without a change gets no push and no PR.
 - When its PR merges, no pointer step follows. That step exists only for submodules (`task-status.ts:108-111`).
 
-**An add after a merge.** In the first version the part has no PR, so nothing of it can merge first. When the last part merged, the task is done and the add gives 409. From WAR-6, a later part of a sub-task task can ask after an earlier part merged. It then starts PROJ/lib at the newest base head, and the merged part does not change.
+**An add after a merge.** In the first version the part has no PR, so nothing of it can merge first. When the last part merged, the task is done and the add gives 409. Since WAR-6, a later part of a sub-task task can ask after an earlier part merged. It then starts PROJ/lib at the newest base head, and the merged part does not change.
 
 ### 4.4 What happens to the running work
 
@@ -297,7 +299,7 @@ z.discriminatedUnion("choice", [
 | Plan screen | No change. Proposals stay as built. |
 | Spec PR of a medium task | The spec part cannot ask. Its code part can. |
 | Stacked large tasks | Cannot ask. The rule "large changes one repository" stays (BRIEF.md:93). |
-| Sub-task parts | Cannot ask before WAR-6, because the base commit of an added repository is stored per task, not per part. |
+| Sub-task parts | Each part can ask (WAR-6). The repository joins the task, so a later part has it from its start. A refusal counts for the whole task too. |
 | "Add to plan" | It keeps the rows and the base commits of added rows (WAR-5). |
 | "Change the plan" (verdict-talk.md) | Its rows need a PR thread and a quote from the plan, so the request does not reuse them. The add changes no plan file. |
 | Comments of a PR | The PR of PROJ/lib gets the same comment sort and replies as the others. |
@@ -395,7 +397,7 @@ Decisions of the build:
 - When the submodule comes back, the same row loses the reason.
 - **A started part that did not end** (not planned, merged, or dropped) keeps the pinned and base commits of every submodule row, because its diffs count from them. Without such a part, the resolve moves the pinned commit, as before the approval.
 - The repository names a row. Another repository at the same path gets a new row, and the PR stays with the old one.
-- The plan run reads an added repository at the base commit of its row, because a new part starts there until WAR-6.
+- The plan run reads an added repository at its newest base head, because the next part starts there (WAR-6). The row keeps its base commit.
 - **Start commits.** A part starts each submodule at the gitlink of its own base commit, never at an older stored commit. `git add -u` in the main repository takes the commit of each submodule worktree, so an old start commit would move the pin back without a word.
 
 Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt and usesRow; `tasks.ts` pinWaitOf). At its start, a part reads the gitlink of each mapped submodule at its base commit, nested ones too. The app fetches a commit that no app copy has. Then it compares the commits with the row:
@@ -421,14 +423,46 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 
 - **"Continue on <branch>"** follows the rule with the commit that the worktree opens, so the gitlink of the branch counts and not the one of the target. A submodule with the same branch starts at that branch. Its base is the fork point from the gitlink of the base, and a different base waits too.
 - **Finished parts** need no old commit in the row: their diff reads the gitlinks of their own commits, and task_pr keeps their base commit. The ref `refs/rl/task/<id>/pin/<commit>` keeps the old commit in the app copy.
-- **Limits.** Parts that started before this version keep their start commits. "Update" of one part still moves the row while a third part works on the old commit, as before; WAR-6 must give each part its own start commits.
+- **Limits.** Parts that started before this version keep their start commits. "Update" of one part still moves the row while a third part works on the old commit, as before. This changes no diff: a part reads its start from its own gitlinks, and in an added repository from task_part_start (WAR-6).
 
 ### WAR-6. Sub-task tasks
-- Status: later (Q13).
-- Files: `loop.ts` (`startPart`, `changedSubs`), `repos.ts` (`updateRepos`), `implement.ts` (`commitTask`).
+- Status: built on 2026-12-27.
+- Files: `loop.ts` (`mayAskRepo`, `startPart`, `branchOf`, `saveStarts`, `restart`, `repoAsk`), `repos.ts` (`partStart`), `implement.ts` (`startOf`), `worktree.ts` (`openRepoTrees`), `repo-ask.ts`, migration 080.
 - Behavior: each part uses its own fork point in an added repository. A part starts at the newest base head.
 - Tests: two parts that both change PROJ/lib; an update of one part does not change the diff of the other; a part starts after the PROJ/lib PR of another part merged.
 - Risk: the highest of the wave, because wrong bases give wrong diffs.
+
+Decisions of the build:
+- **One stored start per part.** Table `task_part_start` (migration 080) holds the start commit of each added repository in each part. The older design took the merge base of the task row and the part branch. That fails for a part without a commit there: when the row has an older commit than the start of the part, the commits between them look like work of the part, and the part gets a PR row for them. The row can be older because the start of a part does not move it, and because Undo of an update of another part moves it back.
+- **The order of `startOf`.** First the base commit of the PR row, because an update moves it. Then `task_part_start`. A part that an older version started has no row there, so it keeps the merge base.
+- **The start of a part does not move the task row.** So an added repository never makes a part wait, as a submodule can. The gitlink of a submodule is one commit for the main repository, and an added repository has no gitlink.
+- **"Continue on <branch>"** in an added repository takes its fork point from the newest base head.
+- **The branch line for Claude** names the branch of the part that reads it, in `step.md`, `answers.md`, and the own review.
+- **A part that started before the repository joined** starts there at its next run, at the commit of the task row.
+
+The start commit of one part in an added repository. "row" is task_part_start.
+
+| Part | Event | Condition | Part after | Start commit after |
+|---|---|---|---|---|
+| planned | START | the fetch works, no branch to continue | implementing | row = newest base head |
+| planned | START | the fetch works, "Continue on <branch>" has the branch there | implementing | row = the fork point from the newest base head; the PR row has the same base |
+| planned | START | the fetch fails, and the pre-flight names the cause | planned | none; the task waits with the pre-flight reason and its ways out |
+| planned | START | the fetch fails, and the pre-flight passes | planned | none; the build stops with "Cannot fetch PROJ/lib. <reason>" |
+| planned | START | a submodule makes the part wait (WAR-5) | planned | none; the next start fetches again |
+| planned | the repository joins the task | any | planned | none until START |
+| implementing, self_reviewed, pr_open, changes_requested, approved, declined | the repository joins the task | any | same | row = the commit of the task row, when the worktree opens at the next run |
+| the same states | commit in the repository | first one | same | the PR row takes the start as its base |
+| the same states | update of this part | it has commits there | same | the PR row takes the new base head |
+| the same states | update of this part | no commit there | same | unchanged |
+| the same states | update or Undo of another part | any | same | unchanged |
+| the same states | Undo or a failed update of this part | it had commits there | same | the PR row takes its old base back |
+| implementing, self_reviewed | Start this part again | nothing pushed | implementing | row = the last start (the base of the PR row, else the row); the PR row goes |
+| merged, abandoned | any | any | same | unchanged; no run opens the worktree |
+
+Limits:
+- A part gets the PROJ/lib commits of another part only after that PR merges and the part starts or updates. An update of a part without a commit in PROJ/lib leaves PROJ/lib at its start.
+- "Pick a base branch" sets one mark per repository for the whole task. A part that starts after the pick is on the new branch already, and it still asks for one "Update" before its PR.
+- After "Go on without it" in one part, the app drops the same request of a later part with a Log note. The rule of section 4.1 is per task.
 
 **Gate UAR (user):** run one real small task that needs a second repository. Add it, let the build end, and open both PRs.
 
@@ -484,7 +518,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 
 ## 12. After the main PR merged, and the rest of the wave
 
-Status: design of 2026-12-25 against 730bbb1a. The user answered the questions of section 12.10 on 2026-12-26, all as recommended. WAR-4b, WAR-7S (server), and WAR-7W (web and docs) are built. WAR-6 is not built.
+Status: design of 2026-12-25 against 730bbb1a. The user answered the questions of section 12.10 on 2026-12-26, all as recommended. WAR-4b, WAR-7S (server), and WAR-7W (web and docs) are built. WAR-6 is built on 2026-12-27.
 
 ### 12.1 What is true today (730bbb1a)
 
@@ -578,9 +612,9 @@ Decisions of the build:
 - A merge that ends the task also ends the request. Then each answer gives "No repository request waits for your choice."
 - A follow-up that asked keeps its changes. When the next run adds no change, the app still checks and commits the kept ones (`keptWork`, spec.md section 6.18.2). Before, they stayed in the worktree without a commit.
 
-### 12.7 WAR-6: what is left
+### 12.7 WAR-6: what was left
 
-"Each part has its own start commits" is built already (`startOf`, `implement.ts:1494-1509`). Two changes are left:
+Status: built. This section found "each part has its own start commits" in `startOf`. The build found a gap in it and added a table (section 7, WAR-6). The two other changes:
 
 - `mayAskRepo` loses `t.subtasks = 0`. A sub-task task has size small (`tasks.ts:3473`), so the size rule already fits.
 - `startPart` fetches the newest base head of each added repository. The new part starts there. Parts that run keep their start commits.
@@ -630,6 +664,7 @@ Decisions of the build:
 **WAR-6**
 - Tests: two sub-task parts change PROJ/lib, and an update of one leaves the diff of the other. A part that starts after the PROJ/lib merge holds the merged commit. A failed fetch starts nothing.
 - Risk: a wrong start commit gives a wrong diff. This is why the tier is higher.
+- Status: built on 2026-12-27. Section 7, WAR-6 has the decisions and the transition table.
 
 WAR-4b and WAR-6 change the same file, so they run one after the other.
 

@@ -59,6 +59,7 @@ import { LogTab, stepId } from "./LogTab";
 import {
   type Action,
   type ActionKind,
+  blockedPart,
   type CommentPicks,
   closeConfirm,
   closed as closedPart,
@@ -1781,7 +1782,7 @@ export function Content(props: {
         ask={t.repoAsk}
         runner={runner}
         main={`${t.project}/${t.repo}`}
-        branch={part?.branch ?? null}
+        branch={(t.parts.find((p) => p.id === blockedPart(t)) ?? part)?.branch ?? null}
         busy={busy}
         first={sent?.add ?? null}
         sending={sent && repoAct?.pending ? { add: sent.add } : null}
