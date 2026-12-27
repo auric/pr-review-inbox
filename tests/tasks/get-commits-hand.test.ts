@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// spec.md AC-PRG174, AC-PRG179, AC-PRG180, AC-PRG183 to AC-PRG185, and AC-PRG187: the ways by hand of "Get their commits" and "Update from <base>" end in a state
+// spec.md AC-PRG174, AC-PRG179, AC-PRG180, AC-PRG183 to AC-PRG185, AC-PRG187, AC-PRG202, AC-PRG203, and AC-PRG205: the ways by hand of "Get their commits" and "Update from <base>" end in a state
 // that the app knows. Temp bare remotes stand in for the server.
 import { afterEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { git } from "../../src/server/review/git";
+import { gitSetup, longPath } from "../../src/server/review/workspace";
+import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { partDir, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import {
   commitHand,
   commitMine,
@@ -23,12 +26,16 @@ import {
   version,
 } from "./get-commits-fixture";
 import { allRows, remoteHead, wire } from "./grant-fixture";
+import { endTest, KEY, partOf, planned, SPEC, SPEC_BRANCH, TITLE } from "./spec-fixture";
 import { BRANCH, builtTask, cleanup, headOf, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
 
 console.log(`get-commits-hand.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/loop", import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
-afterEach(cleanup);
+afterEach(async () => {
+  await cleanup();
+  await endTest();
+});
 
 type S = Awaited<ReturnType<typeof builtTask>>;
 type Any = Pick<S, "loop" | "db" | "task" | "part" | "t">;
@@ -45,6 +52,7 @@ const record = async (s: Any, stopped = true) => {
   expect(s.loop.resume(s.db, s.task, { ...version(s), option: "checks", part: s.part().id }).status).toBe(202);
   await s.loop.idle(s.task);
 };
+const FILE = "README.md";
 const fromBase = async (s: Any) => {
   const r = await s.loop.update(s.db, s.task, s.part().id, version(s));
   await s.loop.idle(s.task);
@@ -113,7 +121,7 @@ test(
 );
 
 test(
-  "AC-PRG180: the user merged the commits in the folder already: the reason says how the app takes them, and that way works",
+  "AC-PRG180: the user merged the commits in the folder already: Get their commits records them, and nothing waits for an Undo",
   async () => {
     const s = await pushedTask();
     await checked(s);
@@ -122,11 +130,8 @@ test(
     const w = await s.wt();
     await wtGit(w, ["merge", "--ff-only", server]);
     expect([offers(s), await get(s)]).toEqual([[1], [202]]);
-    const way = 'Click "Stop" in More, then "Continue", then "Run the checks again" in More';
-    expect(s.blocked()?.text).toBe(refused(`the task folder has them already. ${way}`));
-    expect(await headOf(w)).toBe(server);
-    await record(s);
-    expect([s.blocked(), s.part().head, offers(s)]).toEqual([null, server, [0]]);
+    expect([s.blocked(), await headOf(w), s.part().head, s.part().pushed, offers(s)]).toEqual([null, server, server, server, [0]]);
+    expect(taskDto(s.db, s.t()).canUndoUpdate).toBe(false);
   },
   SLOW,
 );
@@ -259,6 +264,122 @@ test(
     await s.m.app.g(["update-ref", "refs/heads/main", s.part().pushed as string]);
     await s.loop.checkBases(s.db, s.task);
     expect(s.t().base_commit).toBe(old);
+  },
+  SLOW,
+);
+
+const TASKS = `specs/${KEY}/tasks.md`;
+const goal = (x: string) =>
+  (renderDocs(KEY, TITLE, "large", toPlan(SPEC, "0".repeat(40), [false, false, false], [])).tasks as string).replace(
+    "Goal: The two works.",
+    `Goal: The two works ${x}.`,
+  );
+// A spec part with an open spec PR and a commit by hand.
+async function specPart() {
+  const s = await planned({ size: "large", seq: nothing });
+  await s.approve({ size: "large", review: "spec-pr" });
+  const { id } = partOf(await s.settle(), 0);
+  await s.post(`/parts/${id}/pr`, { reviewers: [] });
+  await s.settle();
+  const dir = join(partDir(join(s.root, "data"), s.db, s.task, 0), "repo");
+  const { env } = gitSetup(longPath(join(s.root, "data")));
+  const g = async (...a: string[]) => (await git(["-C", dir, ...ids, ...a], { env })).trim();
+  const act = async (path: string, body?: Record<string, unknown>) => {
+    const { status } = await s.post(`/parts/${id}${path}`, body);
+    await s.settle();
+    return status;
+  };
+  const push = async () => [await act("/push"), await s.remote(["rev-parse", `refs/heads/${SPEC_BRANCH}`])];
+  const edit = async (x: string) => {
+    writeFileSync(join(dir, TASKS), goal(x));
+    await g("commit", "-qam", "by hand");
+  };
+  return { s, g, act, push, edit, dir, text: async () => (await s.settle()).blocked?.text ?? null };
+}
+
+test(
+  "AC-PRG202: a spec part after a conflict: Try again records the merge by hand, and the next push sends it",
+  async () => {
+    const { s, g, act, push, edit, dir, text } = await specPart();
+    await edit("fast");
+    const server = await remoteCommit(s.r, SPEC_BRANCH, { [TASKS]: goal("for all") });
+    expect(await act("/their-commits")).toBe(202);
+    const way = (commit: string) =>
+      `run git merge ${commit.slice(0, 12)} in the folder ${dir}, solve the conflicts, and commit. Then click "Try again".`;
+    expect(await text()).toContain(way(server));
+    await g("merge", "--no-ff", server).catch(() => "");
+    await g("add", "-A");
+    await edit("fast for all");
+    expect([await act("/update"), await text()]).toEqual([202, null]);
+    expect(await push()).toEqual([202, await g("rev-parse", "HEAD")]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG202: a spec part that lost commits of a colleague: the page names Get their commits, and that click records the merge by hand",
+  async () => {
+    const { s, g, act, push, dir, text } = await specPart();
+    const mine = await g("rev-parse", "HEAD");
+    const server = await remoteCommit(s.r, SPEC_BRANCH, { [TASKS]: goal("for all") });
+    expect([await act("/their-commits"), await text()]).toEqual([202, null]);
+    await g("reset", "-q", "--hard", mine);
+    await remoteCommit(s.r, "main", { "m.txt": "1\n" });
+    // The update from the base records the lost head.
+    expect([await act("/update"), await text()]).toEqual([202, null]);
+    const page = async () => (await s.settle()).bases.flatMap((b) => b.rewrote ?? []);
+    expect(await page()).toEqual([
+      `The folder ${dir} no longer has 1 commit of ${SPEC_BRANCH} of PROJ/repo on the server. To bring it back, run git merge ${server.slice(0, 12)} in that folder, solve the conflicts, and commit. Then click "Get their commits" in More.`,
+    ]);
+    await g("merge", "-q", "--no-ff", "-m", "by hand", server);
+    expect([await act("/their-commits"), await text(), await page()]).toEqual([202, null, []]);
+    expect(await push()).toEqual([202, await g("rev-parse", "HEAD")]);
+  },
+  SLOW,
+);
+
+const CRLF = "README.md\r\nmore\r\n";
+const blob = async (w: Worktree, path: string) => wtGit(w, ["show", `HEAD:${path}`]);
+test.each(["a fast-forward", "a merge commit", "a merge by hand"])(
+  "AC-PRG203: the line ends of a colleague that came with %s stay after the next commit of the task, and the task gets the repair",
+  async (how) => {
+    const s = await pushedTask();
+    await remoteCommit(s.r, "main", { "mine.txt": "1\n" });
+    expect(await fromBase(s)).toEqual([202]);
+    await checked(s);
+    const w = await s.wt();
+    if (how !== "a fast-forward") await commitMine(s, MINE);
+    const server = await remoteCommit(s.r, BRANCH, { [FILE]: CRLF });
+    if (how === "a merge by hand") {
+      await s.loop.checkBases(s.db, s.task);
+      await merge(w, server);
+      await record(s, false);
+    } else expect(await get(s)).toEqual([202]);
+    expect(await blob(w, FILE)).toBe(CRLF);
+    // AC-B171: a commit of the task with other line ends gets the repair, and the file of the colleague does not.
+    await commitHand(w, { "mine.txt": "1\r\n", "src/y.ts": "1\n" });
+    await record(s, false);
+    expect([await blob(w, FILE), await blob(w, "mine.txt")]).toEqual([CRLF, "1\n"]);
+    expect((await wtGit(w, ["log", "-1", "--format=%s"])).trim()).toContain("Match the line endings of the base");
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG205: after a rebase by hand onto a base with merge commits, the update still rebases and replays no commit of the base",
+  async () => {
+    const s = await builtTask();
+    const side = await remoteCommit(s.r, "main", { "base.txt": "1\n" });
+    const tree = await s.r.g(["rev-parse", `${side}^{tree}`]);
+    const joined = await s.r.g(["commit-tree", tree, "-p", s.base, "-p", side, "-m", "Merged a PR"]);
+    await s.r.g(["update-ref", "refs/heads/main", joined]);
+    await s.loop.checkBases(s.db, s.task);
+    const w = await s.wt();
+    await wtGit(w, [...ids, "rebase", "-q", joined]);
+    const base = await remoteCommit(s.r, "main", { "base.txt": "2\n" });
+    expect(await fromBase(s)).toEqual([202]);
+    expect([s.blocked(), s.t().base_commit]).toEqual([null, base]);
+    expect((await wtGit(w, ["log", "--format=%P", `${base}..HEAD`])).trim()).toBe(base);
   },
   SLOW,
 );

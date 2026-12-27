@@ -286,6 +286,34 @@ describe("one repository", () => {
   );
 
   test(
+    "AC-PRG108: an app end after the merge and before the step keeps the heads: they go back, and Continue gets the commits again",
+    async () => {
+      const s = await pushedTask();
+      const { head, pushed } = s.part();
+      const server = await remoteCommit(s.r, BRANCH, { "theirs.txt": "1\n" });
+      expect(await get(s)).toEqual([202]);
+      const id = updates(s)[0]?.id as number;
+      s.db
+        .query(
+          `UPDATE task_step SET state = 'running', ended_at = NULL,
+            detail_json = json_set(detail_json, '$.update.result', NULL, '$.update.postHeads', json('[]')) WHERE id = $id`,
+        )
+        .run({ id });
+      s.db.query("DELETE FROM task_step WHERE id > $id").run({ id });
+      s.db.query("UPDATE task_part SET head = $head, pushed = $pushed").run({ head, pushed });
+      expect(await headOf(await s.wt())).toBe(server);
+      recoverTasks(s.db, Date.now());
+      s.loop.recover(s.db);
+      await s.loop.idle(s.task);
+      expect([await headOf(await s.wt()), s.part().pushed, s.blocked()?.text]).toEqual([head as string, pushed, UPDATE_RESTART]);
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.part().head, s.part().pushed]).toEqual([null, server, server]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG111: the request for a newer base and a picked base stay until an update from the base",
     async () => {
       const s = await pushedMulti();

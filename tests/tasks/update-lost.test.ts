@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// spec.md AC-PRG173 to AC-PRG176, AC-PRG186, and AC-PRG188 to AC-PRG190: a resolve step may not lose the change of one side without a word. "Get their commits" merges the server
+// spec.md AC-PRG173 to AC-PRG176, AC-PRG186, AC-PRG188 to AC-PRG190, AC-PRG200, AC-PRG201, and AC-PRG204: a resolve step may not lose the change of one side without a word. "Get their commits" merges the server
 // branch, and "Update from <base>" merges or rebases. A rebase swaps the index stages of the two sides.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
@@ -255,6 +255,95 @@ test(
   async () => {
     const c = await conflict("rebase", [{ [FILE]: "my text\n" }, { [FILE]: null }], { [FILE]: null }, []);
     expect([c.s.blocked(), existsSync(join(c.w.repo, FILE)), c.row()?.aside]).toEqual([null, false, []]);
+  },
+  SLOW,
+);
+
+// gitattributes(5): -merge keeps one side on disk and writes no markers.
+const LOCK = { ".gitattributes": "data.lock -merge\n", "data.lock": "a\nold\n" };
+test(
+  "AC-PRG200: rebase: the change of the task in a file without markers is gone, its commit also changed the line ends, and a note says it",
+  async () => {
+    const c = await conflict("rebase", { "data.lock": "a\r\nmine\r\n" }, { "data.lock": "a\ntheirs\n" }, [], [], { base: LOCK });
+    const note = "In data.lock, the result has the version of main. Check that no change of this task is missing.";
+    expect([c.s.blocked(), await wtGit(c.w, ["show", "HEAD:data.lock"]), c.row()?.aside]).toEqual([null, "a\r\ntheirs\r\n", [note]]);
+  },
+  SLOW,
+);
+test(
+  "AC-PRG200: merge: the base changed a file without markers and its line ends, and the update stops",
+  async () => {
+    const c = await conflict("merge", { "data.lock": "a\nmine\n" }, { "data.lock": "a\r\ntheirs\r\n" }, [], [], { base: LOCK });
+    await c.stopped("data.lock is still as this task has it, but main changed it");
+  },
+  SLOW,
+);
+test(
+  "AC-PRG200: get: Claude keeps the text of the task, a colleague also changed the line ends, and a note says it",
+  async () => {
+    const mine = "a\nmine\n";
+    const c = await conflict("get", { [FILE]: mine }, { [FILE]: "a\r\ntheirs\r\n" }, [{ path: FILE, text: mine }]);
+    const note = `In ${FILE}, the result has the version of this task. Check that no change of a colleague is missing.`;
+    expect([c.s.blocked(), c.row()?.aside]).toEqual([null, [note]]);
+  },
+  SLOW,
+);
+test(
+  "AC-PRG200: a side that changed only the line ends loses nothing: no stop and no note",
+  async () => {
+    const base = { "a.txt": "a\nold\n" };
+    const text = [{ path: "a.txt", text: "a\nnew\n" }];
+    const c = await conflict("merge", { "a.txt": "a\r\nold\r\n" }, { "a.txt": "a\nnew\n" }, text, [], { base });
+    expect([c.s.blocked(), await wtGit(c.w, ["show", "HEAD:a.txt"]), c.row()?.aside]).toEqual([null, "a\r\nnew\r\n", []]);
+    const lock = await conflict("merge", { "data.lock": "a\nmine\n" }, { "data.lock": "a\r\nold\r\n" }, [], [], { base: LOCK });
+    expect([lock.s.blocked(), await wtGit(lock.w, ["show", "HEAD:data.lock"]), lock.row()?.aside]).toEqual([null, "a\r\nmine\r\n", []]);
+  },
+  SLOW,
+);
+
+const long = (x: string) => `${"some line of the document\n".repeat(12)}${x}\n`;
+test(
+  "AC-PRG201: a rebase stops when the base deleted a file that a later commit of the task moves, and goes on when that new name is deleted too",
+  async () => {
+    const base = { "guide.md": long("old") };
+    const moved: Files[] = [{ "guide.md": long("mine") }, { "guide.md": null, "docs/guide.md": long("mine") }];
+    const c = await conflict("rebase", moved, { "guide.md": null }, [], [], { base });
+    await c.stopped("guide.md is still as this task has it, but main deleted it");
+    const gone = await conflict(
+      "rebase",
+      [...moved, { "docs/guide.md": null }],
+      { "guide.md": null },
+      [{ path: "guide.md", remove: true }],
+      [],
+      {
+        base,
+      },
+    );
+    expect([gone.s.blocked(), gone.row()?.aside]).toEqual([null, []]);
+  },
+  SLOW,
+);
+
+test(
+  "AC-PRG204: a new name that meets another file: a longer marker of git does not get into the commit",
+  async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    const body = (x: string) => `${lines}\n${x}\nend\n`;
+    const go = (text: string) =>
+      conflict(
+        "merge",
+        { "a.txt": null, "b.txt": body("mine") },
+        { "a.txt": body("theirs"), "b.txt": "another file\n" },
+        [{ path: "b.txt", text }],
+        [],
+        {
+          base: { "a.txt": body("old") },
+        },
+      );
+    // The index entry of b.txt has this line too.
+    const left = await go(body("<<<<<<<< HEAD:b.txt\nmine and theirs"));
+    expect(left.s.blocked()?.text).toContain("conflict markers remain in b.txt");
+    expect((await go(body("mine and theirs"))).s.blocked()).toBeNull();
   },
   SLOW,
 );

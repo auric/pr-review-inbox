@@ -518,7 +518,7 @@ Click "Get their commits". When your task has something to push, this is the mai
 - Sometimes the result of a text file has only your version. The task then says "In <file>, the result has the version of this task. Check that no change of a colleague is missing." It says the same when the result has only the version of your colleague. Look at that file before you push. "Update from <base>" does the same for the changes of the base branch.
 - When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay, and click "Run the checks again" in More.
 - When you amend or reset commits that are on the server, the task folder loses them. The app then names the folder and the `git merge` command that brings them back. It never replaces them on the server.
-- When you already merged the commits in the folder, the app says so. Follow the clicks that it names, and the task takes your merge.
+- When you already merged the commits in the folder, click "Get their commits" too. The task then takes your merge.
 - When a colleague removed a submodule that your task changed, the app stops and changes nothing. Decide together which one stays.
 - After the main pull request merged, the app cannot merge commits into the pull request of another repository. The message names the folder. Merge the branch there and push it with git. Then click "Push to <branch>" again.
 - After such a stop, "Try again" gets the commits again. "Leave it" in More goes on without them. While the task still builds, click "Stop" in More, then "Continue".
@@ -527,7 +527,7 @@ To merge by hand:
 
 1. Open the folder of the repository from "Folders on this computer".
 2. Fetch the branch from the server and merge it with git.
-3. When the task still shows why it stopped, click "Leave it" in More. Then click "Run the checks again" in More. A task without a check command does not have this item. Click "Run setup again" instead. Without a setup command too, first add a check command with "Commands of this task".
+3. When the task still shows why it stopped, click "Leave it" in More. Then click "Run the checks again" in More. A task without a check command does not have this item. Click "Run setup again" instead. Without a setup command too, first add a check command with "Commands of this task". For the pull request of the plan, click only "Try again", or "Get their commits" in More when no reason shows.
 4. Push again.
 
 When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. When that pull request merged the same commits, the app uses it. Otherwise, the message names the pull request and says what to do.

@@ -65,7 +65,7 @@ New in the driver:
 
 | Case | Sentence |
 |---|---|
-| Conflict that Claude did not resolve | "To merge by hand, run git merge `<hash>` in the folder `<folder>`, solve the conflicts, and commit. Then click "Leave it" in More, then "Run the checks again" in More." |
+| Conflict that Claude did not resolve | "To merge by hand, run git merge `<hash>` in the folder `<folder>`, solve the conflicts, and commit. Then click "Leave it" in More, then "Run the checks again" in More." A spec part has "Then click "Try again"." (AC-PRG202) |
 | Rewritten branch | "Someone rewrote `<branch>` of `<repository>`. It no longer has 3 commits that you pushed. Open the folder and choose which commits stay. Then click "Run the checks again"." |
 
 Outside the `ready` state, the driver already has other words for "Leave it" (`clear`, line 4893). Use them. The conflict package is small, because `resolveConflicts` exists. I recommend it directly after the first version.
@@ -96,7 +96,7 @@ The phase machine in `machine.ts` stays the same. "Offered" is data of the base 
 | Updating | Conflict in files | A resolve run in the phase `resolving`, with its log and Stop | Resolving |
 | Resolving | The files have no markers, and no file without markers lost the other side | The merge commit, with both parents. A text file with only the task side gets a note (AC-PRG175) | Updating |
 | Resolving | A question, a marker, a lost side, a changed path without a conflict, a failed run, Stop, or app end | All repositories go back to `preHeads` | Refused |
-| Updating | Rewritten branch, wrong pointer, removed submodule, file in the way, commits that the folder has already, failed fetch | All repositories go back to `preHeads` | Refused |
+| Updating | Rewritten branch, wrong pointer, removed submodule, file in the way, failed fetch | All repositories go back to `preHeads` | Refused |
 | Updating | Stop | The same reset. Reason: "you stopped it" | Refused |
 | Updating | App end | The next start resets with `recoverUpdates` | Refused |
 | Checking | Green | Update row ends as green | Own review |
@@ -136,7 +136,7 @@ The list shows the newest five commits, then "and 4 more". With several reposito
 | Refused | "The app did not get the commits of `<branch>`: `<reason>`. The branch is as it was." |
 | Red | "Needs you: the tests fail with the new commits of `<branch>`." More has "Leave their commits out" |
 | Done, nothing to push | The PR wait again. The Log row "Get their commits" says "Got the new commits of `<branch>`." The step row stores no count |
-| Rewritten branch, before a click | "Somebody rewrote `<branch>` of `<repository>`. It lost 1 commit that this task has. Open the folder `<folder>` and choose which commits stay. Then click "Run the checks again" in More." No button |
+| Rewritten branch, before a click | "Somebody rewrote `<branch>` of `<repository>`. It lost 1 commit that this task has. Open the folder `<folder>` and choose which commits stay. Then click "Run the checks again" in More." No button. A spec part keeps the button in More, and its text names "Get their commits" (AC-PRG202) |
 | A file has only one side | The sentence of AC-PRG175 after the status, until the part gets new work |
 | Undone | The offer again. The Log row says "The new commits of `<branch>` are out of the task again." |
 | Done, with local commits | "Push to `<branch>`" |
@@ -190,6 +190,10 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | AC-PRG184, AC-PRG187 | A merge by hand before the first push, and the base commit after it. | Second attack, built |
 | AC-PRG185 | Commits that an amend or a reset by hand dropped. | Second attack, built |
 | AC-PRG186, AC-PRG188 to AC-PRG190 | A file against a folder, no false stops, markers in a document, and line ends. | Second attack, built |
+| AC-PRG200, AC-PRG201, AC-PRG204 | A lost change behind other line ends, behind a new name, and a marker with one more character. | Third attack, built |
+| AC-PRG202 | A merge by hand in a spec part. | Third attack, built |
+| AC-PRG203 | The line ends of a colleague after the next commit of the task. | Third attack, built |
+| AC-PRG205 | A rebase by hand onto a base with merge commits. | Third attack, built |
 
 The tests of the attack fixes are in `update-lost.test.ts`, `get-commits-hand.test.ts`, `get-commits-repos.test.ts`, and `tests/web/get-commits.test.ts`.
 
@@ -216,5 +220,8 @@ The tests of the attack fixes are in `update-lost.test.ts`, `get-commits-hand.te
 - Checked in GC3: "Try again" on the reason of a stopped action sends `/update` for the part of the reason, and the server reads the source from the step. While that reason waits, `/update` does not take the base, also for another part. So the page then shows no "Update from `<base>`", in the Tell box or for a part whose lower part merged.
 - Checked in GC3: each 409 of a push click (`/pr`, `/prs`, `/push`, `/move`, `/pointer`) starts a base check, because the result does not name its cause. A push of `/prs` that the server refuses after the 202 starts none. The pre-flight before the 202 reads the server first, so this needs a push of a colleague in the seconds between them.
 - Checked in GC1: a part from "Continue on `<branch>`" has `adopted` 0, so it gets the base check and the offer. `adopted` 1 is a PR that the app only tracks, and it gets no offer.
+
+- Known limit: a document has an example with conflict markers, and one marker line of git equals a line of that example. When the result drops the example and keeps the marker of git, the marker check finds nothing, because the count of that line did not grow.
+- Known limit: a fast-forward by hand to the server branch leaves no trace in git or in the task. When "Run the checks again" records it, the line end repair can change the line ends of the colleague.
 
 Skipped: a notice at the moment of the colleague's push, and one button for "get and push". GC2 shares `driveUpdate` with every normal update, so all update tests must stay green.

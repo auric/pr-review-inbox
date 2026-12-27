@@ -266,9 +266,10 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
   );
   if (clash) throw clashText(full, clash);
   const out: Stop = { gitlinks: [], files: [] };
-  // The branch keeps its old head until the rebase ends.
+  // The branch keeps its old head until the rebase ends. A later commit of the task can move a file to a new name.
+  const name = mode === "rebase" ? await laterNames(wt, paths) : new Map<string, string>();
   const last = new Map<string, string>();
-  for (const some of mode === "rebase" ? chunks(paths) : [])
+  for (const some of mode === "rebase" ? chunks([...new Set([...paths, ...name.values()])]) : [])
     for (const x of (await wtGit(wt, ["ls-tree", "-r", "-z", `refs/heads/${wt.branch}`, "--", ...some])).split("\0")) {
       const [meta, path] = x.split("\t");
       if (path) last.set(path, meta?.split(" ")[2] as string);
@@ -282,11 +283,30 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
       throw new UpdateAbort(`The update changes ${full ? `${full}/${p}` : p}, which the task cannot edit.`);
     else {
       const [task, other] = mode === "rebase" ? [merged, ours] : [ours, merged];
-      out.files.push({ path: p, marked: false, settled: mode === "rebase" && last.get(p) === other?.oid, from, task, other });
+      out.files.push({
+        path: p,
+        marked: false,
+        settled: mode === "rebase" && last.get(other ? p : (name.get(p) ?? p)) === other?.oid,
+        from,
+        task,
+        other,
+      });
     }
   }
   const marked = new Set(await withMarkers(wt, out.files));
   for (const f of out.files) f.marked = marked.has(f.path);
+  return out;
+}
+
+// The new names of the paths that the task commits after the stopped one move, by the rename detection of git.
+async function laterNames(wt: Worktree, paths: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const range = `REBASE_HEAD..refs/heads/${wt.branch}`;
+  // git-diff(1) --name-status with -z: "R<score>" NUL "<old path>" NUL "<new path>" NUL.
+  const f = (await wtGit(wt, ["log", "--reverse", "--format=", "--name-status", "-z", "-M", "--diff-filter=R", range]))
+    .split("\0")
+    .filter(Boolean);
+  for (let k = 0; k + 2 < f.length; k += 3) for (const p of paths) if ((out.get(p) ?? p) === f[k + 1]) out.set(p, f[k + 2] as string);
   return out;
 }
 
@@ -312,7 +332,7 @@ export const isVersionNote = (note: string) => /^In .+, the result has the versi
 
 // spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
 // `git rm -- <path>` for a deleted path. It throws SideLost when a file without markers ends as the task side had it, and the other side
-// changed it (AC-PRG174). who: the other side. at: the path for the user. Returns the notes about a side whose changes are gone (AC-PRG175).
+// changed it (AC-PRG174). Line ends make no difference here: matchEnds can change them after the resolve step (AC-PRG200). who: the other side. at: the path for the user. Returns the notes about a side whose changes are gone (AC-PRG175).
 export async function stageResolved(wt: Worktree, files: Conflict[], who: string, at: (path: string) => string): Promise<string[]> {
   await matchEnds(wt, files);
   const stage = new Map<string, string[]>();
@@ -329,6 +349,17 @@ export async function stageResolved(wt: Worktree, files: Conflict[], who: string
   const now = new Map<string, Entry[]>();
   for (const some of chunks(files.map((f) => f.path))) for (const [p, e] of await indexEntries(wt, ["-s", "--", ...some])) now.set(p, e);
   const result = (f: Conflict) => now.get(f.path)?.[0]?.oid;
+  const ends = await endsOf(
+    wt,
+    files.flatMap((f) => [f.from?.oid, f.task?.oid, f.other?.oid, result(f)]),
+  );
+  // git diff compares two blobs without a path, so no attribute counts.
+  const same = async (a: string | undefined, b: string | undefined) => {
+    if (a === b || !a || !b) return a === b;
+    const [x, y] = [ends.get(a), ends.get(b)];
+    if (x === "-text" || y === "-text" || (x === y && x !== "mixed")) return false;
+    return !(await wtGit(wt, ["diff", "--numstat", "--ignore-cr-at-eol", a, b])).trim();
+  };
   const notes: string[] = [];
   for (const f of files) {
     const [from, task, other, end] = [f.from?.oid, f.task?.oid, f.other?.oid, result(f)];
@@ -337,34 +368,62 @@ export async function stageResolved(wt: Worktree, files: Conflict[], who: string
     if (twin && files.some((x) => x.from && !x.task && !x.other))
       throw new SideLost(`${at(f.path)} and ${at(twin.path)} are one file with two new names, one from this task and one from ${who}`);
     // A path that only one side has is a new name or a new file. Its other name tells what is lost.
-    if (task === other || f.settled || (!from && !(task && other))) continue;
-    if (end === task && other !== from) {
+    if (f.settled || (!from && !(task && other)) || (await same(task, other))) continue;
+    if ((await same(end, task)) && !(await same(other, from))) {
       if (!f.marked) throw new SideLost(`${at(f.path)} is still as this task has it, but ${who} ${other ? "changed" : "deleted"} it`);
       notes.push(versionNote(at(f.path), "this task", who));
-    } else if (end && end === other && task !== from) notes.push(versionNote(at(f.path), who, "this task"));
+    } else if (end && (await same(end, other)) && !(await same(task, from))) notes.push(versionNote(at(f.path), who, "this task"));
   }
   return notes;
+}
+
+// The line ends of each blob, as git-ls-files(1) --eol names them: lf, crlf, mixed, none, or -text for a binary file.
+async function endsOf(wt: Worktree, blobs: (string | undefined)[]): Promise<Map<string, string>> {
+  const ends = new Map<string, string>();
+  const oids = [...new Set(blobs.filter((o) => o !== undefined))];
+  if (!oids.length) return ends;
+  const tmp = mkdtempSync(join(tmpdir(), "rl-ends-"));
+  try {
+    const extra = { GIT_INDEX_FILE: join(tmp, "index") };
+    await wtGit(wt, ["update-index", "-z", "--index-info"], { stdin: nul(oids.map((o) => `100644 ${o}\t${o}`)), extra });
+    // "i/<eolinfo> w/<eolinfo> attr/<eolattr>\t<path>".
+    for (const x of (await wtGit(wt, ["ls-files", "--eol", "-z"], { extra })).split("\0")) {
+      const m = /^i\/(\S*)[^\t]*\t(.+)$/.exec(x);
+      if (m) ends.set(m[2] as string, m[1] as string);
+    }
+  } finally {
+    await removePath(tmp);
+  }
+  return ends;
+}
+
+// The files of from..to that are new or whose line ends changed. only: look at these paths.
+export async function endsChanged(wt: Worktree, from: string, to: string, only?: string[]): Promise<string[]> {
+  const rows: { old: string; now: string; path: string }[] = [];
+  const diff = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=all", "--diff-filter=AM", from, to, "--"];
+  for (const some of only ? chunks(only) : [[]]) {
+    // git-diff(1) --raw -z: ":<mode> <mode> <oid> <oid> <status>" NUL "<path>" NUL.
+    const raw = (await wtGit(wt, [...diff, ...some])).split("\0");
+    for (let k = 0; k + 1 < raw.length; k += 2) {
+      const [, mode, old, now] = (raw[k] as string).split(" ");
+      if (mode?.startsWith("100")) rows.push({ old: old as string, now: now as string, path: raw[k + 1] as string });
+    }
+  }
+  const real = (o: string) => (/^0+$/.test(o) ? undefined : o);
+  const ends = await endsOf(
+    wt,
+    rows.flatMap((r) => [real(r.old), r.now]),
+  );
+  return rows.filter((r) => ends.get(r.old) !== ends.get(r.now)).map((r) => r.path);
 }
 
 // matchEol for the files of a stop. HEAD is the task side of a merge and the other side of a rebase. The side that changed the line ends of
 // the merge base gives them, as for the mode (AC-PRG190).
 async function matchEnds(wt: Worktree, files: Conflict[]) {
-  const oids = [...new Set(files.flatMap(({ from, task, other }) => (from && task && other ? [from.oid, task.oid, other.oid] : [])))];
-  const ends = new Map<string, string>();
-  if (oids.length) {
-    const tmp = mkdtempSync(join(tmpdir(), "rl-ends-"));
-    try {
-      const extra = { GIT_INDEX_FILE: join(tmp, "index") };
-      await wtGit(wt, ["update-index", "-z", "--index-info"], { stdin: nul(oids.map((o) => `100644 ${o}\t${o}`)), extra });
-      // git-ls-files(1), --eol: "i/<eolinfo> w/<eolinfo> attr/<eolattr>\t<path>".
-      for (const x of (await wtGit(wt, ["ls-files", "--eol", "-z"], { extra })).split("\0")) {
-        const m = /^i\/(\S*)[^\t]*\t(.+)$/.exec(x);
-        if (m) ends.set(m[2] as string, m[1] as string);
-      }
-    } finally {
-      await removePath(tmp);
-    }
-  }
+  const ends = await endsOf(
+    wt,
+    files.flatMap(({ from, task, other }) => (from && task && other ? [from.oid, task.oid, other.oid] : [])),
+  );
   const merge = await inMerge(wt);
   const [head, side]: string[][] = [[], []];
   for (const { path, from, task, other } of files) {
@@ -597,9 +656,10 @@ export async function commitPointer(
 }
 
 // spec.md section 6.18.4, Marker check: in each unmerged path that still exists, no line starts with <<<<<<<, |||||||, or >>>>>>> at the
-// marker size, followed by a space or the line end. The size comes from `git check-attr conflict-marker-size`, else 7. A lone =======
-// line is valid text. A document can show such lines in its own text, so a line counts only when the file has it more often than each side
-// (AC-PRG189). Returns the first path with a marker, or null.
+// marker size, followed by a space or the line end. The size comes from `git check-attr conflict-marker-size`, else 7. A new name that meets
+// another file gets markers one character longer (merge-ort.c, extra_marker_size), and the index entry of that file holds them (AC-PRG204).
+// A lone ======= line is valid text. A document can show such lines in its own text, so a line counts only when the file has it more often
+// than each side (AC-PRG189). An index entry counts only when a commit has it. Returns the first path with a marker, or null.
 export const markerLeft = async (wt: Worktree, files: Marked[]): Promise<string | null> => (await withMarkers(wt, files))[0] ?? null;
 type Marked = Pick<Conflict, "path" | "task" | "other">;
 async function withMarkers(wt: Worktree, all: Marked[]): Promise<string[]> {
@@ -615,16 +675,31 @@ async function withMarkers(wt: Worktree, all: Marked[]): Promise<string[]> {
   }
   const linesOf = (f: Marked, text: string) => {
     const n = size.get(f.path) ?? MARKER_SIZE;
-    const re = new RegExp(`^(?:<{${n}}|\\|{${n}}|>{${n}})(?: |$)`);
+    const re = new RegExp(`^(?:<{${n},${n + 1}}|\\|{${n},${n + 1}}|>{${n},${n + 1}})(?: |$)`);
     return text.split(/\r?\n/).filter((l) => re.test(l));
   };
   const found = files.flatMap((f) => {
     const lines = linesOf(f, readFileSync(join(wt.repo, ...f.path.split("/")), "utf8"));
     return lines.length ? [{ f, lines }] : [];
   });
+  if (!found.length) return [];
+  const names = new Map<string, string[]>(found.map(({ f }) => [f.path, []]));
+  const held = new Set<string>();
+  const other = (await inMerge(wt)) ? ["MERGE_HEAD"] : (await inRebase(wt)) ? ["REBASE_HEAD"] : [];
+  for (const rev of ["HEAD", ...other])
+    for (const x of (await wtGit(wt, ["ls-tree", "-r", "-z", rev])).split("\0")) {
+      const [meta, path] = x.split("\t");
+      const oid = meta?.split(" ")[2] as string;
+      held.add(oid);
+      names.get(path as string)?.push(oid);
+    }
+  const sidesOf = (f: Marked) => [
+    ...(names.get(f.path) as string[]),
+    ...[f.task, f.other].flatMap((e) => (e && held.has(e.oid) ? [e.oid] : [])),
+  ];
   // git-grep(1) with -z: "<object> NUL <line>". It searches blobs too, and exit 1 is no match.
   const blobs = new Map<string, string>();
-  for (const some of chunks([...new Set(found.flatMap(({ f }) => [f.task, f.other].flatMap((e) => (e ? [e.oid] : []))))])) {
+  for (const some of chunks([...new Set(found.flatMap(({ f }) => sidesOf(f)))])) {
     const hits = await wtGit(wt, ["grep", "-a", "-z", "-E", "^[<|>]", ...some, "--"]).catch((e) => {
       if (e instanceof GitError && e.message.includes("(exit 1)")) return "";
       throw e;
@@ -634,8 +709,8 @@ async function withMarkers(wt: Worktree, all: Marked[]): Promise<string[]> {
   const times = (list: string[], l: string) => list.filter((x) => x === l).length;
   return found
     .filter(({ f, lines }) => {
-      const sides = [f.task, f.other].map((e) => linesOf(f, (e && blobs.get(e.oid)) ?? ""));
-      return lines.some((l) => times(lines, l) > Math.max(...sides.map((s) => times(s, l))));
+      const sides = sidesOf(f).map((oid) => linesOf(f, blobs.get(oid) ?? ""));
+      return lines.some((l) => times(lines, l) > Math.max(0, ...sides.map((s) => times(s, l))));
     })
     .map(({ f }) => f.path);
 }

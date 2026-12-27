@@ -1023,9 +1023,12 @@ describe("When the app suggests the update (spec.md section 6.18.5)", () => {
       expect(await markerLeft(w, [{ path: "b.txt" }, { path: "a.txt" }])).toBe("a.txt");
       expect(await markerLeft(w, [{ path: "c.txt" }])).toBe("c.txt");
       expect(await markerLeft(w, [{ path: "d.txt" }])).toBe("d.txt");
-      // git-merge(1): conflict-marker-size sets the marker length. Seven characters are no marker then; eight are no marker at size 7.
-      await write(w, { ".gitattributes": "e.txt conflict-marker-size=10\n", "e.txt": "<<<<<<< HEAD\n", "f.txt": "<<<<<<<< HEAD\n" });
+      // git-merge(1): conflict-marker-size sets the marker length. Seven characters are no marker then. AC-PRG204: at size 7, eight are a
+      // marker and nine are none.
+      await write(w, { ".gitattributes": "e.txt conflict-marker-size=10\n", "e.txt": "<<<<<<< HEAD\n", "f.txt": "<<<<<<<<< HEAD\n" });
       expect(await markerLeft(w, [{ path: "e.txt" }, { path: "f.txt" }])).toBeNull();
+      await write(w, { "f.txt": "<<<<<<<< HEAD\n" });
+      expect(await markerLeft(w, [{ path: "f.txt" }])).toBe("f.txt");
       await write(w, { "e.txt": "<<<<<<<<<< HEAD\n" });
       expect(await markerLeft(w, [{ path: "e.txt" }])).toBe("e.txt");
       expect(await markerLeft(w, [{ path: "gone.txt" }])).toBeNull();

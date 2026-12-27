@@ -307,6 +307,7 @@ import {
   conflictsFile,
   continueUpdate,
   countOf,
+  endsChanged,
   fetchBase,
   fetchedBase,
   fetchSub,
@@ -1197,6 +1198,8 @@ const Q = {
   open: "SELECT id, kind, item, state FROM task_step WHERE part = $part AND state IN ('waiting', 'running') ORDER BY id",
   // ps4-plan.md section 2.3: unpushed is task_part.pushed NULL with no pushed task_pr row of the part.
   pushedPr: "SELECT 1 FROM task_pr WHERE part = $part AND pushed IS NOT NULL LIMIT 1",
+  gotCommits: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'update' AND state = 'ok'
+    AND json_extract(detail_json, '$.updateFrom') = 'branch'`,
   // AC-PRG118: a push of the part got no answer, in any of its repositories.
   lostPush: "SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND json_extract(detail_json, '$.lost') = 1 LIMIT 1",
   // Skip and Start again: the reasons and the open loop questions of the part go. Start again also drops the old heads.
@@ -2425,15 +2428,21 @@ export function createLoop(opts: LoopOptions) {
   // spec.md section 6.7, Line endings, Repair (AC-B171): a part with line-ending-only changes from before the line end rule gets one
   // forward commit. Each file that changed since the part base takes the line ends of its base blob. The check runs once per set of
   // heads, and a repair that changes nothing commits nothing, so it never loops. A part with work that waits for its commit and an
-  // adopted part get none.
+  // adopted part get none. A file whose line ends came with the commits of another branch stays as it is (AC-PRG203).
   const baseMatched = new Set<string>();
   async function matchBase(c: Ctx) {
     if (c.part.adopted || !c.who || stepAfterCommit(c.db, c.part.id)) return;
     // The repair commit starts no own review, so it records no commit that the checks did not see.
     if ((await unrecorded(c.db, c.part.id, c.trees)).length) return;
     const trees = [
-      { wt: c.wt, full: "", base: c.base, head: await headOf(c.wt) },
-      ...(await changedSubs(c)).map((s) => ({ wt: s.tree.wt as Worktree, full: s.tree.full, base: s.base, head: s.head })),
+      { id: c.trees.find((x) => x.row.role === "main")?.row.id as number, wt: c.wt, full: "", base: c.base, head: await headOf(c.wt) },
+      ...(await changedSubs(c)).map((s) => ({
+        id: s.tree.row.id,
+        wt: s.tree.wt as Worktree,
+        full: s.tree.full,
+        base: s.base,
+        head: s.head,
+      })),
     ];
     const key = `${c.part.id}:${trees.map((x) => x.head).join(",")}`;
     if (baseMatched.has(key)) return;
@@ -2451,7 +2460,7 @@ export function createLoop(opts: LoopOptions) {
       }
     baseMatched.add(key);
     if (!off.length) return;
-    for (const x of off) await matchEol(x.wt, [], undefined, x.base, inTree(x.full, made));
+    for (const x of off) await matchEol(x.wt, [], undefined, x.base, [...inTree(x.full, made), ...(await theirEnds(c, x))]);
     const message = `${c.label}: Match the line endings of the base`;
     await commitTask({
       db: c.db,
@@ -2468,6 +2477,30 @@ export function createLoop(opts: LoopOptions) {
       now,
     });
     changed(c.id);
+  }
+
+  // AC-PRG203: the files of base..head whose line ends came with a merge into the task branch, or with "Get their commits". A get without a
+  // merge commit is in its update row only.
+  async function theirEnds(c: Ctx, x: { id: number; wt: Worktree; base: string; head: string }): Promise<string[]> {
+    const spans: [from: string, to: string][] = [];
+    const joins = await wtGit(x.wt, ["rev-list", "--merges", "--first-parent", "--parents", x.head, `^${x.base}`]);
+    for (const m of joins.split("\n").filter(Boolean)) {
+      const [, own, ...others] = m.split(" ") as [string, string, ...string[]];
+      for (const to of others) {
+        const from = await mergeBase(dataDir, x.wt.cache, own, to);
+        if (from && !(await holds(x.wt, to, x.base))) spans.push([from, to]);
+      }
+    }
+    for (const r of c.db.query(Q.gotCommits).all({ part: c.part.id }) as { detail_json: string }[]) {
+      const u = stepDetail.parse(JSON.parse(r.detail_json)).update;
+      const from = u?.preHeads.find((h) => h.taskRepo === x.id)?.pushed;
+      const to = u?.repos.find((p) => p.taskRepo === x.id)?.newBaseHead;
+      if (from && to && (await holds(x.wt, to, x.head))) spans.push([from, to]);
+    }
+    const own = spans.length ? await endsChanged(x.wt, x.base, x.head) : [];
+    const out: string[] = [];
+    for (const [from, to] of own.length ? spans : []) out.push(...(await endsChanged(x.wt, from, to, own)));
+    return out;
   }
 
   // part-session.md section 2.6 item 7 (build-redesign.md Q1): the line-end repair, then the changed lines of the part against the line
@@ -4760,7 +4793,7 @@ export function createLoop(opts: LoopOptions) {
         // A picked base moves the base commit only with its update (spec.md section 6.16.7).
         if (m.held && r.row.base_changed !== 1) held.push({ part, r, base: m.held });
         // AC-PRG178: no click can get these commits, so the page says what to do.
-        const go = recordClick(db, id);
+        const go = part.kind === "spec" ? '"Get their commits" in More' : recordClick(db, id);
         const folder = partFolders(dataDir, db, t, part.ord).find((f) => f.taskRepo === r.row.id)?.path;
         const odd = oddBranch(r, m, folder);
         const rewrote = odd ? `${odd.replace(/^./, (c) => c.toUpperCase())} Then ${go.startsWith("add") ? "" : "click "}${go}.` : undefined;
@@ -5086,7 +5119,8 @@ export function createLoop(opts: LoopOptions) {
       const plan = new Map<number, { newBaseHead: string; mode: "rebase" | "merge" }>();
       const baseHeads = new Map<number, string | null>();
       const commits = new Map<number, TheirCommitsDto>();
-      let has = false;
+      // A spec part runs no checks and no setup. Its next update records the commits by hand (AC-PRG202).
+      const record = part.kind === "spec" ? '"Try again"' : `${clear}, then ${recordClick(db, id)}`;
       for (const r of theirs ? repos : []) {
         guard(ctx);
         if (!r.theirs) continue;
@@ -5097,13 +5131,15 @@ export function createLoop(opts: LoopOptions) {
         const m = await checkBase(dataDir, id, at, remote, servers, () => ownCommits(db, part.id));
         // AC-PRG102, AC-PRG185: before the first merge of any repository.
         const odd = oddBranch(r, m, ctx.trees.find((x) => x.row.id === r.row.id)?.wt?.repo);
-        if (odd) throw new UpdateAbort(`${odd} Then click ${clear}, then ${recordClick(db, id)}`);
+        if (odd) throw new UpdateAbort(`${odd} Then click ${record}`);
+        // AC-PRG180: the user merged the commits in the folder, and the rows do not hold that merge yet. The update then only records it.
         const server = servers.get(branch);
-        if (server && server !== r.theirs.pushed && !m.their) has = true;
-        if (!m.theirs || !m.their) continue;
-        plan.set(r.row.id, { newBaseHead: m.their, mode: "merge" });
+        const has = server && !m.their && !(await baseIn(dataDir, r, server)) ? server : null;
+        const head = m.theirs ? m.their : has;
+        if (!head) continue;
+        plan.set(r.row.id, { newBaseHead: head, mode: "merge" });
         baseHeads.set(r.row.id, m.fetched);
-        commits.set(r.row.id, m.theirs);
+        if (m.theirs) commits.set(r.row.id, m.theirs);
       }
       for (const r of theirs ? [] : repos) {
         guard(ctx);
@@ -5115,22 +5151,18 @@ export function createLoop(opts: LoopOptions) {
           // AC-PRG133: a rebase needs a branch that the server does not have, because the app never force-pushes.
           const late = r.sent !== undefined && (await remoteBranches(dataDir, remote, r.sent)).has(r.sent);
           if (late && r.row.base_changed === 1) throw new UpdateAbort(sentText(r.sent as string, `${r.project}/${r.repo}`, "update"));
-          // AC-PRG184: git-rebase(1) drops merge commits, also the edits in them. HEAD can hold a merge by hand that no row has.
+          // AC-PRG184: git-rebase(1) drops merge commits, also the edits in them. HEAD can hold a merge by hand that no row has. A
+          // merge commit of the base itself is no edit of this task (AC-PRG205).
           const wt = ctx.trees.find((x) => x.row.id === r.row.id)?.wt as Worktree;
-          const joins = !!(await wtGit(wt, ["rev-list", "--merges", "--max-count=1", `${r.baseCommit}..HEAD`])).trim();
+          const joins = !!(await wtGit(wt, ["rev-list", "--merges", "--max-count=1", "HEAD", `^${r.baseCommit}`, `^${head}`])).trim();
           if (joins && r.row.base_changed === 1 && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head)))
             throw new UpdateAbort(
-              `the branch has a merge commit, and it starts from the old base branch. Run git rebase --rebase-merges --onto ${head.slice(0, 12)} ${r.baseCommit.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${clear}, then ${recordClick(db, id)}. ${again}`,
+              `the branch has a merge commit, and it starts from the old base branch. Run git rebase --rebase-merges --onto ${head.slice(0, 12)} ${r.baseCommit.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
             );
           plan.set(r.row.id, { newBaseHead: head, mode: r.published || late || joins ? "merge" : "rebase" });
         }
       }
-      // AC-PRG180: the user can merge the commits in the folder before the click. The rows do not hold that merge yet.
-      const mine =
-        has && stepDetailOf(db, row).foreign.length
-          ? `the task folder has them already. Click ${clear}, then ${recordClick(db, id)}`
-          : NOTHING_NEW;
-      if (!plan.size) throw new UpdateAbort(theirs ? mine : `${label} has no new commits`);
+      if (!plan.size) throw new UpdateAbort(theirs ? NOTHING_NEW : `${label} has no new commits`);
       if (!theirs) label = baseLabel(repos.filter((r) => plan.has(r.row.id)).map((r) => r.base));
       const from = (r: UpdateRepo) => (theirs ? label : r.base);
       // AC-PRG182: no pointer commit can bring the submodule back.
@@ -5197,11 +5229,13 @@ export function createLoop(opts: LoopOptions) {
           if (want) await fetchSub(dataDir, id, ctx.trees, kid, want, remoteOf);
         }
         if (p) {
-          const o = { ...p, baseCommit: r.baseCommit, key: ctx.label, base: r.base, full: tree.full };
+          // A branch by hand can start from a newer base than the base commit. The rebase then replays no commit of the base.
+          const baseCommit = p.mode === "rebase" ? await baseAfter(wt, r.baseCommit, "HEAD", p.newBaseHead) : r.baseCommit;
+          const o = { ...p, baseCommit, key: ctx.label, base: r.base, full: tree.full };
           let n = 0;
           const hand = (commit: string, e: Error) => {
             throw new UpdateAbort(
-              `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
+              `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${record}`,
             );
           };
           for (const m of merges ?? [null]) {
@@ -5249,7 +5283,7 @@ export function createLoop(opts: LoopOptions) {
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
-              stop = await continueUpdate(wt, at.mode, tree.full, links, who, r.baseCommit).catch(lost);
+              stop = await continueUpdate(wt, at.mode, tree.full, links, who, baseCommit).catch(lost);
             }
           }
           stops += n;

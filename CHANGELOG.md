@@ -8,7 +8,7 @@
 - Build a Jira task: a part whose pull request merged into the branch of the part below no longer offers clicks that the app refuses, such as "Tell Claude" or "Run the checks again".
 - Build a Jira task: "Skip this part" now also shows for a part whose branch is on the server and that has no pull request.
 - Build a Jira task: after you pick another base branch, the page offers "Update from <base>" first. Before, it could offer a push that the app then refused.
-- Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, lets Claude resolve conflicts, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail.
+- Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, lets Claude resolve conflicts, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail. When you merged them in the folder yourself, the same button takes your merge.
 - Build a Jira task: files that you put beside the `repo` folder of a task, and a `.git` folder that you made in it, now move to the patches folder. The page names the new place. Before, the app deleted them.
 - Build a Jira task: a link that you put in the place of a folder no longer lets the app change or move the files behind it. It also no longer makes the task commit the delete of that folder.
 - Build a Jira task: `git stash` in a task folder no longer breaks the folder on Windows. Before, git removed its `.git` link.
@@ -19,7 +19,8 @@
 - Build a Jira task: "Update from <base>" keeps a merge that you made by hand in the task folder before the first push. Before, it dropped the merge and your edits in it.
 - Build a Jira task: when one side has a file and the other side has a folder with the same name, "Update from <base>" stops and names it. Before, it could commit the file under another name.
 - Build a Jira task: when you amend or reset commits that are on the server, the page names the command that brings them back. Before, the push was refused without a way to go on.
-- Build a Jira task: "Update from <base>" keeps a change of the line ends of the base branch in a file that had a conflict. A document with conflict markers in its own text no longer stops it.
+- Build a Jira task: "Update from <base>" keeps a change of the line ends of the base branch in a file that had a conflict. A document with conflict markers in its own text no longer stops it. It now also finds a lost change when one side changed the line ends too, a lost delete of a file that your task moved, and the longer conflict markers that git writes for some renamed files.
+- Build a Jira task: the app no longer changes the line ends of a file back when they came with a merge into the task branch.
 - Build a Jira task: "Update from <base>" keeps the executable bit of a file that had a conflict, also on Windows.
 - Build a Jira task: "Update from <base>" stops with a clear message when the base branch removed a submodule that your task changed.
 - Build a Jira task: after you merge the base branch by hand in the task folder and run the checks again, the size of the change no longer counts the lines of the base branch.

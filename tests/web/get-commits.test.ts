@@ -154,6 +154,14 @@ describe("the other cases without the button", () => {
     expect([both.status, both.primary, both.theirs]).toEqual([text, null, undefined]);
   });
 
+  test("AC-PRG202: a spec part with a rewritten branch keeps the button in More, because its text names it", () => {
+    const text = `Somebody rewrote ${B} of PROJ/repo. It lost 1 commit that this task has.`;
+    const { theirs: _, ...none } = theirs();
+    const large = { size: "large", settings: { planReview: "spec-pr" } } as const;
+    const v = show(one({ ...OPEN, kind: "spec", bases: [{ ...none, rewrote: text }] }, large));
+    expect([v.primary?.kind, v.detail, v.more.filter((a) => a.kind === "get-commits").length]).toEqual(["go-pr", text, 1]);
+  });
+
   test("AC-PRG175: the note about a file with one side shows with the push button", () => {
     const note = "In a.ts, the result has the version of this task. It has none of the changes of a colleague.";
     const got = row({ endedAt: 2 });

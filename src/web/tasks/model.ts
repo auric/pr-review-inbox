@@ -739,7 +739,13 @@ function withTheirs(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView
   if (t.state !== "implementing" && t.state !== "ready") return v;
   const list = partBases(t, part);
   const text = theirText(t, part);
-  if (rewroteText(t, part)) return v.status.includes(text) ? v : { ...v, detail: [v.detail, text].filter(Boolean).join(" ") };
+  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
+  const withGet = v.more.toSpliced(at < 0 ? v.more.length : at, 0, GET_COMMITS);
+  if (rewroteText(t, part)) {
+    // AC-PRG202: a spec part runs no checks that record the merge by hand, so its text names this button.
+    const more = part.kind === "spec" ? withGet : v.more;
+    return { ...v, more, ...(!v.status.includes(text) && { detail: [v.detail, text].filter(Boolean).join(" ") }) };
+  }
   if (!list.length) return v;
   const named = list.length > 1 || partRows(t, part).length > 1;
   const lists = list.map((b) => {
@@ -750,8 +756,7 @@ function withTheirs(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView
       more: Math.max(0, b.theirs.count - b.theirs.newest.length),
     };
   });
-  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
-  const more = v.primary?.kind === "get-commits" ? v.more : v.more.toSpliced(at < 0 ? v.more.length : at, 0, GET_COMMITS);
+  const more = v.primary?.kind === "get-commits" ? v.more : withGet;
   return { ...v, more, theirs: { text: v.status.includes(text) ? null : text, lists } };
 }
 // While the reason of a stopped "Get their commits" waits, the server takes the source of its row for each update of the task
