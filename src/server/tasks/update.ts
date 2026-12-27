@@ -19,7 +19,7 @@ import { GitError, git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
 import { listOf, outsideRepo, type PathProblem, sparseHidden } from "./implement";
 import { inTheReplay, inTheWay, moveText } from "./move";
-import { sourceOf, type TaskRepoRow, type UpdateRepo } from "./repos";
+import { type Start, sourceOf, type TaskRepoRow, type UpdateRepo } from "./repos";
 import {
   addedFolders,
   deepestFirst,
@@ -579,16 +579,16 @@ async function addsNothing(dataDir: string, cache: string, target: string, head:
 }
 
 // AC-PRG239: the change of a branch that target has, from its start commit to its tip. After an update that merged target, base..head changes
-// no file, also when target lost the change. So this walks back over such updates to the tip before them. starts: the base commit of that
-// tip (repos.ts startsOf). A merge by hand has no entry and does not move base. null: the commits of the branch cancel each other out.
-// undefined: no start commit is known.
+// no file, also when target lost the change. So this walks back over such updates to the tip before them. starts: the base
+// commits that the branch had (repos.ts startsOf). The one of that tip counts, else the newest one that the tip holds: the app did not see
+// the tip before a merge by hand. null: the commits of the branch cancel each other out. undefined: no start commit is known.
 async function ownChange(
   dataDir: string,
   cache: string,
   base: string,
   head: string,
   target: string,
-  starts: ReadonlyMap<string, string>,
+  starts: readonly Start[],
 ): Promise<{ from: string; to: string } | null | undefined> {
   const read = async (...args: string[]) => (await cacheGit(dataDir, cache, args)).trim().split("\n");
   const same = async (a: string, b: string) => {
@@ -608,10 +608,12 @@ async function ownChange(
     const from = update?.onto ?? start;
     if (!(await same(from, tip))) return { from, to: tip };
     if (!update || !(await same(from, update.at))) return null;
-    const older = starts.get(update.before) ?? ((await isAncestor(dataDir, cache, start, update.before)) ? start : undefined);
+    const { before } = update;
+    let older = starts.findLast((x) => x.head === before)?.base;
+    for (const c of [start, ...starts.map((x) => x.base).reverse()]) if (!older && (await isAncestor(dataDir, cache, c, before))) older = c;
     if (!older) return undefined;
     start = older;
-    tip = update.before;
+    tip = before;
   }
 }
 
@@ -624,7 +626,7 @@ async function takenOut(
   base: string,
   head: string,
   target: string,
-  starts: ReadonlyMap<string, string>,
+  starts: readonly Start[],
 ): Promise<boolean> {
   const own = await ownChange(dataDir, cache, base, head, target, starts);
   if (!own) return own === undefined;
@@ -642,7 +644,7 @@ export async function landedIn(
   base: string | null,
   head: string,
   target: string,
-  starts: ReadonlyMap<string, string>,
+  starts: readonly Start[],
 ): Promise<"yes" | "no" | "undone"> {
   if (!(await addsNothing(dataDir, cache, target, head))) return "no";
   return base && (await takenOut(dataDir, cache, base, head, target, starts)) ? "undone" : "yes";

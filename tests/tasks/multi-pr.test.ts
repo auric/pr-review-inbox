@@ -2069,7 +2069,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
   );
 
   test(
-    "AC-PRG237: a commit by hand in a repository whose PR merged keeps the part open, also after the app recorded it, and the reset ends it",
+    "AC-PRG237, AC-PRG247: a commit by hand in a repository whose PR merged keeps the part open, also after the app recorded it, and the reset ends it",
     async () => {
       const { s, now, click, states, waits, cycle } = await start();
       endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
@@ -2085,7 +2085,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await hand("commit", "-qam", "By hand");
       endPr(s.db, "lib", "merged");
       await cycle();
-      const text = `The PR of PROJ/lib merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. To go on without them, run git reset --keep ${head.slice(0, 12)} in ${wt.repo}.`;
+      const text = `The PR of PROJ/lib merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. To go on without them, run git reset --keep ${head.slice(0, 12)} in ${wt.repo}, then click "Run the checks again" in More.`;
       expect([states(), waits(), now().parts[0]?.hold]).toEqual([["pr_open", "ready"], ["uncommitted"], { kind: "uncommitted", text }]);
       await checks();
       expect(rowOf(now(), "lib").head).not.toBe(head);
@@ -2095,6 +2095,118 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await checks();
       await cycle();
       expect([states(), rowOf(now(), "lib").head]).toEqual([["merged", "done"], head]);
+    },
+    SLOW,
+  );
+
+  for (const keep of [true, false])
+    test(
+      `AC-PRG244, AC-PRG245: commits on a detached HEAD hold the end, and each sentence ${keep ? "brings them to the branch" : "goes on without them"}`,
+      async () => {
+        const { s, now, click, states, waits, cycle } = await start();
+        endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+        await click("lib");
+        const { repo, env } = await s.wt();
+        const at = `git -C "${repo}"`;
+        const hand = async (...a: string[]) =>
+          (await git(["-C", repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env })).trim();
+        const commit = async (file: string) => {
+          await hand("checkout", "-q", "--detach");
+          writeFileSync(join(repo, "src", file), "export const late = 1;\n");
+          await hand("add", "-A", `src/${file}`);
+          await hand("commit", "-q", "-m", "By hand");
+          return hand("rev-parse", "HEAD");
+        };
+        const checks = async () => {
+          expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+          await s.loop.idle(s.task);
+        };
+        const page = () => shownView(now(), null, { ...OPTS, tracker: "Jira" }).view;
+        const text = () => now().parts[0]?.hold?.text;
+        // The part does not end: the click puts the folder back on its branch, and the page names the copy.
+        const one = await commit("one.ts");
+        await checks();
+        const ref = `refs/rl/task/${s.task}/backup/off-1-${one.slice(0, 12)}`;
+        expect(page().detail).toContain(`The commits that it had are at ${ref}. To get them, run ${at} merge ${ref}.`);
+        endPr(s.db, "lib", "merged");
+        await cycle();
+        const go = 'then click "Run the checks again" in More';
+        expect([states(), waits(), text()]).toEqual([
+          ["pr_open", "ready"],
+          ["uncommitted"],
+          `The folder of PROJ/app was not on its branch, and its commits are at ${ref} now. To keep them, run ${at} merge ${ref}, ${go}. To go on without them, run ${at} update-ref -d ${ref}.`,
+        ]);
+        await hand(...(keep ? ["merge", "-q", ref] : ["update-ref", "-d", ref]));
+        if (keep) {
+          await cycle();
+          expect(text()).toBe(
+            `PROJ/app has commits in the folder ${repo} that the task does not have. Click "Run the checks again" in More.`,
+          );
+        }
+        // Another commit before the next check: the hold names it before any click.
+        const two = await commit("two.ts");
+        await cycle();
+        expect([states(), text()]).toEqual([
+          ["pr_open", "ready"],
+          `The folder of PROJ/app is not on the branch ${BRANCH}. It has commits that ${BRANCH} does not have. To keep them, run ${at} switch ${BRANCH}, then ${at} merge ${two.slice(0, 12)}, ${go}. To go on without them, run only ${at} switch ${BRANCH}.`,
+        ]);
+        await hand("switch", "-q", BRANCH);
+        if (keep) {
+          await hand("merge", "-q", two.slice(0, 12));
+          await checks();
+        }
+        await cycle();
+        expect([states(), waits(), text()]).toEqual(
+          keep ? [["pr_open", "ready"], ["late-pr"], undefined] : [["merged", "done"], [], undefined],
+        );
+        if (keep) expect(s.part().head).toBe(two);
+      },
+      SLOW,
+    );
+
+  for (const fetched of [true, false])
+    test(
+      `AC-PRG246: main has the change, and a merge of main by hand moved the base commit (${fetched ? "the app had main" : "the app did not have main"})`,
+      async () => {
+        const { s, now, click, states, cycle } = await start();
+        endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+        await s.commitMore({ app: LATE });
+        await click("lib");
+        const main = await remoteCommit(s.appRepo, "main", LATE, "The squash of the change");
+        if (fetched) await s.loop.checkBases(s.db, s.task);
+        const { repo, env } = await s.wt();
+        const hand = (...a: string[]) => git(["-C", repo, "-c", "user.name=U", "-c", "user.email=u@example.com", ...a], { env });
+        await hand("fetch", "-q", s.appRepo.remote, "refs/heads/main");
+        await hand("merge", "-q", "--no-edit", "FETCH_HEAD");
+        expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+        await s.loop.idle(s.task);
+        await s.loop.checkBases(s.db, s.task);
+        expect(s.t().base_commit).toBe(main);
+        await click("app");
+        expect(rowOf(now(), "app")).toMatchObject({ same: true, landed: true, error: null });
+        endPr(s.db, "lib", "merged");
+        await cycle();
+        expect(states()).toEqual(["merged", "done"]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-PRG248: a PR by hand brought the late commits of a merged repository to its target, so the part ends without a reset",
+    async () => {
+      const { s, now, click, states, cycle } = await start();
+      await click("lib");
+      await s.commitMore({ lib: { "lib.c": "int lib = 9;\n" } });
+      endPr(s.db, "lib", "merged");
+      await cycle();
+      expect(now().parts[0]?.hold?.text).toStartWith("The PR of PROJ/lib merged without the newest commits in its folder");
+      // Another commit of the target alone changes nothing.
+      await remoteCommit(s.lib, "main", { "other.c": "int other = 1;\n" });
+      await cycle();
+      expect(states()).toEqual(["pr_open", "ready"]);
+      await remoteCommit(s.lib, "main", { "lib.c": "int lib = 9;\n" }, "The squash of the late commits");
+      await cycle();
+      expect([states(), now().parts[0]?.hold]).toEqual([["merged", "done"], undefined]);
     },
     SLOW,
   );

@@ -24,9 +24,16 @@ const commit = async (files: Files, ...parents: string[]) => {
   return run(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", "c"]);
 };
 const text = (first: string, last: string) => `${first}\n${"x\n".repeat(20)}${last}\n`;
-// starts: the tips before the updates of the app, with their base commits, as repos.ts startsOf reads them.
+// starts: the heads that the part had, with their base commits, as repos.ts startsOf reads them.
 const landed = (base: string, head: string, target: string, starts: Record<string, string> = {}) =>
-  landedIn(root, cache, base, head, target, new Map(Object.entries(starts)));
+  landedIn(
+    root,
+    cache,
+    base,
+    head,
+    target,
+    Object.entries(starts).map(([h, b]) => ({ head: h, base: b })),
+  );
 
 let base: string;
 beforeAll(async () => {
@@ -127,17 +134,24 @@ test("AC-PRG239: a second update and more commits keep the revert, and a revert 
   expect(await landed(back, await commit(MINE, head, back), back, starts)).toBe("yes");
 }, 60_000);
 
-test("AC-PRG239: a merge by hand has no record, and it does not move the base commit of the part", async () => {
+test("AC-PRG239, AC-PRG246: a merge by hand moves the base commit later, and the old one stays known", async () => {
   const { head, target } = await merged();
-  expect(await landed(base, await commit(MINE, head, target), target)).toBe("yes");
+  const update = await commit(MINE, head, target);
+  // The app did not record the merge yet.
+  expect(await landed(base, update, target)).toBe("yes");
+  // It moved the base commit. The kept pair names a head that is not the tip before the merge.
+  const other = await commit({ a: text("mine", "end") }, base);
+  expect(await landed(target, update, target, { [other]: base })).toBe("yes");
   const reverted = await commit(PLAIN, target);
   const hand = await commit(PLAIN, head, reverted);
   expect(await landed(base, hand, reverted)).toBe("undone");
-  // An update of the app after it records the old base commit.
+  expect(await landed(reverted, hand, reverted, { [other]: base })).toBe("undone");
+  // An update of the app after it.
   const next = await commit({ ...PLAIN, c: "c\n" }, reverted);
-  expect(await landed(next, await commit({ ...PLAIN, c: "c\n" }, hand, next), next, { [hand]: base })).toBe("undone");
+  const two = await commit({ ...PLAIN, c: "c\n" }, hand, next);
+  expect(await landed(next, two, next, { [other]: base, [hand]: reverted })).toBe("undone");
   // No source has the start of the branch: the app is not sure.
-  expect(await landed(target, await commit(MINE, head, target), target)).toBe("undone");
+  expect(await landed(target, update, target)).toBe("undone");
 }, 60_000);
 
 test("AC-PRG239: commits that cancel each other out need no PR, before and after an update", async () => {

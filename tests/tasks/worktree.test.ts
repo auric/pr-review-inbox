@@ -390,7 +390,7 @@ describe("an open of a folder that is not on its branch", () => {
       const patch = readFileSync(join(list(s), "part-1.patch"), "utf8");
       expect(patch).toContain("+not committed");
       expect(patch).toContain("+work in progress");
-      expect((await wtGit(again, ["rev-parse", `refs/rl/task/1/backup/head-${mine.slice(0, 12)}`])).trim()).toBe(mine);
+      expect((await wtGit(again, ["rev-parse", `refs/rl/task/1/backup/off-1-${mine.slice(0, 12)}`])).trim()).toBe(mine);
       expect(readFileSync(join(again.repo, "ignored", "local.env"), "utf8")).toBe("A=1\n");
     },
     SLOW,

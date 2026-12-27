@@ -606,19 +606,26 @@ export const baseCommitOf = (db: Database, t: TaskRef, r: Pick<PrRow, "id" | "pa
       : db.query("SELECT base_commit AS c FROM task_pr WHERE id = $id").get({ id: r.id })) as { c: string | null } | null
   )?.c ?? t.base_commit;
 
-// The base commit of each tip that a part had in a repository before an update (preHeads). An Undo or a later update changes no old pair.
-export const startsOf = (db: Database, part: number, repo: number): ReadonlyMap<string, string> =>
-  new Map(
-    (
-      db
-        .query(
-          `SELECT json_extract(h.value, '$.head') AS head, COALESCE(json_extract(h.value, '$.partBase'), json_extract(h.value, '$.baseCommit')) AS base
-          FROM task_step s, json_each(s.detail_json, '$.update.preHeads') h
-          WHERE s.part = $part AND json_extract(h.value, '$.taskRepo') = $repo AND base IS NOT NULL ORDER BY s.id`,
-        )
-        .all({ part, repo }) as { head: string; base: string }[]
-    ).map((x) => [x.head, x.base]),
-  );
+// The base commits that a part had in a repository, each with the head of that time: before an update (preHeads), and before a merge by hand
+// moved the base (keepStart). An Undo or a later update changes no old pair.
+export type Start = { head: string; base: string };
+export const startsOf = (db: Database, part: number, repo: number) =>
+  db
+    .query(
+      `SELECT h.value ->> '$.head' AS head, COALESCE(h.value ->> '$.partBase', h.value ->> '$.baseCommit', h.value ->> '$.base') AS base
+      FROM task_step s, json_each(json_array(s.detail_json -> '$.update.preHeads', s.detail_json -> '$.starts')) l, json_each(l.value) h
+      WHERE s.part = $part AND h.value ->> '$.taskRepo' = $repo AND base IS NOT NULL ORDER BY s.id`,
+    )
+    .all({ part, repo }) as Start[];
+// AC-PRG246: a commit row, because a second run of the checks writes its row again.
+export const keepStart = (db: Database, part: number, r: Pick<UpdateRepo, "row" | "head" | "baseCommit">) =>
+  db
+    .query(
+      `UPDATE task_step SET detail_json = json_set(detail_json, '$.starts', json(COALESCE(detail_json -> '$.starts', '[]')),
+        '$.starts[#]', json_object('taskRepo', $repo, 'head', $head, 'base', $base))
+      WHERE id = (SELECT id FROM task_step WHERE part = $part ORDER BY kind = 'commit' DESC, id DESC LIMIT 1)`,
+    )
+    .run({ part, repo: r.row.id, head: r.head, base: r.baseCommit });
 
 // One repository that "Update from <base>" can change (spec.md section 6.18.3, Repositories): the main repository, or a submodule or an
 // added repository with access edit and commits of the part. baseCommit: task.base_commit or task_pr.base_commit. head: the task

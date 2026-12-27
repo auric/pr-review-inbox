@@ -449,7 +449,11 @@ export type WorktreeInput = {
 };
 
 export class OffBranch extends WorkspaceError {
-  constructor(readonly input: Pick<WorktreeInput, "project" | "repo" | "branch" | "detach">) {
+  // loose: the HEAD of the folder repo, when it has commits that the branch does not have.
+  constructor(
+    readonly input: Pick<WorktreeInput, "project" | "repo" | "branch" | "detach">,
+    readonly loose: { repo: string; head: string } | null = null,
+  ) {
     super(`The folder of ${input.project}/${input.repo} is not ${input.detach ? "as the app left it" : `on the branch ${input.branch}`}.`);
   }
 }
@@ -482,8 +486,10 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     const admin = existsSync(repo) ? adminOf(cache, repo) : null;
     const wt = admin && { dir, repo, context, admin, cache, branch, env };
     const head = wt ? (await wtGit(wt, ["symbolic-ref", "-q", "HEAD"]).catch(() => "")).trim() : "";
-    if (!wt || !existsSync(join(wt.admin, "index")) || head !== (i.detach ? "" : `refs/heads/${branch}`)) throw new OffBranch(i);
-    return wt;
+    if (!wt || !existsSync(join(wt.admin, "index"))) throw new OffBranch(i);
+    if (head === (i.detach ? "" : `refs/heads/${branch}`)) return wt;
+    const loose = i.detach ? "" : (await wtGit(wt, ["rev-list", "-1", "HEAD", "--not", `refs/heads/${branch}`]).catch(() => "")).trim();
+    throw new OffBranch(i, loose ? { repo, head: loose } : null);
   }
   mkdirSync(context, { recursive: true });
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
@@ -581,9 +587,14 @@ async function copyOff(wt: Worktree, i: WorktreeInput, first: string, target: st
     const paths = (await workEntries(wt)).map((e) => e.path).filter((p) => !app.has(p));
     const { moved, patch: made } = await saveTree(wt, freePatch(first), paths);
     const patch = made && oneCopy(first, made);
+    const refs = await keepHead(wt, i.task, target, false, i.detach ? "head" : offName(i.ord));
+    const lost = refs.map(
+      (r) =>
+        `The folder ${wt.repo} was not on its branch, and the app put it back. The commits that it had are at ${r}.${i.detach ? "" : ` To get them, run git -C "${wt.repo}" merge ${r}.`}`,
+    );
     return {
-      notes: copyNotes({ patch, moved }, await keepHead(wt, i.task, target)),
-      aside: [...(patch ? [backNote(wt, patch)] : []), ...moved],
+      notes: copyNotes({ patch, moved }, refs),
+      aside: [...(patch ? [backNote(wt, patch)] : []), ...moved, ...lost],
     };
   } catch (e) {
     throw copyFailed(e, wt.repo);
@@ -1237,14 +1248,20 @@ const at = (t: RepoTree, p: string) => (t.full ? `${t.full}/${p}` : p);
 // ref. The fetched base heads of an update are no work, so they get no ref. server: a commit that any fetched ref holds gets none either.
 // Every ref under refs/rl/ apart from the backups holds a head that the app fetched. The caller holds the lock of the cache. Returns the
 // refs.
-export async function keepHead(wt: Worktree, task: number, target: string, server = false): Promise<string[]> {
+export async function keepHead(wt: Worktree, task: number, target: string, server = false, name = "head"): Promise<string[]> {
   const head = await headOf(wt);
   const known = server ? ["--exclude=refs/rl/task/*/backup/*", "--glob=refs/rl/*"] : [`--glob=refs/rl/task/${task}/update/*`];
   if (!(await wtGit(wt, ["rev-list", "-1", head, `^${target}`, "--not", ...known])).trim()) return [];
-  const ref = `refs/rl/task/${task}/backup/head-${head.slice(0, 12)}`;
+  const ref = `refs/rl/task/${task}/backup/${name}-${head.slice(0, 12)}`;
   await wtGit(wt, ["update-ref", ref, head]);
   return [ref];
 }
+// AC-PRG245: the copies from a folder of a part that was not on its branch. They have an own name, because a part can end with the others.
+const offName = (ord: number) => `off-${ord}`;
+export const offCopies = async (wt: Worktree, task: number, ord: number) =>
+  (await wtGit(wt, ["for-each-ref", "--format=%(refname)", "--no-merged=HEAD", `refs/rl/task/${task}/backup/${offName(ord)}-*`]))
+    .split("\n")
+    .filter(Boolean);
 
 // savePatch that blocks, for the put-back of a repair run (fix-setup-checks.md section 5.2), also inside the restart recovery.
 export function savePatchSync(wt: Worktree, file: string, paths: string[]): string | null {

@@ -1154,6 +1154,8 @@ export const stepDetail = z.object({
   // spec.md AC-PRG50: the commits that the app made after this row and that no commit row holds yet. A lock or an app end can stop the app
   // between such a commit and its row.
   ownCommits: z.array(z.string()).default([]),
+  // spec.md AC-PRG246: a commit row. A merge by hand moved the base commit of the part. base: the one before, while the row had head.
+  starts: z.array(z.object({ taskRepo: z.number().int(), head: z.string(), base: z.string() })).optional(),
   // spec.md AC-PRG69: a pr or retarget row. The line of TaskPrDto.otherHead. It is in notes too.
   otherHead: z.string().optional(),
   // no-main-pr.md rule 1: a failed push row. The commit onto of the target branch to has the change of head already, so a PR would be empty.

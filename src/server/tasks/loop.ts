@@ -205,6 +205,7 @@ import {
   fullPath,
   inTask,
   joinRepo,
+  keepStart,
   liveState,
   type MarkedRow,
   ownCommits,
@@ -370,6 +371,8 @@ import {
   matchEol,
   mergeBase,
   noneDirty,
+  OffBranch,
+  offCopies,
   openRepoTrees,
   openWorktree,
   partDir,
@@ -2624,7 +2627,10 @@ export function createLoop(opts: LoopOptions) {
       const base = wt && (await baseAfter(wt, r.baseCommit, r.head, await fetchedBase(dataDir, c.id, r)));
       if (!base || base === r.baseCommit) continue;
       await keepStarts(c.db, c.id);
-      c.db.transaction(() => setBase(c.db, c.id, part, r, base, r.head))();
+      c.db.transaction(() => {
+        keepStart(c.db, part.id, r);
+        setBase(c.db, c.id, part, r, base, r.head);
+      })();
       if (r.row.role === "main") c.base = base;
     }
   }
@@ -4908,6 +4914,7 @@ export function createLoop(opts: LoopOptions) {
         const cur = parts(db, id).find((p) => p.id === part.id) as PartRow;
         const now = updateRepos(db, t, updateBase(db, t, cur)).find((x) => x.row.id === r.row.id);
         if (now?.head !== r.head || now.baseCommit !== r.baseCommit) continue;
+        keepStart(db, part.id, r);
         setBase(db, id, cur, r, base, r.head);
         moved.add(part.id);
       }
@@ -4956,6 +4963,11 @@ export function createLoop(opts: LoopOptions) {
     const there = (await remoteBranches(dataDir, remote, r.baseBranch)).get(r.baseBranch);
     if (!there) return null;
     if (there === onto && to === r.baseBranch) return onto;
+    return heldBy(db, id, r, base, head);
+  }
+  // The newest commit of the base branch of a row, when it has the change base..head. It throws when the app cannot read the branch.
+  async function heldBy(db: Database, id: number, r: Omit<MarkedRow, "mark">, base: string | null, head: string): Promise<string | null> {
+    const remote = await review.taskRemote(r.project, r.repo);
     const target = { row: { id: r.taskRepo }, project: r.project, repo: r.repo, base: r.baseBranch } as UpdateRepo;
     const at = await fetchBase(dataDir, id, target, remote);
     const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id });
@@ -5044,15 +5056,26 @@ export function createLoop(opts: LoopOptions) {
       const c = await context(db, t, part, "build", true);
       const rows = rowsOf(db, id, part.id);
       const ended = (repo: number) => rows.find((r) => r.taskRepo === repo && r.role !== "main" && r.state === "merged");
-      const foreign = await unrecorded(db, part.id, c.trees);
-      const late = c.trees.filter((x) => {
+      let foreign = await unrecorded(db, part.id, c.trees);
+      const late: RepoTree[] = [];
+      for (const x of c.trees) {
         const r = ended(x.row.id);
-        return r && (foreign.includes(x) || (ahead(r) && !r.same));
-      });
+        if (!r || !(foreign.includes(x) || (ahead(r) && !r.same))) continue;
+        // AC-PRG248: a PR by hand can have brought the commits to the target.
+        if (await heldBy(db, id, r, r.pushed, await headOf(x.wt as Worktree)).catch(() => null)) foreign = foreign.filter((y) => y !== x);
+        else late.push(x);
+      }
       const out = late.map(
         (x) =>
-          `The PR of ${repoLabel(x.row)} merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. To go on without them, run git reset --keep ${ended(x.row.id)?.pushed?.slice(0, 12)} in ${(x.wt as Worktree).repo}.`,
+          `The PR of ${repoLabel(x.row)} merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. ${built ? `To go on without them, run git reset --keep ${ended(x.row.id)?.pushed?.slice(0, 12)} in ${(x.wt as Worktree).repo}, then ${go}.` : "If you do not need them, close the task."}`,
       );
+      for (const x of editTrees(c.trees))
+        for (const ref of await offCopies(x.wt as Worktree, id, part.ord)) {
+          const at = `git -C "${(x.wt as Worktree).repo}"`;
+          out.push(
+            `The folder of ${repoLabel(x.row)} was not on its branch, and its commits are at ${ref} now. To keep them, run ${at} merge ${ref}${built ? `, then ${go}` : ""}. To go on without them, run ${at} update-ref -d ${ref}.`,
+          );
+        }
       const names = await uncommittedIn(c);
       if (names.length)
         out.push(
@@ -5066,6 +5089,14 @@ export function createLoop(opts: LoopOptions) {
       return out.length ? { kind: "uncommitted", text: out.join(" ") } : null;
     } catch (e) {
       const why = noUrl((e as Error).message);
+      if (e instanceof OffBranch && e.loose) {
+        const { branch } = e.input;
+        const at = `git -C "${e.loose.repo}"`;
+        return {
+          kind: "uncommitted",
+          text: `${why} It has commits that ${branch} does not have. To keep them, run ${at} switch ${branch}, then ${at} merge ${e.loose.head.slice(0, 12)}${built ? `, then ${go}` : ""}. To go on without them, run only ${at} switch ${branch}.`,
+        };
+      }
       log(`Task ${id}: could not read the folder of part ${part.ord}: ${why}`);
       return {
         kind: "uncommitted",
