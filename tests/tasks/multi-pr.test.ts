@@ -16,6 +16,7 @@ import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
 import { rowDto, taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
+import { staleText } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
 import { closeConfirm, shownView, taskView } from "../../src/web/tasks/model";
 import { key, type Reply } from "../support/fake-bitbucket";
@@ -573,6 +574,29 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       await s.commitMore({ "src/more.ts": "export const more = 2;\n" });
       expect((await push()).status).toBe(202);
       expect(app().movedBack).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-WAR49: a push needs no base branch of a repository that only keeps its PR, but it still checks the branch there",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      expect((await click(["lib", "app"])).status).toBe(202);
+      await g(s.m.lib, "update-ref", "-d", "refs/heads/main");
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect((await push()).status).toBe(202);
+      expect([s.blocked(), await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([null, rowOf(dto(s), "app").head]);
+      expect(await push()).toMatchObject({ status: 409, error: `${BRANCH} has no new commits.` });
+      await s.commitMore({ "src/more.ts": "export const more = 2;\n" });
+      const theirs = await g(s.m.lib, "commit-tree", `${REF}^{tree}`, "-p", REF, "-m", "A colleague");
+      await g(s.m.lib, "update-ref", REF, theirs);
+      expect(await push()).toMatchObject({ status: 409, error: staleText(BRANCH, "PROJ/lib") });
+      // A new commit of lib needs its base branch.
+      await g(s.m.lib, "update-ref", REF, rowOf(dto(s), "lib").head as string);
+      await s.commitMore({ "lib/lib.c": "int lib = 3;\n" });
+      expect(await push()).toMatchObject({ status: 409, error: expect.stringContaining("main no longer exists in PROJ/lib") });
     },
     SLOW,
   );
@@ -1721,7 +1745,7 @@ describe("a repository that changes for the first time after the main PR opened 
         [];
       expect([r.status, refusal(r)]).toEqual([
         409,
-        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Run git rebase --onto main ${start} in the folder of PROJ/other, push the branch, and open its PR in Bitbucket. Then close the task.`,
+        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Run git rebase --onto main ${start} in the folder of PROJ/other. Then push the branch, and open its PR in Bitbucket. Then close the task.`,
       ]);
       expect(await remoteHead(s.m.remotes.other as string, s.m.app.env)).toBeNull();
       s.db.query("DELETE FROM task_base_change WHERE task_repo = (SELECT id FROM task_repo WHERE repo = 'other')").run();

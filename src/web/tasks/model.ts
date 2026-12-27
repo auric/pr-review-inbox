@@ -3107,6 +3107,9 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
         return { text: `Removed in ${o.tracker}.`, actor: "You", action: { kind: "drop", label: "Drop" } };
       if (spec) return { text: "The app adds the plan files next.", actor: "The app", action: drop };
       const lower = lowerPart(t, p);
+      // AC-WAR51: no part starts while a reason waits.
+      if (!p.wait && needsUser(t.blocked) && blockedPart(t) !== p.id)
+        return { text: `Waits until you act on ${firstLabel(t)}.`, actor: "You", action: null };
       const text = p.wait ?? `${R} builds it next.`;
       if (lower?.state === "declined") return { text, actor: "You", action: drop };
       if (lower?.away) return { text, actor: awayRow(t, lower, lower.away, o).actor, action: null };

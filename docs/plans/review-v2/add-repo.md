@@ -423,7 +423,7 @@ Start commits (`loop.ts` branchOf, startPart, and saveStarts; `repos.ts` pinsAt 
 
 - **"Continue on <branch>"** follows the rule with the commit that the worktree opens, so the gitlink of the branch counts and not the one of the target. A submodule with the same branch starts at that branch. Its base is the fork point from the gitlink of the base, and a different base waits too.
 - **Finished parts** need no old commit in the row: their diff reads the gitlinks of their own commits, and task_pr keeps their base commit. The ref `refs/rl/task/<id>/pin/<commit>` keeps the old commit in the app copy.
-- **Limits.** Parts that started before this version keep their start commits. "Update" of one part still moves the row while a third part works on the old commit, as before. This changes no diff: a part reads its start from its own gitlinks, and in an added repository from task_part_start (WAR-6).
+- **Limits.** Parts that started before this version keep their start commits. "Update" of one part still moves the row while a third part works on the old commit, as before. This changes no diff: a part reads its start from its own gitlinks, and in an added repository from task_part_start (WAR-6). When somebody rewrites the old base after a merge by hand, the rebase text of AC-WAR48 can start too early, and the user drops the commits of the old base by hand.
 
 ### WAR-6. Sub-task tasks
 - Status: built on 2026-12-27.
@@ -571,7 +571,7 @@ The app does not move the pin of a submodule after the main PR merged. It says s
 | All merged, PROJ/lib is added | "Done. All PRs merged." | "Close" |
 | All merged, PROJ/lib is a submodule | "Done. All PRs merged. The app did not move the pin of lib in PROJ/app. Move it in a new PR when PROJ/app needs this change." | "Close" |
 | The PROJ/lib PR was declined | "Done. The main PR merged. The PROJ/lib PR was declined." | "Close" |
-| Another base branch (gap 3) | "The base branch of PROJ/lib is now main. The app cannot update <branch>, because the main PR merged. Run git rebase --onto <new base head> <newest commit of the old base in the branch> in the folder of PROJ/lib, [make the edits of each merge commit again,] push the branch, and open its PR in Bitbucket. Then close the task." | none new |
+| Another base branch (gap 3) | "The base branch of PROJ/lib is now main. The app cannot update <branch>, because the main PR merged. Run git rebase --onto <new base head> <newest commit of the old base in the branch> in the folder of PROJ/lib. [When git stops at a commit of main, run git rebase --skip.] [Make the edits of each merge commit again, and commit them.] Then push the branch, and open its PR in Bitbucket. Then close the task." | none new |
 
 - The first two waits for a submodule add: "PROJ/app does not get this change by itself."
 - The task list says "Waiting for review" while such a PR is open.

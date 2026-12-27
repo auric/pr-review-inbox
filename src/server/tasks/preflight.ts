@@ -121,7 +121,8 @@ export async function ruledName(
 // Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: gets each head
 // that is not the lease, and null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A text: the reason
-// that it cannot. A first-level submodule without write gets access read with its reason.
+// that it cannot. A first-level submodule without write gets access read with its reason. sent: AC-WAR49, the task_repo ids of the push that
+// need no base branch.
 export async function preflight(
   db: Database,
   deps: PreflightDeps,
@@ -129,6 +130,7 @@ export async function preflight(
   branch: string,
   leases: ReadonlyMap<number, string | null> | null = null,
   landed: (taskRepo: number, head: string | null) => Promise<boolean | string> = async () => false,
+  sent: ReadonlySet<number> = new Set(),
 ): Promise<TaskBlocked | null> {
   const now = deps.now ?? Date.now;
   const p = await deps.provider();
@@ -159,15 +161,15 @@ export async function preflight(
     let remote: BranchRemote | null = null;
     let found: Map<string, string>;
     // A push without an answer can have made these branches, and the pick of another base refuses then (loop.ts base).
-    const sent = sentBranches(db, t.id, { project: r.project as string, repo: r.repo as string }, r.role === "main");
+    const made = sentBranches(db, t.id, { project: r.project as string, repo: r.repo as string }, r.role === "main");
     // Steps 2 and 4: the base branch and the task branch on the server.
     try {
       remote = await deps.remote(r.project as string, r.repo as string);
-      found = await heads(deps.dataDir, remote, [base, branch, ...sent]);
+      found = await heads(deps.dataDir, remote, [base, branch, ...made]);
     } catch (e) {
       return blocked(`Needs you: Cannot read the branches of ${name}. ${reason(e, remote?.config)}`);
     }
-    if (!base || !found.has(base)) {
+    if ((!base || !found.has(base)) && !sent.has(r.id)) {
       return goneReason(db, t.id, r, name, base, found);
     }
     // Step 3: the branch rules, only when the token can read them.

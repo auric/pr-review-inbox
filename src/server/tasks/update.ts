@@ -114,10 +114,11 @@ const refHead = (dataDir: string, cache: string, ref: string) =>
 // The base head of the last fetch, or "".
 export const fetchedBase = (dataDir: string, task: number, r: UpdateRepo) => refHead(dataDir, repoCache(dataDir, r), baseRef(task, r));
 
-// AC-WAR46: where a rebase by hand onto the new base starts: the newest commit of the branch that a fetched base of the repository holds.
-// The branch can hold a newer commit of the old base than the base commit, after a merge by hand. merges: a merge commit follows it, and
-// git-rebase(1) drops the edits in it.
-export async function ontoFrom(dataDir: string, task: number, r: UpdateRepo, branch: string) {
+// AC-WAR46 and AC-WAR48: the rebase by hand that takes the commits of the old base out of the branch. null: the branch holds none that the
+// new base does not have. It starts at the newest commit of the branch that a fetched old base holds, because a merge by hand can bring a
+// newer one than the base commit. The new base is no old base: after its merge, git merge-base would return its head. git-rebase(1) replays
+// the commits of that merge, and it drops the edits in a merge commit.
+export async function ontoText(dataDir: string, task: number, r: UpdateRepo, branch: string, folder: string): Promise<string | null> {
   const cache = repoCache(dataDir, r);
   const at = `refs/heads/${branch}`;
   const list = (args: string[]) =>
@@ -125,10 +126,18 @@ export async function ontoFrom(dataDir: string, task: number, r: UpdateRepo, bra
       (x) => x.split("\n").filter(Boolean),
       () => [],
     );
-  const bases = await list(["for-each-ref", "--format=%(refname)", `refs/rl/task/${task}/update/${r.row.id}-*`]);
-  const from = (await mergeBase(dataDir, cache, at, r.baseCommit, ...bases)) ?? r.baseCommit;
-  const merges = (await list(["rev-list", "--merges", "--max-count=1", at, `^${from}`])).length > 0;
-  return { head: await fetchedBase(dataDir, task, r), from, merges };
+  const refs = await list(["for-each-ref", "--format=%(refname)", `refs/rl/task/${task}/update/${r.row.id}-*`]);
+  const old = refs.filter((x) => x !== baseRef(task, r));
+  const from = (await mergeBase(dataDir, cache, at, r.baseCommit, ...old)) ?? r.baseCommit;
+  const head = await fetchedBase(dataDir, task, r);
+  if (head && (await isAncestor(dataDir, cache, from, head))) return null;
+  const merges = await list(["rev-list", "--merges", "--max-count=1", at, `^${from}`, ...(head ? [`^${head}`] : [])]);
+  const replays = head && (await isAncestor(dataDir, cache, head, at)) && !(await isAncestor(dataDir, cache, head, from));
+  return [
+    `Run git rebase --onto ${head.slice(0, 12) || r.base} ${from.slice(0, 12)} in the folder ${folder}.`,
+    ...(replays ? [`When git stops at a commit of ${r.base}, run git rebase --skip.`] : []),
+    ...(merges.length ? ["Make the edits of each merge commit again, and commit them."] : []),
+  ].join(" ");
 }
 
 // spec.md section 6.18.5, Base check. heads: the branches of the server (`git ls-remote --heads`), with the picked base and the task branch.

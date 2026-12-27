@@ -3489,8 +3489,21 @@ The design file holds the transition tables, the checks of the add, and the cont
 - AC-WAR43. The pre-flight of a push or of a PR click checks only the repositories that the click sends. The start of a part checks every editable repository of the task.
 - AC-WAR44. The reason of AC-WAR39 names the part of the click (`part`). It stops only the work that needs the missing branch, as the table below shows. The work on a built part clears the reason, and the reason comes back after that work. The next click replaces it. A click of the same part that passes ends it. A Skip or a drop of its part ends it.
 - AC-WAR45. While the base branch is missing, the base check reads again whether the task can take another base. It changes the reason only when the answer changed, for example after the PR that held the base ended.
-- AC-WAR46. The text of AC-WAR40 names the newest commit of the old base that the branch holds, and not always the base commit. A merge by hand can bring a newer one. When a merge commit follows it, the text adds "make the edits of each merge commit again". It does not name `--rebase-merges`, because that option brings the old base back.
+- AC-WAR46. The text of AC-WAR40 names the newest commit of the old base that the branch holds, and not always the base commit. A merge by hand can bring a newer one. When a merge commit follows it, the text adds "Make the edits of each merge commit again, and commit them." An edit without a commit goes into a patch, and the PR opens without it. It does not name `--rebase-merges`, because that option brings the old base back.
 - AC-WAR47. The start of AC-WAR42 also counts the new base heads of the update steps (`repos[].newBaseHead`), because after an Undo only the step has them. An update from the task branch does not count.
+- AC-WAR48. The rebase by hand that the app names for a picked base (AC-WAR40, AC-PRG184) starts at a commit of the old base, never at the new base. The table below gives the texts. A PR that opens after these texts has only the commits of the part.
+- AC-WAR49. A push needs no base branch in a repository that has an open PR and nothing to send. The app still checks the task branch there.
+- AC-WAR50. After an update of another part, the reason of a PR click comes back before the next part starts.
+- AC-WAR51. While a reason of another part waits, the row of a planned part says "Waits until you act on <part>." and not "Claude builds it next."
+
+The rebase by hand after a pick (AC-WAR48). from: the newest commit of the branch that the base commit or a fetched old base holds.
+
+| The branch | Merged part, PR click | Update of a part with a merge commit |
+|---|---|---|
+| The new base holds from | "Push the branch, and open its PR in Bitbucket." | the update goes on |
+| The new base does not hold from | "Run git rebase --onto <new base head> <from> in the folder …" | the same rebase |
+| Also holds commits of the new base after from, for example after its merge | adds "When git stops at a commit of <new base>, run git rebase --skip." | the same |
+| Also holds a merge commit after from | adds "Make the edits of each merge commit again, and commit them." | the same |
 
 What the reason of a PR click stops (AC-WAR44). A reason of a start names no part, and it stops all of these.
 

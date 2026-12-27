@@ -80,10 +80,11 @@ import {
   taskSettingsOf,
   wayOff,
 } from "./tasks";
-import { BranchGone, fetchBase, landedIn, ontoFrom } from "./update";
+import { BranchGone, fetchBase, landedIn, ontoText } from "./update";
 import { mergeBase, remoteBranches } from "./worktree";
 
 const MAX_ROWS = 2000;
+const NO_ROWS: ReadonlySet<number> = new Set();
 const MAX_LINE = 2000;
 const DIFF_MS = 60_000;
 // spec.md section 6.16.8, Links: the heading of the PR links at the end of each description.
@@ -636,13 +637,12 @@ export function createPrOpener(deps: OpenPrDeps) {
     const merged = part.state === "merged";
     const list = updateRepos(db, t, part).filter((r) => r.picked && (!merged || ids.includes(r.row.id)));
     const [first] = list;
-    // AC-WAR40: a merge keeps the commits of the old base, so only a rebase helps. AC-WAR46: with --rebase-merges, a merge of the old base
-    // brings its commits back.
+    // AC-WAR40: a merge keeps the commits of the old base, so only a rebase helps.
     if (merged && first) {
       const end = db.query(Q.otherOpen).get({ task: t.id, part: part.id }) ? "" : " Then close the task.";
-      return ontoFrom(deps.review.dataDir, t.id, first, part.branch).then(
-        ({ head, from, merges }) =>
-          `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Run git rebase --onto ${head.slice(0, 12) || first.base} ${from.slice(0, 12)} in the folder of ${nameOf(first)}, ${merges ? "make the edits of each merge commit again, " : ""}push the branch, and open its PR in Bitbucket.${end}`,
+      return ontoText(deps.review.dataDir, t.id, first, part.branch, `of ${nameOf(first)}`).then(
+        (run) =>
+          `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. ${run ? `${run} Then push` : "Push"} the branch, and open its PR in Bitbucket.${end}`,
       );
     }
     return list.length
@@ -1070,11 +1070,11 @@ export function createPrOpener(deps: OpenPrDeps) {
   // push and before the app stored it. The branch is then exactly at the commit of the row, and the app stores that push here. The rules of
   // push.ts still hold, and a branch with a PR that the app did not create is never such a push. sends: false when the click only creates
   // PRs. A branch that somebody else moved after the push of the app stops this click too (AC-PRG250), else the PR shows commits that the
-  // task does not have. The grant reads the branch again before each create (AC-PRG68).
+  // task does not have. The grant reads the branch again before each create (AC-PRG68). sent: AC-WAR49.
   // leaseOf says which other commits of the server take a push. Each one is a fast-forward, and its lease is the commit that the
   // pre-flight read. AC-PRG77: a branch that somebody deleted before its PR opened is new again. grant: the PR grant sends nothing again that
   // somebody can have taken back. A refused pre-flight stores nothing.
-  async function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[], sends = true, grant = false) {
+  async function beforePush(db: Database, t: TaskRow, part: PartRow, rows: PrRow[], sends = true, grant = false, sent = NO_ROWS) {
     const found: (() => void)[] = [];
     const landed = async (taskRepo: number, head: string | null): Promise<boolean | string> => {
       const r = rows.find((x) => x.taskRepo === taskRepo);
@@ -1132,7 +1132,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       });
       return true;
     };
-    const pf = await preflight(db, preflightDeps, t, part.branch, new Map(rows.map((r) => [r.taskRepo, r.pushed])), landed);
+    const pf = await preflight(db, preflightDeps, t, part.branch, new Map(rows.map((r) => [r.taskRepo, r.pushed])), landed, sent);
     if (!pf)
       db.transaction(() => {
         for (const store of found) store();
@@ -1769,6 +1769,10 @@ export function createPrOpener(deps: OpenPrDeps) {
   const goes = (part: PartRow) => (r: PrRow) =>
     part.state === "merged" ? r.role !== "main" && otherState(r) === "ahead" : unsent(r) && (r.role === "main" || r.state !== "declined");
 
+  // AC-WAR49: the rows of a push that send nothing. Their PR is there, so they need no base branch.
+  const stays = (rows: PrRow[]) =>
+    new Set(rows.filter((r) => r.remotePr !== null && r.pushed === r.head && r.state !== "declined").map((r) => r.taskRepo));
+
   // The pushes of every row of the part with commits that are not on the server, after the pre-flight.
   async function pushChanged(db: Database, t: TaskRow, before: PartRow): Promise<TaskResult | null> {
     // The repair can commit in the main repository, whose merged PR takes no commit.
@@ -1784,6 +1788,9 @@ export function createPrOpener(deps: OpenPrDeps) {
       t,
       part,
       rows.filter((r) => !noChange(r) && (open(r) || out(r))),
+      true,
+      false,
+      stays(rows),
     );
     if (pf) return conflict(db, t.id, pf.text);
     // AC-PRG85: the pre-flight can find that a row has to go out again.
@@ -1832,7 +1839,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       // AC-PRG84: without a new commit, the server can still be behind the last push.
       if (!merged && !prRows(db, t, part).some(unsent)) {
         const sent = prRows(db, t, part).filter((r) => !noChange(r));
-        const pf = await beforePush(db, t, part, sent, false);
+        const pf = await beforePush(db, t, part, sent, false, false, stays(sent));
         if (pf) return conflict(db, id, pf.text);
         if (!fresh(db, id, partId).rows.some(unsent)) return conflict(db, id, `${part.branch} has no new commits.`);
       }

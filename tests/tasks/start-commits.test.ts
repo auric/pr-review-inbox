@@ -1037,7 +1037,7 @@ test(
   2 * SLOW,
 );
 
-// ---------- A base branch that is gone (spec.md AC-WAR34 to AC-WAR47) ----------
+// ---------- A base branch that is gone (spec.md AC-WAR34 to AC-WAR51) ----------
 
 const rowId = (s: S, repo: string) => taskRepos(s.db, s.t()).find((r) => r.repo === repo)?.id as number;
 const goneAt = (s: S, repo: string) => ({
@@ -1206,7 +1206,7 @@ test(
     s.third();
     await s.build();
     expect(await pick(s, toolsRow(s).id, "release")).toEqual([200, null]);
-    const text = `The base branch of PROJ/tools is now release. The app cannot update ${TWO}, because the main PR merged. Run git rebase --onto ${s.tools.base.slice(0, 12)} ${old.slice(0, 12)} in the folder of PROJ/tools, push the branch, and open its PR in Bitbucket.`;
+    const text = `The base branch of PROJ/tools is now release. The app cannot update ${TWO}, because the main PR merged. Run git rebase --onto ${s.tools.base.slice(0, 12)} ${old.slice(0, 12)} in the folder of PROJ/tools. Then push the branch, and open its PR in Bitbucket.`;
     const tools = () => openTools(s, two);
     expect(await tools()).toBe(text);
     s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $three").run({ three });
@@ -1258,6 +1258,37 @@ const realKeys = (s: S) => {
       .run({ p });
   s.db.query("UPDATE task_subtask SET key = replace(key, 'K-', 'KX-') WHERE ord > 1").run();
   s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.maxOpen', 5)").run();
+};
+// The folder of part 2 in PROJ/tools, as a user works in it.
+const toolsFolder = (s: S) => {
+  const c = [...new Glob("**/part-2/repos/PROJ/tools/*.c").scanSync({ cwd: s.dataDir, dot: true })][0] as string;
+  const wt = join(s.dataDir, c, "..");
+  const who = ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "core.editor=true"];
+  return { wt, g: async (...a: string[]) => (await git(["-C", wt, ...who, ...a], { env: gitSetup(s.dataDir).env })).trim() };
+};
+// The commands of a text of the app: a merge or a rebase by hand, with each stop solved as the text says.
+const obey = async (s: S, theirs: string[]) => {
+  const { g } = toolsFolder(s);
+  const args =
+    /git (merge|rebase --onto \S+) [0-9a-f]{12}/
+      .exec(blockedOf(s)?.text ?? "")?.[0]
+      .split(" ")
+      .slice(1) ?? [];
+  let ok = await g(...args).then(
+    () => true,
+    () => false,
+  );
+  for (let i = 0; !ok && i < 9; i++) {
+    const at = args[0] === "rebase" ? await g("log", "-1", "--format=%s", "REBASE_HEAD") : null;
+    if (at === null || !theirs.includes(at)) await g("add", "-A");
+    const next = at === null ? ["commit", "-m", "Merge release"] : theirs.includes(at) ? ["rebase", "--skip"] : ["rebase", "--continue"];
+    ok = await g(...next).then(
+      () => true,
+      () => false,
+    );
+  }
+  expect(ok).toBe(true);
+  return args;
 };
 const openTools = async (s: S, p: number) => {
   const op = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop().running, syncNow: () => {} });
@@ -1345,10 +1376,7 @@ test(
     const newer = await moveTools(s, "newer");
     // The base check fetches the newer commit, and the user merges it in the folder with an edit.
     await s.loop().checkBases(s.db, s.id);
-    const c = [...new Glob("**/part-2/repos/PROJ/tools/*.c").scanSync({ cwd: s.dataDir, dot: true })][0] as string;
-    const wt = join(s.dataDir, c, "..");
-    const who = ["-c", "user.name=A", "-c", "user.email=a@example.com"];
-    const g = async (...a: string[]) => (await git(["-C", wt, ...who, ...a], { env: gitSetup(s.dataDir).env })).trim();
+    const { wt, g } = toolsFolder(s);
     await g("merge", "--no-ff", "--no-commit", newer);
     writeFileSync(join(wt, "byhand.c"), "int byhand;\n");
     await g("add", ".");
@@ -1361,12 +1389,118 @@ test(
     const text = (await openTools(s, two)) as string;
     const [release, from] = [s.tools.base.slice(0, 12), newer.slice(0, 12)];
     expect(text).toContain(
-      `Run git rebase --onto ${release} ${from} in the folder of PROJ/tools, make the edits of each merge commit again, push the branch,`,
+      `Run git rebase --onto ${release} ${from} in the folder of PROJ/tools. Make the edits of each merge commit again, and commit them. Then push the branch,`,
     );
     await g("rebase", "--onto", release, from);
     // The PR has no commit of the old base.
     expect((await g("log", "--format=%an|%s", `${release}..HEAD`)).split("\n")).toHaveLength(1);
     expect((await g("ls-files")).split("\n")).not.toContain("old.h");
+  },
+  2 * SLOW,
+);
+
+test(
+  "AC-WAR48: the texts of the app lead from the pick to a PR with only the commits of the part, also after a merge of the new base",
+  async () => {
+    const tool = { path: "repos/PROJ/tools/tool.c", text: "int tool = 2;\n" };
+    const two = { ...makes("two"), writes: [file("two"), toolFile("two"), tool] };
+    const s = await setup("merged", { seq: { "implement:build": [two] } });
+    const part = s.parts[1];
+    realKeys(s);
+    const old = await moveTools(s, "old");
+    await joinAt(s, old);
+    await s.build();
+    // release leaves main before the start of the part. Two commits change one line, so git stops at the first one in a second replay.
+    await s.tools.g(["update-ref", "refs/heads/release", s.tools.base]);
+    await remoteCommit(s.tools, "release", { "tool.c": null, "rel.h": "int rel;\n" }, "release 1");
+    const rel = await remoteCommit(s.tools, "release", { "rel.h": "int rel2;\n" }, "release 2");
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(await openTools(s, part)).toBe(goneAt(s, "tools").text);
+    expect(await pick(s, toolsRow(s).id, "release")).toEqual([200, null]);
+    const run = async () => {
+      expect((await s.loop().update(s.db, s.id, part, { version: s.t().version })).status).toBe(202);
+      await s.loop().idle(s.id);
+    };
+    const clicks = async () => {
+      s.loop().stop(s.db, s.id, { version: s.t().version });
+      await s.loop().idle(s.id);
+      s.loop().resume(s.db, s.id, { version: s.t().version });
+      await s.loop().idle(s.id);
+      s.loop().resume(s.db, s.id, { version: s.t().version, option: "checks", part });
+      await s.loop().idle(s.id);
+    };
+    const theirs = ["release 1", "release 2"];
+    await run();
+    expect(await obey(s, theirs)).toEqual(["merge", rel.slice(0, 12)]);
+    await clicks();
+    await run();
+    expect(blockedOf(s)?.text).toContain(
+      "When git stops at a commit of release, run git rebase --skip. Make the edits of each merge commit",
+    );
+    expect(blockedOf(s)?.text).toContain("again, and commit them. Then click");
+    expect(await obey(s, theirs)).toEqual(["rebase", "--onto", rel.slice(0, 12), old.slice(0, 12)]);
+    await clicks();
+    await run();
+    expect(s.t().blocked_json).toBeNull();
+    expect(await openAll(s, part)).toEqual([202, null]);
+    const sent = await s.tools.g(["log", "--format=%s", `refs/heads/release..refs/heads/${s.part(part).branch}`]);
+    expect(sent.split("\n")).toHaveLength(1);
+    expect(sent).toContain("Part two");
+  },
+  3 * SLOW,
+);
+
+test(
+  "AC-WAR48: a new base behind the merged commit of the old one, and a second click after the rebase",
+  async () => {
+    const s = await setup("merged", { seq: { "implement:build": [makes("two")] } });
+    const two = s.parts[1];
+    await joinAt(s, await moveTools(s, "old"));
+    await s.build();
+    // release holds the start of the part, but not the commit that the user merged.
+    const release = await moveTools(s, "middle");
+    const newer = await moveTools(s, "newer");
+    await s.loop().checkBases(s.db, s.id);
+    const { g } = toolsFolder(s);
+    await g("merge", "--no-ff", "-m", "Merge main", newer);
+    await s.tools.g(["update-ref", "refs/heads/release", release]);
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(await openTools(s, two)).toBe(goneAt(s, "tools").text);
+    expect(await pick(s, toolsRow(s).id, "release")).toEqual([200, null]);
+    expect((await s.loop().update(s.db, s.id, two, { version: s.t().version })).status).toBe(202);
+    await s.loop().idle(s.id);
+    const run = `Run git rebase --onto ${release.slice(0, 12)} ${newer.slice(0, 12)} in the folder`;
+    expect(blockedOf(s)?.text).toContain(run);
+    // The main PR merges now, so only the text of the PR click is left.
+    s.db.query("UPDATE task SET blocked_json = NULL WHERE id = $id").run({ id: s.id });
+    s.db.query("UPDATE task_part SET state = 'merged', pushed = head WHERE id = $two").run({ two });
+    expect(await openTools(s, two)).toContain(run);
+    await g("rebase", "--onto", release, newer);
+    expect(await openTools(s, two)).toContain("because the main PR merged. Push the branch, and open its PR in Bitbucket.");
+    expect((await g("log", "--format=%s", `${release}..HEAD`)).split("\n")).toHaveLength(1);
+  },
+  2 * SLOW,
+);
+
+test(
+  "AC-WAR50 and AC-WAR51: after an update of another part, the reason of the PR click is back before the next part starts",
+  async () => {
+    const s = await setup("self_reviewed", { seq: { "implement:build": [makes("two"), makes("three", false)] } });
+    const [one, two, three] = s.parts;
+    await joinAt(s, s.tools.base);
+    await s.build();
+    s.third();
+    const start = s.db.query("UPDATE task_part SET start_mode = $mode, after_part = $after WHERE id = $three");
+    start.run({ mode: "merge", after: two, three });
+    await s.tools.g(["update-ref", "-d", "refs/heads/main"]);
+    expect(await openTools(s, two)).toBe(goneAt(s, "tools").text);
+    start.run({ mode: "base", after: null, three });
+    await remoteCommit(s.m.app, "main", { "base.txt": "base\n" });
+    expect((await s.loop().update(s.db, s.id, one, { version: s.t().version })).status).toBe(202);
+    await s.loop().idle(s.id);
+    expect([blockedOf(s), s.part(three).state]).toEqual([{ ...goneAt(s, "tools"), part: two }, "planned"]);
+    const { status } = shownView(taskDto(s.db, s.t()), three, { runner: "Claude" } as Parameters<typeof shownView>[2]).view;
+    expect(status).toBe("K-13 (3 of 3): Waits until you act on K-12 (2 of 3).");
   },
   2 * SLOW,
 );

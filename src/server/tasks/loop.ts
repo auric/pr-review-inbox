@@ -335,7 +335,7 @@ import {
   lowerMerge,
   markerLeft,
   mergeInto,
-  ontoFrom,
+  ontoText,
   pointerFor,
   pointerText,
   resetToPre,
@@ -5350,7 +5350,7 @@ export function createLoop(opts: LoopOptions) {
   // before the checks aborts the update in every repository. The phase goes idle, updating, (resolving, updating)*, checking, idle
   // (part-session.md section 9.3.3). In implementing, the driver then builds the other parts, as driveFollow does. get-commits.md: with
   // updateFrom "branch" on the row, the source is the task branch on the server. Then the mark of a picked base stays.
-  async function driveUpdate(db: Database, id: number, partId: number, row: number) {
+  async function driveUpdate(db: Database, id: number, partId: number, row: number, before: TaskBlocked | null) {
     let c: Ctx | null = null;
     let pre: UpdateDetail["preHeads"] | null = null;
     let phase: "git" | "checks" | "review" = "git";
@@ -5462,12 +5462,11 @@ export function createLoop(opts: LoopOptions) {
           // merge commit of the base itself is no edit of this task (AC-PRG205).
           const wt = ctx.trees.find((x) => x.row.id === r.row.id)?.wt as Worktree;
           const joins = !!(await wtGit(wt, ["rev-list", "--merges", "--max-count=1", "HEAD", `^${r.baseCommit}`, `^${head}`])).trim();
-          if (joins && r.picked && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head))) {
-            const { from } = await ontoFrom(dataDir, id, r, part.branch);
+          const run = joins && r.picked ? await ontoText(dataDir, id, r, part.branch, wt.repo) : null;
+          if (run)
             throw new UpdateAbort(
-              `the branch has a merge commit, and it starts from the old base branch. Run git rebase --onto ${head.slice(0, 12)} ${from.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
+              `the branch has a merge commit, and it starts from the old base branch. ${run} Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
             );
-          }
           // no-main-pr.md rule 10: a branch without a commit goes to the new base commit. A merge commit would look like a change.
           const at = pre.find((h) => h.taskRepo === r.row.id)?.head;
           const same = at === r.baseCommit && (await holds(wt, r.baseCommit, head));
@@ -5746,6 +5745,8 @@ export function createLoop(opts: LoopOptions) {
       // own review.
       phase = "review";
       if (green && (resolved || theirs) && !spec) await ownReview(c);
+      // AC-WAR50: before the next part, whose start would find the same base branch and store a reason without the part of the click.
+      giveBack(db, id, before);
       if (taskRow(db, id)?.state === "implementing" && free(db, id) && !stopping.has(id)) {
         modes.delete(id);
         await buildParts(db, id);
@@ -6184,7 +6185,7 @@ export function createLoop(opts: LoopOptions) {
       setBlocked(db, { task: id, version }, null, now());
       return r;
     })();
-    start(db, id, () => driveUpdate(db, id, partId, row).then(() => giveBack(db, id, before)), "update");
+    start(db, id, () => driveUpdate(db, id, partId, row, before), "update");
     changed(id);
   }
 
