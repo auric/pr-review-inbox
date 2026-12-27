@@ -97,7 +97,8 @@ const PUSHABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "merged"]);
 
 // A PR that the app created. head: the pushed commit that its description was written for, null for a PR that existed before. other: the
 // line of otherHead.
-type Created = { prId: number; dropped: string[]; head: string | null; other: string | null };
+// found: the sentence about a PR that was there before the create.
+type Created = { prId: number; dropped: string[]; head: string | null; other: string | null; found: string | null };
 
 type PartRow = {
   id: number;
@@ -537,11 +538,12 @@ const createdOf = (res: CreateResult, pushed: string, at: { project: string; rep
   dropped: res.status === "created" ? res.dropped : [],
   head: res.status === "created" ? pushed : null,
   other: otherHead(res.pr, pushed, at),
+  found: res.status === "exists" ? `was ${res.pr.state === "MERGED" ? "merged" : "open"} already. ${res.pr.author.name} opened it.` : null,
 });
 // The end of a create step.
 const openedDetail = (c: Created, into: string) => ({
   notes: [
-    `Opened PR #${c.prId} into ${into}.`,
+    c.found ? `PR #${c.prId} into ${into} ${c.found}` : `Opened PR #${c.prId} into ${into}.`,
     ...(c.dropped.length ? [`Bitbucket did not add these reviewers: ${c.dropped.join(", ")}.`] : []),
     ...(c.other ? [c.other] : []),
   ],
@@ -1040,8 +1042,12 @@ export function createPrOpener(deps: OpenPrDeps) {
   const itemsOf = (r: PrRow) => ({ part: r.part, name: nameOf(r), branch: r.role === "main" ? r.branch : nameOf(r) });
   const sentOf = (db: Database, r: PrRow) => db.query(Q.sent).all(itemsOf(r)) as { sent: string; away: number }[];
   // AC-PRG122: a create that finds the PR of an earlier create of the PR grant, whose answer got lost, takes its mark.
+  // AC-PRG253: a PR of another author is never a PR that the app opened.
   const claim = (db: Database, r: PrRow, step: number, res: CreateResult) => {
-    if (res.status === "exists" && db.query(Q.unsureCreate).get(itemsOf(r))) patchStep(db, step, { byApp: true });
+    if (res.status !== "exists") return;
+    const me = deps.settings.config()?.userSlug;
+    if (me && res.pr.author.slug !== me) patchStep(db, step, { byApp: undefined });
+    else if (db.query(Q.unsureCreate).get(itemsOf(r))) patchStep(db, step, { byApp: true });
   };
 
   // Which push the app can do on a branch at head, another commit than the one of the row. "new": the row holds head, and head is the
@@ -1063,7 +1069,8 @@ export function createPrOpener(deps: OpenPrDeps) {
   // The pre-flight before the pushes of rows (spec.md section 6.16.7), with the lease of each row. The app can stop after the server took a
   // push and before the app stored it. The branch is then exactly at the commit of the row, and the app stores that push here. The rules of
   // push.ts still hold, and a branch with a PR that the app did not create is never such a push. sends: false when the click only creates
-  // PRs. A branch that somebody else moved after the push of the app then stops nothing (AC-PRG68), because no lease is used.
+  // PRs. A branch that somebody else moved after the push of the app stops this click too (AC-PRG250), else the PR shows commits that the
+  // task does not have. The grant reads the branch again before each create (AC-PRG68).
   // leaseOf says which other commits of the server take a push. Each one is a fast-forward, and its lease is the commit that the
   // pre-flight read. AC-PRG77: a branch that somebody deleted before its PR opened is new again. grant: the PR grant sends nothing again that
   // somebody can have taken back. A refused pre-flight stores nothing.
@@ -1089,13 +1096,15 @@ export function createPrOpener(deps: OpenPrDeps) {
       const idle = !sends && r.pushed === r.head;
       const lease = r.head === head ? "new" : await leaseOf(db, t, r, head);
       if (!lease || (grant && lease === "older")) {
-        if (idle) return true;
+        // A PR of the branch that ended, or that goes into another target, has its own sentence at the create.
+        if (idle && (grant || (await twinOf(db, t, r)))) return true;
         if (grant && r.pushed !== null) return notPushedText(r.branch, nameOf(r));
         if (!lease && part.state === "merged" && r.pushed !== null) {
-          // AC-PRG181: the push by hand of the sentence below.
+          // AC-PRG181: the push by hand of the sentence below. AC-PRG251: before the PR opens, the folder must hold these commits too, because
+          // a colleague can push on top of the commit of the task.
           const cache = cachePath(longPath(deps.review.dataDir), { project: r.project, repo: r.repo, id: t.id });
-          const there = await mergeBase(deps.review.dataDir, cache, r.head, head);
-          if (there === r.head) {
+          const holds = async (a: string, b: string) => (await mergeBase(deps.review.dataDir, cache, a, b)) === a;
+          if ((await holds(r.head, head)) && (r.remotePr !== null || (await holds(head, `refs/heads/${r.branch}`)))) {
             found.push(() => storePush(db, r));
             return true;
           }

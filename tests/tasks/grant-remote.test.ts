@@ -11,6 +11,7 @@ import { git } from "../../src/server/review/git";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitSync } from "../../src/server/tasks/worktree";
+import { staleText } from "../../src/shared/task";
 import { key, type Reply } from "../support/fake-bitbucket";
 import {
   allRows,
@@ -218,9 +219,16 @@ describe("the PR grant (spec.md section 6.38)", () => {
   const OTHER = (repo: string) =>
     `PR #101 of PROJ/${repo} is not at the commit that the app pushed. Look at its commits before you merge it.`;
 
+  // AC-PRG78: the sync stores the commit of the open PR. The line ends at the pushed commit and comes back with another one.
+  const lines = (s: S, repo: "lib" | "app", foreign: string) =>
+    [foreign, rowOf(s, repo)?.pushed ?? null, foreign].map((commit) => {
+      s.db.query("UPDATE pull_request SET source_head = $commit WHERE repo = $repo").run({ commit, repo });
+      return rowOf(s, repo)?.otherHead;
+    });
+
   for (const at of ["lib", "app"] as const)
     test(
-      `a push of a colleague to ${at} before its create: no PR of it, and the row says why; the click opens it (AC-PRG68, AC-PRG69)`,
+      `a push of a colleague to ${at} before its create: no PR of it, and the row says why; the click opens none either (AC-PRG68, AC-PRG250)`,
       async () => {
         const s = await multiTask({ forge: true });
         setGrant(s, true);
@@ -248,17 +256,14 @@ describe("the PR grant (spec.md section 6.38)", () => {
         await w.rest(undefined, next);
         expect(creates(s)).toHaveLength(sent);
 
+        const no = await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
+        expect([no.status, "error" in no && no.error]).toEqual([409, staleText(BRANCH, `PROJ/${at}`)]);
+        expect([creates(s).length, await remoteHead(s.m[at])]).toEqual([sent, foreign]);
+        // The colleague takes the commit back.
+        const back = ["--git-dir", s.m[at].remote, "update-ref", `refs/heads/${BRANCH}`, rowOf(s, at)?.pushed as string];
+        await git(back, { env: s.m[at].env });
         await click(s, w);
-        expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual(
-          at === "lib" ? [OTHER("lib"), undefined] : [undefined, OTHER("app")],
-        );
-        expect(await remoteHead(s.m[at])).toBe(foreign);
-        // AC-PRG78: the sync stores the commit of the open PR. The line ends at the pushed commit and comes back with another one.
-        const line = (commit: string | null) => {
-          s.db.query("UPDATE pull_request SET source_head = $commit WHERE repo = $repo").run({ commit, repo: at });
-          return rowOf(s, at)?.otherHead;
-        };
-        expect([line(foreign), line(rowOf(s, at)?.pushed ?? null), line(foreign)]).toEqual([OTHER(at), undefined, OTHER(at)]);
+        expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual([undefined, undefined]);
       },
       SLOW,
     );
@@ -279,6 +284,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(s.steps().find((x) => x.kind === "pr" && x.item === "PROJ/lib")?.detail.notes).toContain(OTHER("lib"));
       expect([creates(s).length, await remoteHead(s.m.lib)]).toEqual([2, foreign]);
       expect([...(s.m.forges.lib?.prs.values() ?? [])].map((p) => p.state)).toEqual(["OPEN"]);
+      expect(lines(s, "lib", foreign)).toEqual([OTHER("lib"), undefined, OTHER("lib")]);
       const push = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" }, Date.now());
       endStep(s.db, push, "failed", { notes: ["No."] }, Date.now());
       expect(rowOf(s, "lib")?.otherHead).toBe(OTHER("lib"));
@@ -300,9 +306,13 @@ describe("the PR grant (spec.md section 6.38)", () => {
       poke(s);
       await w.rest(() => held(s) !== undefined);
       expect([opening(s), held(s)]).toEqual([[], "A branch of this part is on the server already. Look at the change, then open the PR."]);
-      atCreate(s, "app", () => colleague(app));
+      let foreign = "";
+      atCreate(s, "app", () => {
+        foreign = colleague(app);
+      });
       await click(s, w);
       expect([rowOf(s, "lib")?.otherHead, rowOf(s, "app")?.otherHead]).toEqual([undefined, OTHER("app")]);
+      expect(lines(s, "app", foreign)).toEqual([OTHER("app"), undefined, OTHER("app")]);
     },
     SLOW,
   );
@@ -459,7 +469,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
   );
 
   test(
-    "a PR that somebody else opened on the branch: the grant changes nothing in it (AC-PRG75)",
+    "a PR that somebody else opened on the branch: the grant changes nothing in it, and it is no PR of the app (AC-PRG75, AC-PRG253)",
     async () => {
       const s = await reviewed(await multiTask({ forge: true }));
       const url = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
@@ -468,6 +478,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
         s.fake.routes[url] = post;
         const body = { ...(await req.clone().json()), title: "Mine", description: "Written by a person." };
         await post(new Request(req.url, { method: "POST", body: JSON.stringify(body) }));
+        const user = { name: "asmith", slug: "asmith", displayName: "Alex Smith" };
+        for (const pr of s.m.forges.lib?.prs.values() ?? []) Object.assign(pr, { author: { user, role: "AUTHOR", approved: false } });
         return post(req);
       };
       const w = wire(s);
@@ -478,6 +490,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(lib?.writes.filter((x) => x.method === "PUT")).toEqual([]);
       expect([...(lib?.prs.values() ?? [])].map((x) => [x.title, x.description])).toEqual([["Mine", "Written by a person."]]);
       expect(app?.prs.get(101)?.description).toContain("Related PRs:\n- [PROJ/lib #101]");
+      expect([rowOf(s, "lib")?.appOpened, rowOf(s, "app")?.appOpened]).toEqual([undefined, true]);
     },
     SLOW,
   );

@@ -22,7 +22,7 @@ import { insertStep } from "../../src/server/tasks/implement";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { REOPEN_MERGED, REOPEN_OTHER, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import type { ApiError, RunDetail, TaskConflict, TaskDiffDto, TaskDto } from "../../src/shared/dto";
-import { specResult, TASK_STATE_TEXT, type TaskBlocked } from "../../src/shared/task";
+import { specResult, staleText, TASK_STATE_TEXT, type TaskBlocked } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
@@ -309,7 +309,7 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
   );
 
   test(
-    "AC-PRG69: a colleague pushed after the push of the app: the click still opens the PR, pushes nothing, and says it in one line",
+    "AC-PRG250: a colleague pushed after the push of the app: the click opens no PR, and after Get their commits it does",
     async () => {
       const s = await setup();
       const ready = await s.build();
@@ -320,11 +320,36 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
       expect((await s.post(`/parts/${part.id}/pr`, { reviewers: [] })).status).toBe(502);
       s.fake.routes[create] = real as NonNullable<typeof real>;
       const foreign = await s.colleague(part.branch);
+      const no = await s.post<TaskConflict>(`/parts/${part.id}/pr`, { reviewers: [] });
+      expect([no.status, no.body.error, no.body.task.state]).toEqual([409, staleText(part.branch), "implementing"]);
+      expect([await s.remoteHead(part.branch), no.body.task.parts[0]?.remotePr]).toEqual([foreign, null]);
+      // The refusal starts the base check, which offers the commits.
+      await until(async () => (await s.get()).bases[0]?.theirs?.count === 1);
+      expect((await s.post(`/parts/${part.id}/their-commits`)).status).toBe(202);
+      await s.settle();
+      const r = await s.post(`/parts/${part.id}/pr`, { reviewers: [] });
+      expect([r.status, r.body.state, r.body.prs.map((x) => x.otherHead)]).toEqual([200, "ready", [undefined]]);
+      expect(await s.remoteHead(part.branch)).toBe(r.body.parts[0]?.head as string);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG69: a colleague pushes during the create of a click: the PR stays, and one line says it",
+    async () => {
+      const s = await setup();
+      const part = (await s.build()).parts[0] as TaskDto["parts"][number];
+      const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/repo/pull-requests");
+      const real = s.fake.routes[create] as (req: Request) => Promise<{ status: number; body: unknown }>;
+      let foreign = "";
+      s.fake.routes[create] = async (req) => {
+        foreign = await s.colleague(part.branch);
+        return real(req);
+      };
       const r = await s.post(`/parts/${part.id}/pr`, { reviewers: [] });
       expect([r.status, r.body.state, await s.remoteHead(part.branch)]).toEqual([200, "ready", foreign]);
       const line = "PR #101 of PROJ/repo is not at the commit that the app pushed. Look at its commits before you merge it.";
       expect(r.body.prs.map((x) => x.otherHead)).toEqual([line]);
-      expect(r.body.steps.find((x) => x.kind === "push")?.detail.notes).toEqual([`The app pushed ${part.head} to ${part.branch} before.`]);
     },
     SLOW,
   );

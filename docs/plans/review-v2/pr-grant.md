@@ -108,7 +108,7 @@ Two points of the old row are out of date:
 - Before the first push, fetch the target branch of each row (`pr.ts` `offTarget`). The target must hold the start commit of the row, else the PR shows commits that no check saw. Examples: a submodule pinned at a commit of another branch, a lower branch that somebody force-pushed, and a target that somebody reset. Look again before each create. A correct part always passes: the build, "Continue on", an update, "Push and move", and the pointer click each take the start commit from the target branch, and a normal target only moves ahead (AC-PRG74).
 - When the create finds an open PR that the app did not create, link it and write nothing into it (AC-PRG75).
 - After each create, also with your click, compare the source commit of the answer with the pushed commit. A push can still come between the read and the create. The part then shows one line, and the PR stays as it is (AC-PRG69).
-- Your click opens a PR also on a branch that somebody else moved, when it sends no commit. The pre-flight then checks no lease.
+- Your click opens no PR on a branch that somebody else moved. Get their commits first (spec.md AC-PRG250).
 - Your click takes the lease from the server in two cases: the new commit holds the commit on the server, or somebody deleted the branch before its PR opened (AC-PRG76, AC-PRG77). Both pushes overwrite nothing. A click checks only its own repositories (AC-PRG79).
 - Your click makes a deleted branch new again only when no PR of somebody else came from it (AC-PRG82).
 - When the server is at an earlier push of the app, your click pushes again and the Task view says so (AC-PRG83, AC-PRG84). The grant never does this, because somebody can have taken the commit back.

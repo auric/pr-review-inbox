@@ -508,7 +508,7 @@ The replies to these comments have one place, the task. On the pull request, the
 
 ### Somebody else changed the task branch
 
-A colleague can push to the branch of your task. The Task view then says how many commits your task does not have, and lists the author and the title of the newest five. The app checks this when you open the task, when a build or a send ends, and when the server refuses your push. It never overwrites these commits.
+A colleague can push to the branch of your task. The Task view then says how many commits your task does not have, and lists the author and the title of the newest five. The app checks this when you open the task, when a build or a send ends, and when the server refuses your push. It never overwrites these commits. It also opens no pull request with them: get their commits first, then click "Push and open the PR…" again.
 
 Click "Get their commits". When your task has something to push, this is the main button. When the pull request only waits for its review, it is the main button too, but the task does not say "Needs you". In each other state, it is in More.
 

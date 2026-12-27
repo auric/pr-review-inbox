@@ -657,6 +657,69 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
   const undo = (s: S) => s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version });
 
   test(
+    "AC-PRG250, AC-PRG251: commits of a colleague on a pushed branch without a PR stop the click, also after the main PR merged",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = block(s, "lib");
+      expect((await click(["lib", "app"])).status).toBe(202);
+      free();
+      expect(dto(s).prs.map((r) => [r.repo, r.state, r.pushed === r.head])).toEqual([
+        ["lib", "failed", true],
+        ["app", "pr_open", true],
+      ]);
+      const theirs = await remoteCommit(s.m.lib, BRANCH, { "theirs.c": "int theirs;\n" });
+      expect(await click(["lib"])).toMatchObject({ status: 409, error: STALE("lib") });
+      // The base check after a refusal fetches the commits of the colleague.
+      await s.loop.checkBases(s.db, s.task);
+      expect(dto(s).bases.map((b) => b.theirs?.count)).toContain(1);
+      mergeMain(s.db);
+      const no = await click(["lib"]);
+      expect([no.status, "error" in no && no.error]).toEqual([
+        409,
+        expect.stringContaining("PROJ/lib. The main PR merged, so the app cannot merge these commits. Open the folder "),
+      ]);
+      expect(openPrs(s, "lib")).toBe(0);
+      // The way by hand of that sentence.
+      const { repo } = await s.wt();
+      for (const args of [
+        ["fetch", "-q", s.m.lib.remote, BRANCH],
+        ["merge", "-q", "--ff-only", "FETCH_HEAD"],
+      ])
+        await git(["-C", join(repo, "lib"), ...args], { env: s.m.lib.env });
+      expect((await click(["lib"])).status).toBe(202);
+      expect([rowOf(dto(s), "lib").state, await remoteHead(s.m.lib.remote, s.m.lib.env)]).toEqual(["pr_open", theirs]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG252: a click that finds an open PR says who opened it, and the app keeps pushing to its branch",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { click, push } = clicks(s, opener(s).op);
+      const free = [block(s, "app"), block(s, "lib")];
+      await click(["lib", "app"]);
+      for (const f of free) f();
+      const pr = await byHand(s, "app");
+      Object.assign(pr, {
+        author: { user: { name: "asmith", slug: "asmith", displayName: "Alex Smith" }, role: "AUTHOR", approved: false },
+      });
+      expect((await click(["lib", "app"])).status).toBe(202);
+      expect(
+        s
+          .steps()
+          .filter((x) => x.kind === "pr" && x.state === "ok")
+          .map((x) => x.detail.notes),
+      ).toEqual([["Opened PR #101 into main of PROJ/lib."], [`PR #${pr.id} into main was open already. Alex Smith opened it.`]]);
+      await s.commitMore({ "src/more.ts": "export const more = 1;\n" });
+      expect((await push()).status).toBe(202);
+      expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(s.part().head);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG118: a push whose answer got lost counts as done when the server has its commit",
     async () => {
       const s = await multiTask({ forge: true });
