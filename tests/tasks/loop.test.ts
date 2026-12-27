@@ -2023,8 +2023,12 @@ test(
     await s.loop.idle(s.task);
     expect([s.t().target_branch, s.t().base_commit]).toEqual(["develop", dev]);
     expect(
-      s.db.query("SELECT base_branch, base_commit, base_changed FROM task_repo WHERE task = $id AND role = 'main'").get({ id: s.task }),
-    ).toEqual({ base_branch: "develop", base_commit: dev, base_changed: 0 });
+      s.db
+        .query(
+          "SELECT base_branch, base_commit, (SELECT COUNT(*) FROM task_base_change) AS marks FROM task_repo WHERE task = $id AND role = 'main'",
+        )
+        .get({ id: s.task }),
+    ).toEqual({ base_branch: "develop", base_commit: dev, marks: 0 });
     expect(s.blocked()).toBeNull();
     // The build ran from the new base: the part starts at the develop commit.
     expect(s.part().state).toBe("self_reviewed");

@@ -1783,6 +1783,7 @@ export function Content(props: {
         runner={runner}
         main={`${t.project}/${t.repo}`}
         branch={(t.parts.find((p) => p.id === blockedPart(t)) ?? part)?.branch ?? null}
+        joined={t.repos.filter((r) => r.role === "added" && r.proposal === "added")}
         busy={busy}
         first={sent?.add ?? null}
         sending={sent && repoAct?.pending ? { add: sent.add } : null}

@@ -1077,9 +1077,7 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
       expect((await git([`--git-dir=${w.admin}`, "ls-tree", "HEAD", "develop.txt"], { env: w.env })).trim()).toBe("");
       expect(await s.log()).toEqual([`${KEY}: Add the plan|${s.base}`]);
       expect(taskDto(s.db, s.t()).bases.every((b) => !b.changed)).toBe(true);
-      expect(s.db.query("SELECT base_changed FROM task_repo WHERE task = $id AND role = 'main'").get({ id: s.task })).toEqual({
-        base_changed: 0,
-      });
+      expect(s.db.query("SELECT * FROM task_base_change").all()).toEqual([]);
     },
     SLOW,
   );
@@ -1154,12 +1152,16 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
     "a push, a Continue lease, or a PR of the repository refuses Pick a base branch",
     async () => {
       const { s, pick } = await goneDevelop();
-      const refused = "The base branch of PROJ/repo changes only before its first push and PR.";
+      const refused = (what: string) =>
+        `${what} uses the base branch develop, so the task cannot take another one. Create develop on the server again, then click "Try again" in More.`;
       const id = s.part().id;
       s.db.query("UPDATE task_part SET pushed = head WHERE id = $id").run({ id });
-      expect(await pick("main")).toMatchObject({ status: 409, error: refused });
+      expect(await pick("main")).toMatchObject({
+        status: 409,
+        error: refused(`The branch ${taskDto(s.db, s.t()).parts[0]?.branch} of PROJ/repo is on the server and`),
+      });
       s.db.query("UPDATE task_part SET pushed = NULL, remote_pr = 5 WHERE id = $id").run({ id });
-      expect(await pick("main")).toMatchObject({ status: 409, error: refused });
+      expect(await pick("main")).toMatchObject({ status: 409, error: refused("PR #5 of PROJ/repo") });
       s.db.query("UPDATE task_part SET remote_pr = NULL WHERE id = $id").run({ id });
       expect(s.t().target_branch).toBe("develop");
       expect((await pick("main")).status).toBe(200);

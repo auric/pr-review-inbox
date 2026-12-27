@@ -207,8 +207,9 @@ Claude can also ask while the pull request is open: from your message, from a ru
 In a task with sub-tasks, Claude can ask in each sub-task, also after an earlier sub-task merged.
 
 - The other sub-tasks that build halt until your answer, as for each reason.
-- The repository joins the whole task, so a later sub-task can change it too. "Go on without it" also counts for the whole task.
-- Each sub-task starts from the newest commit of the base branch of the added repository. It gets the change of another sub-task there only after that pull request merges.
+- The repository joins the whole task, so a later sub-task can change it too. It keeps its base branch, so a second form shows that branch and no picker.
+- "Go on without it" counts only for the sub-task that asked. A later sub-task can ask again.
+- Each sub-task starts from the newest commit of the base branch of the added repository. It gets the change of another sub-task there only after that pull request merges. This also holds for a sub-task that builds on another one, and its page then says so.
 
 ### See the change in a submodule
 

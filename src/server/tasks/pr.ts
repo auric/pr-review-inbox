@@ -616,7 +616,7 @@ export function createPrOpener(deps: OpenPrDeps) {
   // no update, so there only the repositories of the click (ids) count.
   const baseChanged = (db: Database, t: TaskRow, part: PartRow, ids: readonly number[] = []) => {
     const merged = part.state === "merged";
-    const list = updateRepos(db, t, part).filter((r) => r.row.base_changed === 1 && (!merged || ids.includes(r.row.id)));
+    const list = updateRepos(db, t, part).filter((r) => r.picked && (!merged || ids.includes(r.row.id)));
     const [first] = list;
     if (merged && first)
       return `The base branch of ${nameOf(first)} is now ${first.base}. The app cannot update ${part.branch}, because the main PR merged. Merge ${first.base} in the folder of ${nameOf(first)}, push the branch, and open its PR in Bitbucket. Then close the task.`;

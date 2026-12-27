@@ -866,7 +866,8 @@ export async function resetToPre(trees: readonly RepoTree[], pre: UpdateDetail["
 }
 
 // The heads of every repository of the part with a worktree, with the base and pinned commits of its row (spec.md section 6.18.3
-// step 1). The main repository takes mainBase: the base commit of the part, else task.base_commit.
+// step 1). The main repository takes mainBase: the base commit of the part, else task.base_commit. The update sets
+// baseChanged, which is of the part.
 export async function headsOf(trees: readonly RepoTree[], mainBase: string | null): Promise<UpdateDetail["preHeads"]> {
   const out: UpdateDetail["preHeads"] = [];
   for (const t of trees)
@@ -876,7 +877,7 @@ export async function headsOf(trees: readonly RepoTree[], mainBase: string | nul
         head: await headOf(t.wt),
         baseCommit: t.row.role === "main" ? mainBase : t.row.base_commit,
         pinned: t.row.pinned,
-        baseChanged: t.row.base_changed === 1,
+        baseChanged: false,
       });
   return out;
 }

@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5), and the request of a run while the PR is open (WAR-4b, section 12.6). WAR-6 is built: the parts of a task with sub-tasks can ask, and each part keeps its own start commit. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-D, WAR-0 to WAR-3, and WAR-5 are done. WAR-4 is built: the button for the PR of a late repository, also after the main PR merged (section 4.5), and the request of a run while the PR is open (WAR-4b, section 12.6). WAR-6 is built: the parts of a task with sub-tasks can ask, and each part keeps its own start commit. The seven faults of its review of 2026-12-27 are fixed (AC-WAR27 to AC-WAR33). It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -299,7 +299,7 @@ z.discriminatedUnion("choice", [
 | Plan screen | No change. Proposals stay as built. |
 | Spec PR of a medium task | The spec part cannot ask. Its code part can. |
 | Stacked large tasks | Cannot ask. The rule "large changes one repository" stays (BRIEF.md:93). |
-| Sub-task parts | Each part can ask (WAR-6). The repository joins the task, so a later part has it from its start. A refusal counts for the whole task too. |
+| Sub-task parts | Each part can ask (WAR-6). The repository joins the task, so a later part has it from its start. A refusal counts only for the part that asked. |
 | "Add to plan" | It keeps the rows and the base commits of added rows (WAR-5). |
 | "Change the plan" (verdict-talk.md) | Its rows need a PR thread and a quote from the plan, so the request does not reuse them. The add changes no plan file. |
 | Comments of a PR | The PR of PROJ/lib gets the same comment sort and replies as the others. |
@@ -458,11 +458,33 @@ The start commit of one part in an added repository. "row" is task_part_start.
 | the same states | Undo or a failed update of this part | it had commits there | same | the PR row takes its old base back |
 | implementing, self_reviewed | Start this part again | nothing pushed | implementing | row = the last start (the base of the PR row, else the row); the PR row goes |
 | merged, abandoned | any | any | same | unchanged; no run opens the worktree |
+| the same states | update or Undo of any part | no row: an older version, or an app stop after the worktree | same | row = the commit of the task row that the part branch holds, stored before the task row moves |
+
+The mark "the base branch changed" of one part in one repository (task_base_change). It covers the main repository, a submodule, and an added repository.
+
+| Part | Event | Condition | Mark after |
+|---|---|---|---|
+| planned | "Pick a base branch" | main or added repository | none; the part starts at the new base head |
+| planned | "Pick a base branch" | submodule | none; task_repo.base_changed is set |
+| planned | START | task_repo.base_changed is set | set, because the part starts at the gitlink |
+| planned | START | else | none |
+| started, live | "Pick a base branch" | no live part has a push, a Continue lease, or a PR there | set |
+| started, live | "Pick a base branch" | else | unchanged; 409 names the PR or the branch |
+| started, live | first commit in the repository | set | set |
+| started, live | open a PR or push | set, and the part has commits there | unchanged; 409 "Update from it first" |
+| started, live | update of this part | it has commits there | none |
+| started, live | update of this part | no commit there | unchanged |
+| started, live | update of this part from their commits (AC-PRG111) | any | unchanged |
+| started, live | Undo, abort, or failed update of this part | the update removed the mark | set |
+| started, live | update or Undo of another part | any | unchanged |
+| started, live | Start this part again | any | unchanged |
+| merged, abandoned | "Pick a base branch" | any | set; only the late PR of another repository after the main PR merged reads it |
+| merged, abandoned | else | any | unchanged |
 
 Limits:
 - A part gets the PROJ/lib commits of another part only after that PR merges and the part starts or updates. An update of a part without a commit in PROJ/lib leaves PROJ/lib at its start.
-- "Pick a base branch" sets one mark per repository for the whole task. A part that starts after the pick is on the new branch already, and it still asks for one "Update" before its PR.
-- After "Go on without it" in one part, the app drops the same request of a later part with a Log note. The rule of section 4.1 is per task.
+- A stacked part starts in an added repository at its base branch, not at the branch of the part below. `step.md` and the page say it.
+- After an upgrade, a repository with the old mark sets the mark of each started part. A part that updated before the upgrade then takes one more update.
 
 **Gate UAR (user):** run one real small task that needs a second repository. Add it, let the build end, and open both PRs.
 
@@ -483,7 +505,7 @@ Limits:
 - The request is only text on the user's screen. Before the click, the app fetches nothing and writes nothing on the server.
 - The form can cause two reads: the list of repositories that the token can push to, and the branches of a matched entry.
 - The form shows the reason as Claude's words, as plain text. It never enters a file that Claude trusts.
-- Requests are limited to one per run and 10 per part. Repositories are limited to 10 per task. A refused name is not asked again.
+- Requests are limited to one per run and 10 per part. Repositories are limited to 10 per task. A refused name is not asked again in the same part.
 - The user's click trusts that repository. Its instructions and skills then guide Claude, and the form says so.
 - What remains: Claude could write private code of PROJ/app into PROJ/lib. The diff and the push dialog show it before anything leaves the machine.
 

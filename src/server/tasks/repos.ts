@@ -211,7 +211,8 @@ export type TaskRepoRow = {
   source: number | null;
   proposal: "proposed" | "added" | "skipped" | null;
   proposal_reason: string | null;
-  // 1: "Pick a base branch" changed base_branch after commits on the old base (spec.md section 6.16.7).
+  // 1: "Pick a base branch" changed base_branch of a submodule, so a part that starts later gets a task_base_change row (spec.md section
+  // 6.16.7). UpdateRepo.picked is the mark of one part.
   base_changed: number;
 };
 
@@ -359,13 +360,13 @@ const repoAsks = (db: Database, task: number) =>
     const ask = stepDetail.parse(JSON.parse(r.detail_json)).repoAsk;
     return ask ? [{ part: r.part, branch: r.branch, ask }] : [];
   });
-export const refusedRepo = (db: Database, task: number, name: string) =>
-  repoAsks(db, task).some((r) => r.ask.state === "refused" && sameName(r.ask.repo, name));
+export const refusedRepo = (db: Database, task: number, part: number, name: string) =>
+  repoAsks(db, task).some((r) => r.part === part && r.ask.state === "refused" && sameName(r.ask.repo, name));
 export const repoAskCount = (db: Database, task: number, part: number) => repoAsks(db, task).filter((r) => r.part === part).length;
 
 // add-repo.md section 5.5: the lines of the decided requests for step.md and answers.md. Claude trusts both files, so the reason of
 // Claude never goes in, and its name goes in only as a valid repository name. own: the branch of the part that reads the lines, because
-// each part has its own branch in an added repository. Absent: the branch of the part that asked.
+// each part has its own branch in an added repository, and a refusal counts only for the part that asked. Absent: the lines of every part.
 export function repoAskLines(db: Database, t: TaskRef, own?: string): string[] {
   const rows = taskRepos(db, t);
   const out = repoAsks(db, t.id).flatMap(({ branch, ask }): string[] => {
@@ -382,7 +383,7 @@ export function repoAskLines(db: Database, t: TaskRef, own?: string): string[] {
           ]
         : [];
     }
-    if (ask.state !== "refused" || inTask(rows, ask.repo)) return [];
+    if (ask.state !== "refused" || inTask(rows, ask.repo) || (own !== undefined && own !== branch)) return [];
     const segments = ask.repo.split("/");
     const name = segments.length <= 2 && segments.every((s) => REPO_NAME.test(s)) ? ask.repo : "the repository that you asked for";
     return [`The user refused ${name}. Go on without it, and say in summary what stays open.`];
@@ -587,6 +588,8 @@ export type UpdateRepo = {
   published: boolean;
   sent?: string;
   theirs: { branch: string; pushed: string } | null;
+  // "Pick a base branch" changed the base, and the commits of the part still stand on the old one (task_base_change).
+  picked: boolean;
 };
 
 // AC-PRG118, AC-PRG127, AC-PRG133: a push of the repository got no answer, or it failed and can still arrive. So its commits can be on the
@@ -602,7 +605,12 @@ const sentPush = (db: Database, part: number, r: { project: string | null; repo:
 
 // AC-PRG133: the branches of a task that such a push can have made in one repository.
 export const sentBranches = (db: Database, task: number, r: { project: string; repo: string }, main: boolean): string[] =>
-  (db.query("SELECT id, branch FROM task_part WHERE task = $task").all({ task }) as { id: number; branch: string }[])
+  (
+    db.query("SELECT id, branch FROM task_part WHERE task = $task AND state NOT IN ('merged', 'abandoned')").all({ task }) as {
+      id: number;
+      branch: string;
+    }[]
+  )
     .filter((p) => sentPush(db, p.id, r, main))
     .map((p) => p.branch);
 // Why the commits of such a branch do not move to a picked base. then: what the user does again.
@@ -642,6 +650,8 @@ export function updateRepos(
 ): UpdateRepo[] {
   const rows = taskRepos(db, t);
   const theirs = (branch: string, pushed: string | null, ended: boolean) => (pushed === null || ended ? null : { branch, pushed });
+  const marks = db.query("SELECT task_repo FROM task_base_change WHERE part = $part").all({ part: part.id }) as { task_repo: number }[];
+  const picked = (row: TaskRepoRow) => marks.some((m) => m.task_repo === row.id);
   const out: UpdateRepo[] = [];
   for (const row of [...rows].sort((a, b) => b.depth - a.depth)) {
     if (row.role === "main" || row.access !== "edit" || !row.project || !row.repo || !row.base_branch) continue;
@@ -665,6 +675,7 @@ export function updateRepos(
       published: pr.pushed !== null,
       ...(pr.pushed === null && sentPush(db, part.id, row) && { sent: pr.branch }),
       theirs: theirs(pr.branch, pr.pushed, pr.state === "declined" && pr.pushed === pr.head),
+      picked: picked(row),
     });
   }
   const main = rows.find((r) => r.role === "main") as TaskRepoRow;
@@ -681,6 +692,7 @@ export function updateRepos(
       published: part.pushed !== null,
       ...(part.pushed === null && sentPush(db, part.id, t, true) && { sent: part.branch }),
       theirs: theirs(part.branch, part.pushed, PART_PR[part.state] !== undefined),
+      picked: picked(main),
     });
   return out;
 }
@@ -823,6 +835,7 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
       r.base_branch,
     ]),
   );
+  const adds = db.query(Q.added).all({ task: t.id }) as TaskRepoRow[];
   if (top.length) {
     const p = await deps.provider();
     if (!p) throw new WorkspaceError("Configure the Bitbucket URL and token first.");
@@ -830,6 +843,9 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
     const hosts = serverHosts(p, main);
     // -1: the main repository.
     const seen = new Map<string, number>([[`${main.project}/${main.slug}`, -1]]);
+    // -2 and below: a repository that the user added. Its row and the work of the parts there stay, and the submodule is a read-only copy.
+    for (const [i, r] of adds.entries()) if (r.project && r.repo) seen.set(`${r.project}/${r.repo}`, -2 - i);
+    const place = (at: number) => (at === -1 ? "." : at < 0 ? fullPath([], adds[-2 - at] as TaskRepoRow) : (found[at] as Found).full);
     const http = (r: RepoInfo) => r.clone.find((c) => c.name === "http")?.href ?? "";
     let readable: RepoInfo[] | null = null;
     const walk = async (parent: number, parentUrl: string, depth: number, prefix: string, links: Gitlink[]) => {
@@ -865,7 +881,7 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
         const first = seen.get(k);
         if (first !== undefined) {
           row.access = "read";
-          row.reason = REPO_REASON.twice(first < 0 ? "." : (found[first] as Found).full);
+          row.reason = REPO_REASON.twice(place(first));
           row.source = first;
         } else {
           seen.set(k, at);
@@ -877,7 +893,7 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
         }
         const own = first === undefined ? info : null;
         const src =
-          first === undefined
+          first === undefined || first < -1
             ? { project: info.project, repo: info.slug }
             : first < 0
               ? { project: t.project, repo: t.repo }
@@ -911,7 +927,7 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
   // task branch there.
   const approved = db.query(Q.approved).get({ task: t.id }) !== null;
   const added: { id: number; full: string; cache: string; head: string; base: string }[] = [];
-  for (const r of db.query(Q.added).all({ task: t.id }) as TaskRepoRow[]) {
+  for (const r of adds) {
     if (!r.project || !r.repo || !r.base_branch) continue;
     const ref = `refs/rl/task/${t.id}/added/${r.id}`;
     const remote = await deps.remote(r.project, r.repo);
@@ -955,7 +971,14 @@ export async function resolveTaskRepos(db: Database, deps: RepoDeps, t: TaskRef,
         base: f.base,
         commit: f.access === "none" ? null : f.pinned,
         pinned: f.pinned,
-        source: f.source === null ? null : f.source < 0 ? mainId : (ids[f.source] as number),
+        source:
+          f.source === null
+            ? null
+            : f.source < -1
+              ? (adds[-2 - f.source] as TaskRepoRow).id
+              : f.source < 0
+                ? mainId
+                : (ids[f.source] as number),
       };
       if (old) db.query(Q.subUpdate).run({ ...row, id: old.id });
       ids.push(old?.id ?? (db.query(Q.insert).get({ ...row, task: t.id, now: now() }) as { id: number }).id);

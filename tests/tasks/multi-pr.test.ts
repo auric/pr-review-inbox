@@ -1564,7 +1564,12 @@ describe("a repository that changes for the first time after the main PR opened 
       mergeMain(s.db);
       const t = dto(s);
       // A changed base of a repository whose PR is open already stops no other one.
-      const change = (repo: string) => s.db.query("UPDATE task_repo SET base_changed = 1 WHERE repo = $repo").run({ repo });
+      const change = (repo: string) =>
+        s.db
+          .query(
+            "INSERT INTO task_base_change (part, task_repo) SELECT p.id, r.id FROM task_part p JOIN task_repo r ON r.task = p.task WHERE r.repo = $repo",
+          )
+          .run({ repo });
       change("lib");
       change("other");
       const rows = [{ taskRepo: rowOf(t, "other").taskRepo, reviewers: [] }];
@@ -1575,7 +1580,7 @@ describe("a repository that changes for the first time after the main PR opened 
         `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Merge main in the folder of PROJ/other, push the branch, and open its PR in Bitbucket. Then close the task.`,
       ]);
       expect(await remoteHead(s.m.remotes.other as string, s.m.app.env)).toBeNull();
-      s.db.query("UPDATE task_repo SET base_changed = 0 WHERE repo = 'other'").run();
+      s.db.query("DELETE FROM task_base_change WHERE task_repo = (SELECT id FROM task_repo WHERE repo = 'other')").run();
       expect((await click()).status).toBe(202);
       await op.idle(s.task);
       expect(rowOf(dto(s), "other").state).toBe("pr_open");
@@ -1596,8 +1601,11 @@ describe("a repository that changes for the first time after the main PR opened 
         await remoteHead(s.m.remotes.other as string, s.m.app.env),
       ];
       const before = await heads();
-      const change = (on: number) => s.db.query("UPDATE task_repo SET base_changed = $on WHERE repo = 'other'").run({ on });
-      change(1);
+      s.db
+        .query(
+          "INSERT INTO task_base_change (part, task_repo) SELECT p.id, r.id FROM task_part p JOIN task_repo r ON r.task = p.task WHERE r.repo = 'other'",
+        )
+        .run();
       const steps = () => (s.db.query("SELECT count(*) AS n FROM task_step WHERE kind = 'push'").get() as { n: number }).n;
       const n = steps();
       const click = () => op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
@@ -1605,7 +1613,7 @@ describe("a repository that changes for the first time after the main PR opened 
       expect([r.status, refusal(r)]).toEqual([409, "The base branch is now main. Update from it first, so the PR has only your commits."]);
       expect([await heads(), steps()]).toEqual([before, n]);
       // The update clears the mark.
-      change(0);
+      s.db.query("DELETE FROM task_base_change").run();
       expect((await click()).status).toBe(202);
       expect(await heads()).toEqual(["app", "lib", "other"].map((name) => rowOf(dto(s), name).head));
     },

@@ -24,6 +24,8 @@ export function RepoAskForm(props: {
   // The main repository, "PROJ/app".
   main: string;
   branch: string | null;
+  // The repositories that the user added to the task before. Each one keeps its base branch.
+  joined: { project: string | null; repo: string | null; baseBranch: string | null }[];
   busy: boolean;
   // The last sent pick. A new mount of the form starts with it, so the error stands beside its repository.
   first: RepoPick | null;
@@ -54,6 +56,7 @@ export function RepoAskForm(props: {
   const start = base ?? (chosen && !branches.isPlaceholderData ? branches.data?.defaultBranch : null) ?? null;
   // The match can come after a click without a repository.
   const missing = tried && !chosen;
+  const joined = props.joined.find((r) => r.project === chosen?.project && r.repo === chosen?.repo);
   const looking = listed.isPending || named.searching;
   const added = sending?.add && `${sending.add.project}/${sending.add.repo}`;
 
@@ -70,7 +73,7 @@ export function RepoAskForm(props: {
           document.getElementById(FIELD)?.focus();
           return;
         }
-        props.onAdd({ project: chosen.project, repo: chosen.repo, ...(start && { base: start }) });
+        props.onAdd({ project: chosen.project, repo: chosen.repo, ...(start && !joined && { base: start }) });
       }}
     >
       <div className="grid gap-0.5">
@@ -153,7 +156,19 @@ export function RepoAskForm(props: {
               )
             )}
           </Field>
-          {chosen && (
+          {joined && (
+            <Field className="gap-1.5">
+              <FieldLabel>Base branch</FieldLabel>
+              <FieldDescription className="[overflow-wrap:anywhere]">
+                The task has this repository already, with the base branch{" "}
+                <span translate="no" className="font-mono">
+                  {joined.baseBranch}
+                </span>
+                .
+              </FieldDescription>
+            </Field>
+          )}
+          {chosen && !joined && (
             <BaseField
               // A new repository starts with its own branch list.
               key={chosen.key}

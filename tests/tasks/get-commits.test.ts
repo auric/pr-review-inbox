@@ -319,7 +319,11 @@ describe("one repository", () => {
       const s = await pushedMulti();
       const asked = insertStep(s.db, { task: s.task, part: s.part().id, kind: "implement" }, 1);
       endStep(s.db, asked, "ok", { needsBase: { reason: "It needs the new API." } }, 1);
-      s.db.query("UPDATE task_repo SET base_changed = 1 WHERE role = 'main'").run();
+      s.db
+        .query(
+          "INSERT INTO task_base_change (part, task_repo) SELECT p.id, r.id FROM task_part p JOIN task_repo r ON r.task = p.task WHERE r.role = 'main'",
+        )
+        .run();
       await remoteCommit(s.m.app, BRANCH, { "theirs.txt": "1\n" });
       expect(await get(s)).toEqual([202]);
       const now = () => [taskDto(s.db, s.t()).needsBase?.reason, taskDto(s.db, s.t()).bases.at(-1)?.changed];

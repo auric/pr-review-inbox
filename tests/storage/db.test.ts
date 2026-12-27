@@ -2521,6 +2521,34 @@ test("080_task_part_start.sql: a part has one start commit per repository, and a
   }
 });
 
+test("080_task_part_start.sql: a picked base stays a mark of each started part, and only a submodule keeps it for a later part", () => {
+  const db = openDb(join(dir, "base-change.sqlite"));
+  try {
+    db.exec(`DROP TABLE task_part_start; DROP TABLE task_base_change;
+      INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+      VALUES (1, 'P', 'r', 'K-1', 'T', 'implementing', 'main', 's/', 1, 1), (2, 'P', 'r', 'K-2', 'T', 'implementing', 'main', 's/', 1, 1);
+      INSERT INTO task_part (id, task, ord, kind, title, branch, base_branch, state, adopted, created_at, updated_at)
+      VALUES (1, 1, 1, 'single', 'A', 'a', 'main', 'pr_open', 0, 1, 1), (2, 1, 2, 'single', 'B', 'b', 'main', 'implementing', 0, 1, 1),
+        (3, 1, 3, 'single', 'C', 'c', 'main', 'planned', 0, 1, 1), (4, 1, 4, 'single', 'D', 'd', 'main', 'pr_open', 1, 1, 1),
+        (5, 2, 1, 'single', 'E', 'e', 'main', 'implementing', 0, 1, 1);
+      INSERT INTO task_repo (id, task, role, project, repo, depth, access, base_changed, created_at)
+      VALUES (1, 1, 'main', 'P', 'r', 0, 'edit', 1, 1), (2, 1, 'added', 'P', 'x', 0, 'edit', 0, 1),
+        (3, 1, 'submodule', 'P', 'y', 1, 'edit', 1, 1), (4, 2, 'main', 'P', 'r', 0, 'edit', 0, 1);`);
+    db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/080_task_part_start.sql"), "utf8"));
+    expect(db.query("SELECT part, task_repo FROM task_base_change ORDER BY part, task_repo").values()).toEqual([
+      [1, 1],
+      [1, 3],
+      [2, 1],
+      [2, 3],
+    ]);
+    expect(db.query("SELECT id FROM task_repo WHERE base_changed = 1").values()).toEqual([[3]]);
+    db.exec("DELETE FROM task_part WHERE id = 2; DELETE FROM task_repo WHERE id = 3");
+    expect(db.query("SELECT part, task_repo FROM task_base_change").values()).toEqual([[1, 1]]);
+  } finally {
+    db.close();
+  }
+});
+
 test("079_merge_commit.sql: a merged PR has no stored commit after the upgrade, empty is a value, and a PR delete clears its row", () => {
   const db = openDb(join(dir, "merge-commit.sqlite"));
   try {

@@ -2048,7 +2048,7 @@ export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null; 
 export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
-  const base = withAside(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o));
+  const base = withAside(t, part, withBelow(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)));
   const view = withoutWork(t, part, withClose(t, withTheirs(t, part, withPosts(part, withSetup(t, part, base), o.picks))));
   // A row with a finding stays below each other wait of the PR.
   if (part && !view.red && view.screen === "pr" && !view.running) {
@@ -2076,6 +2076,25 @@ function withoutWork(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskVie
 
 // spec.md AC-PRG194: the commits that exist only on this computer, of each part, also in a done task.
 export const unsentLines = (t: Pick<TaskDto, "parts">) => t.parts.flatMap((p) => p.unsent ?? []);
+
+// add-repo.md WAR-6: a stacked part starts in an added repository at its base branch, so it does not have the open change of a part below.
+function withBelow(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView {
+  if (!part || part.state === "planned" || part.state === "merged" || part.state === "abandoned") return v;
+  const lines: string[] = [];
+  const seen = new Set<number>();
+  for (let p: TaskPartDto | undefined = part; p && !["base", "merge", null].includes(p.start) && p.after !== null && !seen.has(p.id); ) {
+    seen.add(p.id);
+    const below: TaskPartDto | undefined = t.parts.find((x) => x.id === p?.after);
+    if (below && below.state !== "abandoned")
+      for (const r of t.prs)
+        if (r.part === below.id && r.role === "added" && r.head && !r.same && r.state !== "merged")
+          lines.push(
+            `${partName(t, below)} also changes ${r.project}/${r.repo}, and this part does not have that change. If this part changes ${r.project}/${r.repo} too, update it after that PR merges.`,
+          );
+    p = below;
+  }
+  return lines.length ? { ...v, detail: [v.detail, ...lines].filter(Boolean).join(" ") } : v;
+}
 
 // spec.md section 6.18.4, Copy: the files that the app moved into patches, until the part gets new work. A push and a pointer move are no
 // new work. t.steps: newest first. The newest step of the work holds what an open of the worktree or a Stop moved after it.

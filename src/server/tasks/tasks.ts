@@ -767,7 +767,9 @@ const Q = {
       EXISTS (SELECT 1 FROM comment c WHERE c.pr = p.pr)
         OR EXISTS (SELECT 1 FROM task_pr x JOIN comment c ON c.pr = x.pr WHERE x.part = p.id) AS talks,
       EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id) AS multi,
-      EXISTS (SELECT 1 FROM task_repo r WHERE r.task = p.task AND r.base_changed = 1) AS picked,
+      EXISTS (SELECT 1 FROM task_base_change b JOIN task_repo r ON r.id = b.task_repo
+        LEFT JOIN task_pr x ON x.part = b.part AND x.task_repo = b.task_repo
+        WHERE b.part = p.id AND CASE r.role WHEN 'main' THEN p.head IS NOT NULL ELSE x.state <> 'merged' AND x.head <> x.base_commit END) AS picked,
       EXISTS (SELECT 1 FROM pr_merge_result m WHERE m.pr = p.pr AND m.merge_result IS NOT NULL)
         OR EXISTS (SELECT 1 FROM task_pr x JOIN pr_merge_result m ON m.pr = x.pr WHERE x.part = p.id AND m.merge_result IS NOT NULL) AS clash,
       p.id IN (SELECT part FROM task_step WHERE state IN ('waiting', 'running') AND part IS NOT NULL) AS working
@@ -1450,8 +1452,8 @@ export function commandFindOf(
   };
 }
 
-// A part row with its PR facts. talks: a PR of the part has a comment. multi: the part has a task_pr row. picked: a base of the task
-// changed. clash: a PR of the part has a stored merge result. working: a step of the part waits or runs.
+// A part row with its PR facts. talks: a PR of the part has a comment. multi: the part has a task_pr row. picked: the base branch of a
+// repository with commits of the part changed. clash: a PR of the part has a stored merge result. working: a step of the part waits or runs.
 type RowPart = PartRow &
   RawBuild & {
     task: number;
@@ -2299,7 +2301,7 @@ export function partBases(db: Database, t: TaskRow, part: PartRow): TaskDto["bas
     taskRepo: r.row.id,
     branch: r.base,
     newCommits: moveOf(r)?.newCommits ?? 0,
-    changed: r.row.base_changed === 1,
+    changed: r.picked,
     conflicted: conflicted(
       r.row.role === "main"
         ? part.pr

@@ -238,7 +238,7 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
   test("h: built, no PR yet; g: another base branch comes first", () => {
     const h = setup("implementing", "one", [{ state: "self_reviewed", pr: null }]);
     expect(h.look()).toEqual(["Needs you: push and open the PR", true, "open-pr"]);
-    h.db.query("UPDATE task_repo SET base_changed = 1 WHERE id = $id").run({ id: h.main });
+    h.db.query("INSERT INTO task_base_change (part, task_repo) VALUES ($part, $id)").run({ part: h.ids[0] as number, id: h.main });
     expect(h.look()).toEqual(["Needs you: update from the base branch", true, "update"]);
   });
 

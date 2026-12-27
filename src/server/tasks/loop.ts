@@ -196,12 +196,14 @@ import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, S
 import { buildRecord } from "./record";
 import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, REPO_ASK_ENDED, rowsRefuse } from "./repo-ask";
 import {
+  ADDED_ROOT,
   editRows,
   fullPath,
   inTask,
   joinRepo,
   liveState,
   ownCommits,
+  partStart,
   pinsAt,
   refusedRepo,
   repoAskCount,
@@ -1080,14 +1082,31 @@ const Q = {
   subLines: "UPDATE task_pr SET lines = $lines, files = $files WHERE part = $part AND task_repo = $repo",
   subLease: `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state)
     VALUES ($part, $repo, $branch, $base, $commit, $lease, $lease, 'changed') ON CONFLICT (part, task_repo) DO NOTHING`,
-  // spec.md section 6.16.7, "Pick a base branch": a push, a Continue lease, or a PR of the repository refuses it.
-  mainSent: "SELECT 1 FROM task_part WHERE task = $task AND (pushed IS NOT NULL OR remote_pr IS NOT NULL OR pr IS NOT NULL)",
-  repoSent: "SELECT 1 FROM task_pr WHERE task_repo = $repo AND (pushed IS NOT NULL OR remote_pr IS NOT NULL OR pr IS NOT NULL)",
+  // spec.md section 6.16.7, "Pick a base branch": a push, a Continue lease, or a PR of the repository refuses it, a PR first. A merged or
+  // dropped part keeps its old base, and it refuses nothing.
+  mainSent: `SELECT branch, base_branch, remote_pr FROM task_part WHERE task = $task AND state NOT IN ('merged', 'abandoned')
+    AND (pushed IS NOT NULL OR remote_pr IS NOT NULL OR pr IS NOT NULL) ORDER BY remote_pr IS NULL, id LIMIT 1`,
+  repoSent: `SELECT x.branch, x.base_branch, x.remote_pr FROM task_pr x JOIN task_part p ON p.id = x.part WHERE x.task_repo = $repo
+    AND x.state <> 'merged' AND p.state <> 'abandoned' AND (x.pushed IS NOT NULL OR x.remote_pr IS NOT NULL OR x.pr IS NOT NULL)
+    ORDER BY x.remote_pr IS NULL, x.id LIMIT 1`,
   target: "UPDATE task SET target_branch = $branch, base_commit = $base WHERE id = $id",
-  partBranch: "UPDATE task_part SET base_branch = $branch WHERE task = $task",
+  partBranch: "UPDATE task_part SET base_branch = $branch WHERE task = $task AND state NOT IN ('merged', 'abandoned')",
   repoBranch: "UPDATE task_repo SET base_branch = $branch, base_commit = $base WHERE id = $id",
-  prBranch: "UPDATE task_pr SET base_branch = $branch WHERE task_repo = $repo",
-  baseChanged: "UPDATE task_repo SET base_changed = $changed WHERE task = $task AND (id = $id OR ($main = 1 AND role = 'main'))",
+  prBranch: "UPDATE task_pr SET base_branch = $branch WHERE task_repo = $repo AND state <> 'merged'",
+  // One mark per started part, because each part takes the new base with its own update. A submodule starts at a gitlink, not at its base
+  // head, so a part that starts later gets the mark too (laterBase, startMarks).
+  basePicked: `INSERT OR IGNORE INTO task_base_change (part, task_repo) SELECT p.id, r.id FROM task_part p JOIN task_repo r ON r.task = p.task
+    WHERE p.task = $task AND p.adopted = 0 AND p.state <> 'planned' AND (r.id = $id OR ($main = 1 AND r.role = 'main'))`,
+  laterBase: "UPDATE task_repo SET base_changed = 1 WHERE id = $id AND role = 'submodule'",
+  startMarks: `INSERT OR IGNORE INTO task_base_change (part, task_repo) SELECT p.id, r.id FROM task_part p JOIN task_repo r ON r.task = p.task
+    WHERE p.id = $part AND r.base_changed = 1`,
+  baseTaken: "DELETE FROM task_base_change WHERE part = $part AND task_repo = $repo",
+  baseBack: "INSERT OR IGNORE INTO task_base_change (part, task_repo) VALUES ($part, $repo)",
+  // add-repo.md WAR-6: the open changes of the parts below in the added repositories. This part does not have them.
+  belowAdded: `WITH RECURSIVE below (id) AS (SELECT after_part FROM task_part WHERE id = $part AND start_mode = 'stack'
+      UNION SELECT p.after_part FROM task_part p JOIN below b ON p.id = b.id WHERE p.start_mode = 'stack')
+    SELECT x.part, x.branch, r.project, r.repo FROM task_pr x JOIN task_part p ON p.id = x.part JOIN task_repo r ON r.id = x.task_repo
+    WHERE x.part IN below AND p.state <> 'abandoned' AND r.role = 'added' AND x.state <> 'merged' AND x.head <> x.base_commit ORDER BY x.id`,
   // spec.md section 6.21: the last run of one step, the allow blocks of a part, and the steps of a task that asked to allow commands.
   lastRun: `SELECT detail_json FROM task_step WHERE part = $part AND kind = $kind AND item = $item AND run IS NOT NULL
     ORDER BY id DESC LIMIT 1`,
@@ -1892,7 +1911,7 @@ export function createLoop(opts: LoopOptions) {
       const kept = mode === "fix" && !repair && c.db.query(Q.undrafted).get({ part: c.part.id }) !== null;
       const extra = [
         ...refused,
-        ...(SESSION_MODES.has(mode) && !look ? repoAskLines(c.db, c.t, c.part.branch) : []),
+        ...(SESSION_MODES.has(mode) && !look ? [...repoAskLines(c.db, c.t, c.part.branch), ...belowLines(c)] : []),
         ...rejectedLines(c, item),
         ...(kept ? [ORDER_KEPT] : []),
         ...(userChanges(c.db, c.id).length ? [planChanged(c.part.kind === "spec")] : []),
@@ -2026,6 +2045,15 @@ export function createLoop(opts: LoopOptions) {
 
   const mayAskRepo = (c: Ctx, mode: StepMode, repair: boolean) =>
     !repair && SESSION_MODES.has(mode) && c.db.query(Q.mayAskRepo).get({ part: c.part.id }) !== null;
+  // add-repo.md WAR-6: a stacked part starts in an added repository at its base branch, not at the branch of the part below.
+  const belowLines = (c: Ctx) => {
+    const names = partNames(c.t.key, parts(c.db, c.id));
+    const rows = c.db.query(Q.belowAdded).all({ part: c.part.id }) as { part: number; branch: string; project: string; repo: string }[];
+    return rows.map(
+      (r) =>
+        `${names.get(r.part)?.text ?? "The part below"} also changes ${r.project}/${r.repo}, on the branch ${r.branch}. That change is not in ./${ADDED_ROOT}/${r.project}/${r.repo}. Do not make it again. When this part needs it, say so in summary.`,
+    );
+  };
   // add-repo.md section 4.1: the repository request of a run end. The worktree keeps the changes of the step, and the task waits with
   // kind repo. A dropped request leaves a Log note, and the run counts as without it. The name and the reason are text of Claude.
   function askRepo(c: Ctx, step: number, ask: NonNullable<ImplementResult["needsRepo"]>, may: boolean) {
@@ -2034,7 +2062,7 @@ export function createLoop(opts: LoopOptions) {
       ? "this run may not ask for a repository"
       : inTask(taskRepos(c.db, c.t), repo)
         ? "it is already in the task"
-        : refusedRepo(c.db, c.id, repo)
+        : refusedRepo(c.db, c.id, c.part.id, repo)
           ? "you refused it before"
           : repoAskCount(c.db, c.id, c.part.id) >= REPO_ASKS_MAX
             ? `this part asked ${REPO_ASKS_MAX} times`
@@ -2590,6 +2618,7 @@ export function createLoop(opts: LoopOptions) {
       const wt = c.trees.find((x) => x.row.id === r.row.id)?.wt;
       const base = wt && (await baseAfter(wt, r.baseCommit, r.head, await fetchedBase(dataDir, c.id, r)));
       if (!base || base === r.baseCommit) continue;
+      await keepStarts(c.db, c.id);
       c.db.transaction(() => setBase(c.db, c.id, part, r, base, r.head))();
       if (r.row.role === "main") c.base = base;
     }
@@ -2620,6 +2649,7 @@ export function createLoop(opts: LoopOptions) {
       head: commit,
       published: false,
       theirs: null,
+      picked: false,
     };
     try {
       const base = await fetchBase(dataDir, id, at, await review.taskRemote(row.project, row.repo));
@@ -3723,6 +3753,7 @@ export function createLoop(opts: LoopOptions) {
   function saveStarts(db: Database, part: number, b: Awaited<ReturnType<typeof branchOf>>) {
     for (const x of b.moved) db.query(Q.repoPin).run({ id: x.row.id, pinned: x.pinned, base: x.base });
     for (const x of b.added) savePartStart(db, part, x.repo, x.commit);
+    db.query(Q.startMarks).run({ part });
     for (const x of b.subLeases) {
       db.query(Q.subLease).run({ part, repo: x.row.id, branch: b.branch, base: x.row.base_branch ?? "", commit: x.base, lease: x.lease });
     }
@@ -4818,7 +4849,7 @@ export function createLoop(opts: LoopOptions) {
         }
         const m = await checkBase(dataDir, id, r, server.remote, server.heads, () => ownCommits(db, part.id));
         // A picked base moves the base commit only with its update (spec.md section 6.16.7).
-        if (m.held && r.row.base_changed !== 1) held.push({ part, r, base: m.held });
+        if (m.held && !r.picked) held.push({ part, r, base: m.held });
         // AC-PRG178: no click can get these commits, so the page says what to do.
         const go = part.kind === "spec" ? '"Get their commits" in More' : recordClick(db, id);
         const folder = partFolders(dataDir, db, t, part.ord).find((f) => f.taskRepo === r.row.id)?.path;
@@ -4848,6 +4879,7 @@ export function createLoop(opts: LoopOptions) {
   // AC-PRG187: a merge by hand can bring a base that the app had not fetched when it recorded the merge, also in a submodule. A driver that
   // still works holds the old base commit, so the check at its end moves it.
   async function followHeld(db: Database, id: number, held: { part: PartRow; r: UpdateRepo; base: string }[]) {
+    await keepStarts(db, id);
     if (drivers.has(id) && !ending.has(id)) return;
     const moved = new Set<number>();
     db.transaction(() => {
@@ -5076,7 +5108,7 @@ export function createLoop(opts: LoopOptions) {
   // its own picked base, deepest first: a rebase before the first push of a branch without merge commits, else a merge. A conflict goes to a resolve step. Any failure
   // before the checks aborts the update in every repository. The phase goes idle, updating, (resolving, updating)*, checking, idle
   // (part-session.md section 9.3.3). In implementing, the driver then builds the other parts, as driveFollow does. get-commits.md: with
-  // updateFrom "branch" on the row, the source is the task branch on the server. Then base_changed stays.
+  // updateFrom "branch" on the row, the source is the task branch on the server. Then the mark of a picked base stays.
   async function driveUpdate(db: Database, id: number, partId: number, row: number) {
     let c: Ctx | null = null;
     let pre: UpdateDetail["preHeads"] | null = null;
@@ -5127,6 +5159,7 @@ export function createLoop(opts: LoopOptions) {
       pre = (await headsOf(c.trees, baseOf(t, part))).map((h) => ({
         ...h,
         partBase: own.get(h.taskRepo),
+        baseChanged: repos.some((r) => r.row.id === h.taskRepo && r.picked),
         pushed: pushed.get(h.taskRepo),
       }));
       // AC-PRG50: the update writes the heads to the rows, so its row names the commits that the app did not make.
@@ -5174,15 +5207,15 @@ export function createLoop(opts: LoopOptions) {
         const head = await fetchBase(dataDir, id, r, remote);
         // spec.md section 6.16.7: a picked base can be behind the old one, so its head is in the branch. The rebase still drops the
         // commits of the old base.
-        if ((head !== r.baseCommit && !(await baseIn(dataDir, r, head))) || conflicted.has(r.row.id) || r.row.base_changed === 1) {
+        if ((head !== r.baseCommit && !(await baseIn(dataDir, r, head))) || conflicted.has(r.row.id) || r.picked) {
           // AC-PRG133: a rebase needs a branch that the server does not have, because the app never force-pushes.
           const late = r.sent !== undefined && (await remoteBranches(dataDir, remote, r.sent)).has(r.sent);
-          if (late && r.row.base_changed === 1) throw new UpdateAbort(sentText(r.sent as string, `${r.project}/${r.repo}`, "update"));
+          if (late && r.picked) throw new UpdateAbort(sentText(r.sent as string, `${r.project}/${r.repo}`, "update"));
           // AC-PRG184: git-rebase(1) drops merge commits, also the edits in them. HEAD can hold a merge by hand that no row has. A
           // merge commit of the base itself is no edit of this task (AC-PRG205).
           const wt = ctx.trees.find((x) => x.row.id === r.row.id)?.wt as Worktree;
           const joins = !!(await wtGit(wt, ["rev-list", "--merges", "--max-count=1", "HEAD", `^${r.baseCommit}`, `^${head}`])).trim();
-          if (joins && r.row.base_changed === 1 && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head)))
+          if (joins && r.picked && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head)))
             throw new UpdateAbort(
               `the branch has a merge commit, and it starts from the old base branch. Run git rebase --rebase-merges --onto ${head.slice(0, 12)} ${r.baseCommit.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${record}${part.kind === "spec" ? "" : `. ${again}`}`,
             );
@@ -5382,6 +5415,7 @@ export function createLoop(opts: LoopOptions) {
       }
       // Step 5: base_commit moves to the new base head, and the heads move to the new commits. AC-PRG100: the commit that the update took
       // from the task branch is the lease of the next push.
+      await keepStarts(db, id);
       const bases = new Map<number, string>();
       for (const r of repos) {
         const p = plan.get(r.row.id);
@@ -5398,7 +5432,7 @@ export function createLoop(opts: LoopOptions) {
           const p = plan.get(r.row.id);
           const base = bases.get(r.row.id);
           const head = post.find((h) => h.taskRepo === r.row.id)?.head as string;
-          if (p && !theirs) db.query(Q.baseChanged).run({ task: id, id: r.row.id, main: r.row.role === "main" ? 1 : 0, changed: 0 });
+          if (p && !theirs) db.query(Q.baseTaken).run({ part: part.id, repo: r.row.id });
           if (base) setBase(db, id, part, r, base, head);
           if (r.row.role === "main") db.query(Q.partHead).run({ id: part.id, head, now: now() });
           else if (!base) db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: r.baseCommit, head });
@@ -5568,14 +5602,29 @@ export function createLoop(opts: LoopOptions) {
     else db.query(Q.prPushed).run({ part, repo: row.id, pushed });
   };
 
+  // add-repo.md WAR-6: a part of an older version has no start row, and startOf then reads the commit of the shared row that its branch
+  // holds. So the app stores that commit before an update or an Undo moves the row. A part without the branch starts later.
+  async function keepStarts(db: Database, id: number) {
+    for (const row of taskRepos(db, taskRow(db, id) as TaskRow)) {
+      if (row.role !== "added" || !row.project || !row.repo || !row.base_commit) continue;
+      const cache = cachePath(longPath(dataDir), { project: row.project, repo: row.repo, id });
+      for (const p of parts(db, id)) {
+        if (p.adopted !== 0 || !liveState(p.state) || partStart(db, p.id, row.id)) continue;
+        const at = await mergeBase(dataDir, cache, row.base_commit, `refs/heads/${p.branch}`).catch(() => null);
+        if (at && !partStart(db, p.id, row.id)) savePartStart(db, p.id, row.id, at);
+      }
+    }
+  }
+
   // Resets every repository to its head before the update and restores the base, head, pushed, and pinned commits of the rows.
   async function restoreUpdate(db: Database, c: Pick<Ctx, "id" | "part" | "trees">, pre: UpdateDetail["preHeads"], say: Say) {
     await resetToPre(c.trees, pre, say);
+    await keepStarts(db, c.id);
     db.transaction(() => {
       for (const h of pre) {
         const tree = c.trees.find((x) => x.row.id === h.taskRepo);
         if (!tree) continue;
-        if (h.baseChanged) db.query(Q.baseChanged).run({ task: c.id, id: h.taskRepo, main: tree.row.role === "main" ? 1 : 0, changed: 1 });
+        if (h.baseChanged) db.query(Q.baseBack).run({ part: c.part.id, repo: h.taskRepo });
         if (h.pushed) setPushed(db, c.part.id, tree.row, h.pushed);
         if (tree.row.role === "main") {
           if (h.baseCommit && c.part.base_commit !== null) db.query(Q.partBase).run({ id: c.part.id, base: h.baseCommit, now: now() });
@@ -6594,6 +6643,12 @@ export function createLoop(opts: LoopOptions) {
       const added = taskRepos(db, t).filter((r) => r.role === "added");
       const joined =
         input.choice === "add" && inTask(added, ask.repo) ? added.find((r) => inTask([r], `${input.project}/${input.repo}`)) : undefined;
+      if (joined && input.choice === "add" && input.base && input.base !== joined.base_branch)
+        return conflict(
+          db,
+          id,
+          `${joined.project}/${joined.repo} is in the task already, with the base branch ${joined.base_branch}. Click "Add the repository" again to use that branch.`,
+        );
       const decide = (add: Addition | null) =>
         db.transaction(() => {
           const cur = taskRow(db, id) as TaskRow;
@@ -7129,7 +7184,7 @@ export function createLoop(opts: LoopOptions) {
 
     // PUT /api/tasks/:id/base after the build started (spec.md section 6.16.7, "Pick a base branch"): only the repository whose base the
     // pre-flight did not find, and only before its first push and PR. Before any part, the new head becomes the base commit. Else
-    // base_changed makes the next update rebase the commits from the old base commit onto the new base.
+    // task_base_change makes the next update of each started part rebase its commits from the old base commit onto the new base.
     async base(db: Database, id: number, input: { version: number; taskRepo?: number; branch: string }): Promise<TaskResult> {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
@@ -7143,8 +7198,17 @@ export function createLoop(opts: LoopOptions) {
       const project = row.project ?? t.project;
       const repo = row.repo ?? t.repo;
       const name = `${project}/${repo}`;
-      if (db.query(main ? Q.mainSent : Q.repoSent).get(main ? { task: id } : { repo: row.id }))
-        return conflict(db, id, `The base branch of ${name} changes only before its first push and PR.`);
+      const old = db.query(main ? Q.mainSent : Q.repoSent).get(main ? { task: id } : { repo: row.id }) as {
+        branch: string;
+        base_branch: string;
+        remote_pr: number | null;
+      } | null;
+      if (old) {
+        const what =
+          old.remote_pr === null ? `The branch ${old.branch} of ${name} is on the server and` : `PR #${old.remote_pr} of ${name}`;
+        const text = `${what} uses the base branch ${old.base_branch}, so the task cannot take another one.`;
+        return conflict(db, id, `${text} Create ${b.base.branch} on the server again, then click "Try again" in More.`);
+      }
       if (input.branch === b.base.branch) return conflict(db, id, b.text);
       let head: string | null = null;
       try {
@@ -7174,7 +7238,8 @@ export function createLoop(opts: LoopOptions) {
           db.query(Q.repoBranch).run({ id: row.id, branch: input.branch, base: fresh ? newHead : row.base_commit });
           db.query(Q.prBranch).run({ repo: row.id, branch: input.branch });
         }
-        if (!fresh) db.query(Q.baseChanged).run({ task: id, id: row.id, main: main ? 1 : 0, changed: 1 });
+        if (!fresh) db.query(Q.basePicked).run({ task: id, id: row.id, main: main ? 1 : 0 });
+        db.query(Q.laterBase).run({ id: row.id });
         setBlocked(db, { task: id, version: cur.version }, null, now());
         return null;
       })();

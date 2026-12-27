@@ -44,6 +44,7 @@ function form(o: Partial<Props> = {}, listed: TaskRepoListDto | null = { repos: 
         runner="Claude"
         main="PROJ/app"
         branch="task/ABC-12-x"
+        joined={[]}
         busy={false}
         first={null}
         sending={null}
@@ -58,6 +59,15 @@ function form(o: Partial<Props> = {}, listed: TaskRepoListDto | null = { repos: 
     </QueryClientProvider>,
   );
 }
+test("AC-WAR31: a repository that the task has already shows its base branch as text, and no picker", () => {
+  const joined = [{ project: "PROJ", repo: "lib", baseBranch: "release" }];
+  const h = form({ joined });
+  expect(h).toContain("The task has this repository already, with the base branch");
+  expect(h).toMatch(/font-mono">release</);
+  expect(h).not.toContain("Another branch");
+  expect(form({ joined: [{ project: "TEAM", repo: "lib", baseBranch: "release" }] })).not.toContain("The task has this repository already");
+});
+
 const value = (h: string, id: string) =>
   h.match(new RegExp(`<input(?=[^>]* id="${id}")[^>]*>`))?.[0].match(/ value="([^"]*)"/)?.[1] ?? null;
 const REPO = "task-repo-ask-repo";
