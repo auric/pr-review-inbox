@@ -527,7 +527,13 @@ test("a plan over the line limit: the rule line, Change the limit, then small, C
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Edit" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Change size" })).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  // An open menu can miss a key press and later takes the focus back.
+  const menu = page.getByRole("menu");
+  await expect(async () => {
+    if ((await menu.count()) > 0) await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0, { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "More actions" })).toBeFocused();
 
   // 2. A new limit for this task. Enter in its field saves the limit and does not approve the plan.
   await page.getByRole("button", { name: "Change the limit" }).click();

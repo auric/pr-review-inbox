@@ -3,7 +3,7 @@
   "files": {
     "tests/tasks/session.test.ts": 455000,
     "tests/tasks/loop.test.ts": 955000,
-    "tests/review/jobs.test.ts": 357000,
+    "tests/review/jobs.test.ts": 440000,
     "tests/tasks/implement.test.ts": 256000,
     "tests/eval/harness.test.ts": 209000,
     "tests/tasks/tasks.test.ts": 273000,
@@ -22,8 +22,8 @@
     "tests/tasks/ci.test.ts": 243000,
     "tests/tasks/comments.test.ts": 692000,
     "tests/review/replies.test.ts": 93000,
-    "tests/tasks/hold.test.ts": 90000,
-    "tests/tasks/repos.test.ts": 105000,
+    "tests/tasks/hold.test.ts": 82000,
+    "tests/tasks/repos.test.ts": 116000,
     "tests/tasks/worktree.test.ts": 69011,
     "tests/review/clone.test.ts": 205000,
     "tests/tasks/stack.test.ts": 77000,
@@ -31,7 +31,7 @@
     "tests/review/explain.test.ts": 27000,
     "tests/tasks/large.test.ts": 81000,
     "tests/review/discuss.test.ts": 96000,
-    "tests/review/fix.test.ts": 179000,
+    "tests/review/fix.test.ts": 295000,
     "tests/tasks/pushback.test.ts": 48000,
     "tests/eval/ab.test.ts": 91000,
     "tests/eval/seed-build.test.ts": 43000,
@@ -188,13 +188,15 @@
     "tests/tasks/repo-ask.test.ts": 469000,
     "tests/review/noted-prs.test.ts": 40000,
     "tests/tasks/find-commands.test.ts": 35000,
-    "tests/tasks/start-commits.test.ts": 396000,
+    "tests/tasks/start-commits.test.ts": 810000,
+    "tests/tasks/gone-base.test.ts": 690000,
     "tests/review/check-salvage.test.ts": 56000,
     "tests/tasks/advice.test.ts": 51000,
     "tests/tasks/record.test.ts": 3000,
     "tests/review/test-pass.test.ts": 54000,
     "tests/tasks/hand-commits.test.ts": 121000,
     "tests/tasks/sub-diff.test.ts": 26000,
-    "tests/tasks/update-files.test.ts": 90000
+    "tests/tasks/update-files.test.ts": 90000,
+    "tests/tasks/landed.test.ts": 24000
   }
 }
