@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Build a Jira task: when a pull request merges into the branch of the part below and not into the target branch, the page says so and gives the next click. Before, it said "Merged" or "In review", and the task could end without that change in the target branch.
+- Build a Jira task: "Skip this part" now also shows for a part whose branch is on the server and that has no pull request.
+- Build a Jira task: after you pick another base branch, the page offers "Update from <base>" first. Before, it could offer a push that the app then refused.
 - Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, lets Claude resolve conflicts, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail.
 - Build a Jira task: files that you put beside the `repo` folder of a task, and a `.git` folder that you made in it, now move to the patches folder. The page names the new place. Before, the app deleted them.
 - Build a Jira task: a link that you put in the place of a folder no longer lets the app change or move the files behind it. It also no longer makes the task commit the delete of that folder.

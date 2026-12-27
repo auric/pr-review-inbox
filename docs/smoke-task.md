@@ -265,6 +265,16 @@ Run this part after part S, when SA-3 of self-approved-plans.md is built. It che
 12. Run 2: merge the PR of part 1 with the squash strategy. Untick "Delete source branch after merging". Click "Check now". Expect "Update from `<TARGET>`" on part 2. Click it, then "Push and move to `<TARGET>`" and confirm. Check Bitbucket: the PR of part 2 targets `<TARGET>`, its Diff tab lists only the files of part 2, and its branch history still holds the head of step 10. So no force push happened.
 13. Open "More actions" and click "Close the task".
 
+### LS, a merge into the branch below (merged-below.md)
+
+Build one more large task with two parts up to step 10, so both pull requests are open. Keep both source branches.
+
+1. In Bitbucket, merge the PR of part 1 with a merge commit. Do not click "Check now". Then merge the PR of part 2 into the branch of part 1.
+2. In the app, click "Check now". Expect "Merged." on part 1. Expect part 2 with "PR #`<number>` merged into `<branch of part 1>`, but `<TARGET>` does not have `<KEY20>` (2 of `<n>`). Move `<KEY20>` (2 of `<n>`) to `<TARGET>`, then open a new PR."
+3. Expect the main button "Move `<KEY20>` (2 of `<n>`) to `<TARGET>`". Click it. Then click "Push and open the PR…" in the row of part 2 and open the PR.
+4. Check Bitbucket: the new PR goes into `<TARGET>`, and its Diff tab lists only the files of part 2. Merge it. Expect the task to end.
+5. Do it again in the right order with another task: merge the PR of part 2 first. Expect part 2 with "`<TARGET>` gets it when `<KEY20>` (1 of `<n>`) merges." and no main button. Merge the PR of part 1. Expect "Merged." on both parts.
+
 ## V. Your real task reaches an open PR (Gate U1)
 
 Run this part when TB-1 to TB-4 of docs/plans/task-builder-v2.md are built. It checks that one real task goes from the key to an open PR when you approve the plan yourself. `<KEYV>` is a real Jira task of your daily work on `<REPOV>`. Use the shell mode that you use for daily work. Nothing goes to Bitbucket or Jira before a click.
@@ -416,7 +426,7 @@ Run this part with a task that has an open pull request in `<REPO>`, for example
 - From part GC: the time from the push to the offer, whether step 4 needed no reload, and the text of step 8.
 - From part N: the repository rows with their access and reason, the proposal (name or "none"), the order of the two creates, and whether Bitbucket named the merge commit.
 - From part T: the Jira deployment, the start and the reason of each plan row, the proposed open PR limit with its reason, the time of the status sync or "manual read", the move names of the dialog, the merge line of step 29, the sentence of ABC-17 after the approval, and whether "Close the task" needed "Stop" first.
-- From part LS: the count of parts, the time from the approval to the start of part 2, and the result of the move in run 1 and of the update in run 2.
+- From part LS: the count of parts, the time from the approval to the start of part 2, and the result of the move in run 1 and of the update in run 2. Also the sentence of part 2 after each merge into the branch below.
 - From part SP: the time of the plan-edit run, the time from the spec approval to the start of the code part, and the result of the move and of the update.
 - From part FC: the files that Claude read first, each change with its kind and whether it is right, and the turns of the run.
 - From part AR: whether Claude asked, whether the form was filled, the time of the add, and each request without need.

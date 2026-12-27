@@ -258,6 +258,8 @@ export async function control(action: "claude", change: ClaudeScenario): Promise
 export async function control(action: "plan-check" | "post-sync", change: { on: boolean }): Promise<void>;
 // spec-pr-path.md SP-6: a colleague declines the open task PR from this source branch.
 export async function control(action: "task-pr-decline", change: { source: string }): Promise<void>;
+// merged-below.md: a colleague merges the open task PRs from these source branches in this order. One sync reads them all.
+export async function control(action: "task-pr-land", change: { sources: string[] }): Promise<void>;
 // "Description may be out of date": the stored record of PR pr in the app.
 export async function control(action: "description-head", change: { pr: number; head: string | null; ask: string | null }): Promise<void>;
 export async function control(
@@ -267,6 +269,7 @@ export async function control(
     | ClaudeScenario
     | { on: boolean }
     | { source: string }
+    | { sources: string[] }
     | { pr: number; head: string | null; ask: string | null },
 ) {
   const res = await fetch(`${FAKE_URL}/__control/${action}`, {

@@ -118,6 +118,22 @@ The view says what comes next:
 
 Each step asks one confirm before it changes a pull request. The app never force-pushes.
 
+### When a pull request merges into the branch of the part below
+
+The pull request of ABC-13 goes into the branch of ABC-12 at first. When somebody merges it there, develop does not have ABC-13 yet. The row of ABC-13 then says what comes next:
+
+| The row says | What to do |
+|---|---|
+| "… develop gets it when ABC-12 merges." | Nothing. The part is done when the pull request of ABC-12 merges. |
+| "… The app checks whether develop has it." | Nothing. The app reads the commits in the next sync. |
+| "… but develop does not have ABC-13. Move ABC-13 to develop, then open a new PR." | Click "Move ABC-13 to develop", then "Push and open the PR…". After a squash merge, "Update from develop" comes first. |
+| "… but the PR of ABC-12 is declined." | Open the pull request of ABC-12 again on Bitbucket, or close the task. |
+| "… Open a PR from <branch> to develop on Bitbucket." | The app did not create this pull request, so it cannot move it. Open the new one on Bitbucket. When develop has the change, drop the part. |
+
+- A part on top of ABC-13 waits until develop has ABC-13.
+- When develop has the change already, "Move ABC-13 to develop" marks the part as merged and opens no pull request.
+- "Skip this part" in More ends a part whose branch is on the server and that has no pull request. It does not show while a started part builds on that part.
+
 ### Jira status
 
 - A row says when Jira does not fit the pull request, such as "Jira says To Do, but the PR is open.".

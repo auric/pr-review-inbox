@@ -1,6 +1,6 @@
 # A stacked PR that merged into the branch below
 
-Status: designed on 2026-12-26. ML-0, ML-1, and ML-2 are built (spec.md AC-PRG151 to AC-PRG166). ML-3 is open. The user answered the question at the end on 2026-12-26.
+Status: designed on 2026-12-26. ML-0 to ML-3 are built (spec.md AC-PRG151 to AC-PRG170). The user answered the question at the end on 2026-12-26.
 
 Problem: part 2 of a large task has a PR into the branch of part 1. When that PR merges there, the app counts part 2 as merged into the target. Part 3 then starts without the code of part 2, or the task ends as done while the target does not have part 2.
 
@@ -134,7 +134,7 @@ One helper in `tasks.ts` answers this for every caller: `awayOf(db, part): { pr,
 | ML-0 Spec (built) | `spec.md` 6.20.10 and 6.20.11, new AC numbers, AC-PRG115 text | S, `implementer` | none | AC numbers of parallel work |
 | ML-1 Core (built) | migration 079, `db.ts`, `provider.ts` (`listComments`), `sync/engine.ts`, `machine.ts`, `tasks.ts`, `schedule.ts`, `gates.ts`, `routes.ts` (one line), `dto.ts` | M, `implementer-high` | `machine`, `gates`, `schedule`, `stack` (S1, S5, S6), one grant test (G1), sync and provider tests | A sync that meets a running push or move of the part |
 | ML-2 Way out (built) | `pr.ts`, `upperOf` in `loop.ts`, `machine.ts`, `awayOf` in `tasks.ts`, the main row in `repos.ts`, the move route in `routes.ts` | M, `implementer-high` | `stack.test.ts`: each merge kind, deleted branch, nothing left, line 671 | The exceptions for old PRs must not weaken AC-PRG82 and AC-PRG119 |
-| ML-3 Page | `model.ts`, `task-status.ts`, web tests, guide, screenshots, `CHANGELOG.md`, `smoke-task.md` | M, `implementer` | One test per text, one e2e | The case `merged` must not win over `away` |
+| ML-3 Page (built) | `model.ts`, `task-status.ts`, web tests, guide, screenshots, `CHANGELOG.md`, `smoke-task.md` | M, `implementer` | One test per text, one e2e | The case `merged` must not win over `away` |
 
 **Overlaps:**
 - ML-1: GC2 in `tasks.ts`, `dto.ts`, and `routes.ts`, and the fix package in `provider.ts`.

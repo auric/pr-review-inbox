@@ -234,4 +234,39 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   await expect(dialog).toBeHidden();
   expect((await taskRemote()).creates).toHaveLength(1);
   expect(UX2.exec(await screenText(page))).toBeNull();
+
+  // 7. merged-below.md, AC-PRG168: the PR of part 2 opens into the branch of part 1. A colleague merges part 1, then part 2 into that
+  // branch, so the target never gets part 2. The view says it and gives the move, then the new PR.
+  await primary(page).click();
+  await expect(dialog.locator("[data-pr-text]")).toHaveAttribute("data-pr-text", "done", { timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Push and open PR" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, 2)).toContainText("In review.", { timeout: 30_000 });
+  const branch2 = Object.keys((await taskRemote()).heads).find((b) => b.startsWith(`task/${KEY}-2-`)) as string;
+  await control("task-pr-land", { sources: [branch1, branch2] });
+  const name2 = `${KEY} (2 of 2)`;
+  const lost = new RegExp(
+    `PR #\\d+ merged into ${branch1}, but ${TARGET} does not have ${KEY} \\(2 of 2\\)\\. Move ${KEY} \\(2 of 2\\) to ${TARGET}, then open a new PR\\.`,
+  );
+  await expect(row(page, 1)).toContainText("Merged.", { timeout: 30_000 });
+  await expect(row(page, 2)).toContainText(lost);
+  await expect(status(page)).toHaveText(lost);
+  await expect(page.locator("[data-task]").getByText("Needs you: move a part to its new base")).toBeVisible();
+  expect(UX2.exec(await screenText(page))).toBeNull();
+  await expect(primary(page)).toHaveText(`Move ${name2} to ${TARGET}`);
+  await primary(page).click();
+  await expect(row(page, 2)).toContainText("Ready. Push it and open its PR.", { timeout: 30_000 });
+  // The merge commit of part 1 is new on the target, so the main button offers the update. The row opens the PR without it.
+  await expect(primary(page)).toHaveText(`Update from ${TARGET}`);
+  await row(page, 2)
+    .getByRole("button", { name: /^Push and open the PR…: / })
+    .click();
+  await expect(dialog.getByRole("heading")).toHaveText(new RegExp(`${branch2}.* into ${TARGET}\\?$`));
+  await expect(dialog.locator("[data-pr-text]")).toHaveAttribute("data-pr-text", "done", { timeout: 60_000 });
+  await dialog.getByRole("button", { name: /open PR$/i }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, 2)).toContainText("In review", { timeout: 30_000 });
+  const { creates } = await taskRemote();
+  expect(creates).toHaveLength(3);
+  expect((creates[2] as { toRef: { id: string } }).toRef.id).toBe(`refs/heads/${TARGET}`);
 });

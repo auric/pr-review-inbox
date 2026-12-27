@@ -1174,7 +1174,7 @@ export function PlanParts({ t, runner, onPr }: { t: TaskDto; runner: string; onP
                 <span className="font-semibold">
                   {t.subtasks ? `${partLabel(t, p)}: ${p.title}` : parts.length > 1 ? `Part ${p.ord}: ${p.title}` : p.title}
                 </span>
-                <Badge variant="quiet">{PART_STATE_TEXT[p.state]}</Badge>
+                <Badge variant="quiet">{p.away && p.remotePr !== null ? `Merged into ${p.away.into}` : PART_STATE_TEXT[p.state]}</Badge>
                 {stage && <Badge variant="quiet">{stage}</Badge>}
                 {p.remotePr !== null && <span className="text-ink-2">PR #{p.remotePr}</span>}
                 {p.remotePr !== null && p.descriptionStale ? (

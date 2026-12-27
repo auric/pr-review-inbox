@@ -749,7 +749,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         const other = pr === undefined ? undefined : partRows(t, target).find((x) => x.pr === pr);
         if (other?.remotePr) return onPr({ project: other.project, repo: other.repo, id: other.remotePr });
         if (subs && target?.remotePr) return onPr({ project: t.project, repo: t.repo, id: target.remotePr });
-        const p = [...t.parts].reverse().find((x) => x.remotePr !== null);
+        // In a parts plan, a part without a PR does not open the PR of another part.
+        const p = subs ? undefined : [...t.parts].reverse().find((x) => x.remotePr !== null);
         if (p?.remotePr) return onPr({ project: t.project, repo: t.repo, id: p.remotePr });
         // The main PR failed, so the first open PR of another repository.
         const r = rows.find((x) => x.remotePr !== null);
@@ -1899,7 +1900,8 @@ export function Content(props: {
     return box(
       <ul aria-label="Pull requests of the task" className="m-0 grid list-none gap-2.5 p-0 text-sm">
         {rows.map((r) => {
-          const look = prRowLook(r, t.steps, null);
+          // merged-below.md: the row takes its state from the part, and an away part keeps its state.
+          const look = prRowLook(r.role === "main" && part?.away ? { ...r, state: "merged" } : r, t.steps, null);
           const id = r.remotePr;
           return (
             <li key={r.taskRepo} className="grid gap-0.5">

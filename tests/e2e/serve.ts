@@ -24,6 +24,7 @@ import {
   FAKE_USER,
   type FakeBuild,
   fixture,
+  forgeMerge,
   key,
   prLists,
   type Reply,
@@ -342,7 +343,9 @@ const pushed = new Map<number, { head: string; commits: unknown[]; changes: unkn
 const remoteEnv = gitEnv(join(claudeDir, "empty.gitconfig"));
 const remoteGit = (args: string[]) => git(["--git-dir", remote.remote, ...args], { env: remoteEnv });
 // A task of PR A builds on the default branch of its repository, the target of PR A (spec.md section 6.16.3). The recorded PR names topic/sample-4.
-await remoteGit(["update-ref", `refs/heads/${(A.pr.toRef as unknown as { displayId: string }).displayId}`, remote.target]);
+const targetBase = () =>
+  remoteGit(["update-ref", `refs/heads/${(A.pr.toRef as unknown as { displayId: string }).displayId}`, remote.target]);
+await targetBase();
 // A release base that a task can pick (spec.md section 6.18.3). /__control/task-base moves it, and a reset puts it back.
 const releaseBase = () => remoteGit(["update-ref", `refs/heads/${RELEASE}`, remote.target]);
 await releaseBase();
@@ -920,6 +923,7 @@ r[key("POST", "/__control/reset")] = async () => {
   taskRepo.writes.length = 0;
   for (const ref of (await remoteGit(["for-each-ref", "--format=%(refname)", "refs/heads/task/"])).split("\n").filter(Boolean))
     await remoteGit(["update-ref", "-d", ref]);
+  await targetBase();
   await releaseBase();
   await multi.reset();
   listClient(false);
@@ -1094,6 +1098,25 @@ r[key("POST", "/__control/task-pr-merge")] = async () => {
   taskRepo.merge(pr.id);
   await app.sync.syncNow();
   return ok({ pr: pr.id });
+};
+// merged-below.md: a colleague merges the open task PRs from these source branches, one after the other, each with a merge commit in the
+// local remote. Each PR lists the commits that it had before its merge, as Bitbucket does. One sync reads them all.
+r[key("POST", "/__control/task-pr-land")] = async (req) => {
+  const { sources } = (await req.json()) as { sources: string[] };
+  for (const source of sources) {
+    const pr = [...taskRepo.prs.values()].find((p) => p.state === "OPEN" && p.fromRef.id === `refs/heads/${source}`);
+    if (!pr) return NOT_FOUND;
+    const at = async (id: string) => (await remoteGit(["rev-parse", id])).trim();
+    pr.fromRef.latestCommit = await at(pr.fromRef.id);
+    pr.toRef.latestCommit = await at(pr.toRef.id);
+    const meta = await forgeMeta(pr.fromRef.latestCommit, pr.toRef.latestCommit);
+    for (const what of ["commits", "changes"] as const)
+      r[key("GET", `${taskRepo.path}/pull-requests/${pr.id}/${what}`)] = ok(S.onePage(meta[what]));
+    const m = await forgeMerge({ remote: remote.remote, env: subEnv }, { target: pr.toRef.displayId, source, squash: false });
+    taskRepo.merge(pr.id, { activity: m.commit, parents: m.parents });
+  }
+  await app.sync.syncNow();
+  return NO_CONTENT;
 };
 // spec-pr-path.md SP-6: a colleague declines the open task PR from the source branch. One sync reads it. Answers the PR ID.
 r[key("POST", "/__control/task-pr-decline")] = async (req) => {

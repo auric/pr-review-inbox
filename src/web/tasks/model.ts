@@ -672,6 +672,16 @@ export function baseLabel(branches: string[]): string {
 // "Pick a base branch" changed (spec.md section 6.16.7).
 export const movedBases = (t: Pick<TaskDto, "bases">) => t.bases.filter((b) => b.newCommits > 0 || b.conflicted || b.changed);
 
+const updateFrom = (t: Pick<TaskDto, "bases">): Action => ({
+  kind: "update",
+  label: `Update from ${baseLabel(movedBases(t).map((b) => b.branch))}`,
+});
+// spec.md section 6.16.7: the commits stand on the old base, so the PR waits for the update.
+function pickedText(t: Pick<TaskDto, "bases">): string | null {
+  const picked = t.bases.filter((b) => b.changed);
+  return picked.length ? `The base branch is now ${baseLabel(picked.map((b) => b.branch))}. Update the branch before the PR.` : null;
+}
+
 // "release/2.1 has 5 new commits": the news of the bases with new commits.
 function baseNews(t: TaskDto): string {
   const moved = t.bases.filter((b) => b.newCommits > 0);
@@ -1725,7 +1735,7 @@ export function taskView(
     const failed = failedPrs(rows);
     const opened = rows.filter((r) => r.remotePr !== null).length;
     // spec.md section 6.38: a refused opening marks the main row only. While no PR is open, the normal button sends every row.
-    const first = wants === "theirs" || (auto && !opened) ? undefined : failed[0];
+    const first = wants === "theirs" || wants === "base" || (auto && !opened) ? undefined : failed[0];
     // A push goes out only on a click that names its repository (BRIEF 3.6).
     const kids = (parents: TaskPrDto[]) => childPushes(rows, parents);
     if (first) {
@@ -1747,7 +1757,7 @@ export function taskView(
       };
     }
     const sub = pointerRow(rows);
-    if (sub && wants !== "theirs") {
+    if (sub && wants !== "theirs" && wants !== "base") {
       const parent = `${t.project}/${t.repo}`;
       const also = kids(rows.filter((r) => r.role === "main"));
       return {
@@ -1767,13 +1777,9 @@ export function taskView(
   // The waits of a built part (spec.md sections 6.12 and 6.18.5).
   const moved = t.bases.some((x) => x.newCommits > 0);
   const conflicted = t.bases.filter((x) => x.conflicted);
-  const picked = t.bases.filter((x) => x.changed);
-  // spec.md section 6.16.7: the commits stand on the old base, so the PR waits for the update.
-  const pickedStatus = picked.length
-    ? `The base branch is now ${baseLabel(picked.map((x) => x.branch))}. Update the branch before the PR.`
-    : null;
+  const pickedStatus = pickedText(t);
   const bases = movedBases(t);
-  const update: Action | null = bases.length ? { kind: "update", label: `Update from ${baseLabel(bases.map((x) => x.branch))}` } : null;
+  const update: Action | null = bases.length ? updateFrom(t) : null;
   const asked = t.needsBase;
   const label = (list: TaskDto["bases"]) => (list.length ? baseLabel(list.map((x) => x.branch)) : t.targetBranch);
   const note =
@@ -2047,7 +2053,7 @@ export function closeConfirm(t: TaskDto, o: { runner: string; forge: string }) {
   const parts = t.parts.filter((p) => p.state !== "abandoned");
   const merged = (p: TaskPartDto) => p.state === "merged" || p.prState === "MERGED";
   const done = t.state === "done";
-  const live = parts.filter((p) => !merged(p));
+  const live = parts.filter((p) => !merged(p) || p.away);
   const rows = t.prs.filter((r) => parts.some((p) => p.id === r.part));
   const open = [
     ...live.filter((p) => p.remotePr !== null && !closed(p)),
@@ -2284,7 +2290,8 @@ const endedOthers = (t: Pick<TaskDto, "prs">, parts: TaskPartDto[]): TaskPrDto[]
 // submodule whose parent does not point at the merge.
 function endText(t: TaskDto, parts: TaskPartDto[]): string {
   const others = endedOthers(t, parts);
-  if (!others.length) return parts.length > 1 ? `All ${parts.length} PRs merged.` : "The PR merged.";
+  const away = parts.flatMap((p) => (p.away ? [` ${awayText(t, p, p.away)}`] : [])).join("");
+  if (!others.length) return `${parts.length > 1 ? `All ${parts.length} PRs merged.` : "The PR merged."}${away}`;
   const declined = others.filter((r) => r.state === "declined");
   const mains = parts.filter((p) => p.state !== "abandoned").length;
   const head = declined.length
@@ -2305,7 +2312,7 @@ function endText(t: TaskDto, parts: TaskPartDto[]): string {
     const one = list.length === 1;
     return ` The app did not move the ${one ? "pin" : "pins"} of ${listText(list.map((x) => x.name))} in ${parent}. Move ${one ? "it" : "them"} in a new PR when ${parent} needs ${one ? "this change" : "these changes"}.`;
   });
-  return `${head}${texts.join("")}`;
+  return `${head}${texts.join("")}${away}`;
 }
 
 // repos: the repositories with work that no commit holds. null: none. next: what the user can click. A push sends commits only, an update
@@ -2336,7 +2343,8 @@ const changesText = (p: Pick<TaskPartDto, "waiting">) => `${p.waiting.length ===
 const partFacts = (t: TaskDto, p: TaskPartDto, build: BuildDto | null): PartFacts => ({
   ...p,
   busy: p.blocked !== null || partStep(t, p.id) !== null,
-  lower: p.lower !== null,
+  // As the server sets it (tasks.ts waitFacts): before the base check ends, away says the same.
+  lower: p.lower !== null || (BUILT.has(p.state) && p.away?.state === "gone"),
   prs: partRows(t, p),
   asked: t.needsBase !== null,
   build,
@@ -2809,7 +2817,7 @@ export function defaultFocus(t: TaskDto): TaskPartDto | null {
     (p) => p.lower !== null && !FINAL.has(p.state),
     (p) => movedBases(p).length > 0,
     (p) => p.state === "implementing",
-    (p) => p.state === "pr_open" || p.state === "changes_requested",
+    (p) => (p.state === "pr_open" || p.state === "changes_requested") && !p.away,
     (p) => !FINAL.has(p.state),
     (p) => goesOn(t, p),
   ];
@@ -2858,6 +2866,59 @@ export function withoutSpec(p: Pick<TaskPartDto, "id" | "kind" | "state">): Acti
 }
 const trackerMove = (tracker: string): Action => ({ kind: "tracker-move", label: `Move in ${tracker}…` });
 
+// merged-below.md, Texts T1, T2, T3, and T7: the PR of p merged into the branch of another part. T5 when the PR of that part is declined.
+function awayText(t: TaskDto, p: TaskPartDto, a: NonNullable<TaskPartDto["away"]>, forge = ""): string {
+  const name = partName(t, p);
+  const to = t.targetBranch;
+  const at = `PR #${a.pr} merged into ${a.into}`;
+  const lower = holderOf(t, p);
+  const gone = `${at}, but ${to} does not have ${name}.`;
+  // No PR of a done task or of a dropped part brings the code to the target.
+  if (t.state === "done" || lower?.state === "abandoned") return a.state === "gone" ? gone : `${at}, the branch of ${a.lower}.`;
+  if (a.state === "checks") return `${at}. The app checks whether ${to} has it.`;
+  if (a.state === "waits")
+    return (lower && insideText(t, lower, forge)) ?? `${at}, the branch of ${a.lower}. ${to} gets it when ${a.lower} merges.`;
+  return p.adopted
+    ? `${gone} Open a PR from ${a.into} to ${to} on ${forge}. When ${to} has the change, drop ${name} here.`
+    : `${gone} Move ${name} to ${to}, then open a new PR.`;
+}
+// The part whose branch took the PR of p.
+const holderOf = (t: Pick<TaskDto, "parts">, p: TaskPartDto) => t.parts.find((x) => x.id !== p.id && x.branch === p.away?.into) ?? null;
+// T5: p is declined while its branch holds the code of another part. The server then refuses the drop (loop.ts upperOf). null: no such part.
+function insideText(t: TaskDto, p: TaskPartDto, forge: string): string | null {
+  const inside = p.state === "declined" && !p.away ? t.parts.find((x) => holderOf(t, x)?.id === p.id) : undefined;
+  if (!inside) return null;
+  return `${partName(t, inside)} merged into ${p.branch}, but the PR of ${partName(t, p)} is declined. Open that PR again on ${forge}, or close the task.`;
+}
+function awayRow(t: TaskDto, p: TaskPartDto, a: NonNullable<TaskPartDto["away"]>, o: SubOpts): Pick<SubRow, "text" | "actor" | "action"> {
+  const text = awayText(t, p, a, o.forge);
+  const row = (actor: string, action: Action | null = null) => ({ text, actor, action });
+  if (t.state === "done") return row("No one");
+  if (a.state === "checks") return row("The app");
+  const lower = holderOf(t, p);
+  if (a.state === "waits") {
+    if (lower && WITH_PR.has(lower.state))
+      return row(lower.state === "approved" ? "The merger" : lower.waiting.length ? listText(lower.waiting) : "Reviewers");
+    return row(lower?.state === "implementing" ? o.runner : "You");
+  }
+  if (p.adopted) return row("You", p.state === "declined" ? dropOf(t, p) : null);
+  return row("You", awayNext(t, p)?.action ?? null);
+}
+// The way to the target: the update when it is needed, then the move. null: the part still has its old PR, and the next sync cycle takes it.
+const awayNext = (t: TaskDto, p: TaskPartDto) =>
+  p.state !== "self_reviewed" ? null : (lowerAction(t, p) ?? { status: "", action: moveTo(t, p) });
+const moveTo = (t: TaskDto, p: TaskPartDto): Action => ({ kind: "move", label: `Move ${partName(t, p)} to ${t.targetBranch}` });
+
+// loop.ts skip and upperOf: "Skip this part" for a part whose PR step can refuse for good (AC-PRG164). A started part on top of it, or a
+// part inside its branch, holds it.
+function skipOf(t: TaskDto, p: TaskPartDto): Action[] {
+  const failed = t.prs.some((r) => r.part === p.id && r.role === "main" && r.state === "failed");
+  if (p.state !== "self_reviewed" || p.kind === "spec" || (p.pushed === null && !failed)) return [];
+  const started = (x: TaskPartDto) => x.state !== "planned" && !FINAL.has(x.state);
+  const held = t.parts.some((x) => (x.after === p.id && x.baseBranch === p.branch && started(x)) || holderOf(t, x)?.id === p.id);
+  return held ? [] : [{ kind: "skip", label: "Skip this part", part: p.id }];
+}
+
 // The sentence, the actor, and the row action of a part (spec.md section 6.20.13 table).
 function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | "actor" | "action"> {
   const R = o.runner;
@@ -2870,8 +2931,10 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
   const moved = spec ? reasonOf(t, p) : null;
   if (moved?.kind === "error" && moved.cause === "plan_parts")
     return { text: moved.text, actor: "You", action: withoutSpec(p) ?? (WITH_PR.has(p.state) ? goPr : null) };
-  if (!reasonOf(t, p) && partWait(partFacts(t, p, p.build))?.kind === "theirs")
-    return { text: theirText(t, p), actor: "You", action: rewroteText(t, p) ? null : GET_COMMITS };
+  const wants = reasonOf(t, p) ? undefined : partWait(partFacts(t, p, p.build))?.kind;
+  if (wants === "theirs") return { text: theirText(t, p), actor: "You", action: rewroteText(t, p) ? null : GET_COMMITS };
+  if (p.away) return awayRow(t, p, p.away, o);
+  if (wants === "base") return { text: pickedText(p) ?? "", actor: "You", action: updateFrom(p) };
   if (p.lower !== null && !FINAL.has(p.state) && p.state !== "planned")
     return {
       text: `${p.lower.key} merged. Move ${name} to ${t.targetBranch}.`,
@@ -2887,6 +2950,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       const lower = lowerPart(t, p);
       const text = p.wait ?? `${R} builds it next.`;
       if (lower?.state === "declined") return { text, actor: "You", action: drop };
+      if (lower?.away) return { text, actor: awayRow(t, lower, lower.away, o).actor, action: null };
       const lowerWho = lower?.waiting.length ? listText(lower.waiting) : "Reviewers";
       if (lower && p.start === "merge" && !FINAL.has(lower.state)) return { text, actor: lowerWho, action: null };
       if (lower && p.start === ON_TOP && WITH_PR.has(lower.state) && !lower.gate?.pass)
@@ -2934,8 +2998,11 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       const { text, primary, needsYou } = otherWait(t, p);
       return { text: `The main PR merged. ${text}`, actor: needsYou ? "You" : "Reviewers", action: primary };
     }
-    case "declined":
+    case "declined": {
+      const inside = insideText(t, p, o.forge);
+      if (inside) return { text: inside, actor: "You", action: p.remotePr === null ? null : goPr };
       return { text: p.adopted ? "Declined outside the app." : "Declined.", actor: "You", action: drop };
+    }
     case "abandoned":
       return { text: "Dropped.", actor: "No one", action: null };
   }
@@ -2943,7 +3010,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
 
 // spec.md section 6.20.9: the row hints. They say what does not fit and never move anything.
 function rowHint(p: TaskPartDto, sub: SubtaskDto | null, tracker: string): string | null {
-  if (!sub?.status) return null;
+  if (!sub?.status || p.away) return null;
   if (sub.category === "new" && WITH_PR.has(p.state)) return `${tracker} says ${sub.status}, but the PR is open.`;
   if (p.state === "merged" && sub.category !== "done") return `The PR merged. ${tracker} says ${sub.status}.`;
   return null;
@@ -2990,7 +3057,7 @@ export function subtaskRows(t: TaskDto, o: SubOpts): SubRow[] {
 export function parentHint(t: TaskDto, tracker: string): string | null {
   const parts = codeParts(t);
   if (!parts.length || !parts.every((p) => FINAL.has(p.state)) || !parts.some((p) => p.state === "merged")) return null;
-  if (parts.some((p) => goesOn(t, p))) return null;
+  if (parts.some((p) => p.away || goesOn(t, p))) return null;
   return `All sub-tasks merged. ${tracker} says ${t.issueStatus ?? "an unknown status"} for ${t.key}.`;
 }
 
@@ -3048,16 +3115,20 @@ export function lowerAction(t: TaskDto, p: TaskPartDto): { status: string; actio
   if (!lower) return null;
   const name = partName(t, p);
   const base = t.targetBranch;
-  if (lower.how !== "merge" && p.bases.some((b) => b.newCommits > 0) && getStopped(t))
-    return { status: `${lower.key} merged. Act on ${firstLabel(t)} first. Then update ${name} from ${base}.`, action: null };
-  if (lower.how !== "merge" && p.bases.some((b) => b.newCommits > 0))
-    return { status: `${lower.key} merged. Update ${name} from ${base} first.`, action: { kind: "update", label: `Update from ${base}` } };
+  // AC-PRG165: a picked base needs the update after a merge commit too.
+  const picked = p.bases.some((b) => b.changed);
+  if (picked || (lower.how !== "merge" && p.bases.some((b) => b.newCommits > 0))) {
+    const from = picked ? baseLabel(movedBases(p).map((b) => b.branch)) : base;
+    if (getStopped(t))
+      return { status: `${lower.key} merged. Act on ${firstLabel(t)} first. Then update ${name} from ${from}.`, action: null };
+    return { status: `${lower.key} merged. Update ${name} from ${from} first.`, action: { kind: "update", label: `Update from ${from}` } };
+  }
   if (p.remotePr !== null && ahead(p))
     return {
       status: `${name} is up to date with ${base}. Push it and move its PR to ${base}.`,
       action: { kind: "push-move", label: `Push and move to ${base}` },
     };
-  return { status: `${lower.key} merged. ${name} must point to ${base} now.`, action: { kind: "move", label: `Move ${name} to ${base}` } };
+  return { status: `${lower.key} merged. ${name} must point to ${base} now.`, action: moveTo(t, p) };
 }
 
 // The line of how the lower part merged (spec.md section 6.20.10).
@@ -3251,6 +3322,28 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
   }
   // A message that waits behind the reason of another part does not run, so this part waits too (spec.md section 6.25.6).
   if (run && run.part === p.id && !(b && unstarted(run))) return withExtra(taskView(narrow, own));
+  const wants = partWait(partFacts(t, p, p.build))?.kind;
+  // The part can still be merged from an older version (merged-below.md rule 8), so this row comes before its state.
+  if (p.away && wants !== "theirs") {
+    const gone = p.away.state === "gone";
+    const next = gone && !p.adopted ? awayNext(t, p) : null;
+    const how = lowerHow(t, p, o.forge);
+    return {
+      ...base,
+      status: `${name}: ${awayText(t, p, p.away, o.forge)}`,
+      detail: next && (next.action?.kind === "move" ? how : [next.status, how].filter(Boolean).join(" ")),
+      primary: next?.action ?? null,
+      more: [
+        ...(next ? [{ kind: "show-diff", label: "Show the diff" } as const] : []),
+        ...(p.remotePr !== null ? [goPr] : []),
+        ...skipOf(t, p),
+        ...(gone && p.adopted && p.state === "declined" ? [drop] : []),
+        ...extra,
+      ],
+      screen: next ? "ready" : "pr",
+      needsYou: gone || holderOf(t, p)?.state === "declined",
+    };
+  }
   switch (p.state) {
     case "planned": {
       const row = partRow(t, p, o);
@@ -3286,7 +3379,17 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         more: extra,
         screen: "pr",
       };
-    case "declined":
+    case "declined": {
+      const inside = insideText(t, p, o.forge);
+      if (inside)
+        return {
+          ...base,
+          status: `${name}: ${inside}`,
+          primary: p.remotePr === null ? null : goPr,
+          more: extra,
+          screen: "pr",
+          needsYou: true,
+        };
       return {
         ...base,
         status: `${name}: the PR was declined${p.adopted ? " outside the app" : ""}.`,
@@ -3295,8 +3398,8 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         screen: "pr",
         needsYou: true,
       };
+    }
   }
-  const wants = partWait(partFacts(t, p, p.build))?.kind;
   const lower = wants === "theirs" ? null : lowerAction(t, p);
   if (lower)
     return {
@@ -3304,7 +3407,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       status: lower.status,
       detail: lowerHow(t, p, o.forge),
       primary: lower.action,
-      more: [{ kind: "show-diff", label: "Show the diff" }, ...(p.remotePr !== null ? [goPr] : []), ...extra],
+      more: [{ kind: "show-diff", label: "Show the diff" }, ...(p.remotePr !== null ? [goPr] : []), ...skipOf(t, p), ...extra],
       screen: p.remotePr !== null ? "pr" : "ready",
       needsYou: true,
     };
@@ -3331,10 +3434,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     };
   const view = taskView({ ...narrow, state: WITH_PR.has(p.state) ? "ready" : t.state }, own);
   // AC-PRG132: a part whose change is in the target already gets no PR, so the user can end it here.
-  const ends = p.state === "self_reviewed" && p.kind !== "spec" && narrow.prs.some((r) => r.role === "main" && r.state === "failed");
-  const v = withExtra(
-    ends && !view.running ? { ...view, more: [...view.more, { kind: "skip", label: "Skip this part", part: p.id }] } : view,
-  );
+  const v = withExtra(view.running ? view : { ...view, more: [...view.more, ...skipOf(t, p)] });
   // A part that waits for colleagues says so in the words of its row.
   const their = v.primary?.kind === "get-commits" ? ` ${theirText(t, p)}` : "";
   return v.screen === "pr" && !v.needsYou && v.lines.length === 0 ? { ...v, status: `${name}: ${partRow(t, p, o).text}${their}` } : v;

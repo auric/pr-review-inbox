@@ -172,16 +172,19 @@ export function partWait(p: PartFacts): PartWait | null {
     if (late.length) return wait("late-pr", late.length);
     return p.prs.some((r) => r.role !== "main" && otherState(r) === "ahead") ? wait("push") : null;
   }
+  // merged-below.md: a tracked part whose PR merged without reaching the target is declined too, and its PR is not.
+  if (p.state === "declined" && p.prState === "MERGED") return p.adopted ? wait("lower") : null;
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
   const their = new Set(p.bases.filter((b) => b.theirs || b.rewrote).map((b) => b.taskRepo));
   // A click on some rows pushes them and the changed submodules below them (childPushes).
   const refused = (rows: readonly PrFacts[]) => [...rows, ...childPushes(p.prs, rows)].some((r) => their.has(r.taskRepo));
   if (p.lower) return wait(their.size && unpushed(p) ? "theirs" : "lower");
+  // AC-PRG165: the server refuses each push of the part before this update.
+  if (p.bases.some((b) => b.changed)) return wait("base");
   const failed = failedPrs(p.prs);
   if (failed.length) return refused(failed) ? wait("theirs") : wait("open-failed", failed.length);
   if (pointerRow(p.prs)) return wait(refused(p.prs.filter((r) => r.role === "main")) ? "theirs" : "pointer");
-  if (p.bases.some((b) => b.changed)) return wait("base");
   if (p.state === "self_reviewed") return wait(their.size ? "theirs" : "open-pr");
   // The server reports the old conflict until the push of the update, so the push comes first.
   if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait(their.size ? "theirs" : "conflicts");

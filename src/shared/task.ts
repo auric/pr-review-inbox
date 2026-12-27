@@ -434,16 +434,16 @@ export const ruledBranch = (name: string, repo: string, way = "Pick another bran
 
 // spec.md section 6.20.13: the one count base of a task with sub-tasks, for the header, the step strip, and the part labels "(k of n)".
 // build: the code parts, one PR each. done: the code parts that merged or were dropped. tracker: the sub-tasks done in the tracker that
-// no part builds.
+// no part builds. away: TaskPartDto.away, the target does not have the code of the part.
 export function subtaskTally(
   subs: readonly { key: string; category: string | null }[],
-  parts: readonly { kind: PartKind; state: PartState; keys: readonly string[] }[],
+  parts: readonly { kind: PartKind; state: PartState; keys: readonly string[]; away?: object }[],
 ): { build: number; done: number; tracker: number } {
   const code = parts.filter((p) => p.kind !== "spec");
   const built = new Set(code.flatMap((p) => p.keys));
   return {
     build: code.length,
-    done: code.filter((p) => p.state === "merged" || p.state === "abandoned").length,
+    done: code.filter((p) => (p.state === "merged" && !p.away) || p.state === "abandoned").length,
     tracker: subs.filter((s) => s.category === "done" && !built.has(s.key)).length,
   };
 }
@@ -457,12 +457,12 @@ export function stepStrip(t: {
   size: TaskSize | null;
   state: TaskState;
   stoppedFrom: TaskState | null;
-  parts: { kind: PartKind; state: PartState }[];
+  parts: { kind: PartKind; state: PartState; away?: object }[];
   subtasks?: { done: number; total: number } | null;
   planReview?: (typeof PLAN_REVIEWS)[number];
 }): { steps: string[]; current: number } {
   const code = t.parts.filter((p) => p.kind !== "spec");
-  const left = code.findIndex((p) => p.state !== "merged" && p.state !== "abandoned");
+  const left = code.findIndex((p) => (p.state !== "merged" || p.away) && p.state !== "abandoned");
   // Before the approval the task has no parts, so the strip shows no count.
   const build = t.subtasks
     ? t.subtasks.total

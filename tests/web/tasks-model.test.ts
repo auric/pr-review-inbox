@@ -39,7 +39,7 @@ import {
   type TaskBlocked,
   taskProfileId,
 } from "../../src/shared/task";
-import { otherState, phaseRow, type RowPhase, rowPhase } from "../../src/shared/task-status";
+import { otherState, type PartFacts, partWait, phaseRow, type RowPhase, rowPhase } from "../../src/shared/task-status";
 import { COMMAND_HOLD, CommandProposalForm } from "../../src/web/tasks/CommandProposal";
 import { LogTab } from "../../src/web/tasks/LogTab";
 import {
@@ -5629,5 +5629,174 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     // Start without approval starts code part 1, and Build is the current step.
     expect(strip(specTask([open(), code({ state: "implementing" })])).current).toBe(3);
     expect(strip(specTask([open()], { settings: { planReview: "self" } })).steps).not.toContain("Spec review");
+  });
+});
+
+// docs/plans/review-v2/merged-below.md, ML-3: the PR of ABC-13 merged into the branch of ABC-12.
+describe("a PR that merged into the branch of another part (merged-below.md, Texts)", () => {
+  const INTO = "feature/ABC-12-lock";
+  const away = (state: NonNullable<TaskPartDto["away"]>["state"]) => ({ pr: 52, into: INTO, lower: "ABC-12", state });
+  const low = (o: Partial<TaskPartDto> = {}) => p12({ adopted: false, branch: INTO, pushed: "a".repeat(40), ...o });
+  const up = (state: NonNullable<TaskPartDto["away"]>["state"], o: Partial<TaskPartDto> = {}) =>
+    p13({
+      state: "pr_open",
+      remotePr: 52,
+      prState: "MERGED",
+      pushed: "a".repeat(40),
+      start: "stack",
+      after: 12,
+      baseBranch: INTO,
+      away: away(state),
+      ...o,
+    });
+  // After MISSED: no PR, and the branch is on the server.
+  const missed = (o: Partial<TaskPartDto> = {}) => up("gone", { state: "self_reviewed", remotePr: null, prState: null, ...o });
+  const look = (t: TaskDto, id: number) => {
+    const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === id);
+    const v = shownView(t, id, SUB_OPTS).view;
+    return { row: [row?.text, row?.actor, row?.action?.label ?? null], v, more: v.more.map((a) => a.label) };
+  };
+  const T1 = `PR #52 merged into ${INTO}, the branch of ABC-12. main gets it when ABC-12 merges.`;
+  const T2 = `PR #52 merged into ${INTO}. The app checks whether main has it.`;
+  const T3 = `PR #52 merged into ${INTO}, but main does not have ABC-13. Move ABC-13 to main, then open a new PR.`;
+  const T5 = `ABC-13 merged into ${INTO}, but the PR of ABC-12 is declined. Open that PR again on Forge, or close the task.`;
+  const T7 = `PR #52 merged into ${INTO}, but main does not have ABC-13. Open a PR from ${INTO} to main on Forge. When main has the change, drop ABC-13 here.`;
+
+  test("T1, AC-PRG167: a wait for the part below, in each state with a PR, also merged by an older version", () => {
+    for (const state of ["pr_open", "changes_requested", "approved", "declined", "merged"] as const) {
+      const t = subTask([low(), up("waits", { state })]);
+      const { row, v, more } = look(t, 13);
+      expect([state, ...row]).toEqual([state, T1, "Anna", null]);
+      expect([v.status, v.primary, v.needsYou]).toEqual([`ABC-13 (2 of 2): ${T1}`, null, false]);
+      expect(more).toContain("Go to the PR");
+      expect(more).not.toContain("Drop this sub-task");
+    }
+    expect(look(subTask([low({ state: "approved", waiting: [] }), up("waits")]), 13).row[1]).toBe("The merger");
+  });
+
+  test("T2, AC-PRG167: the app checks the target after the part below merged", () => {
+    const { row, v } = look(subTask([low({ state: "merged" }), up("checks")]), 13);
+    expect(row).toEqual([T2, "The app", null]);
+    expect([v.status, v.primary, v.needsYou]).toEqual([`ABC-13 (2 of 2): ${T2}`, null, false]);
+  });
+
+  test("T3, AC-PRG168: the main button is the update when it is needed, else the move, then Open PR", () => {
+    const moved = [{ taskRepo: 1, branch: "main", newCommits: 2, conflicted: false, changed: false }];
+    const at = (o: Partial<TaskPartDto>) => look(subTask([low({ state: "merged" }), missed(o)]), 13);
+    // Before the base check ends, the page knows no merge kind.
+    const first = at({});
+    expect(first.row).toEqual([T3, "You", "Move ABC-13 to main"]);
+    expect([first.v.status, first.v.detail, first.v.primary?.kind, first.v.needsYou]).toEqual([
+      `ABC-13 (2 of 2): ${T3}`,
+      null,
+      "move",
+      true,
+    ]);
+    expect(first.more).not.toContain("Go to the PR");
+    const squash = at({ lower: { key: "ABC-12", how: "squash" }, bases: moved });
+    expect([squash.row[2], squash.v.primary]).toEqual(["Update from main", { kind: "update", label: "Update from main" }]);
+    expect(squash.v.detail).toStartWith("ABC-12 merged. Update ABC-13 from main first. Forge squashed ABC-12");
+    const merge = at({ lower: { key: "ABC-12", how: "merge" }, bases: moved });
+    expect([merge.v.primary?.kind, merge.v.detail]).toEqual(["move", "ABC-12 merged with a merge commit, so ABC-13 needs no git work."]);
+    // After the move, the part has the target as its base and no away.
+    const free = at({ baseBranch: "main", away: undefined });
+    expect([free.row[0], free.v.primary?.kind]).toEqual(["Ready. Push it and open its PR.", "open-pr"]);
+    // The next sync cycle takes the old PR from the part, and only then the server takes the move.
+    const early = look(subTask([low({ state: "merged" }), up("gone")]), 13);
+    expect([early.row, early.v.primary]).toEqual([[T3, "You", null], null]);
+  });
+
+  test("T4, AC-PRG167: a planned part on top has the reason of the server, and nothing starts it now", () => {
+    const wait = `Waits for ABC-13. Its PR merged into ${INTO}, and main does not have it yet.`;
+    const top = p14({ start: "stack", after: 13, wait });
+    expect(look(subTask([low(), up("waits"), top]), 14).row).toEqual([wait, "Anna", null]);
+    const { row, more } = look(subTask([low({ state: "merged" }), missed(), top]), 14);
+    expect(row).toEqual([wait, "You", null]);
+    expect(more).not.toContain("Start now");
+  });
+
+  test("T5, AC-PRG167: the part below is declined with the code inside: both rows say so, and no Drop, which the server refuses", () => {
+    const t = subTask([low({ state: "declined", prState: "DECLINED" }), up("waits")]);
+    const below = look(t, 12);
+    expect(below.row).toEqual([T5, "You", "Go to the PR"]);
+    expect([below.v.status, below.v.primary?.kind, below.v.needsYou]).toEqual([`ABC-12 (1 of 2): ${T5}`, "go-pr", true]);
+    expect(below.more).not.toContain("Drop this sub-task");
+    expect(below.more).toContain("Close the task");
+    expect(look(t, 13).row).toEqual([T5, "You", null]);
+  });
+
+  test("T7, AC-PRG167: a tracked part has Drop as its way out, and the Tasks row does not say declined", () => {
+    const p = up("gone", { adopted: true, state: "declined" });
+    const { row, v, more } = look(subTask([low({ state: "merged" }), p]), 13);
+    expect(row).toEqual([T7, "You", "Drop this sub-task"]);
+    expect([v.status, v.primary]).toEqual([`ABC-13 (2 of 2): ${T7}`, null]);
+    expect(more).toContain("Drop this sub-task");
+    const facts: PartFacts = { ...p, busy: false, lower: false, prs: [], asked: false };
+    expect(partWait(facts)?.kind).toBe("lower");
+    expect(partWait({ ...facts, adopted: false })).toBeNull();
+    expect(partWait({ ...facts, prState: "DECLINED" })?.kind).toBe("declined");
+  });
+
+  test("AC-PRG167: an away part counts as merged nowhere: the parent hint, the counts, the steps, the Jira hint, and the end text", () => {
+    const parts = [low({ state: "merged" }), up("gone", { state: "merged" })];
+    const t = subTask(parts, { state: "ready" });
+    expect(parentHint(t, "Tracker")).toBeNull();
+    expect(parentHint(subTask([low({ state: "merged" }), p13({ state: "merged" })]), "Tracker")).toStartWith("All sub-tasks merged.");
+    expect(subtaskTally(t.subtasks ?? [], parts).done).toBe(1);
+    expect(stepStrip({ size: "large", state: "ready", stoppedFrom: null, parts }).steps).toContain("Build parts (2 of 2)");
+    expect(
+      stepStrip({ size: "large", state: "ready", stoppedFrom: null, parts: [up("gone", { state: "merged" }), low()] }).steps,
+    ).toContain("Build parts (1 of 2)");
+    expect(subtaskRows(subTask([low(), up("waits")]), SUB_OPTS).find((r) => r.part?.id === 13)?.hint).toBeNull();
+    // A done task stays done and says where the PR merged, without a next step.
+    const done = subTask(parts, { state: "done" });
+    const text = `PR #52 merged into ${INTO}, but main does not have ABC-13.`;
+    expect(shownView(done, null, SUB_OPTS).view.status).toBe(`Done. All 2 PRs merged. ${text}`);
+    expect(look(done, 13).row).toEqual([text, "No one", null]);
+  });
+
+  test("AC-PRG167: the default focus stays on the part that colleagues can merge", () => {
+    expect(defaultFocus(subTask([low({ state: "approved" }), up("waits")]))?.id).toBe(12);
+    expect(defaultFocus(subTask([low({ state: "merged" }), missed()]))?.id).toBe(13);
+  });
+
+  test("AC-PRG169: Skip this part for a pushed part without a PR; a started part on top or a part inside its branch hides it", () => {
+    const labels = (o: Partial<TaskPartDto>, top: TaskPartDto[] = []) =>
+      look(subTask([low({ state: "merged" }), missed(o), ...top]), 13).more;
+    const free = { away: undefined, baseBranch: "main" };
+    const on = { start: "stack" as const, after: 13, baseBranch: "feature/ABC-13-flush" };
+    expect(labels({})).toContain("Skip this part");
+    expect(labels(free)).toContain("Skip this part");
+    expect(labels({ ...free, pushed: null })).not.toContain("Skip this part");
+    expect(labels(free, [p14(on)])).toContain("Skip this part");
+    for (const state of ["implementing", "self_reviewed", "pr_open", "declined"] as const)
+      expect([state, labels(free, [p14({ ...on, state })]).includes("Skip this part")]).toEqual([state, false]);
+    const inside = p14({ state: "pr_open", remotePr: 53, away: { pr: 53, into: "feature/ABC-13-flush", lower: "ABC-13", state: "waits" } });
+    expect(labels(free, [inside])).not.toContain("Skip this part");
+    expect(labels({ lower: { key: "ABC-12", how: "merge" }, away: undefined })).toContain("Skip this part");
+  });
+
+  test("AC-PRG170: a picked base branch gives the update, never a push, a retry, or a move that the server refuses", () => {
+    const bases = [{ taskRepo: 1, branch: "release/2", newCommits: 0, conflicted: false, changed: true }];
+    const at = (o: Partial<TaskPartDto>, prs: TaskPrDto[] = []) => look(subTask([p12(), p13({ bases, ...o })], { prs }), 13);
+    const update = { kind: "update" as const, label: "Update from release/2" };
+    const cases: Partial<TaskPartDto>[] = [
+      { state: "self_reviewed" },
+      { state: "pr_open", remotePr: 52, pushed: "c".repeat(40) },
+      { state: "pr_open", remotePr: 52, pushed: "c".repeat(40), lower: { key: "ABC-12", how: "merge" } },
+    ];
+    for (const o of cases) {
+      const { v, more } = at(o);
+      expect(v.primary).toEqual(update);
+      expect([v.primary, ...v.more].map((a) => a?.kind)).not.toContain("push");
+      expect(more).not.toContain("Push and open the PR as is…");
+    }
+    const text = "The base branch is now release/2. Update the branch before the PR.";
+    expect(at({ state: "self_reviewed" }).row).toEqual([text, "You", update.label]);
+    const rows = [
+      { ...prRow({ taskRepo: 2, repo: "lib", role: "submodule", state: "pr_open", remotePr: 8 }), part: 13 },
+      { ...prRow({ taskRepo: 1, repo: "repo", role: "main", state: "failed", error: "x" }), part: 13 },
+    ];
+    expect(at({ state: "self_reviewed" }, rows).v.primary).toEqual(update);
   });
 });
