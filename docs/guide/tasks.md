@@ -515,8 +515,9 @@ Click "Get their commits". When your task has something to push, this is the mai
 - When your tests fail with the new commits, the commits stay. Tell Claude what to fix, or click "Leave their commits out" in More. This works only before the next push. When your colleague pushes a fix in the meantime, click "Leave their commits out" and then "Get their commits". You then get all their commits.
 - When your files and their commits change the same lines, Claude resolves the conflicts and keeps the intent of both sides. The view names the files, and "Stop" in More works. Read the result before you push. When Claude cannot resolve a file, the branch stays as it was and the text says why. Click "Try again", or merge by hand with the steps below.
 - Some conflicts have no lines to merge: an image, a file that one side deleted, or a file that got two new names. When the result would drop the change of your colleague, the app stops and names the file. Merge it by hand.
-- Sometimes the result of a text file has only your version. The task then says "In <file>, the result has the version of this task. It has none of the changes of a colleague." Look at that file before you push. "Update from <base>" does the same for the changes of the base branch.
+- Sometimes the result of a text file has only your version. The task then says "In <file>, the result has the version of this task. Check that no change of a colleague is missing." It says the same when the result has only the version of your colleague. Look at that file before you push. "Update from <base>" does the same for the changes of the base branch.
 - When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay, and click "Run the checks again" in More.
+- When you amend or reset commits that are on the server, the task folder loses them. The app then names the folder and the `git merge` command that brings them back. It never replaces them on the server.
 - When you already merged the commits in the folder, the app says so. Follow the clicks that it names, and the task takes your merge.
 - When a colleague removed a submodule that your task changed, the app stops and changes nothing. Decide together which one stays.
 - After the main pull request merged, the app cannot merge commits into the pull request of another repository. The message names the folder. Merge the branch there and push it with git. Then click "Push to <branch>" again.
@@ -559,7 +560,7 @@ The app checks the base when a build or a send ends and when you open the task. 
 How the update works:
 
 - It always uses the base that you picked for the task, never the default branch.
-- Before the first push, it rebases the task branch on the new base.
+- Before the first push, it rebases the task branch on the new base. When you merged by hand in the task folder, it merges the new base instead, so your merge stays.
 - After the first push, it merges the base into the branch, so the next push needs no force.
 - Claude resolves conflicts in a step that may change only the files with conflicts.
 - It moves your files that are not committed into a patch first. A line under the buttons names the repositories with such files before you click.

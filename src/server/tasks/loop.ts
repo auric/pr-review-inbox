@@ -4700,6 +4700,16 @@ export function createLoop(opts: LoopOptions) {
   const rewroteText = (r: UpdateRepo, branch: string, lost: number, folder?: string) =>
     `somebody rewrote ${branch} of ${repoName(r)}. It lost ${plural(lost, "commit")} that this task has. Open the folder ${folder} and choose which commits stay.`;
 
+  // AC-PRG185: S still has commits that an amend, a rebase, or a reset by hand took out of the task folder.
+  const droppedText = (r: UpdateRepo, branch: string, m: BaseMove, folder?: string) =>
+    `the folder ${folder} no longer has ${plural(m.dropped, "commit")} of ${branch} of ${repoName(r)} on the server. To bring ${m.dropped === 1 ? "it" : "them"} back, run git merge ${m.their?.slice(0, 12)} in that folder, solve the conflicts, and commit.`;
+  // What the user does by hand with a branch that the app cannot merge, or null.
+  const oddBranch = (r: UpdateRepo, m: BaseMove, folder?: string) => {
+    if (!r.theirs) return null;
+    if (m.rewritten) return rewroteText(r, r.theirs.branch, m.rewritten, folder);
+    return m.dropped ? droppedText(r, r.theirs.branch, m, folder) : null;
+  };
+
   // The merge commit S of a merged lower part (provider.mergeCommit, Gate G17). null: no PR, no provider, or Bitbucket names none.
   const mergeCommitOf = (t: TaskRow, lower: LowerPart) => async () => {
     const p = lower.remotePr === null ? null : await settings.provider();
@@ -4716,6 +4726,7 @@ export function createLoop(opts: LoopOptions) {
     const one = many ? null : currentPart(db, t);
     const list = one ? [one] : many ? parts(db, id).filter((p) => p.adopted === 0 && WORKTREE.has(p.state)) : [];
     const out: (BaseMove & { part: number; rewrote?: string })[] = [];
+    const held: { part: PartRow; r: UpdateRepo; base: string }[] = [];
     const cache = cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id });
     try {
       const all = list.flatMap((part) => {
@@ -4734,13 +4745,13 @@ export function createLoop(opts: LoopOptions) {
           servers.set(name, server);
         }
         const m = await checkBase(dataDir, id, r, server.remote, server.heads, () => ownCommits(db, part.id));
+        // A picked base moves the base commit only with its update (spec.md section 6.16.7).
+        if (m.held && r.row.base_changed !== 1) held.push({ part, r, base: m.held });
         // AC-PRG178: no click can get these commits, so the page says what to do.
         const go = recordClick(db, id);
         const folder = partFolders(dataDir, db, t, part.ord).find((f) => f.taskRepo === r.row.id)?.path;
-        const rewrote =
-          r.theirs && m.rewritten
-            ? `${rewroteText(r, r.theirs.branch, m.rewritten, folder).replace(/^s/, "S")} Then ${go.startsWith("add") ? "" : "click "}${go}.`
-            : undefined;
+        const odd = oddBranch(r, m, folder);
+        const rewrote = odd ? `${odd.replace(/^./, (c) => c.toUpperCase())} Then ${go.startsWith("add") ? "" : "click "}${go}.` : undefined;
         out.push({ part: part.id, ...m, rewrote });
         if (!lower || r.row.role !== "main" || !m.fetched || lowerHowOf(db, part.id)) continue;
         const merged = await lowerMerge(dataDir, cache, lower.aFinal, m.fetched, mergeCommitOf(t, lower)).catch((e) => {
@@ -4753,6 +4764,7 @@ export function createLoop(opts: LoopOptions) {
       log(`Task ${id}: the base check failed: ${noUrl((e as Error).message)}`);
       return out;
     }
+    if (held.length) await followHeld(db, id, held);
     setBaseMoves(
       db,
       id,
@@ -4760,6 +4772,27 @@ export function createLoop(opts: LoopOptions) {
       now(),
     );
     return out;
+  }
+  // AC-PRG187: a merge by hand can bring a base that the app had not fetched when it recorded the merge, also in a submodule. A driver that
+  // still works holds the old base commit, so the check at its end moves it.
+  async function followHeld(db: Database, id: number, held: { part: PartRow; r: UpdateRepo; base: string }[]) {
+    if (drivers.has(id) && !ending.has(id)) return;
+    const moved = new Set<number>();
+    db.transaction(() => {
+      for (const { part, r, base } of held) {
+        const t = taskRow(db, id) as TaskRow;
+        const cur = parts(db, id).find((p) => p.id === part.id) as PartRow;
+        const now = updateRepos(db, t, updateBase(db, t, cur)).find((x) => x.row.id === r.row.id);
+        if (now?.head !== r.head || now.baseCommit !== r.baseCommit) continue;
+        setBase(db, id, cur, r, base, r.head);
+        moved.add(part.id);
+      }
+    })();
+    for (const part of parts(db, id))
+      if (moved.has(part.id))
+        await context(db, taskRow(db, id) as TaskRow, part, "update", true)
+          .then(countLines)
+          .catch((e) => log(`Task ${id}: could not count the changed lines: ${noUrl((e as Error).message)}`));
   }
   // A base check outside a driver. Each end sends one change notice.
   const check = (db: Database, id: number) => {
@@ -4968,7 +5001,7 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // spec.md sections 6.18.3 and 6.18.4: one update of a built part. row: its update step, which the route wrote. Each repository takes
-  // its own picked base, deepest first: a rebase before the first push, else a merge. A conflict goes to a resolve step. Any failure
+  // its own picked base, deepest first: a rebase before the first push of a branch without merge commits, else a merge. A conflict goes to a resolve step. Any failure
   // before the checks aborts the update in every repository. The phase goes idle, updating, (resolving, updating)*, checking, idle
   // (part-session.md section 9.3.3). In implementing, the driver then builds the other parts, as driveFollow does. get-commits.md: with
   // updateFrom "branch" on the row, the source is the task branch on the server. Then base_changed stays.
@@ -5041,20 +5074,20 @@ export function createLoop(opts: LoopOptions) {
       const plan = new Map<number, { newBaseHead: string; mode: "rebase" | "merge" }>();
       const baseHeads = new Map<number, string | null>();
       const commits = new Map<number, TheirCommitsDto>();
+      let has = false;
       for (const r of theirs ? repos : []) {
         guard(ctx);
         if (!r.theirs) continue;
         const { branch } = r.theirs;
         const remote = await review.taskRemote(r.project, r.repo);
         const at = { ...r, head: pre.find((h) => h.taskRepo === r.row.id)?.head ?? r.head };
-        const m = await checkBase(dataDir, id, at, remote, await remoteBranches(dataDir, remote, [r.base, branch]), () =>
-          ownCommits(db, part.id),
-        );
-        // AC-PRG102: before the first merge of any repository.
-        if (m.rewritten) {
-          const folder = ctx.trees.find((x) => x.row.id === r.row.id)?.wt?.repo;
-          throw new UpdateAbort(`${rewroteText(r, branch, m.rewritten, folder)} Then click ${clear}, then ${recordClick(db, id)}`);
-        }
+        const servers = await remoteBranches(dataDir, remote, [r.base, branch]);
+        const m = await checkBase(dataDir, id, at, remote, servers, () => ownCommits(db, part.id));
+        // AC-PRG102, AC-PRG185: before the first merge of any repository.
+        const odd = oddBranch(r, m, ctx.trees.find((x) => x.row.id === r.row.id)?.wt?.repo);
+        if (odd) throw new UpdateAbort(`${odd} Then click ${clear}, then ${recordClick(db, id)}`);
+        const server = servers.get(branch);
+        if (server && server !== r.theirs.pushed && !m.their) has = true;
         if (!m.theirs || !m.their) continue;
         plan.set(r.row.id, { newBaseHead: m.their, mode: "merge" });
         baseHeads.set(r.row.id, m.fetched);
@@ -5070,13 +5103,21 @@ export function createLoop(opts: LoopOptions) {
           // AC-PRG133: a rebase needs a branch that the server does not have, because the app never force-pushes.
           const late = r.sent !== undefined && (await remoteBranches(dataDir, remote, r.sent)).has(r.sent);
           if (late && r.row.base_changed === 1) throw new UpdateAbort(sentText(r.sent as string, `${r.project}/${r.repo}`, "update"));
-          plan.set(r.row.id, { newBaseHead: head, mode: r.published || late ? "merge" : "rebase" });
+          // AC-PRG184: git-rebase(1) drops merge commits, also the edits in them. HEAD can hold a merge by hand that no row has.
+          const wt = ctx.trees.find((x) => x.row.id === r.row.id)?.wt as Worktree;
+          const joins = !!(await wtGit(wt, ["rev-list", "--merges", "--max-count=1", `${r.baseCommit}..HEAD`])).trim();
+          if (joins && r.row.base_changed === 1 && (await holds(wt, r.baseCommit)) && !(await holds(wt, r.baseCommit, head)))
+            throw new UpdateAbort(
+              `the branch has a merge commit, and it starts from the old base branch. Run git rebase --rebase-merges --onto ${head.slice(0, 12)} ${r.baseCommit.slice(0, 12)} in the folder ${wt.repo}, and make the edits of each merge commit again. Then click ${clear}, then ${recordClick(db, id)}. ${again}`,
+            );
+          plan.set(r.row.id, { newBaseHead: head, mode: r.published || late || joins ? "merge" : "rebase" });
         }
       }
       // AC-PRG180: the user can merge the commits in the folder before the click. The rows do not hold that merge yet.
-      const mine = stepDetailOf(db, row).foreign.length
-        ? `the task folder has them already. Click ${clear}, then ${recordClick(db, id)}`
-        : NOTHING_NEW;
+      const mine =
+        has && stepDetailOf(db, row).foreign.length
+          ? `the task folder has them already. Click ${clear}, then ${recordClick(db, id)}`
+          : NOTHING_NEW;
       if (!plan.size) throw new UpdateAbort(theirs ? mine : `${label} has no new commits`);
       if (!theirs) label = baseLabel(repos.filter((r) => plan.has(r.row.id)).map((r) => r.base));
       const from = (r: UpdateRepo) => (theirs ? label : r.base);
@@ -5146,11 +5187,20 @@ export function createLoop(opts: LoopOptions) {
         if (p) {
           const o = { ...p, baseCommit: r.baseCommit, key: ctx.label, base: r.base, full: tree.full };
           let n = 0;
+          const hand = (commit: string, e: Error) => {
+            throw new UpdateAbort(
+              `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
+            );
+          };
           for (const m of merges ?? [null]) {
             // A merge whose commit the branch holds is skipped (spec.md section 6.20.10 step 3c).
             if (m && (await holds(wt, m.head))) continue;
             const at = m ? { newBaseHead: m.head, mode: "merge" as const } : p;
-            let stop = m ? await mergeInto(wt, { ...m, full: tree.full }, who) : await startUpdate(wt, o, who);
+            const lost = (e: unknown) => {
+              if (!(e instanceof SideLost)) throw e;
+              return hand(at.newBaseHead, e);
+            };
+            let stop = await (m ? mergeInto(wt, { ...m, full: tree.full }, who) : startUpdate(wt, o, who)).catch(lost);
             while (stop) {
               guard(ctx);
               if (++n > RESOLVE_STOPS) throw new UpdateAbort(`more than ${RESOLVE_STOPS} conflict stops in ${repoName(r)}`);
@@ -5180,16 +5230,14 @@ export function createLoop(opts: LoopOptions) {
                 forked ||= joined;
                 const got = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined, commits.get(r.row.id)).catch((e) => {
                   if (!(e instanceof (theirs ? UpdateAbort : SideLost))) throw e;
-                  throw new UpdateAbort(
-                    `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${at.newBaseHead.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${clear}, then ${recordClick(db, id)}`,
-                  );
+                  return hand(at.newBaseHead, e);
                 });
                 joined = got.joined;
                 for (const note of got.notes) versions.add(note);
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
-              stop = await continueUpdate(wt, at.mode, tree.full, links, who, r.baseCommit);
+              stop = await continueUpdate(wt, at.mode, tree.full, links, who, r.baseCommit).catch(lost);
             }
           }
           stops += n;
@@ -5411,7 +5459,7 @@ export function createLoop(opts: LoopOptions) {
     }
     const q = asksOf(out.result).blocking[0];
     if (q) throw new UpdateAbort(`Claude could not resolve ${at(paths[0] as string)}: ${oneLine(q.text).replace(/\.$/, "")}`);
-    const left = await markerLeft(wt, paths);
+    const left = await markerLeft(wt, files);
     if (left) throw new UpdateAbort(`conflict markers remain in ${at(left)}`);
     return { joined: kept !== null, notes: await stageResolved(wt, files, theirs ? "a colleague" : base, at) };
   }
@@ -7047,7 +7095,7 @@ export function createLoop(opts: LoopOptions) {
       if (from) {
         // refreshBases gives only the repositories before a failed read.
         if (moves.length < bases.length) return conflict(db, id, "The app could not read the branches on the server. Try again.");
-        if (!moves.some((m) => m.theirs || m.rewritten)) return conflict(db, id, `${NOTHING_NEW}.`);
+        if (!moves.some((m) => m.theirs || m.rewritten || m.dropped)) return conflict(db, id, `${NOTHING_NEW}.`);
       } else if (!moves.some((m) => m.newCommits > 0) && !bases.some((b) => b.conflicted || b.changed)) {
         const names = [...new Set(bases.map((b) => b.branch))];
         return conflict(db, id, names.length === 1 ? `${names[0]} has no new commits.` : "The base branches have no new commits.");

@@ -132,6 +132,7 @@ Run this part after part S. You need a clone of `<REPO>` of your own. The app ne
 8. In your clone, remove the newest commit of the branch and force-push. Click "Push to `<branch>`" or reload the Task view. Expect "Somebody rewrote `<branch>` of `<REPO>`. It lost 1 commit that this task has. Open the folder …" and no "Get their commits". The app must never push over the rewritten branch.
 9. Conflicts without lines. Use a task with an image that both sides change, or let the task change a file that you delete in your clone. Push from your clone and get the commits. Expect a question of Claude, or "`<file>` is still as this task has it, but a colleague deleted it." with the way to merge by hand. Expect the branch as it was. Do the way by hand. Expect the changed lines of the task without the lines of the base branch.
 10. Merge the commits of your clone in the task folder yourself, then click "Get their commits". Expect "the task folder has them already" with the clicks to do. Click them. Expect no offer and "Push to `<branch>`".
+11. In the task folder, amend the newest commit that is on the server, then click "Run the checks again" in "More actions". Expect "The folder `<folder>` no longer has 1 commit of `<branch>`…" with a `git merge` command. Run the command, click "Run the checks again", and push. Check Bitbucket: the branch has both commits.
 
 ## PC. PR comments on a task PR (PS6)
 

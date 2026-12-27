@@ -53,7 +53,8 @@ export class SideLost extends UpdateAbort {}
 
 // A moved base (spec.md section 6.18.5, Base check). newHead: the fetched base head; null when the base did not move. theirs: AC-PRG97.
 // their: the fetched head of the task branch when the task does not hold it. rewritten: the number of pushed commits that their does not
-// hold (AC-PRG102).
+// hold (AC-PRG102). dropped: the number of commits of their that the task lost with a pushed commit (AC-PRG185). held: the fetched base head
+// when the task holds it and the base commit is older (AC-PRG187).
 export type BaseMove = {
   taskRepo: number;
   branch: string;
@@ -62,6 +63,8 @@ export type BaseMove = {
   theirs: TheirCommitsDto | null;
   their: string | null;
   rewritten: number;
+  dropped: number;
+  held: string | null;
 };
 
 const cacheGit = (dataDir: string, cache: string, args: string[]) =>
@@ -120,14 +123,7 @@ export async function checkBase(
   const want: { branch: string; ref: string; head: string }[] = [];
   const baseAt = base && base !== r.baseCommit ? baseRef(task, r) : null;
   if (base && baseAt) want.push({ branch: r.base, ref: baseAt, head: base });
-  const theirsAt =
-    r.theirs &&
-    theirs &&
-    theirs !== r.theirs.pushed &&
-    (await isAncestor(dataDir, cache, r.theirs.pushed, r.head)) &&
-    !(await isAncestor(dataDir, cache, theirs, r.head))
-      ? theirRef(task, r, r.theirs.branch)
-      : null;
+  const theirsAt = r.theirs && theirs && !(await isAncestor(dataDir, cache, theirs, r.head)) ? theirRef(task, r, r.theirs.branch) : null;
   if (r.theirs && theirs && theirsAt) want.push({ branch: r.theirs.branch, ref: theirsAt, head: theirs });
   const old: string[] = [];
   for (const w of want) if ((await at(w.ref)) !== w.head) old.push(`+refs/heads/${w.branch}:${w.ref}`);
@@ -136,18 +132,26 @@ export async function checkBase(
   // A colleague can merge the base into the task branch, also an older head of it. Its commits are not the commits of the colleague.
   const known = async () => [baseAt ? await at(baseAt) : r.baseCommit, ...own()];
   const their = theirsAt && (await at(theirsAt));
+  const whole = !r.theirs || !their || (await isAncestor(dataDir, cache, r.theirs.pushed, r.head));
   const none = {
     taskRepo: r.row.id,
     branch: r.base,
     newCommits: 0,
     newHead: null,
-    theirs: r.theirs && their ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, their, await known()) : null,
+    theirs: r.theirs && their && whole ? await theirCommits(dataDir, cache, r.head, r.theirs.pushed, their, await known()) : null,
     their,
-    rewritten: r.theirs && their ? await countOf(dataDir, cache, [`${their}..${r.theirs.pushed}`]) : 0,
+    rewritten: r.theirs && their && whole ? await countOf(dataDir, cache, [`${their}..${r.theirs.pushed}`]) : 0,
+    dropped: whole ? 0 : await countOf(dataDir, cache, [`${r.head}..${their}`]),
+    held: null,
   };
   if (!baseAt) return { ...none, fetched: base ?? null };
   const fetched = await at(baseAt);
-  if (await baseIn(dataDir, r, fetched)) return { ...none, fetched };
+  if (await baseIn(dataDir, r, fetched)) {
+    // A base that has the commits of the task came from a merge of its PR. The sync reads that PR.
+    const held =
+      (await isAncestor(dataDir, cache, r.baseCommit, fetched)) && !(await isAncestor(dataDir, cache, r.theirs?.pushed ?? r.head, fetched));
+    return { ...none, held: held ? fetched : null, fetched };
+  }
   const n = await countOf(dataDir, cache, [`${r.baseCommit}..${fetched}`]);
   return { ...none, newCommits: n, newHead: fetched, fetched };
 }
@@ -214,6 +218,12 @@ export async function unmergedPaths(wt: Worktree): Promise<string[]> {
   return (await wtGit(wt, ["diff", "--name-only", "-z", "--diff-filter=U"])).split("\0").filter(Boolean);
 }
 
+// Windows limits a command line to 32767 characters.
+const PATHS_PER_CALL = 100;
+const chunks = (list: string[]) =>
+  Array.from({ length: Math.ceil(list.length / PATHS_PER_CALL) }, (_, k) => list.slice(k * PATHS_PER_CALL, (k + 1) * PATHS_PER_CALL));
+const nul = (list: string[]) => `${list.join("\0")}\0`;
+
 type Entry = { mode: string; oid: string };
 // The index entries by path and stage (git-ls-files(1), --stage: "<mode> <object> <stage>\t<path>").
 async function indexEntries(wt: Worktree, args: string[]): Promise<Map<string, Entry[]>> {
@@ -230,8 +240,16 @@ async function indexEntries(wt: Worktree, args: string[]): Promise<Map<string, E
 
 // One file with a conflict, before the resolve step: its entry in the merge base (from), on the task side, and on the other side. An absent
 // entry: that side has no file at this path. git-merge(1): stage 1 is the merge base, 2 is HEAD, and 3 is the merged commit. A rebase
-// replays the task commits on the base, so there stage 3 is the task side. marked: git wrote conflict markers into the file.
-export type Conflict = { path: string; marked: boolean; from?: Entry | undefined; task?: Entry | undefined; other?: Entry | undefined };
+// replays the task commits on the base, so there stage 3 is the task side. marked: git wrote conflict markers into the file. settled: a later
+// commit of the task gives this path the version of the other side, so the replayed commit loses nothing.
+export type Conflict = {
+  path: string;
+  marked: boolean;
+  settled?: boolean;
+  from?: Entry | undefined;
+  task?: Entry | undefined;
+  other?: Entry | undefined;
+};
 
 // A stop of a rebase or a merge: the unmerged paths, split into gitlinks (the pointer rule) and files (a resolve step). null: the
 // operation did not stop for a conflict.
@@ -242,7 +260,19 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
   const paths = await unmergedPaths(wt);
   if (!paths.length) return null;
   const entries = await indexEntries(wt, ["-u"]);
+  const clash = await folderClash(
+    wt,
+    paths.filter((p) => !(entries.get(p)?.[2] && entries.get(p)?.[3])),
+  );
+  if (clash) throw clashText(full, clash);
   const out: Stop = { gitlinks: [], files: [] };
+  // The branch keeps its old head until the rebase ends.
+  const last = new Map<string, string>();
+  for (const some of mode === "rebase" ? chunks(paths) : [])
+    for (const x of (await wtGit(wt, ["ls-tree", "-r", "-z", `refs/heads/${wt.branch}`, "--", ...some])).split("\0")) {
+      const [meta, path] = x.split("\t");
+      if (path) last.set(path, meta?.split(" ")[2] as string);
+    }
   for (const p of paths) {
     const [, from, ours, merged] = entries.get(p) ?? [];
     const has = (mode: string) => [from, ours, merged].some((e) => e?.mode === mode);
@@ -252,34 +282,52 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
       throw new UpdateAbort(`The update changes ${full ? `${full}/${p}` : p}, which the task cannot edit.`);
     else {
       const [task, other] = mode === "rebase" ? [merged, ours] : [ours, merged];
-      out.files.push({ path: p, marked: (await markerLeft(wt, [p])) !== null, from, task, other });
+      out.files.push({ path: p, marked: false, settled: mode === "rebase" && last.get(p) === other?.oid, from, task, other });
     }
   }
+  const marked = new Set(await withMarkers(wt, out.files));
+  for (const f of out.files) f.marked = marked.has(f.path);
   return out;
 }
 
-const ofVersion = (side: string) => `, the result has the version of ${side}. `;
-// The two sentences of stageResolved. The Undo takes them out of the Task view.
+// CONFLICT (file/directory): git keeps the folder and gives the file the name "<path>~<side>" (merge-ort.c, unique_path). Returns the path
+// that is a file on one side and a folder on the other, or null. names: the new names that git gave.
+async function folderClash(wt: Worktree, names: string[]): Promise<string | null> {
+  const revs = ["HEAD", (await inMerge(wt)) ? "MERGE_HEAD" : "REBASE_HEAD"];
+  for (const n of names)
+    for (let k = n.indexOf("~"); k > 0; k = n.indexOf("~", k + 1)) {
+      // git-ls-tree(1): "<mode> <type> <object>\t<path>".
+      const types = await Promise.all(revs.map(async (rev) => (await wtGit(wt, ["ls-tree", rev, "--", n.slice(0, k)])).split(" ")[1]));
+      if (types.every(Boolean) && types.filter((t) => t === "tree").length === 1) return n.slice(0, k);
+    }
+  return null;
+}
+const clashText = (full: string, path: string) =>
+  new SideLost(`${full ? `${full}/${path}` : path} is a file on one side and a folder on the other, and git cannot keep both`);
+
+// The note of stageResolved. The Undo takes it out of the Task view. The result can be right: one change can hold the other one.
+const versionNote = (path: string, side: string, lost: string) =>
+  `In ${path}, the result has the version of ${side}. Check that no change of ${lost} is missing.`;
 export const isVersionNote = (note: string) => /^In .+, the result has the version of /.test(note);
 
 // spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
 // `git rm -- <path>` for a deleted path. It throws SideLost when a file without markers ends as the task side had it, and the other side
 // changed it (AC-PRG174). who: the other side. at: the path for the user. Returns the notes about a side whose changes are gone (AC-PRG175).
 export async function stageResolved(wt: Worktree, files: Conflict[], who: string, at: (path: string) => string): Promise<string[]> {
-  const paths = files.map((f) => f.path);
-  await matchEol(wt, [], paths);
+  await matchEnds(wt, files);
+  const stage = new Map<string, string[]>();
   for (const f of files) {
-    if (!statOf(join(wt.repo, ...f.path.split("/")))) {
-      await wtGit(wt, ["rm", "-q", "--", f.path]);
-      continue;
-    }
     // git-config(1), core.fileMode: without it, git add takes the mode of HEAD or of the merge base. The side that changed the mode gives it.
-    // Two new files have no merge base, and git then takes the mode of HEAD.
+    // Two new files have no merge base, so the bit of either side counts.
     const { from, task, other } = f;
-    const mode = (task && other ? from && (task.mode === from.mode ? other : task) : (task ?? other))?.mode;
-    await wtGit(wt, ["add", ...(mode ? [`--chmod=${mode === "100755" ? "+x" : "-x"}`] : []), "--", f.path]);
+    const mode = task && other ? (task.mode === (from?.mode ?? "100644") ? other : task).mode : (task ?? other)?.mode;
+    const how = !statOf(join(wt.repo, ...f.path.split("/"))) ? "rm -q" : mode ? `add --chmod=${mode === "100755" ? "+x" : "-x"}` : "add";
+    stage.set(how, [...(stage.get(how) ?? []), f.path]);
   }
-  const now = await indexEntries(wt, ["-s", "--", ...paths]);
+  for (const [how, list] of stage)
+    await wtGit(wt, [...how.split(" "), "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: nul(list) });
+  const now = new Map<string, Entry[]>();
+  for (const some of chunks(files.map((f) => f.path))) for (const [p, e] of await indexEntries(wt, ["-s", "--", ...some])) now.set(p, e);
   const result = (f: Conflict) => now.get(f.path)?.[0]?.oid;
   const notes: string[] = [];
   for (const f of files) {
@@ -289,14 +337,44 @@ export async function stageResolved(wt: Worktree, files: Conflict[], who: string
     if (twin && files.some((x) => x.from && !x.task && !x.other))
       throw new SideLost(`${at(f.path)} and ${at(twin.path)} are one file with two new names, one from this task and one from ${who}`);
     // A path that only one side has is a new name or a new file. Its other name tells what is lost.
-    if (task === other || (!from && !(task && other))) continue;
+    if (task === other || f.settled || (!from && !(task && other))) continue;
     if (end === task && other !== from) {
       if (!f.marked) throw new SideLost(`${at(f.path)} is still as this task has it, but ${who} ${other ? "changed" : "deleted"} it`);
-      notes.push(`In ${at(f.path)}${ofVersion("this task")}It has none of the changes of ${who}.`);
-    } else if (!f.marked && end && end === other && task !== from)
-      notes.push(`In ${at(f.path)}${ofVersion(who)}A change of this task is not in it.`);
+      notes.push(versionNote(at(f.path), "this task", who));
+    } else if (end && end === other && task !== from) notes.push(versionNote(at(f.path), who, "this task"));
   }
   return notes;
+}
+
+// matchEol for the files of a stop. HEAD is the task side of a merge and the other side of a rebase. The side that changed the line ends of
+// the merge base gives them, as for the mode (AC-PRG190).
+async function matchEnds(wt: Worktree, files: Conflict[]) {
+  const oids = [...new Set(files.flatMap(({ from, task, other }) => (from && task && other ? [from.oid, task.oid, other.oid] : [])))];
+  const ends = new Map<string, string>();
+  if (oids.length) {
+    const tmp = mkdtempSync(join(tmpdir(), "rl-ends-"));
+    try {
+      const extra = { GIT_INDEX_FILE: join(tmp, "index") };
+      await wtGit(wt, ["update-index", "-z", "--index-info"], { stdin: nul(oids.map((o) => `100644 ${o}\t${o}`)), extra });
+      // git-ls-files(1), --eol: "i/<eolinfo> w/<eolinfo> attr/<eolattr>\t<path>".
+      for (const x of (await wtGit(wt, ["ls-files", "--eol", "-z"], { extra })).split("\0")) {
+        const m = /^i\/(\S*)[^\t]*\t(.+)$/.exec(x);
+        if (m) ends.set(m[2] as string, m[1] as string);
+      }
+    } finally {
+      await removePath(tmp);
+    }
+  }
+  const merge = await inMerge(wt);
+  const [head, side]: string[][] = [[], []];
+  for (const { path, from, task, other } of files) {
+    const [f, t, o] = [from, task, other].map((e) => e && ends.get(e.oid));
+    const want = t === f ? o : t;
+    const swap = f !== undefined && t !== o && (t === f) === merge && want !== "none";
+    (swap ? side : head)?.push(path);
+  }
+  if (head?.length) await matchEol(wt, [], head);
+  if (side?.length) await matchEol(wt, [], side, merge ? "MERGE_HEAD" : "REBASE_HEAD");
 }
 
 // Stops the update before git replaces files that no commit holds. git-merge(1) and git-reset(1) --hard replace an ignored file without a
@@ -422,8 +500,14 @@ async function run(wt: Worktree, mode: "rebase" | "merge", full: string, args: s
     const stop = await stopOf(wt, mode, full);
     if (stop) return stop;
     const name = full || "the main repository";
+    const text = (e as Error).message;
+    // Windows refuses a ":" in the name that git gives the file, so the rebase fails before it writes the index.
+    const odd = /invalid path '(.+)'/.exec(text)?.[1];
+    const clash = odd && ((await inRebase(wt)) || (await inMerge(wt))) ? await folderClash(wt, [odd]) : null;
+    if (clash) throw clashText(full, clash);
     const why = moveText(e, name, wt.repo);
-    throw new UpdateAbort(why === (e as Error).message ? `git ${args[0]} failed in ${name}: ${why}` : why);
+    const plain = why.replace(/^hint:.*(?:\n|$)/gm, "").trim();
+    throw new UpdateAbort(why === text ? `git ${args[0]} failed in ${name}: ${plain}` : why);
   }
 }
 
@@ -505,23 +589,46 @@ export async function commitPointer(
 
 // spec.md section 6.18.4, Marker check: in each unmerged path that still exists, no line starts with <<<<<<<, |||||||, or >>>>>>> at the
 // marker size, followed by a space or the line end. The size comes from `git check-attr conflict-marker-size`, else 7. A lone =======
-// line is valid text. Returns the first path with a marker, or null.
-export async function markerLeft(wt: Worktree, paths: string[]): Promise<string | null> {
-  const files = paths.filter((p) => statOf(join(wt.repo, ...p.split("/")))?.isFile());
-  if (!files.length) return null;
+// line is valid text. A document can show such lines in its own text, so a line counts only when the file has it more often than each side
+// (AC-PRG189). Returns the first path with a marker, or null.
+export const markerLeft = async (wt: Worktree, files: Marked[]): Promise<string | null> => (await withMarkers(wt, files))[0] ?? null;
+type Marked = Pick<Conflict, "path" | "task" | "other">;
+async function withMarkers(wt: Worktree, all: Marked[]): Promise<string[]> {
+  const files = all.filter((f) => statOf(join(wt.repo, ...f.path.split("/")))?.isFile());
+  if (!files.length) return [];
   // git-check-attr(1) with -z: "<path> NUL <attribute> NUL <info> NUL".
-  const out = (await wtGit(wt, ["check-attr", "-z", "conflict-marker-size", "--", ...files])).split("\0");
+  const stdin = nul(files.map((f) => f.path));
+  const out = (await wtGit(wt, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { stdin })).split("\0");
   const size = new Map<string, number>();
   for (let k = 0; k + 2 < out.length; k += 3) {
     const n = Number(out[k + 2]);
     size.set(out[k] as string, Number.isSafeInteger(n) && n > 0 ? n : MARKER_SIZE);
   }
-  for (const p of files) {
-    const n = size.get(p) ?? MARKER_SIZE;
-    const re = new RegExp(`^(?:<{${n}}|\\|{${n}}|>{${n}})(?: |\\r?$)`, "m");
-    if (re.test(readFileSync(join(wt.repo, ...p.split("/")), "latin1"))) return p;
+  const linesOf = (f: Marked, text: string) => {
+    const n = size.get(f.path) ?? MARKER_SIZE;
+    const re = new RegExp(`^(?:<{${n}}|\\|{${n}}|>{${n}})(?: |$)`);
+    return text.split(/\r?\n/).filter((l) => re.test(l));
+  };
+  const found = files.flatMap((f) => {
+    const lines = linesOf(f, readFileSync(join(wt.repo, ...f.path.split("/")), "utf8"));
+    return lines.length ? [{ f, lines }] : [];
+  });
+  // git-grep(1) with -z: "<object> NUL <line>". It searches blobs too, and exit 1 is no match.
+  const blobs = new Map<string, string>();
+  for (const some of chunks([...new Set(found.flatMap(({ f }) => [f.task, f.other].flatMap((e) => (e ? [e.oid] : []))))])) {
+    const hits = await wtGit(wt, ["grep", "-a", "-z", "-E", "^[<|>]", ...some, "--"]).catch((e) => {
+      if (e instanceof GitError && e.message.includes("(exit 1)")) return "";
+      throw e;
+    });
+    for (const m of hits.matchAll(/^([0-9a-f]{40,64})\0(.*)$/gm)) blobs.set(m[1] as string, `${blobs.get(m[1] as string) ?? ""}${m[2]}\n`);
   }
-  return null;
+  const times = (list: string[], l: string) => list.filter((x) => x === l).length;
+  return found
+    .filter(({ f, lines }) => {
+      const sides = [f.task, f.other].map((e) => linesOf(f, (e && blobs.get(e.oid)) ?? ""));
+      return lines.some((l) => times(lines, l) > Math.max(...sides.map((s) => times(s, l))));
+    })
+    .map(({ f }) => f.path);
 }
 
 // spec.md section 6.18.4: context/conflicts.md, untrusted data. It names the sides "base side" and "task side", because a rebase and a
@@ -547,6 +654,7 @@ export function conflictsFile(o: {
   // of its lines (gitattributes(5), merge).
   const kind = (f: Conflict) => {
     if (f.marked) return "text with conflict markers";
+    if (f.task && f.task.oid === f.other?.oid) return "the same text on both sides, only the file mode differs";
     if (f.task && f.other)
       return `binary: both sides changed it. The file on disk is the version of the ${o.mode === "rebase" ? side : "task side"}`;
     if (f.from && f.task) return `changed or renamed on the task side, deleted on the ${side}`;

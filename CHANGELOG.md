@@ -12,7 +12,11 @@
 - Build a Jira task: when you run `git stash` more than once while Claude works, the app keeps every stash and names it. Before, it kept only the newest one.
 - Build a Jira task: "Skip this part" keeps the edits and commits that you made in a submodule folder, and the page names their new place. Before, the app deleted them.
 - Build a Jira task: when the first checkout of a task folder ends early, Continue makes the folder again. Before, Claude worked in a folder with missing files, and the part could not go on.
-- Build a Jira task: "Update from <base>" no longer drops a change of the base branch without a word. When both sides changed an image, or one side deleted or renamed a file, the update stops and names the file. When a text file has only the version of your task, the page says so before you push.
+- Build a Jira task: "Update from <base>" no longer drops a change of the base branch without a word. When both sides changed an image, or one side deleted or renamed a file, the update stops and names the file. When a text file has only the version of one side, the page says so before you push.
+- Build a Jira task: "Update from <base>" keeps a merge that you made by hand in the task folder before the first push. Before, it dropped the merge and your edits in it.
+- Build a Jira task: when one side has a file and the other side has a folder with the same name, "Update from <base>" stops and names it. Before, it could commit the file under another name.
+- Build a Jira task: when you amend or reset commits that are on the server, the page names the command that brings them back. Before, the push was refused without a way to go on.
+- Build a Jira task: "Update from <base>" keeps a change of the line ends of the base branch in a file that had a conflict. A document with conflict markers in its own text no longer stops it.
 - Build a Jira task: "Update from <base>" keeps the executable bit of a file that had a conflict, also on Windows.
 - Build a Jira task: "Update from <base>" stops with a clear message when the base branch removed a submodule that your task changed.
 - Build a Jira task: after you merge the base branch by hand in the task folder and run the checks again, the size of the change no longer counts the lines of the base branch.

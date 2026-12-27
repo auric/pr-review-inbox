@@ -31,6 +31,8 @@ The offer needs three facts: P exists, L holds P, and S is not P. Without them, 
 | Both have commits | S holds P, and neither head holds the other | One merge commit with the app's message |
 | Conflict | The merge stops on files | Claude resolves the files, and the app makes the merge commit. When Claude cannot, abort all repositories. The reason says why and gives the way by hand |
 | Rewritten branch | S does not hold P, and P does not hold S | Refuse before the first git change. Name the repository. The base check finds it too, and the page then says what to do (AC-PRG178) |
+| Lost commits | L does not hold P, and S has commits that L does not have | Refuse. The base check and the action give the `git merge` command (AC-PRG185) |
+| A file on one side, a folder on the other | `<path>~<side>` in the index | Stop before a run of Claude, with the way by hand (AC-PRG186) |
 | Conflict without markers: a binary file, a delete, a new name | The index stages | Claude gets the kind. A result that loses the other side aborts (AC-PRG174) |
 | Removed submodule | S has no pointer, and the task changed the submodule | Abort with a sentence (AC-PRG182) |
 | Submodule branch | The same tests per repository | Deepest first, all or nothing |
@@ -185,6 +187,9 @@ Write the tests of each package first, and see them fail. `remoteCommit` in `upd
 | AC-PRG179 to AC-PRG181 | The ways by hand: the base commit, a merge before the click, and a merged main PR. | Attack fixes, built |
 | AC-PRG182 | The colleague removed a submodule that the task changed. | Attack fixes, built |
 | AC-PRG183 | Red checks, a fix of the colleague, Undo, and a second get. | Attack fixes, a test only |
+| AC-PRG184, AC-PRG187 | A merge by hand before the first push, and the base commit after it. | Second attack, built |
+| AC-PRG185 | Commits that an amend or a reset by hand dropped. | Second attack, built |
+| AC-PRG186, AC-PRG188 to AC-PRG190 | A file against a folder, no false stops, markers in a document, and line ends. | Second attack, built |
 
 The tests of the attack fixes are in `update-lost.test.ts`, `get-commits-hand.test.ts`, `get-commits-repos.test.ts`, and `tests/web/get-commits.test.ts`.
 

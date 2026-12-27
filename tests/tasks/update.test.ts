@@ -1019,16 +1019,16 @@ describe("When the app suggests the update (spec.md section 6.18.5)", () => {
         "c.txt": "||||||| base\n",
         "d.txt": ">>>>>>>\n",
       });
-      expect(await markerLeft(w, ["b.txt"])).toBeNull();
-      expect(await markerLeft(w, ["b.txt", "a.txt"])).toBe("a.txt");
-      expect(await markerLeft(w, ["c.txt"])).toBe("c.txt");
-      expect(await markerLeft(w, ["d.txt"])).toBe("d.txt");
+      expect(await markerLeft(w, [{ path: "b.txt" }])).toBeNull();
+      expect(await markerLeft(w, [{ path: "b.txt" }, { path: "a.txt" }])).toBe("a.txt");
+      expect(await markerLeft(w, [{ path: "c.txt" }])).toBe("c.txt");
+      expect(await markerLeft(w, [{ path: "d.txt" }])).toBe("d.txt");
       // git-merge(1): conflict-marker-size sets the marker length. Seven characters are no marker then; eight are no marker at size 7.
       await write(w, { ".gitattributes": "e.txt conflict-marker-size=10\n", "e.txt": "<<<<<<< HEAD\n", "f.txt": "<<<<<<<< HEAD\n" });
-      expect(await markerLeft(w, ["e.txt", "f.txt"])).toBeNull();
+      expect(await markerLeft(w, [{ path: "e.txt" }, { path: "f.txt" }])).toBeNull();
       await write(w, { "e.txt": "<<<<<<<<<< HEAD\n" });
-      expect(await markerLeft(w, ["e.txt"])).toBe("e.txt");
-      expect(await markerLeft(w, ["gone.txt"])).toBeNull();
+      expect(await markerLeft(w, [{ path: "e.txt" }])).toBe("e.txt");
+      expect(await markerLeft(w, [{ path: "gone.txt" }])).toBeNull();
       expect(existsSync(join(w.repo, "gone.txt"))).toBe(false);
     },
     SLOW,
@@ -1077,6 +1077,36 @@ describe("Pick a base branch after commits (spec.md section 6.16.7)", () => {
       expect(s.db.query("SELECT base_changed FROM task_repo WHERE task = $id AND role = 'main'").get({ id: s.task })).toEqual({
         base_changed: 0,
       });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG184: a branch with a merge commit does not move to the picked base by itself, and the way by hand works",
+    async () => {
+      const { s, old, pick } = await goneDevelop();
+      expect((await pick("main")).status).toBe(200);
+      await s.loop.idle(s.task);
+      const w = await s.wt();
+      const ids = ["-c", `user.name=${WHO.name}`, "-c", `user.email=${WHO.email}`];
+      const side = (await wtGit(w, [...ids, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "side"])).trim();
+      await wtGit(w, [...ids, "merge", "-q", "--no-ff", "-m", "Merge side", side]);
+      const head = await headOf(w);
+      s.db.query("UPDATE task_part SET head = $head").run({ head });
+      expect((await update(s)).status).toBe(202);
+      const go = `--rebase-merges --onto ${s.base.slice(0, 12)} ${old.slice(0, 12)}`;
+      expect(s.blocked()?.text).toContain(`Run git rebase ${go} in the folder ${w.repo}, and make the edits of each merge commit again.`);
+      expect(await headOf(w)).toBe(head);
+      await wtGit(w, [...ids, "rebase", "-q", ...go.split(" ")]);
+      s.loop.stop(s.db, s.task, { version: s.t().version });
+      await s.loop.idle(s.task);
+      s.loop.resume(s.db, s.task, { version: s.t().version });
+      await s.loop.idle(s.task);
+      s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id });
+      await s.loop.idle(s.task);
+      expect((await update(s)).status).toBe(202);
+      expect([s.blocked(), s.t().base_commit, existsSync(join(w.repo, "develop.txt"))]).toEqual([null, s.base, false]);
+      expect((await wtGit(w, ["rev-list", "--count", "--merges", `${s.base}..HEAD`])).trim()).toBe("1");
     },
     SLOW,
   );

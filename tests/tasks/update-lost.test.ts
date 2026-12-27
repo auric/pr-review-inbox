@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// spec.md AC-PRG173 to AC-PRG176: a resolve step may not lose the change of one side without a word. "Get their commits" merges the server
+// spec.md AC-PRG173 to AC-PRG176, AC-PRG186, and AC-PRG188 to AC-PRG190: a resolve step may not lose the change of one side without a word. "Get their commits" merges the server
 // branch, and "Update from <base>" merges or rebases. A rebase swaps the index stages of the two sides.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
@@ -22,31 +22,48 @@ const KINDS = ["get", "merge", "rebase"] as const;
 // The remote of the fixture has this file with this text.
 const FILE = "README.md";
 const TEXT = "README.md\n";
-// kind: "Get their commits", or the update from the base after or before the first push. bits: the sides that make FILE executable.
-async function conflict(kind: (typeof KINDS)[number], mine: Files, theirs: Files, writes: Write[], bits: ("mine" | "theirs")[] = []) {
+// kind: "Get their commits", or the update from the base after or before the first push. mine: one commit per entry. bits: the sides that
+// make the file o.path executable. o.base: the files that both sides have before they change them.
+async function conflict(
+  kind: (typeof KINDS)[number],
+  mine: Files | Files[],
+  theirs: Files,
+  writes: Write[],
+  bits: ("mine" | "theirs")[] = [],
+  o: { base?: Files; path?: string } = {},
+) {
+  const path = o.path ?? FILE;
   const seq = { "implement:resolve": [{ writes: writes.map((w) => ({ ...w, path: `repo/${w.path}` })) }] } as never;
   const s = await (kind === "rebase" ? builtTask : pushedTask)({ seq });
+  const target = kind === "get" ? BRANCH : "main";
+  const go = async () => {
+    if (kind === "get") return expect(await get(s)).toEqual([202]);
+    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+    await s.loop.idle(s.task);
+  };
+  if (o.base) {
+    await remoteCommit(s.r, target, o.base);
+    await go();
+    expect(s.blocked()).toBeNull();
+  }
   const w = await s.wt();
+  let head = "";
+  for (const files of [mine].flat()) head = await commitMine(s, files);
   // git reads the bit from the disk where core.fileMode is true, else from the index.
   if (bits.includes("mine")) {
-    chmodSync(join(w.repo, FILE), 0o755);
-    await wtGit(w, ["update-index", "--chmod=+x", FILE]);
+    chmodSync(join(w.repo, path), 0o755);
+    await wtGit(w, ["update-index", "--chmod=+x", path]);
+    head = await commitMine(s, { "bit.txt": "1\n" });
   }
-  const head = await commitMine(s, mine);
-  const target = kind === "get" ? BRANCH : "main";
   let server = await remoteCommit(s.r, target, theirs);
   if (bits.includes("theirs")) {
     const { g } = s.r;
     await g(["read-tree", server]);
-    await g(["update-index", "--add", "--cacheinfo", `100755,${await g(["rev-parse", `${server}:${FILE}`])},${FILE}`]);
+    await g(["update-index", "--add", "--cacheinfo", `100755,${await g(["rev-parse", `${server}:${path}`])},${path}`]);
     server = await g(["commit-tree", await g(["write-tree"]), "-p", server, "-m", "Make it executable"]);
     await g(["update-ref", `refs/heads/${target}`, server]);
   }
-  if (kind === "get") expect(await get(s)).toEqual([202]);
-  else {
-    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
-    await s.loop.idle(s.task);
-  }
+  await go();
   const asked = s.runCalls().find((c) => s.modeOf(c) === "resolve");
   const list = (asked?.context["conflicts.md"] ?? "").split("## Files with conflicts (paths from ./repo)\n\n")[1]?.trim().split("\n");
   // The branch is as it was, and the reason has the way by hand.
@@ -78,7 +95,7 @@ describe.each([...KINDS])("%s: a resolve step that changes nothing", (kind) => {
       expect(c.asked?.stdin).toContain("A file without conflict markers needs a decision too");
       if (kind !== "rebase") return c.stopped(`${FILE} is still as this task has it, but ${c.who} changed it`);
       // git leaves the version of the base on disk there. It is no loss of the other side, and a note names the change of the task.
-      const note = `In ${FILE}, the result has the version of main. A change of this task is not in it.`;
+      const note = `In ${FILE}, the result has the version of main. Check that no change of this task is missing.`;
       expect([c.s.blocked(), readFileSync(join(c.w.repo, FILE), "latin1"), c.row()?.aside]).toEqual([null, "\0theirs", [note]]);
     },
     SLOW,
@@ -127,8 +144,11 @@ describe.each([...KINDS])("%s: a resolve step that decides", (kind) => {
     async () => {
       const c = await conflict(kind, { [FILE]: "my text\n" }, { [FILE]: "their text\n" }, [{ path: FILE, text: "my text\n" }]);
       expect(c.list).toEqual([`- ${FILE} (text with conflict markers)`]);
-      const note = `In ${FILE}, the result has the version of this task. It has none of the changes of ${c.who}.`;
+      const note = `In ${FILE}, the result has the version of this task. Check that no change of ${c.who} is missing.`;
       expect([c.s.blocked(), c.row()?.aside, c.row()?.notes]).toEqual([null, [note], [note]]);
+      const other = await conflict(kind, { [FILE]: "my text\n" }, { [FILE]: "their text\n" }, [{ path: FILE, text: "their text\n" }]);
+      const text = `In ${FILE}, the result has the version of ${c.who}. Check that no change of this task is missing.`;
+      expect([other.s.blocked(), other.row()?.aside]).toEqual([null, [text]]);
       if (kind !== "get") return;
       // A red check gives the Undo. The kept edit of the user stays in the Task view.
       const red = await conflict(kind, { "src/feature.ts": "my text\n" }, { "src/feature.ts": "their text\n" }, [
@@ -138,7 +158,7 @@ describe.each([...KINDS])("%s: a resolve step that decides", (kind) => {
       expect((await red.s.loop.undoUpdate(red.s.db, red.s.task, red.s.part().id, version(red.s))).status).toBe(200);
       expect([red.row()?.aside, red.row()?.notes[0]]).toEqual([[], note.replace(FILE, "src/feature.ts")]);
     },
-    SLOW * 2,
+    SLOW * 3,
   );
 
   test(
@@ -148,8 +168,116 @@ describe.each([...KINDS])("%s: a resolve step that decides", (kind) => {
         const c = await conflict(kind, { [FILE]: "my text\n" }, { [FILE]: "their text\n" }, [{ path: FILE, text: "both\n" }], [bit]);
         expect(c.s.blocked()).toBeNull();
         expect([bit, (await wtGit(c.w, ["ls-tree", "HEAD", FILE])).slice(0, 6), await status(c.w)]).toEqual([bit, "100755", []]);
+        // Both sides add the script, so no merge base tells who set the bit.
+        const path = "run.sh";
+        const both = await conflict(kind, { [path]: "mine\n" }, { [path]: "theirs\n" }, [{ path, text: "both\n" }], [bit], { path });
+        expect([bit, both.s.blocked(), (await wtGit(both.w, ["ls-tree", "HEAD", path])).slice(0, 6)]).toEqual([bit, null, "100755"]);
+      }
+    },
+    SLOW * 4,
+  );
+
+  test(
+    "AC-PRG186: a path that is a file on one side and a folder on the other stops before a run of Claude",
+    async () => {
+      const why = "tools is a file on one side and a folder on the other, and git cannot keep both";
+      const file = await conflict(kind, { tools: "my tool\n" }, { "tools/build.txt": "1\n" }, []);
+      expect(file.asked).toBeUndefined();
+      await file.stopped(why);
+      const folder = await conflict(kind, { "tools/build.txt": "1\n" }, { tools: "their tool\n" }, []);
+      expect(folder.asked).toBeUndefined();
+      await folder.stopped(why);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "AC-PRG188: changes that git merges by itself need no Claude and no merge by hand",
+    async () => {
+      const text = (first: string) => [first, ..."abcdefgh", ""].join("\n");
+      const base = { "a.txt": text("0"), "b.txt": text("1"), "c.txt": "old\n", "run.sh": "1\n" };
+      const both = { "c.txt": "new\n", "same.txt": "same\n", "empty.txt": "" };
+      // Each side renames a file that the other side edits. The other side makes run.sh executable.
+      const mine = { ...both, "a.txt": text("mine"), "b.txt": null, "b2.txt": text("1"), "run.sh": "2\n" };
+      const theirs = { ...both, "a.txt": null, "a2.txt": text("0"), "b.txt": text("theirs") };
+      const c = await conflict(kind, mine, theirs, [], ["theirs"], { base, path: "run.sh" });
+      expect([c.asked, c.s.blocked(), c.row()?.aside]).toEqual([undefined, null, []]);
+      const read = (p: string) => (existsSync(join(c.w.repo, p)) ? readFileSync(join(c.w.repo, p), "utf8") : null);
+      expect(["a.txt", "a2.txt", "b.txt", "b2.txt"].map(read)).toEqual([null, text("mine"), null, text("theirs")]);
+      expect(["c.txt", "same.txt", "empty.txt", "run.sh"].map(read)).toEqual(["new\n", "same\n", "", "2\n"]);
+      expect((await wtGit(c.w, ["ls-tree", "HEAD", "run.sh"])).slice(0, 6)).toBe("100755");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG189: conflict markers in the text of a document are no conflict, and a marker that git wrote still is",
+    async () => {
+      const doc = (x: string) => `# Conflicts\n\n<<<<<<< HEAD\nyours\n=======\ntheirs\n>>>>>>> branch\n\n${x}\n`;
+      const o = { base: { [FILE]: doc("old") } };
+      const good = await conflict(kind, { [FILE]: doc("mine") }, { [FILE]: doc("theirs") }, [{ path: FILE, text: doc("both") }], [], o);
+      expect(good.list).toEqual([`- ${FILE} (text with conflict markers)`]);
+      expect([good.s.blocked(), readFileSync(join(good.w.repo, FILE), "utf8")]).toEqual([null, doc("both")]);
+      const left = `${doc("mine")}<<<<<<< HEAD\n`;
+      const bad = await conflict(kind, { [FILE]: doc("mine") }, { [FILE]: doc("theirs") }, [{ path: FILE, text: left }], [], o);
+      expect(bad.s.blocked()?.text).toContain(`conflict markers remain in ${FILE}`);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "AC-PRG190: a resolved file takes the line ends of the side that changed them",
+    async () => {
+      const text = (x: string, end: string) => ["one", "two", x, "four", ""].join(end);
+      const [lf, crlf] = ["\n", "\r\n"];
+      const o = { base: { [FILE]: text("old", lf) } };
+      for (const [mine, theirs] of [
+        [lf, crlf],
+        [crlf, lf],
+      ]) {
+        const c = await conflict(
+          kind,
+          { [FILE]: text("mine", mine as string) },
+          { [FILE]: text("theirs", theirs as string) },
+          [{ path: FILE, text: text("both", lf) }],
+          [],
+          o,
+        );
+        expect([c.s.blocked(), await wtGit(c.w, ["show", `HEAD:${FILE}`])]).toEqual([null, text("both", crlf)]);
       }
     },
     SLOW * 2,
   );
 });
+
+test(
+  "AC-PRG188: a rebase goes on when a later commit of the task deletes the file that the base deleted",
+  async () => {
+    const c = await conflict("rebase", [{ [FILE]: "my text\n" }, { [FILE]: null }], { [FILE]: null }, []);
+    expect([c.s.blocked(), existsSync(join(c.w.repo, FILE)), c.row()?.aside]).toEqual([null, false, []]);
+  },
+  SLOW,
+);
+
+// Windows limits a command line to 32767 characters.
+test(
+  "AC-PRG188: conflicts in 420 files with long names go on",
+  async () => {
+    const folder = "src/generated/module-with-a-long-name/of-a-large-project";
+    const paths = Array.from({ length: 420 }, (_, i) => `${folder}/component-${i}/translation-messages.txt`);
+    const writes = paths.map((p) => ({ path: `repo/${p}`, text: "both\n" }));
+    const s = await pushedTask({ seq: { "implement:resolve": [{ writes }] } as never });
+    await commitMine(s, Object.fromEntries(paths.map((p) => [p, "mine\n"])));
+    const { g } = s.r;
+    const blob = await g(["hash-object", "-w", "--stdin"], "theirs\n");
+    const parent = await g(["rev-parse", "refs/heads/main"]);
+    await g(["read-tree", parent]);
+    await g(["update-index", "--index-info"], paths.map((p) => `100644 ${blob}\t${p}\n`).join(""));
+    await g(["update-ref", "refs/heads/main", await g(["commit-tree", await g(["write-tree"]), "-p", parent, "-m", "Many files"])]);
+    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+    await s.loop.idle(s.task);
+    expect(s.blocked()).toBeNull();
+    expect(readFileSync(join((await s.wt()).repo, paths[419] as string), "utf8")).toBe("both\n");
+  },
+  SLOW * 2,
+);
