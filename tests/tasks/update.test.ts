@@ -1025,7 +1025,9 @@ describe("When the app suggests the update (spec.md section 6.18.5)", () => {
       expect(await markerLeft(w, [{ path: "d.txt" }])).toBe("d.txt");
       // git-merge(1): conflict-marker-size sets the marker length. Seven characters are no marker then. AC-PRG204: at size 7, eight are a
       // marker and nine are none.
-      await write(w, { ".gitattributes": "e.txt conflict-marker-size=10\n", "e.txt": "<<<<<<< HEAD\n", "f.txt": "<<<<<<<<< HEAD\n" });
+      await write(w, { ".gitattributes": "e.txt conflict-marker-size=10\n" });
+      await commitStep(w, "attributes", WHO, [".gitattributes"]);
+      await write(w, { "e.txt": "<<<<<<< HEAD\n", "f.txt": "<<<<<<<<< HEAD\n" });
       expect(await markerLeft(w, [{ path: "e.txt" }, { path: "f.txt" }])).toBeNull();
       await write(w, { "f.txt": "<<<<<<<< HEAD\n" });
       expect(await markerLeft(w, [{ path: "f.txt" }])).toBe("f.txt");

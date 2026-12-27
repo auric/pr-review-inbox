@@ -222,6 +222,9 @@ The tests of the attack fixes are in `update-lost.test.ts`, `get-commits-hand.te
 - Checked in GC1: a part from "Continue on `<branch>`" has `adopted` 0, so it gets the base check and the offer. `adopted` 1 is a PR that the app only tracks, and it gets no offer.
 
 - Known limit: a document has an example with conflict markers, and one marker line of git equals a line of that example. When the result drops the example and keeps the marker of git, the marker check finds nothing, because the count of that line did not grow.
+- Known limit: in a rebase, one commit of the task gives a file the name of another file (a to b, and b to c). git finds no new name for a then, so a delete of a by the base gets no stop.
+- Known limit: in a rebase, the task copies a file, rewrites the copy, and deletes the old file in a later commit. git finds no new name then, so a delete by the base gets no stop.
+- Known limit: a merge by hand can have the server commit as its first parent. When "Run the checks again" records it, the line end repair can change the line ends of the colleague.
 - Known limit: a fast-forward by hand to the server branch leaves no trace in git or in the task. When "Run the checks again" records it, the line end repair can change the line ends of the colleague.
 
 Skipped: a notice at the moment of the colleague's push, and one button for "get and push". GC2 shares `driveUpdate` with every normal update, so all update tests must stay green.

@@ -267,7 +267,7 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
   if (clash) throw clashText(full, clash);
   const out: Stop = { gitlinks: [], files: [] };
   // The branch keeps its old head until the rebase ends. A later commit of the task can move a file to a new name.
-  const name = mode === "rebase" ? await laterNames(wt, paths) : new Map<string, string>();
+  const { name, moved } = mode === "rebase" ? await laterNames(wt, paths) : { name: new Map<string, string>(), moved: new Set<string>() };
   const last = new Map<string, string>();
   for (const some of mode === "rebase" ? chunks([...new Set([...paths, ...name.values()])]) : [])
     for (const x of (await wtGit(wt, ["ls-tree", "-r", "-z", `refs/heads/${wt.branch}`, "--", ...some])).split("\0")) {
@@ -286,7 +286,7 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
       out.files.push({
         path: p,
         marked: false,
-        settled: mode === "rebase" && last.get(other ? p : (name.get(p) ?? p)) === other?.oid,
+        settled: mode === "rebase" && (other ? last.get(p) === other.oid : !moved.has(p) && !last.has(name.get(p) ?? p)),
         from,
         task,
         other,
@@ -298,16 +298,20 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
   return out;
 }
 
-// The new names of the paths that the task commits after the stopped one move, by the rename detection of git.
-async function laterNames(wt: Worktree, paths: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const range = `REBASE_HEAD..refs/heads/${wt.branch}`;
+// The paths that the task commits after the stopped one move, by the rename detection of git. name: the last new name, followed from commit
+// to commit, so a later rewrite does not hide it. moved: the paths that have another name in the last commit. Only this comparison finds a
+// copy whose old file goes in a later commit.
+async function laterNames(wt: Worktree, paths: string[]): Promise<{ name: Map<string, string>; moved: Set<string> }> {
+  const head = `refs/heads/${wt.branch}`;
   // git-diff(1) --name-status with -z: "R<score>" NUL "<old path>" NUL "<new path>" NUL.
-  const f = (await wtGit(wt, ["log", "--reverse", "--format=", "--name-status", "-z", "-M", "--diff-filter=R", range]))
-    .split("\0")
-    .filter(Boolean);
-  for (let k = 0; k + 2 < f.length; k += 3) for (const p of paths) if ((out.get(p) ?? p) === f[k + 1]) out.set(p, f[k + 2] as string);
-  return out;
+  const renames = async (args: string[]) => {
+    const f = (await wtGit(wt, [...args, "--name-status", "-z", "-M", "--diff-filter=R"])).split("\0").filter(Boolean);
+    return Array.from({ length: Math.floor(f.length / 3) }, (_, k) => [f[3 * k + 1], f[3 * k + 2]] as [string, string]);
+  };
+  const name = new Map<string, string>();
+  for (const [from, to] of await renames(["log", "--reverse", "--format=", `REBASE_HEAD..${head}`]))
+    for (const p of paths) if ((name.get(p) ?? p) === from) name.set(p, to);
+  return { name, moved: new Set((await renames(["diff", "REBASE_HEAD", head])).map(([from]) => from)) };
 }
 
 // CONFLICT (file/directory): git keeps the folder and gives the file the name "<path>~<side>" (merge-ort.c, unique_path). Returns the path
@@ -498,9 +502,10 @@ export const holds = (wt: Worktree, commit: string, head = "HEAD") =>
   );
 
 // AC-PRG106: the base commit after a merge of the task branch, whose commits can hold a newer base. baseHead: the fetched base head.
+// AC-PRG205: a branch that no longer holds the base commit got another start by hand.
 export async function baseAfter(wt: Worktree, baseCommit: string, head: string, baseHead: string | null): Promise<string> {
   const at = baseHead && (await wtGit(wt, ["merge-base", head, baseHead]).catch(() => "")).trim();
-  return at && (await holds(wt, baseCommit, at)) ? at : baseCommit;
+  return at && ((await holds(wt, baseCommit, at)) || !(await holds(wt, baseCommit, head))) ? at : baseCommit;
 }
 
 // spec.md section 6.20.10 step 3b, the squash check: S has one parent, S is an ancestor of M1, and `git merge-tree --write-tree S^1
@@ -656,7 +661,8 @@ export async function commitPointer(
 }
 
 // spec.md section 6.18.4, Marker check: in each unmerged path that still exists, no line starts with <<<<<<<, |||||||, or >>>>>>> at the
-// marker size, followed by a space or the line end. The size comes from `git check-attr conflict-marker-size`, else 7. A new name that meets
+// marker size, followed by a space or the line end. The size comes from `git check-attr conflict-marker-size`, else 7. git
+// wrote the markers with the attributes of HEAD, and the worktree can have the merged .gitattributes already. A new name that meets
 // another file gets markers one character longer (merge-ort.c, extra_marker_size), and the index entry of that file holds them (AC-PRG204).
 // A lone ======= line is valid text. A document can show such lines in its own text, so a line counts only when the file has it more often
 // than each side (AC-PRG189). An index entry counts only when a commit has it. Returns the first path with a marker, or null.
@@ -667,7 +673,16 @@ async function withMarkers(wt: Worktree, all: Marked[]): Promise<string[]> {
   if (!files.length) return [];
   // git-check-attr(1) with -z: "<path> NUL <attribute> NUL <info> NUL".
   const stdin = nul(files.map((f) => f.path));
-  const out = (await wtGit(wt, ["check-attr", "-z", "--stdin", "conflict-marker-size"], { stdin })).split("\0");
+  // A temp index of HEAD: --source needs git 2.40.
+  const tmp = mkdtempSync(join(tmpdir(), "rl-attr-"));
+  let out: string[];
+  try {
+    const extra = { GIT_INDEX_FILE: join(tmp, "index") };
+    await wtGit(wt, ["read-tree", "HEAD"], { extra });
+    out = (await wtGit(wt, ["check-attr", "--cached", "-z", "--stdin", "conflict-marker-size"], { stdin, extra })).split("\0");
+  } finally {
+    await removePath(tmp);
+  }
   const size = new Map<string, number>();
   for (let k = 0; k + 2 < out.length; k += 3) {
     const n = Number(out[k + 2]);

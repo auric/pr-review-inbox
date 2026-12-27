@@ -348,6 +348,37 @@ test(
   SLOW,
 );
 
+test.each(["adds", "removes"])(
+  "AC-PRG204: the other side %s conflict-marker-size: git wrote the markers with the size before, and they stop the update",
+  async (how) => {
+    const doc = (x: string) => `# T\n${x}\nend\n`;
+    const attr = { ".gitattributes": "*.md conflict-marker-size=20\n" };
+    const [base, now] = how === "adds" ? [{}, attr] : [attr, { ".gitattributes": "# none\n" }];
+    for (const kind of ["get", "rebase"] as const) {
+      const c = await conflict(kind, { "d.md": doc("mine") }, { "d.md": doc("theirs"), ...now }, [], [], {
+        base: { "d.md": doc("old"), ...base },
+      });
+      expect(c.list).toEqual(["- d.md (text with conflict markers)"]);
+      expect(c.s.blocked()?.text).toContain("conflict markers remain in d.md");
+    }
+  },
+  SLOW,
+);
+
+const other = (x: string) => `${x} file\n`.repeat(12);
+test.each([
+  ["copies the file, and a later commit deletes the old one", [{ "b.md": `${other("a")}m\n` }, { "a.md": null }]],
+  ["moves the file and then rewrites it", [{ "a.md": null, "b.md": `${other("a")}m\n` }, { "b.md": other("new") }]],
+] as [string, Files[]][])(
+  "AC-PRG201: a rebase stops when the base deleted a file and the task %s",
+  async (_, later) => {
+    const base = { "a.md": other("a") };
+    const c = await conflict("rebase", [{ "a.md": `${other("a")}m\n` }, ...later], { "a.md": null }, [], [], { base });
+    await c.stopped("a.md is still as this task has it, but main deleted it");
+  },
+  SLOW,
+);
+
 // Windows limits a command line to 32767 characters.
 test(
   "AC-PRG188: conflicts in 420 files with long names go on",

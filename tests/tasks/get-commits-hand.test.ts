@@ -383,3 +383,40 @@ test(
   },
   SLOW,
 );
+
+test.each(["at once", "after Run the checks again", "with a merge commit by hand"])(
+  "AC-PRG205: a rebase by hand onto a picked base, %s: a commit that this base reverted later does not come back",
+  async (how) => {
+    const s = await builtTask({ base: "develop" });
+    const old = await remoteCommit(s.r, "develop", { "develop.txt": "1\n" });
+    expect(await fromBase(s)).toEqual([202]);
+    const picked = await remoteCommit(s.r, "main", { "bad.txt": "bad\n" });
+    await s.r.g(["update-ref", "-d", "refs/heads/develop"]);
+    s.loop.build(s.db, s.task);
+    await s.loop.idle(s.task);
+    expect((await s.loop.base(s.db, s.task, { ...version(s), taskRepo: 0, branch: "main" })).status).toBe(200);
+    await s.loop.idle(s.task);
+    await s.loop.checkBases(s.db, s.task);
+    const w = await s.wt();
+    await wtGit(w, [...ids, "rebase", "-q", "--onto", picked, old]);
+    if (how === "with a merge commit by hand") {
+      const mine = await headOf(w);
+      const side = (await wtGit(w, [...ids, "commit-tree", `${mine}^{tree}`, "-p", mine, "-m", "side"])).trim();
+      await wtGit(w, [...ids, "merge", "-q", "--no-ff", "--no-commit", side]);
+      await commitHand(w, { "src/fit.ts": "1\n" });
+    }
+    if (how === "after Run the checks again") {
+      await record(s, false);
+      expect(s.t().base_commit).toBe(picked);
+    }
+    const base = await remoteCommit(s.r, "main", { "bad.txt": null });
+    expect(await fromBase(s)).toEqual([202]);
+    expect([s.blocked(), s.t().base_commit]).toEqual([null, base]);
+    expect(["bad.txt", "develop.txt", "src/fit.ts"].map((p) => existsSync(join(w.repo, p)))).toEqual([
+      false,
+      false,
+      how === "with a merge commit by hand",
+    ]);
+  },
+  SLOW,
+);
