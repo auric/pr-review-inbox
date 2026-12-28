@@ -386,7 +386,7 @@ const clashText = (full: string, path: string) =>
 // The note of stageResolved. The Undo takes it out of the Task view. The result can be right: one change can hold the other one.
 const versionNote = (path: string, side: string, lost: string) =>
   `In ${path}, the result has the version of ${side}. Check that no change of ${lost} is missing.`;
-export const isVersionNote = (note: string) => /^In .+, the result has the version of /.test(note);
+export const isVersionNote = (note: string) => /^In .+, the result has the version of /s.test(note);
 
 // spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
 // `git rm -- <path>` for a deleted path. It throws SideLost when a file without markers ends as the task side had it, and the other side

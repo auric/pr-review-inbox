@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The PR grant (docs/plans/review-v2/pr-grant.md, spec.md section 6.38): "Open the PRs when they are ready" of the plan approval. After
-// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G16 hold. Every state follows from the
+// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G17 hold. Every state follows from the
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
 import { defaultReviewers, hasGrant, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow } from "./tasks";
+import { isVersionNote } from "./update";
 import { OffBranch, partDir } from "./worktree";
 
 const Q = {
@@ -74,6 +75,9 @@ const Q = {
   // spec.md AC-PRG50: the repositories whose commits something other than the app changed, after the last "Start again".
   foreign: `SELECT DISTINCT f.value AS repo FROM task_step s, json_each(s.detail_json, '$.foreign') f WHERE s.part = $part AND s.id > ${MARK}
     ORDER BY f.value`,
+  // AC-PRG282: the notes of the updates after the last "Start again". The Undo of an update takes its isVersionNote out (loop.ts undoUpdate).
+  asides: `SELECT a.value AS note FROM task_step s, json_each(s.detail_json, '$.aside') a WHERE s.part = $part AND s.kind = 'update'
+    AND s.state = 'ok' AND s.id > ${MARK}`,
   lastStep: "SELECT MAX(id) AS id FROM task_step WHERE task = $task",
 };
 
@@ -101,6 +105,7 @@ const HOLD = {
   lower: "The PR of the part below this one was declined. Look at that part first, or open the PR.",
   base: GRANT_BASE,
   moved: "Claude moved a plan task to your checklist. Look at it, then open the PR.",
+  oneSide: "Claude kept only one side of a conflict in a file. Look at that file, then open the PR.",
   unreviewed: "No own review covers the newest commit. Look at the change, then open the PR.",
   question: "The own review has an open question. Answer it in Tell Claude, or open the PR.",
   blocker: "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.",
@@ -212,6 +217,8 @@ export function createGrant(deps: GrantDeps) {
       return {
         text: `Something other than the app changed the commits of ${names(foreign, "repositories")}. Look at them, then open the PR.`,
       };
+    // G17
+    if ((db.query(Q.asides).all({ part: partId }) as { note: string }[]).some((a) => isVersionNote(a.note))) return { text: HOLD.oneSide };
     // G8
     if (rows.some((r) => r.pushed !== null)) return { text: HOLD.pushed };
     if (rows.some((r) => !r.head || r.same)) return { text: HOLD.same };

@@ -355,6 +355,35 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
   );
 
   test(
+    "AC-PRG282: the grant opens no spec PR while an update kept only one side of a conflict, and the click opens it",
+    async () => {
+      const path = `specs/${KEY}/spec.md`;
+      const text = "# Their spec\n";
+      const s = await planned({ size: "large", seq: { "implement:resolve": [{ writes: [{ path: `repo/${path}`, text }] }] } });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      await remoteCommit(s.r, "main", { [path]: text });
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      const t = await s.settle();
+      expect([t.blocked, t.steps.find((x) => x.kind === "update")?.state]).toEqual([null, "ok"]);
+      setPrGrant(s.db, true);
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      expect((await s.post("/base-check", {})).status).toBe(200);
+      await until(async () => {
+        const p = partOf(await s.get(), 0);
+        return p.grantHold !== undefined || p.state === "pr_open";
+      });
+      expect([s.w.writes, partOf(await s.get(), 0).grantHold]).toEqual([
+        [],
+        "Claude kept only one side of a conflict in a file. Look at that file, then open the PR.",
+      ]);
+      expect((await s.post(`/parts/${spec.id}/pr`, { reviewers: [] })).status).toBe(200);
+      expect(partOf(await s.get(), 0).state).toBe("pr_open");
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG264: the grant opens no spec PR without an edit or a commit by hand of its folder, and the click opens it",
     async () => {
       const s = await planned({ size: "large" });

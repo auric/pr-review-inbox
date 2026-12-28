@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/spec.md section 6.38, the PR grant: the guards G1 to G16 of tasks/grant.ts and the opening without a click.
+// docs/plans/review-v2/spec.md section 6.38, the PR grant: the guards G1 to G17 of tasks/grant.ts and the opening without a click.
 // Temp bare remotes, the fake Bitbucket, and the fake CLI. The loop writes the check and review rows.
 // No test reaches a forge or starts the real CLI. The route tests are in pr-text.test.ts.
 import { afterEach, describe, expect, test } from "bun:test";
@@ -18,6 +18,7 @@ import { key } from "../support/fake-bitbucket";
 import {
   addedTask,
   allRows,
+  checksAgain,
   click,
   creates,
   events,
@@ -30,8 +31,10 @@ import {
   poke,
   remoteHead,
   reviewed,
+  type S,
   setGrant,
   spyPush,
+  tell,
   texts,
   wire,
   words,
@@ -880,6 +883,102 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(opening(s)).toEqual([]);
       expect(held(s)).toBe("No own review covers the newest commit. Look at the change, then open the PR.");
       await click(s, w);
+    },
+    SLOW,
+  );
+
+  // AC-PRG282: a real update whose resolve step keeps the version of the task. path: from the folder of the main repository.
+  const ONE_SIDE = "Claude kept only one side of a conflict in a file. Look at that file, then open the PR.";
+  async function keepsOneSide(
+    s: S,
+    remote: Parameters<typeof remoteCommit>[0],
+    path: string,
+    theirs: Record<string, string>,
+    text: string,
+  ) {
+    s.scenario({ "implement:resolve": [{ writes: [{ path: `repo/${path}`, text }] }] });
+    await remoteCommit(remote, "main", theirs);
+    expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+    await s.loop.idle(s.task);
+    const note = `In ${path}, the result has the version of this task. Check that no change of main is missing.`;
+    expect(s.steps().findLast((x) => x.kind === "update")).toMatchObject({ state: "ok", detail: { aside: [note], foreign: [] } });
+    // The checks are green, and the own review covers the new commit.
+    expect([s.blocked(), s.part().state, await s.loop.dueWork(s.db, s.task, s.part().id)]).toEqual([null, "self_reviewed", null]);
+    setGrant(s, true);
+    const w = wire(s);
+    poke(s);
+    await w.rest(() => held(s) !== undefined || s.part().state === "pr_open");
+    expect([opening(s), held(s), words(s)]).toEqual([[], ONE_SIDE, NEEDS]);
+    return w;
+  }
+  const FEATURE = "export const feature = 'works';\n";
+  const THEIRS = { "src/feature.ts": "export const feature = 'theirs';\n" };
+
+  test(
+    "AC-PRG282: a file with only one side of a conflict holds, also after a restart of the app, a request, and an update; the click opens",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = await keepsOneSide(s, s.m.app, "src/feature.ts", THEIRS, FEATURE);
+      const next = w.make();
+      setGrantHold(s.db, s.part().id, null);
+      next.recover(s.db);
+      await w.rest(() => held(s) !== undefined, next);
+      expect([opening(s), held(s)]).toEqual([[], ONE_SIDE]);
+
+      s.scenario({ "implement:instruct": [{ writes: [{ path: "repo/src/feature.ts", text: `${FEATURE}// more\n` }] }] });
+      await tell(s);
+      await w.rest();
+      expect([s.part().state, opening(s), held(s)]).toEqual(["self_reviewed", [], ONE_SIDE]);
+
+      await remoteCommit(s.m.app, "main", { "src/other.ts": "export const other = 1;\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.loop.idle(s.task);
+      await w.rest();
+      expect([s.steps().filter((x) => x.kind === "update" && x.state === "ok").length, opening(s), held(s)]).toEqual([2, [], ONE_SIDE]);
+      await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG282: a submodule holds too, and the Undo of the update ends the hold",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = await keepsOneSide(s, s.m.lib, "lib/lib.c", { "lib.c": "int lib = 3;\n" }, "int lib = 2;\n");
+      expect((await s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      // The last checks ran at the head of the update, so only G5 holds now.
+      await w.rest(() => held(s) !== ONE_SIDE);
+      expect([opening(s), held(s)]).toEqual([
+        [],
+        "The checks are not up to date with the newest commit and commands. Click Run the checks again in More, or open the PR.",
+      ]);
+      await checksAgain(s);
+      await w.rest(() => s.part().state === "pr_open");
+      expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG282: Start this part again ends the hold",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = await keepsOneSide(s, s.m.app, "src/feature.ts", THEIRS, FEATURE);
+      const writes = [{ path: "repo/src/feature.ts", text: `${FEATURE}// new\n` }];
+      s.scenario({ "implement:build": [{ writes, ticks: { path: "*", ids: ["*"] } }] });
+      expect((await s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      await s.loop.idle(s.task);
+      await w.rest();
+      expect([s.blocked(), s.part().state, held(s)]).toEqual([null, "pr_open", undefined]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG282: an added repository holds with the same reason",
+    async () => {
+      const s = await reviewed(await addedTask({ built: true }));
+      await keepsOneSide(s, s.lib, "../repos/PROJ/lib/lib.c", { "lib.c": "int lib = 3;\n" }, "int lib = 2;\n");
     },
     SLOW,
   );

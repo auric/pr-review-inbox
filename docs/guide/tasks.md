@@ -394,6 +394,7 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - The pull request of the part below was declined.
 - Claude moved a planned step to your checklist.
 - You changed the commits in the folder of the part, for example with a commit, a merge, or a rebase by hand. A check command that commits counts too. Look at these commits, then open the pull request.
+- Claude kept only one side of a conflict in a file during an update. The Log names the file. Look at that file, then open the pull request.
 - The folder of the part is not on its branch, for example during a rebase by hand. End that work first.
 - You changed a file in the folder, and no commit has the change. If it belongs to the pull request, click "Run the checks again" in More.
 - The app's own review did not finish.

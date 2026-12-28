@@ -77,6 +77,7 @@ Two points of the old row are out of date:
 | G14 | The newest request for this part (Tell Claude, a changed decision, "Fix these too", "Fix it anyway") was not stopped or failed, and it changed a file | `StepDetail.undone`, `task_step.state`, `StepDetail.instruct.result` |
 | G15 | The PR of the part below is not declined, while its branch is the target of this part | `task_part.state` |
 | G16 | Only the app changed the commits of each editable repository of the part since its start or the last "Start again" | `StepDetail.foreign` of the commit and update rows |
+| G17 | No update of this part since the last "Start again" kept only one side of a conflict (AC-PRG282) | `StepDetail.aside` of the good update rows, `isVersionNote` in `update.ts` |
 
 - **G8** keeps the grant away from "Continue on <branch>", where a push could update an open PR.
 - **G10** decides per PR row (`prRows`), from stored rows only:
@@ -103,6 +104,7 @@ Two points of the old row are out of date:
 - **G16** closes a class: a hand commit, merge, amend, reset, or rebase, and a commit of a check command. The app learns of it in one place, `commitTask` (implement.ts). Before each commit row, it compares the tip of each editable repository with the commit that the rows hold. `StepDetail.foreign` of that row names each repository with another tip, so the hold survives a restart. An update writes the rows itself. So its row stores the same list before its git work, right before it changes each repository, and after the last one (AC-PRG59).
 - **G16, own commits.** The app stores each commit that it made in `StepDetail.ownCommits` of the newest ended row until a commit row holds it. So a lock or an app end between the commit and its row gives no hold.
 - **G16 limits.** The app does not see a commit in a read-only submodule (the pointer check covers it, and a backup ref keeps it), a commit of the user in the moment between the last read of HEAD and a git command of an update, or a hand commit that somebody took back before the next checks. A row that was lost without an own-commit note counts as a foreign commit. A commit in a Claude run never gets here: the check after the run takes it back (AC-PRG56).
+- **G17** exists because green checks and a clean own review let such a PR open without a click. The note names the path from the main repository, so it covers a submodule, an added repository, and a spec part. The Undo takes the note out of the row. A later request, a later update, new checks, or a restart of the app does not end the hold, because the app cannot tell whether the lost side came back.
 - **The checks of the grant only read** (AC-PRG54). `dueWork` and `leftFiles` open the worktrees with `look`. The check calls `dueWork` last, because it compares HEAD (AC-PRG265). A folder that is gone or not on its branch holds the part.
 - **A base that only moved does not stop the grant.** This follows `task-builder-v2.md:319`. Conflicts then show on the PR.
 
@@ -193,7 +195,7 @@ Two waits have no sentence here, because the page shows another reason. A failed
 | armed | Any task change | G1 to G8, and G10 to G16 | text | Start the missing text runs |
 | armed | Any task change | one of G1 to G3 fails | armed | Nothing. The page shows the work or the wait |
 | armed | Any task change | one of G4 to G8 or G10 to G16 fails | armed | Nothing. The normal button and notice show, with the sentence of the hold |
-| text | Runs done, failed, or refused | G1 to G16 | opening | `openRows` with Claude's text, else the plan text |
+| text | Runs done, failed, or refused | G1 to G17 | opening | `openRows` with Claude's text, else the plan text |
 | text | New commit, Stop, or reason | - | armed | Nothing is pushed |
 | opening | Version changed after the pre-flight | - | armed | Nothing is pushed; check again |
 | opening | Pre-flight refuses | - | yours | Write a failed push step with the sentence |
