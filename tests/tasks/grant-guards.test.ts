@@ -968,7 +968,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
       s.scenario({ "implement:build": [{ writes, ticks: { path: "*", ids: ["*"] } }] });
       expect((await s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
       await s.loop.idle(s.task);
-      await w.rest();
+      await w.rest(() => s.part().state === "pr_open" || held(s) !== undefined);
       expect([s.blocked(), s.part().state, held(s)]).toEqual([null, "pr_open", undefined]);
     },
     SLOW,
