@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Review profiles: "Extra pass over changed tests" is new and on by default. When a pull request changes 200 or more test lines, one extra run reads only the changed tests and finds more defects in them. In our measurement, it raised the usage by 29% on average. "Thorough review" and "What else?" turn it off. The shipped Review profile gets it also when you changed other fields, and each new profile has it. Your own profiles keep their setting. Clear the box in the profile to turn it off.
 - Build a Jira task: when a pull request merges into the branch of the part below and not into the target branch, the page says so and gives the next click. Before, it said "Merged" or "In review", and the task could end without that change in the target branch.
 - Build a Jira task: the page says when somebody reverted a part in the branch of the part below, and when two parts merged into each other. It names the commit or the branch, and "Move <part> to <target>" ends the wait.
 - Build a Jira task: the page says when a part merged with commits that were never pushed, also in a finished task. It names the branch and the folder that have them.

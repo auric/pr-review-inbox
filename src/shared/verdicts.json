@@ -194,18 +194,30 @@
     "probe": "Probe 2026-12-04, 3 cases, 3 repeats: both problems each repeat against 1, 0, 1, no false finding, usage 0.52x."
   },
   "test-pass": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
+    "state": "pass",
+    "class": "addon",
+    "d": {
+      "value": 0.182,
+      "low": 0.065,
+      "high": 0.303
+    },
+    "c": {
+      "value": 1.29,
+      "low": 1.19,
+      "high": 1.39
+    },
+    "j": {
+      "value": 0.034,
+      "low": 0,
+      "high": 0.103
+    },
+    "costKind": "add-on",
+    "cases": 29,
+    "repeats": 1,
     "design": false,
-    "recorded": "2026-12-25",
-    "source": null,
-    "reason": "No run has measured this extra pass over the changed tests."
+    "recorded": "2026-12-27",
+    "source": "stored",
+    "reason": null
   },
   "twice": {
     "state": "not-measured",

@@ -322,7 +322,7 @@ describe("verify phase in a review run", () => {
         ["confirmed", "rl-verify", "checked"],
       ]);
       expect(h.db.query("SELECT prompt_version FROM review_run WHERE id = $id").get({ id })).toEqual({
-        prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure`,
+        prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure+test-pass`,
       });
       // design.md section 5.1: the check events follow the finder events in one log, with their own ids.
       const phases = d.events.map(eventPhase);

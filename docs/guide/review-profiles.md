@@ -38,7 +38,7 @@ When you edit Review or Explain, the app keeps only the fields you changed. The 
 |---|---|
 | What to check | The prompt, the checks, and "Show". |
 | What the review reads | "Public documentation", the Jira parent and sub-tasks, "Wait for the Jira task", "Stacked PRs", "Submodule changes", the skills, and "MCP servers and claude.ai connectors". |
-| How the review runs | The model, the effort, the reviewer agents, and "Uses more of your Claude usage" with "Thorough review". The closed fold "Advanced" holds the advisor, the check step, and the turn cap. |
+| How the review runs | The model, the effort, the reviewer agents, and "Uses more of your Claude usage" with "Thorough review" and "Extra pass over changed tests". The closed fold "Advanced" holds the advisor, the check step, and the turn cap. |
 
 The "Advanced" fold summary names their values, such as "Advisor on except in PR reviews, Check step on, Turn cap 100", or a field problem. Each switch shows a short chip with its measured result, such as "Gain not proven yet. Usage 1.25 times." Point at a switch to read the full result.
 
@@ -122,6 +122,18 @@ With a model in "Advisor", a stronger model gives Claude advice at hard points i
 - "Details" on the run line shows "Thorough review: 2 runs at once" and the number of hidden copies.
 - It uses about twice the Claude usage.
 - These runs run once: a re-review after new commits, the own review of a Build task, Explain, and every other run kind.
+
+### Extra pass over changed tests
+
+"Extra pass over changed tests" is on by default. One extra run reads only the changed tests, after the review and before the check step. It looks for tests that cannot fail, that hide a failure, or that check the wrong result.
+
+- It runs only when the PR changes 200 or more lines in test files. A smaller PR uses no more than before.
+- It runs in the first full review of a PR only. A re-review after new commits and the own review of a Build task do not run it.
+- It raises the usage and the time of such a review. In our measurement of 29 PRs, the usage rose by 29% on average, and the pass ran in 20 of them.
+- In that measurement, the reviews showed 11 of 33 known bugs without the pass and 16 with it. Most of these PRs had a known bug in a test, so expect a smaller gain on an average PR.
+- "Thorough review" and "What else?" turn it off. With one of them on, the extra pass does not run, also when its box is ticked.
+- "Details" on the run line shows how many candidates the test pass found, or why it did not run.
+- To turn it off, clear the box in each profile. Your own older profiles keep their setting.
 
 ## Experimental switches
 

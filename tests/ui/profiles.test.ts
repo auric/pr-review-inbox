@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 import { describe, expect, test } from "bun:test";
+import { TEST_PASS_MIN_LINES } from "../../src/server/review/catalog";
 import {
   MAX_NOTE,
   MAX_PROFILES,
@@ -417,9 +418,9 @@ describe("profile editor model", () => {
     expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
   });
 
-  test("a new profile shows low-confidence findings; copy between Review and Explain leaves the switches of the target", () => {
+  test("a new profile shows low-confidence findings and has the test pass; copy between Review and Explain leaves the switches of the target", () => {
     const added = change(toDrafts([p("general", "General")]), { act: "add" });
-    expect(toProfiles(added)[1]?.variants).toEqual(["show-unsure"]);
+    expect(toProfiles(added)[1]?.variants).toEqual(["show-unsure", "test-pass"]);
     const d = toDrafts([p("general", "Review", { variants: ["show-unsure"] }), p("explain", "Explain", { explain: true })]);
     expect([copyTargets(d, 0), copyTargets(d, 1)]).toEqual([[], []]);
     const skilled = change(d, { act: "edit", i: 1, patch: { skills: ["a"] } });
@@ -659,6 +660,7 @@ describe("stack, submodules, twice, and Experimental switches", () => {
       "stack:context",
       "submodules:context",
       "twice:more-usage",
+      "test-pass:more-usage",
       "show-unsure:check",
       "what-else:experimental",
       "obligations:experimental",
@@ -669,6 +671,17 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     // Show low-confidence findings is no Experimental switch, so the fold, the closed row, and the brief do not count it.
     const [d] = toDrafts([p("x", "X", { variants: ["show-unsure", "spec-focus"] })]) as [Draft];
     expect(rowSummary(d, "default model, default effort")).toBe("Runs with default model, default effort. Experimental: 1 on.");
+    // test-pass is on by default, so the closed row names only the opt-in switches.
+    const [t] = toDrafts([p("x", "X", { variants: ["test-pass", "twice"] })]) as [Draft];
+    expect(rowSummary(t, "default model, default effort")).toBe("Runs with default model, default effort. Thorough review.");
+    // test-pass.md section 4: the help names the size limit, the usage, and the switches that win over it.
+    const passHelp = SWITCHES.find(([v]) => v === "test-pass")?.[2] ?? "";
+    expect(passHelp).toContain(`from ${TEST_PASS_MIN_LINES} changed test lines`);
+    expect(passHelp).toContain("Thorough review and What else? turn it off.");
+    expect(passHelp.endsWith(verdictText("test-pass"))).toBe(true);
+    expect(verdictText("test-pass")).toBe(
+      "Measured on 29 cases: proven gain. The extra step added known problems found +18.2 points (90% range +6.5 to +30.3). Usage 1.29 times the review without it.",
+    );
     // A hidden variant has no row, so a save keeps it untouched.
     expect(SWITCHES.some(([v]) => (v as string) === "lists2" || (v as string) === "recheck")).toBe(false);
   });

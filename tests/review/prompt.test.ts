@@ -967,7 +967,7 @@ describe("review v3 prompt switches", () => {
       discuss: "1f8484da378fa9c68d8c1738e16e719ca970d43657734853de5f879824c8422d",
       improve: "8b235d9ae1e8d6f7e461aa547a1b43ab65dc53df8082668593bbe71a1e2c0a4b",
     });
-    expect(SHIPPED_PROFILES.map((p) => p.variants)).toEqual([["show-unsure"], []]);
+    expect(SHIPPED_PROFILES.map((p) => p.variants)).toEqual([["show-unsure", "test-pass"], []]);
   });
 
   test("the finder language lines keep their bytes, except the three corrected lines of prompt 2.11", () => {
@@ -1084,7 +1084,7 @@ describe("review v3 prompt switches", () => {
 
   test("the prompt version gets the sorted variants; profileRevision and the parse keep old profiles as they were", () => {
     expect(promptVersion(withVariants())).toBe(REVIEW_PROMPT_VERSION);
-    expect(promptVersion(general)).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure`);
+    expect(promptVersion(general)).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure+test-pass`);
     expect(promptVersion(withVariants("spec-focus", "obligations"))).toBe("2.11+obligations+spec-focus");
     expect(VARIANTS).toEqual([
       "blind-spots",

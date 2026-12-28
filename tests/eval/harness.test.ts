@@ -135,7 +135,9 @@ describe("eval harness without --real (AC-M2)", () => {
     // Versions 5 to 7 shipped the finder and rl-reviewer efforts high (FORMER[7]). Versions 1 to 8 shipped no advisor (FORMER[8]).
     // Versions 1 to 9 shipped jiraFamily off (FORMER[9]). Versions 1 to 10 shipped no variant (FORMER[10]).
     // Versions 1 to 11 gave reviews the advisor of the profile (FORMER[11]).
-    const v11 = { ...(SHIPPED_PROFILES[0] as NonNullable<typeof v4>), advisorInReviews: true };
+    // Versions 11 and 12 shipped no test pass (FORMER[12]).
+    const v12 = { ...(SHIPPED_PROFILES[0] as NonNullable<typeof v4>), variants: ["show-unsure" as const] };
+    const v11 = { ...v12, advisorInReviews: true };
     const v10 = { ...v11, variants: [] };
     const v9 = { ...v10, jiraFamily: false };
     const v8 = { ...v9, advisor: null };
@@ -146,11 +148,12 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(shippedProfileAt("general", 9)).toEqual(v9);
     expect(shippedProfileAt("general", 10)).toEqual(v10);
     expect(shippedProfileAt("general", 11)).toEqual(v11);
+    expect(shippedProfileAt("general", 12)).toEqual(v12);
     expect(shippedProfileAt("general", PROFILES_VERSION)).toEqual(SHIPPED_PROFILES[0] as NonNullable<typeof v4>);
   });
 
-  test("a measurement keeps the display of the stored controls: no show-unsure in the control or in an arm", () => {
-    expect([EVAL_PROFILE_VERSION, SHIPPED_PROFILES[0]?.variants]).toEqual([10, ["show-unsure"]]);
+  test("a measurement keeps the setup of the stored controls: no show-unsure and no test-pass, unless the arm asks for it", () => {
+    expect([EVAL_PROFILE_VERSION, SHIPPED_PROFILES[0]?.variants]).toEqual([10, ["show-unsure", "test-pass"]]);
     const variants = (args: string[]) => {
       const p = evalProfile(parseOptions(args) as Options);
       if ("error" in p) throw new Error(p.error);
@@ -158,6 +161,7 @@ describe("eval harness without --real (AC-M2)", () => {
     };
     expect(variants([])).toEqual([[], REVIEW_PROMPT_VERSION]);
     expect(variants(["--variants", "spec-focus"])).toEqual([["spec-focus"], `${REVIEW_PROMPT_VERSION}+spec-focus`]);
+    expect(variants(["--variants", "test-pass"])).toEqual([["test-pass"], `${REVIEW_PROMPT_VERSION}+test-pass`]);
     expect(variants(["--profile-version", "11"])).toEqual([["show-unsure"], `${REVIEW_PROMPT_VERSION}+show-unsure`]);
   });
 

@@ -79,8 +79,8 @@ export type Draft = {
   volume: ProfileInput["volume"];
   // outcome: what a refuted finding does (spec.md section 1.8).
   verifier: { mode: ProfileInput["verifier"]["mode"]; model: string; effort: Effort | ""; outcome: VerifierOutcome };
-  // docs/plans/review-v3.md WP-V2: opt-in variants. The editor has switches for "stack", "submodules", "twice", and the EXPERIMENTAL
-  // variants. A save keeps the others ("lists2").
+  // docs/plans/review-v3.md WP-V2: opt-in variants. The editor has switches for "stack", "submodules", "twice", "test-pass",
+  // "show-unsure", and the EXPERIMENTAL variants. A save keeps the others ("lists2").
   variants: ProfileInput["variants"];
 };
 
@@ -250,7 +250,7 @@ const newProfile = (id: string): ProfileInput => ({
   modules: [],
   volume: "balanced",
   verifier: { mode: "on", model: null, effort: null },
-  variants: ["show-unsure"],
+  variants: ["show-unsure", "test-pass"],
 });
 
 // The list that an autosave sends. A field with a problem keeps its saved value, so the other fields still save.
@@ -338,6 +338,13 @@ export const SWITCHES: readonly Switch[] = (
       "twice",
       "Thorough review",
       "Runs the first full review of a PR twice at once and merges the findings. About twice the usage. A re-review after new commits and the own review of a Build task run once.",
+      "more-usage",
+      false,
+    ],
+    [
+      "test-pass",
+      "Extra pass over changed tests",
+      "One extra run reads only the changed tests. It runs in the first full review of a PR, from 200 changed test lines. It raises the usage of such a review. It is on by default. Thorough review and What else? turn it off.",
       "more-usage",
       false,
     ],
@@ -568,6 +575,7 @@ export type Part =
   | "stack"
   | "submodules"
   | "twice"
+  | "test-pass"
   | "experimental"
   | "advanced"
   | "obligations"
@@ -718,9 +726,10 @@ export const setupSummary = (d: Draft, label: string) =>
     .join("")}`;
 // ux-review S6: the fields in the Advanced fold of a profile. The fold summary names a problem in one of them.
 export const ADVANCED_FIELDS: readonly Field[] = ["advisor", "verifierModel", "maxTurns"];
-// The opt-in context and cost switches, by name, for the closed row and the Profile line of the review brief.
+// The opt-in context and cost switches, by name, for the closed row and the Profile line of the review brief. test-pass is on by default,
+// so it stays out.
 export const OPT_INS: readonly (readonly [Variant, string])[] = [
-  ...SWITCHES.filter((s) => s[3] === "context" || s[3] === "more-usage").map(([v, l]) => [v, l] as const),
+  ...SWITCHES.filter((s) => s[3] === "context" || (s[3] === "more-usage" && s[0] !== "test-pass")).map(([v, l]) => [v, l] as const),
 ];
 const optIns = (d: Draft) => OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w);
 // notFound: the picked skills and MCP servers that the runner setup lacks. They come first, because an Always use skill that is not

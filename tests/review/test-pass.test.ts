@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/test-pass.md section 4: the hidden variant "test-pass". Review runs with the fake CLI, a temp git remote, and a
+// docs/plans/review-v2/test-pass.md section 4: the variant "test-pass". Review runs with the fake CLI, a temp git remote, and a
 // temp data folder. No test starts the real CLI.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -147,12 +147,13 @@ async function setup(lines = TEST_PASS_MIN_LINES) {
 }
 
 describe("variant test-pass (test-pass.md)", () => {
-  test("only the variant turns it on, twice and what-else win, and no editor control shows it", () => {
+  test("the shipped Review has it, twice and what-else win over it, and it is no opt-in or Experimental switch", () => {
     expect(testPass({ variants: ["test-pass"] })).toBe(true);
     expect(testPass({ variants: [] })).toBe(false);
     expect(testPass({ variants: ["test-pass", "twice"] })).toBe(false);
     expect(testPass({ variants: ["test-pass", "what-else"] })).toBe(false);
-    for (const p of SHIPPED_PROFILES) expect(testPass(p)).toBe(false);
+    expect(SHIPPED_PROFILES.map(testPass)).toEqual([true, false]);
+    for (const v of ["twice", "what-else"] as const) expect(testPass({ variants: [...general.variants, v] })).toBe(false);
     expect([...EXPERIMENTAL, ...OPT_INS].map(([v]) => v as string)).not.toContain("test-pass");
   });
 

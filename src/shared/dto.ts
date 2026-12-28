@@ -232,7 +232,7 @@ export const DEFAULT_REVIEWER: ReviewerSetup = { model: null, effort: null, mode
 // docs/plans/review-v2/spec.md sections 1.2 to 1.4: the check sections of the finder prompt, the volume, and the verify phase.
 export const MODULE_IDS = ["security", "concurrency", "performance", "tests", "api", "docs", "simplify", "rules", "intent"] as const;
 export type ModuleId = (typeof MODULE_IDS)[number];
-// Opt-in, except "show-unsure": the shipped Review profile has it from PROFILES_VERSION 11. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "stack":
+// Opt-in, except "show-unsure" and "test-pass": the shipped Review profile has them from PROFILES_VERSION 11 and 13. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "stack":
 // docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules": docs/plans/review-v2/submodule-prs.md WP-SM2. "twice":
 // docs/plans/review-v2/thorough-review.md WP-T1a.
 // "lists2": docs/plans/review-v2/language-checks.md WP-LC2, hidden. "spec-focus": the miss analysis of 2026-11-28
@@ -242,7 +242,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
 // "build-record": docs/plans/review-v2/build-record.md, hidden. It changes only the comment runs of a task part. A reply run on a PR
 // of a live task part always has the record (probe G-BR-P).
-// "test-pass": docs/plans/review-v2/test-pass.md, hidden. One more finder run for the changed tests.
+// "test-pass": docs/plans/review-v2/test-pass.md. One more finder run for the changed tests.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope", "git-history", "style55", "recheck", "recheck-plain", "architecture", "handoff", "line-history", "twice-small",

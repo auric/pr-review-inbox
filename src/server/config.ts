@@ -84,7 +84,9 @@ export type Config = Omit<z.infer<typeof config>, "profiles"> & { profiles?: Pro
 // switch that the user turned off again.
 // Version 12: the reviews of a PR run without the advisor of Review (user decision of 2026-12-23, docs/plans/review-v2/advisor.md).
 // FORMER[11] marks true as unedited. A profile whose advisor the user chose keeps it in reviews (catalog.ts upgradeProfile).
-export const PROFILES_VERSION = 12;
+// Version 13: Review runs the test pass, variant "test-pass" (user decision of 2026-12-28, docs/plans/review-v2/test-pass.md). An edited
+// variants list gets it as in version 11.
+export const PROFILES_VERSION = 13;
 
 export function dataDir(): string {
   const env = process.env;

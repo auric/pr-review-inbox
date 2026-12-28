@@ -850,8 +850,8 @@ describe("the hidden switch judge-proof", () => {
       expect("verdict" in p).toBe(false);
       const rows = h.db.query("SELECT kind, prompt_version FROM review_run ORDER BY id").all();
       expect(rows).toEqual([
-        { kind: "reply", prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure` },
-        { kind: "fix", prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure` },
+        { kind: "reply", prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure+test-pass` },
+        { kind: "fix", prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure+test-pass` },
       ]);
       expect((await h.chain(r.body.id)).state).toBe("done");
     },

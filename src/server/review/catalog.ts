@@ -150,7 +150,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     modules: ["security", "concurrency", "api", "rules", "intent"],
     volume: "balanced",
     verifier: { mode: "on", model: null, effort: "medium" },
-    variants: ["show-unsure"],
+    variants: ["show-unsure", "test-pass"],
     prompt: REVIEW_LENS,
   },
   {
@@ -338,6 +338,7 @@ const FORMER: Record<number, Record<string, Former>> = {
   9: { general: { jiraFamily: false }, explain: { jiraFamily: false } },
   10: { general: { variants: [] } },
   11: { general: { advisorInReviews: true } },
+  12: { general: { variants: ["show-unsure"] } },
 };
 const FORMER_VERSIONS = Object.keys(FORMER)
   .map(Number)

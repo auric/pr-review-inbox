@@ -872,3 +872,10 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-25: test-pass not measured (eval:measure record)
 
 - test-pass: not-measured (2026-12-25). No run has measured this extra pass over the changed tests.
+
+### 2026-12-27: test-pass passed its fair test on r10
+
+- test-pass: pass (2026-12-27, stored files), class addon, d +18.2 (+6.5 to +30.3) points, c 1.29 (1.19 to 1.39) add-on, j +0.034 (+0.000 to +0.103), 29 cases, 1 variant repeat.
+- j is +0.034, below the limit of +0.07.
+- Known bugs that the review shows: 11 of 33 without the pass, 16 of 33 with it. The pass ran in 20 of the 29 changes. Details: docs/plans/review-v2/test-pass.md section 5.
+- The entry in `src/shared/verdicts.json` was written by hand from the report of the test. `eval:measure record` did not run.

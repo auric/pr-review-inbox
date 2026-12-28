@@ -863,7 +863,7 @@ describe("settings API", () => {
   // ---------- PROFILES_VERSION 5 (docs/plans/review-v2/spec.md section 1.2) ----------
 
   test("AC-R11: a version 4 config with unedited Security and Over-engineering profiles upgrades to two profiles; an edited one stays", async () => {
-    expect(PROFILES_VERSION).toBe(12);
+    expect(PROFILES_VERSION).toBe(13);
     const { write, load } = await oldConfig();
     write(4, [v4.general, v4.over, v4.security, v4.explain]);
     const two = await load();
@@ -1112,7 +1112,7 @@ describe("settings API", () => {
   // ---------- PROFILES_VERSION 11: Review shows low-confidence findings (user decision of 2026-12-22, review-ledger.md) ----------
 
   test("version 11: Review gets show-unsure, untouched, with other edits, and with other switches on", async () => {
-    expect([general.variants, explain.variants]).toEqual([["show-unsure"], []]);
+    expect([general.variants, explain.variants]).toEqual([["show-unsure", "test-pass"], []]);
     const { file, write } = await oldConfig();
     const none = shippedHash([]);
     const own: Profile = { ...custom, variants: ["spec-focus"] };
@@ -1122,11 +1122,11 @@ describe("settings API", () => {
       [
         10,
         { id: "general", variants: ["spec-focus", "what-else"], edited: { variants: none } },
-        { ...general, variants: ["show-unsure", "spec-focus", "what-else"] },
+        { ...general, variants: ["show-unsure", "spec-focus", "test-pass", "what-else"] },
       ],
       [10, { id: "general", variants: ["show-unsure"], edited: { variants: none } }, general],
       [6, { ...general, variants: [], note: "Mine" }, { ...general, note: "Mine" }],
-      [6, { ...general, variants: ["twice"] }, { ...general, variants: ["show-unsure", "twice"] }],
+      [6, { ...general, variants: ["twice"] }, { ...general, variants: ["show-unsure", "test-pass", "twice"] }],
     ] as const) {
       // Explain and the user's own profiles get no change.
       write(version, [old, version === 6 ? explain : { id: "explain" }, own]);
@@ -1151,6 +1151,55 @@ describe("settings API", () => {
     }
   });
 
+  // ---------- PROFILES_VERSION 13: Review runs the test pass (user decision of 2026-12-28, test-pass.md) ----------
+
+  test("version 13: Review gets test-pass, untouched and with edits; show-unsure that is off stays off", async () => {
+    // A new installation.
+    expect((await setup().get()).profiles).toEqual(SHIPPED_PROFILES);
+    const { file, write } = await oldConfig();
+    const own: Profile = { ...custom, variants: ["spec-focus"] };
+    for (const [version, shipped] of [
+      [11, ["show-unsure"]],
+      [12, ["show-unsure"]],
+    ] as const)
+      for (const [old, want] of [
+        [{ id: "general" }, general],
+        [
+          { id: "general", maxTurns: 150, prompt: "Mine.", edited: { maxTurns: shippedHash(100), prompt: shippedHash(general.prompt) } },
+          { ...general, maxTurns: 150, prompt: "Mine." },
+        ],
+        // The user turned show-unsure off at this version, alone or with another switch on.
+        [
+          { id: "general", variants: [], edited: { variants: shippedHash(shipped) } },
+          { ...general, variants: ["test-pass"] },
+        ],
+        [
+          { id: "general", variants: ["show-unsure", "twice"], note: "Mine", edited: { variants: shippedHash(shipped) } },
+          { ...general, variants: ["show-unsure", "test-pass", "twice"], note: "Mine" },
+        ],
+      ] as [unknown, Profile][]) {
+        write(version, [old, { id: "explain" }, own]);
+        const s = setup();
+        expect((await s.get()).profiles).toEqual([want, explain, own]);
+        expect((await s.put({ baseUrl: fake.url, notifications: true })).status).toBe(200);
+        s.settings.close();
+        expect(JSON.parse(readFileSync(file, "utf8")).profilesVersion).toBe(PROFILES_VERSION);
+        expect(readConfig(dir)?.profiles).toEqual([want, explain, own]);
+      }
+  });
+
+  test("version 13: test-pass turned off after the upgrade stays off after each start", async () => {
+    const { write, load } = await oldConfig();
+    write(12, [{ id: "general" }, { id: "explain" }]);
+    const s = setup();
+    const [up] = (await s.get()).profiles as [Profile];
+    expect(up.variants).toContain("test-pass");
+    const off = { ...up, variants: up.variants.filter((v) => v !== "test-pass") };
+    expect((await s.put({ baseUrl: fake.url, profiles: [off, explain] })).status).toBe(200);
+    s.settings.close();
+    for (let start = 0; start < 2; start++) expect((await load())[0]).toEqual(off);
+  });
+
   // ---------- Removed 2026-12-25: five review variants (docs/plans/review-v2/experimental-switches.md section 10) ----------
 
   test("a stored profile loses only its removed variant and keeps every other edit, after the load and after a save", async () => {
@@ -1163,9 +1212,10 @@ describe("settings API", () => {
         version === 6
           ? { ...general, variants: [gone, ...kept], note: "Mine" }
           : { id: "general", variants: [gone, ...kept], note: "Mine", edited: { variants: none, note: shippedHash(general.note) } };
-      for (const version of [6, 10, 11, 12]) {
-        // Version 11 turned show-unsure on. A stored list of a later version is the choice of the user.
-        const variants = version < 11 ? ["blind-spots", "lists2", "show-unsure", "twice"] : kept;
+      for (const version of [6, 10, 11, 12, 13]) {
+        // Version 11 turned show-unsure on, and version 13 test-pass. A stored list of a later version is the choice of the user.
+        const added = [...(version < 11 ? ["show-unsure"] : []), ...(version < 13 ? ["test-pass"] : [])];
+        const variants = [...kept, ...added].sort();
         const want = [{ ...general, variants, note: "Mine" }, explain, own] as Profile[];
         write(version, [old(version), version === 6 ? explain : { id: "explain" }, { ...own, variants: [...kept, gone] }]);
         const s = setup();

@@ -1,6 +1,6 @@
 # Test pass: a cheap extra review of changed tests
 
-Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 ended on 2026-12-27 with the verdict pass (section 5). The user decides if the variant becomes a default.
+Status: design of 2026-12-25. WP-TP1 (the hidden variant `test-pass`) and WP-TP2 (the eval) are built (2026-12-25). The first look on r7 ran on 2026-12-25 and says go on, at the edge of two of its three limits (section 5). The fair test on r10 ended on 2026-12-27 with the verdict pass (section 5). On 2026-12-28, the user made it a default: the shipped Review profile has it from PROFILES_VERSION 13. The switch "Extra pass over changed tests" turns it off. Measurements stay at profile version 10 without it.
 
 - **What it is:** one short extra run after the normal review. It reads only the changed tests and the code that they call.
 - **What it can bring:** the pilot found 5 more of 34 known test bugs, with no wrong finding. An ordinary second review found 3 more, so the proof is thin.
@@ -70,7 +70,7 @@ Return no findings when the changed tests have none of these defects.
 
 ## 4. How the findings join the review
 
-The hidden variant is `test-pass`. It runs after the finder and its salvage, and before the check. It does not see the first findings.
+The variant is `test-pass`, on by default since 2026-12-28. It runs after the finder and its salvage, and before the check. It does not see the first findings.
 
 | Case | Result |
 |---|---|

@@ -984,6 +984,9 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   const twice = page.getByRole("group", { name: /^Uses more of your .+ usage of profile 1$/ });
   await expect(twice).toContainText("Thorough review");
   await expect(twice).toContainText("Not measured.");
+  // test-pass.md: the extra pass over the changed tests is on by default. Its row shows the recorded verdict.
+  await expect(field(page, "Extra pass over changed tests", 1)).toBeChecked();
+  await expect(twice).toContainText("Proven gain. Usage 1.29 times.");
   await expect(field(page, "Thorough review", 1)).toHaveAccessibleDescription(/the own review of a Build task run once\. Not measured\./);
   // The tooltip of the switch row shows the full help on hover.
   await field(page, "Thorough review", 1).hover();
@@ -1051,14 +1054,14 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   );
   await spec.check();
   await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure", "spec-focus"]);
+  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure", "spec-focus", "test-pass"]);
   await expect(fold.locator("summary")).toContainText("Experimental (1 on)");
   await reloadSettings(page);
   await page.locator("#profile-0-experimental summary").click();
   await expect(field(page, "Spec checks", 1)).toBeChecked();
   await field(page, "Spec checks", 1).uncheck();
   await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure"]);
+  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure", "test-pass"]);
 });
 
 test("the brief lists the review profiles and names the switches that are on; Edit <profile> opens the settings at the checked profile, through the profile URL", async ({
