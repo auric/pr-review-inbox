@@ -158,7 +158,7 @@ export type GrantDeps = {
   settings: Settings;
   live: Pick<Live, "broadcast">;
   open: () => Database | null;
-  loop: Pick<TaskLoop, "running" | "dueWork" | "leftFiles" | "specWork" | "offCommits" | "checkBases">;
+  loop: Pick<TaskLoop, "running" | "dueWork" | "changedRepos" | "leftFiles" | "specWork" | "offCommits" | "checkBases">;
   prs: Pick<PrOpener, "openRows" | "opening" | "idle">;
   now?: () => number;
 };
@@ -380,10 +380,12 @@ export function createGrant(deps: GrantDeps) {
     let due: Awaited<ReturnType<typeof loop.dueWork>>;
     let files: Hold | null;
     let off: string[];
+    let changed: Set<number>;
     try {
       // AC-PRG265: dueWork compares HEAD, so it comes last. A commit or a merge by hand between these reads then shows in one of them.
       off = await loop.offCommits(db, id, partId);
       files = await leftOut(db, g);
+      changed = await loop.changedRepos(db, id, partId);
       due = await loop.dueWork(db, id, partId);
     } catch (e) {
       if (e instanceof OffBranch)
@@ -403,6 +405,8 @@ export function createGrant(deps: GrantDeps) {
       };
     // G14. After G5: a request whose commit failed has work left.
     if (g.unchanged) return { text: HOLD.unchanged };
+    // AC-PRG270: G8 for commits that cancel each other out. Such a repository gets no own review.
+    if (g.rows.some((r) => !changed.has(r.role === "main" ? 0 : r.taskRepo))) return { text: HOLD.same };
     const hold = unreviewed(db, g) ?? files;
     if (hold) return hold;
     const repos = unchecked(g);

@@ -76,6 +76,7 @@
     "tests/review/ask-followup.test.ts": 15000,
     "tests/review/diff.test.ts": 59000,
     "tests/tasks/eol.test.ts": 17000,
+    "tests/tasks/empty-review.test.ts": 60000,
     "tests/review/answered.test.ts": 14000,
     "tests/tasks/related.test.ts": 11000,
     "tests/tasks/proposals.test.ts": 14000,

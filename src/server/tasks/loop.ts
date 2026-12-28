@@ -1584,6 +1584,12 @@ export function createLoop(opts: LoopOptions) {
     return out;
   }
 
+  // spec.md AC-PRG269: false when the commits of the part leave no change in the main repository. A moved submodule pointer is a change.
+  async function mainChanged(c: Ctx): Promise<boolean> {
+    const [from, to] = (await wtGit(c.wt, ["rev-parse", `${c.base}^{tree}`, "HEAD^{tree}"])).trim().split("\n");
+    return from !== to;
+  }
+
   const nextAttempt = (c: Ctx, kind: string, item: string) =>
     (c.db.query(Q.attempt).get({ part: c.part.id, kind, item }) as { n: number }).n;
   // spec.md section 6.20.3: a part of a task with sub-tasks gets the files of its own sub-task keys only.
@@ -2455,7 +2461,7 @@ export function createLoop(opts: LoopOptions) {
     const main = runs.length
       ? null
       : (c.db.query(Q.reviewAt).get({ part, key: `${ownReviewKey(c.id, part, null, head)}%` }) as { run: number } | null);
-    if (main ? mustFix(pointsOf(c, main.run)).length > 0 : !runs.length && due(null, head)) return true;
+    if (main ? mustFix(pointsOf(c, main.run)).length > 0 : !runs.length && due(null, head) && (await mainChanged(c))) return true;
     return (await changedSubs(c)).some((s) => {
       const row = `task:${c.id}:part:${part}:review:${s.tree.row.id}:`;
       return c.db.query(Q.subReviewed).get({ part, after, row: `${row}%`, at: `${row}${s.head}:%` }) === null && due(s.tree.row.id, s.head);
@@ -3376,8 +3382,9 @@ export function createLoop(opts: LoopOptions) {
 
   // The own review run (kind review, task set, pr NULL) on a snapshot of the part head. sub: a changed submodule instead of the main
   // repository; its run reads that repository's base..head (spec.md section 6.16.5, Snapshots). critic: the critic run of
-  // part-session.md section 2.7. A failed or cut critic gives a note and no point.
-  async function reviewRun(c: Ctx, sub?: ChangedSub, critic = false): Promise<{ step: number; points: Point[] }> {
+  // part-session.md section 2.7. A failed or cut critic gives a note and no point. step null: the main repository has no change, so no
+  // run started.
+  async function reviewRun(c: Ctx, sub?: ChangedSub, critic = false): Promise<{ step: number | null; points: Point[] }> {
     const item = critic ? "critic" : "review";
     let waiting: number | null = null;
     for (;;) {
@@ -3394,6 +3401,7 @@ export function createLoop(opts: LoopOptions) {
       if (done) return { step: done.id, points: pointsOf(c, done.run) };
       const given = critic ? null : reviewGivenUp(c.db, c.part.id, prefix);
       if (given !== null) return { step: given, points: [] };
+      if (!sub && !critic && !(await mainChanged(c))) return { step: null, points: [] };
       const attempt = nextAttempt(c, "review", item);
       // pushback.md section 6.23.6 (AC-B111): the accepted push-backs of the part, so the own review does not raise them again.
       const history = critic
@@ -3524,9 +3532,11 @@ export function createLoop(opts: LoopOptions) {
   async function reviewRound(c: Ctx): Promise<boolean> {
     const rv = await reviewRun(c);
     const must = mustFix(rv.points);
+    let { step: from } = rv;
     // spec.md section 6.16.5: the own review runs once per changed repository. A submodule point names its path from the main root.
     for (const s of await changedSubs(c)) {
       const sr = await reviewRun(c, s);
+      from ??= sr.step;
       for (const x of mustFix(sr.points)) must.push({ ...x, payload: { ...x.payload, path: `${s.tree.full}/${x.payload.path}` } });
     }
     if (!must.length) {
@@ -3539,7 +3549,7 @@ export function createLoop(opts: LoopOptions) {
       const n = must.length;
       block(c, {
         kind: "blocker",
-        step: rv.step,
+        step: from,
         text: `Needs you: Claude's review of part ${c.part.ord} still finds ${n} ${n === 1 ? "point" : "points"} to fix after ${REVIEW_FIX_TRIES} fixes.`,
       });
     }
@@ -4117,7 +4127,8 @@ export function createLoop(opts: LoopOptions) {
       critic:
         c.part.state === "implementing" &&
         c.db.query(Q.buildCommit).get({ part: c.part.id }) !== null &&
-        c.db.query(Q.criticRan).get({ part: c.part.id }) === null,
+        c.db.query(Q.criticRan).get({ part: c.part.id }) === null &&
+        (await mainChanged(c)),
       review: await reviewDue(c),
     };
   }
@@ -7725,6 +7736,12 @@ export function createLoop(opts: LoopOptions) {
       const facts = await factsOf(await context(db, t, part, "build", true));
       if (!phaseMachine.resolveState({ value: "idle", context: facts }).can({ type: "GO" })) return null;
       return facts.setup ? "setup" : facts.review && !facts.checks ? "review" : "checks";
+    },
+
+    // spec.md AC-PRG270: the changed repositories of a part by task_repo ID, 0 for the main repository. It only reads, as dueWork.
+    async changedRepos(db: Database, id: number, partId: number): Promise<Set<number>> {
+      const c = await context(db, taskRow(db, id) as TaskRow, parts(db, id).find((p) => p.id === partId) as PartRow, "build", true);
+      return new Set([...((await mainChanged(c)) ? [0] : []), ...(await changedSubs(c)).map((s) => s.tree.row.id)]);
     },
 
     // spec.md section 6.38, AC-PRG33: fresh: the new files that the last checks saw and that HEAD does not hold, also when they are gone

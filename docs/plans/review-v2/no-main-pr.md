@@ -22,7 +22,7 @@ State: PROJ/lib has PR #8, the main row is `failed`, the part is `self_reviewed`
 | Claude fixes comments | **Dead end.** The task answers 409 "This part has no PR of the app." The PR page sends the user to the Task view. | loop.ts:6765, review/jobs.ts:3706, fix-routes.ts:641 |
 | Tell Claude | Works. | tasks.ts:2104 |
 | Push new library commits | **No button.** `open-failed` hides `push`. | task-status.ts:186, :194 |
-| Own review | Covers the library, one run per changed repository. It also reviews the empty main diff. | loop.ts:3437-3444 |
+| Own review | Covers the library, one run per changed repository. It also reviewed the empty main diff until AC-PRG269. | loop.ts:3437-3444 |
 | Library PR merges | Only its row changes. The part and the task never move, because the event query joins on `p.pr`. | gates.ts:31 |
 | Close | Works: stop, then close. The task ends "Closed", not "Done". The Task view loses its comments, which go to the PR page. | tasks.ts:4130, task-pr.ts:40 |
 | Later part | Waits forever. Only "Skip this part" frees it, and that marks shipped work as dropped. | schedule.ts, loop.ts:6033 |
