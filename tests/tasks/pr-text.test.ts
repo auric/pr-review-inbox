@@ -179,9 +179,9 @@ const until = async (f: () => Promise<boolean>, ms = 120_000) => {
 };
 
 // A medium task whose one part is built and self-reviewed. describe: the fields of the describe runs, in order. autoOpen: the tick "Open
-// the PRs when they are ready" of the approval (spec.md section 6.38), so the app can open the PR before this resolves. prGrant: false is
+// the PRs when they are ready" of the approval (spec.md section 6.38), so the app can open the PR before this resolves. prGrant: absent is
 // the app as it ships (tasks.ts PR_GRANT).
-async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean, prGrant = true) {
+async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean, prGrant?: boolean) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-prtext-")));
   dirs.push(root);
   const r = await taskRemote(root);
@@ -209,7 +209,7 @@ async function built(describe: Partial<FakeScenario>[], autoOpen?: boolean, prGr
     runnerCommand: runner.command,
     repoRemote: async () => ({ url: r.remote, config: [] }),
     listTools: stubListTools,
-    ...(prGrant && { prGrant }),
+    prGrant,
   });
   const db = review.open() as Database;
   const sync = createSyncEngine({ settings, live });
@@ -396,7 +396,7 @@ describe("the PR grant of the approval (spec.md section 6.38)", () => {
   const opened = (s: Awaited<ReturnType<typeof built>>) => until(async () => (await s.get()).parts[0]?.state === "pr_open");
 
   test(
-    "AC-PRG1, AC-PRG13, AC-PRG29: the app opens the PR with Claude's text as the dialog does; the next task starts with the last choice",
+    "AC-PRG1, AC-PRG13, AC-PRG29: the app opens the PR with Claude's text as the dialog does; the next task gets no first value",
     async () => {
       const s = await built([{ taskDescribe: WRITTEN }], true);
       await opened(s);
@@ -415,10 +415,7 @@ describe("the PR grant of the approval (spec.md section 6.38)", () => {
       expect(s.writes.writes[0]?.body).toEqual(hand.writes.writes[0]?.body);
       expect(s.writes.writes[0]?.body).toMatchObject({ title: `${KEY}: Add the feature flag` });
 
-      for (const [x, on] of [
-        [s, true],
-        [hand, false],
-      ] as const) {
+      for (const x of [s, hand]) {
         const { id } = x.db
           .query(
             `INSERT INTO task (project, repo, key, title, state, size, size_by, target_branch, base_commit, spec_dir, docs_json, estimate_json,
@@ -427,7 +424,7 @@ describe("the PR grant of the approval (spec.md section 6.38)", () => {
           )
           .get({ id: x.task }) as { id: number };
         const t = (await x.json<TaskDto>(`/api/tasks/${id}`)).body;
-        expect(t.plan?.grant).toEqual({ on, reviewers: [{ project: "PROJ", repo: "repo", logins: [] }] });
+        expect(t.plan?.grant).toEqual({ reviewers: [{ project: "PROJ", repo: "repo", logins: [] }] });
       }
     },
     SLOW,

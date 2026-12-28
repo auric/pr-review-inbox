@@ -39,7 +39,8 @@ function firstForm(t: TaskDto): PlanForm {
     allowDrafts: plan?.allow.map(toAllowDraft) ?? [],
     // spec-pr-path.md section 2: the stored pick, else the self review.
     review: t.settings.planReview ?? "self",
-    autoOpen: plan?.grant?.on ?? false,
+    // AC-PRG1: a consent never starts ticked.
+    autoOpen: false,
   };
 }
 
@@ -64,8 +65,7 @@ export const dropPlanForm = (task: number) => void kept.delete(task);
 export function loadPlanForm(t: TaskDto): PlanForm {
   const first = firstForm(t);
   const k = kept.get(t.id);
-  // The last choice in the repository never ticks autoOpen again after the user cleared it for this task.
-  if (!k || k.run !== planRun(t)) return { ...first, autoOpen: first.autoOpen && k?.form.autoOpen !== false };
+  if (!k || k.run !== planRun(t)) return first;
   const offer = offerOf(t);
   // A changed list starts again without its unticked entries: what the user took out never comes back ticked by itself.
   const noCommands = new Set(k.form.drafts.filter((d) => !k.form.picked.has(d.id)).map((d) => d.line));

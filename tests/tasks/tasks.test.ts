@@ -921,8 +921,8 @@ describe("answers (spec.md sections 6.2 and 6.11, AC-B2 and AC-B3)", () => {
         check: null,
         allow: [],
         shellWarning: true,
-        // spec.md AC-PRG65: PR_GRANT is off, so the page shows no tick.
-        grant: null,
+        // spec.md AC-PRG1: no first value, because the tick is off each time.
+        grant: { reviewers: [{ project: "PROJ", repo: "repo", logins: [] }] },
       });
       expect(t.strip.current).toBe(1);
       // The base commit stays in the cache for later reads.

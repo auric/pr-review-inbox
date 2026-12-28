@@ -793,9 +793,6 @@ const Q = {
   steps: `SELECT id, part, ord, kind, run, state, attempt, item, detail_json, started_at, ended_at FROM task_step WHERE task = $id
     ORDER BY id DESC LIMIT 50`,
   busy: "SELECT 1 FROM task_step WHERE task = $id AND state IN ('waiting', 'running')",
-  // spec.md section 6.38, AC-PRG1: the last choice of the PR grant in the repository.
-  lastGrant: `SELECT json_extract(settings_json, '$.autoOpen') AS "on" FROM task WHERE project = $project AND repo = $repo AND id <> $id
-    AND json_extract(settings_json, '$.autoOpen') IS NOT NULL ORDER BY id DESC LIMIT 1`,
   session: `SELECT 1 FROM task_step WHERE part = $part AND state = 'running' AND run IS NOT NULL
     AND kind IN ('implement', 'fix', 'instruct')`,
   stepInsert: `INSERT INTO task_step (task, kind, run, state, ord, item, started_at)
@@ -1515,9 +1512,9 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
   });
 }
 
-// spec.md AC-PRG65: the switch of the PR grant. False: each attack test of the grant found a way past its guards. The app then opens no PR
-// without a click, and a stored grant does nothing.
-export const PR_GRANT = false;
+// spec.md AC-PRG65: the switch of the PR grant. True only offers the tick: a task without it opens no PR by itself. False: the app opens no
+// PR without a click, and a stored grant does nothing.
+export const PR_GRANT = true;
 const NO_GRANT = "This version of the app does not open PRs by itself. Reload the page, then approve the plan again.";
 const grantSwitch = new WeakMap<Database, boolean>();
 // ReviewJobsOptions.prGrant. Only the tests set it.
@@ -1735,7 +1732,6 @@ function planDto(db: Database, t: TaskRow, docs: Docs): TaskPlanDto {
     shellWarning: repo.shellWarnedAt === null,
     grant: grantOn(db)
       ? {
-          on: (db.query(Q.lastGrant).get({ id: t.id, project: t.project, repo: t.repo }) as { on: number } | null)?.on === 1,
           reviewers: editRows(taskRepos(db, t)).map((r) => {
             const { project, repo } = r as { project: string; repo: string };
             return { project, repo, logins: defaultReviewers(db, t, project, repo) };

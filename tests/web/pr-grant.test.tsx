@@ -415,34 +415,37 @@ test("AC-PRG122: the app opened the PRs by itself: one line under the status wit
 });
 
 describe("the tick of the plan page", () => {
-  const draft = (on: boolean, o: { id?: number; run?: number; reviewers?: { project: string; repo: string; logins: string[] }[] } = {}) =>
+  const draft = (o: { id?: number; run?: number; reviewers?: { project: string; repo: string; logins: string[] }[] } = {}) =>
     task({
       id: o.id ?? 901,
       state: "spec_draft",
       steps: [step({ id: o.run ?? 5, kind: "spec" })],
-      plan: { ...PLAN, grant: { on, reviewers: o.reviewers ?? [] } },
+      plan: { ...PLAN, grant: { reviewers: o.reviewers ?? [] } },
     });
   afterEach(() => dropPlanForm(901));
-  test("it is off the first time, starts with the last choice, and names the risk and the reviewers", () => {
+  test("AC-PRG1: it is off each time, and names the risk and the reviewers", () => {
     const box = (h: string) => /<input id="plan-grant"[^>]*>/.exec(h)?.[0] ?? "none";
     const reviewers = [
       { project: "PROJ", repo: "app", logins: ["anna", "bob"] },
       { project: "PROJ", repo: "lib", logins: [] },
     ];
-    const h = page(draft(false, { reviewers }));
+    const h = page(draft({ reviewers }));
+    expect(box(h)).toContain("checkbox");
     expect(box(h)).not.toContain("checked");
-    expect(box(page(draft(true)))).toContain("checked");
     for (const text of [
       "Open the PRs when they are ready",
+      "without another click",
+      "The title and the text come from Claude.",
       "A PR can go out with a text that you did not read.",
       "Reviewers in PROJ/app: anna, bob. No reviewers in PROJ/lib.",
       "Sometimes a PR still waits for your click. The task then says why.",
+      "on the task page turns the tick off.",
     ])
       expect(h).toContain(text);
   });
 
   test("AC-PRG125: with a spec PR, the tick says that it has no checks and no own review", () => {
-    const t = { ...draft(true), size: "medium" as const };
+    const t = { ...draft(), size: "medium" as const };
     const text = "The spec PR opens first, without checks and without an own review.";
     keepPlanForm(t, { ...loadPlanForm(t), review: "spec-pr" });
     expect(page(t)).toContain(text);
@@ -453,7 +456,7 @@ describe("the tick of the plan page", () => {
   });
 
   test("AC-PRG65: without a grant from the server, the page has no tick and sends none", () => {
-    const off = { ...draft(true), plan: PLAN };
+    const off = { ...draft(), plan: PLAN };
     expect(PLAN.grant).toBeNull();
     expect(page(off)).toContain('aria-label="Plan approval"');
     for (const x of ["plan-grant", "Open the PRs when they are ready"]) expect(page(off)).not.toContain(x);
@@ -463,14 +466,11 @@ describe("the tick of the plan page", () => {
     expect(loadPlanForm(off).autoOpen).toBe(false);
   });
 
-  test("a new plan never ticks it again after the user cleared it, and never keeps a tick of an older plan", () => {
-    const set = (t: TaskDto, autoOpen: boolean) => keepPlanForm(t, { ...loadPlanForm(t), autoOpen });
-    set(draft(true), false);
-    expect(loadPlanForm(draft(true)).autoOpen).toBe(false);
-    expect(loadPlanForm(draft(true, { run: 6 })).autoOpen).toBe(false);
-    set(draft(false), true);
-    expect(loadPlanForm(draft(false)).autoOpen).toBe(true);
-    expect(loadPlanForm(draft(false, { run: 6 })).autoOpen).toBe(false);
+  test("a tick stays for its plan only: a new plan starts without it", () => {
+    expect(loadPlanForm(draft()).autoOpen).toBe(false);
+    keepPlanForm(draft(), { ...loadPlanForm(draft()), autoOpen: true });
+    expect(loadPlanForm(draft()).autoOpen).toBe(true);
+    expect(loadPlanForm(draft({ run: 6 })).autoOpen).toBe(false);
   });
 });
 

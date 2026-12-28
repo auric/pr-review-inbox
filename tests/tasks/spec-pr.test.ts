@@ -23,7 +23,7 @@ import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { specParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
-import { advancePart, rowDto, SPEC_CI, setPrGrant, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, grantOn, rowDto, SPEC_CI, setPrGrant, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, gitSync, openWorktree } from "../../src/server/tasks/worktree";
 import { branchName, LEFT_CHANGES } from "../../src/shared/task";
 import { shownView } from "../../src/web/tasks/model";
@@ -269,6 +269,46 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
     },
     SLOW,
   );
+
+  // The page sends autoOpen false. A task from before the switch was approved while the grant was off, so it stores no choice.
+  for (const [name, old] of [
+    ["AC-PRG2: a plan approved without the tick", false],
+    ["AC-PRG2: a task approved before the switch was on", true],
+  ] as const)
+    test(
+      `${name} never pushes and never opens a PR by itself: ready part, base check, restart, and later part`,
+      async () => {
+        const s = await planned({ size: "large", ...(old && { prGrant: false }) });
+        expect((await s.approve({ size: "large", review: "spec-pr", ...(!old && { autoOpen: false }) })).status).toBe(200);
+        // Only the clicks of this test: the PR writes, the branches on the server, and no text run that the grant would start.
+        const quiet = async (prs: number, branches: string[]) => {
+          await s.settle();
+          expect((await s.post("/base-check", {})).status).toBe(200);
+          await Bun.sleep(1500);
+          const t = await s.settle();
+          expect(s.w.writes.filter((w) => w.method === "POST")).toHaveLength(prs);
+          expect((await s.remote(["for-each-ref", "--format=%(refname:short)", "refs/heads"])).split("\n").sort()).toEqual(branches);
+          expect(s.now().query("SELECT id FROM review_run WHERE kind = 'describe'").all()).toEqual([]);
+          expect(t.progress.waits.map((w) => [w.kind, w.auto])).toEqual([["open-pr", undefined]]);
+          return t;
+        };
+        const before = (await s.remote(["for-each-ref", "--format=%(refname:short)", "refs/heads"])).split("\n");
+        expect(partOf(await quiet(0, before), 0).state).toBe("self_reviewed");
+        await s.restart();
+        expect(grantOn(s.now())).toBe(true);
+        const t = await quiet(0, before);
+        expect([t.settings.autoOpen, partOf(t, 0).state]).toEqual([old ? undefined : false, "self_reviewed"]);
+
+        // The click opens the spec PR. The next part gets no PR of its own accord, also after one more restart.
+        expect((await s.post(`/parts/${partOf(t, 0).id}/pr`, { reviewers: [] })).status).toBe(200);
+        expect((await s.post(`/parts/${partOf(t, 1).id}/start`, { override: true })).status).toBe(202);
+        const after = [...before, SPEC_BRANCH].sort();
+        expect(partOf(await quiet(1, after), 1).state).toBe("self_reviewed");
+        await s.restart();
+        expect(partOf(await quiet(1, after), 1).state).toBe("self_reviewed");
+      },
+      SLOW,
+    );
 
   test(
     "AC-PRG257: the hold of a spec part whose folder is not on its branch names no checks, because the server refuses that click (AC-PRG258)",

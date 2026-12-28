@@ -1,6 +1,6 @@
 # Open the finished PRs by one tick (TB-9)
 
-Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. The grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts) until a further attack test finds nothing. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. An attack test then found one more hole in G16 and three older faults, so AC-PRG59 to AC-PRG64 follow. AC-PRG65 and AC-PRG66 describe the switch. AC-PRG67 is the rule of the pointer click for files that are not committed. A sixth attack test found two holes: a push of a colleague between the push and the create, and grants from before the switch. AC-PRG68, AC-PRG69, and migration 078 close them. A seventh attack test found that a granted PR could show commits of other people, and that the app wrote into a PR of somebody else. It also found six faults of the normal click and of the page. AC-PRG74 to AC-PRG81 close them. The criteria are AC-PRG1 to AC-PRG81 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
+Status: designed and approved on 2026-12-24. G0 (wording), G1 (same commit), G2 (server), and G3 (web) are built. The grant is on since 2026-12-28 (`PR_GRANT` in src/server/tasks/tasks.ts, user decision). The condition of the user: without the tick, nothing opens by itself. So the tick is off each time. Gate UPG (smoke-task.md part PG) is open. The user took the recommendation of each choice at the end: the text may go out unread, a PR waits for a decision that Claude made during the build, and the app invites the reviewers of the newest PR of the repository. Package G1 is also a fix for manual clicks. Two later decisions of the same day add guard G10 (no checks) and the head check after the line end repair. An independent review of G2 then added the guards G11 to G13 and the check before each push. A third review added guard G15 and the pointer check of section 3 "Pointers", which also covers your own click. A fourth review added guard G16 (commits that the app did not make) and AC-PRG50 to AC-PRG58. An attack test then found one more hole in G16 and three older faults, so AC-PRG59 to AC-PRG64 follow. AC-PRG65 and AC-PRG66 describe the switch. AC-PRG67 is the rule of the pointer click for files that are not committed. A sixth attack test found two holes: a push of a colleague between the push and the create, and grants from before the switch. AC-PRG68, AC-PRG69, and migration 078 close them. A seventh attack test found that a granted PR could show commits of other people, and that the app wrote into a PR of somebody else. It also found six faults of the normal click and of the page. AC-PRG74 to AC-PRG81 close them. The criteria are AC-PRG1 to AC-PRG81 in spec.md section 6.38. Sections 1 and 2 describe the documents before G0.
 
 **Answer:** TB-9 can be built now, without TB-6 to TB-8W. You approved the exception on 2026-11-19, but BRIEF and CLAUDE.md still forbid it. One conflict was never put to you: the PR text would go out unread. Size: two small and two medium packages.
 
@@ -40,17 +40,18 @@ Two points of the old row are out of date:
 
 ## 3. Design
 
-**Switch** (`PR_GRANT`, 2026-12-25)
+**Switch** (`PR_GRANT`, 2026-12-25, on since 2026-12-28)
+- On: the plan screen shows the tick. A task without the tick is the same as before the switch.
 - Off: the approval page shows no tick, because `TaskPlanDto.grant` is null. The approval refuses `autoOpen: true` and stores none.
 - Off: `hasGrant` is false for a stored grant too. So the guards of grant.ts, the notices, and "Opening the PR" of the lists treat the task as a task without a grant.
 - The page has no switch of its own. `TaskDto.settings.autoOpen` is absent, so the Task view shows no grant line.
-- The tests turn it on with `ReviewJobsOptions.prGrant` or `setPrGrant`.
-- A grant from before the switch does not count: migration 078 took `autoOpen` out of every task. No grant can be stored while the switch is off, so none comes back.
+- The tests set it with `ReviewJobsOptions.prGrant` or `setPrGrant`.
+- A grant from before the switch does not count: migration 078 took `autoOpen` out of every task. No grant could be stored while the switch was off, so none came back on 2026-12-28.
 
 **Storage**
 - Use `autoOpen` in the task settings. It exists and nothing reads it (`src/shared/task.ts:872`), so no migration is needed.
 - The approval always writes true or false.
-- The preselected tick is the value of the newest other task of the repository that has one. This is D1's "last pick".
+- The tick is off at each plan approval. The user dropped D1's "last pick" on 2026-12-28, because a box that starts ticked is no consent. No code reads the value of another task.
 
 **Trigger**
 - A new `grant.ts` checks a task at each "changed" broadcast and at the first database open. It stores no state.
@@ -252,7 +253,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 
 **What G2 gives to G3**
 - `POST /api/tasks/:id/plan` takes `autoOpen`. Absent means off. "Add to plan" keeps the grant, and only `false` ends it there.
-- `TaskPlanDto.grant`: `on` is the first value of the tick, and `reviewers` holds the logins per repository.
+- `TaskPlanDto.grant`: null while the switch is off. `reviewers` holds the logins per repository.
 - `TaskDto.settings.autoOpen`: the grant is on.
 - `TaskPartDto.grantHold`: the ready sentences that say why the app waits for the click (section 3). Absent: show nothing.
 - `TaskPartDto.grantProblems`: the titles of the blocker and major points that the check step could not settle. With open questions too, `grantHold` names the problem, and both lists are there.
@@ -316,7 +317,9 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | A hand pointer in the parent, then Update: it stops, and the pointer stays | Remove `pointerBack` from `driveUpdate` |
 | An app end after the commit of a plan change: one commit and no hold. A hand commit with the same file is not the commit of the app | Remove the second proof of `committedChange`, then its message check |
 | A pointer click with files that are not committed: they stay, and only a staged file, a changed submodule file, or a collision stops it | Clean the submodule, then leave each refusal out |
-| The switch is off: no tick, 400 for a tick, and a stored grant opens nothing | Turn `PR_GRANT` on |
+| The switch is off: no tick, 400 for a tick, and a stored grant opens nothing | Ignore the switch in `grantOn` |
+| The switch is on, and the plan has no tick or is older than the switch: no push and no PR, also after a restart, a base check, and a later part | Ignore the missing tick at the approval, then count an absent `autoOpen` as a grant |
+| The tick is off each time | Bring the remembered choice back |
 | A push of a colleague before a create: no PR of it, then your click opens it | Remove `notAtPushed` |
 | A push of a colleague during a create, with the grant and with your click: one line, and the PR stays | Remove `otherHead` |
 | An app end after the server took a push: "Push not confirmed" | Read no cut step |
@@ -345,7 +348,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 
 ## 6. Texts for G3
 
-G3 put these texts into the files together with the code. "Old" is the sentence before G3. "New" replaced it. The files have the old sentences again while the grant is switched off. Put the new ones back with the switch. The pictures of the plan screen then need the tick again. `git show 6553045c:docs/guide/tasks.md` shows the small sentences that point to the new section.
+G3 put these texts into the files together with the code. "Old" is the sentence before G3. "New" replaced it. The files have the new sentences since the switch went on (2026-12-28). The section of tasks.md there is newer than the text below: it also names files without a commit and the work that the app does not notice. `git show 6553045c:docs/guide/tasks.md` shows the small sentences that point to the new section.
 
 **SECURITY.md, line 28**
 - Old: "PR Review Inbox pushes only on your click."
@@ -376,7 +379,7 @@ G3 put these texts into the files together with the code. "Old" is the sentence 
 ```markdown
 ### Let the app open the pull requests
 
-Tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests without a click. The tick is off the first time. Later it starts with your last choice in the repository.
+Tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests without a click. The tick is off each time.
 
 - The app waits until your commands pass and its own review of the last commit is clean. The pull request of a plan has no such checks.
 - The pull request gets the title and the description that Claude wrote, or the plan text when Claude could not write them. **It can go out with a text that you did not read.**
@@ -434,10 +437,10 @@ The tick covers only the first push and the first pull requests of each part. Ne
 - New: "Nothing goes to Bitbucket before "Push and open PR" or "Push and open 2 PRs", unless you ticked "Open the PRs when they are ready" at the plan approval. The app then opens the first pull requests of each part by itself, once. You may not have read their text. "Stop opening PRs by itself" ends this."
 
 **CHANGELOG.md, "Unreleased"**
-- New: "Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. Sometimes a pull request still waits for your click, and the task then says why. "Stop opening PRs by itself" ends it."
+- New: "Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The tick is off each time. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. The text can go out unread. Sometimes a pull request still waits for your click, and the task then says why. "Stop opening PRs by itself" ends it."
 
 **Texts in the app**
-- Beside the tick, with the reviewers: "Sometimes a PR still waits for your click. The task then says why."
+- Beside the tick, with the reviewers: "Sometimes a PR still waits for your click. The task then says why. The button "Stop opening PRs by itself" on the task page turns the tick off."
 - Task view and part row, while a part waits: the sentence of `grantHold` (section 3), without other words before it. This includes the line end repair and the Stop.
 - Task view and part row, after another refused opening: "The app could not open this PR: <error of the row>"
 - The form "Add a repository" keeps "Nothing goes to the server until you push." It stays true, because G10 keeps such a part for the click.

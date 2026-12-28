@@ -2807,10 +2807,10 @@ export type TaskPlanDto = {
   // plan with the IDs "new-1" and up. warning: the text for an interpreter pattern. shellWarning: picks need the first-use warning.
   allow: { id: string; pattern: string; reason: string; saved: boolean; warning: string | null }[];
   shellWarning: boolean;
-  // spec.md section 6.38, the tick "Open the PRs when they are ready". on: its first value, the choice of the newest other task of the
-  // repository. reviewers: whom the app invites now, for each repository that the task can change. The opening reads them again.
+  // spec.md section 6.38, the tick "Open the PRs when they are ready". It has no first value here, because it is off each time.
+  // reviewers: whom the app invites now, for each repository that the task can change. The opening reads them again.
   // null: the grant is switched off (tasks.ts PR_GRANT), so the page shows no tick.
-  grant: { on: boolean; reviewers: { project: string; repo: string; logins: string[] }[] } | null;
+  grant: { reviewers: { project: string; repo: string; logins: string[] }[] } | null;
 };
 
 // spec.md section 6.21: the commands that Claude may run in the repository of the task. warned: the first-use warning was accepted.

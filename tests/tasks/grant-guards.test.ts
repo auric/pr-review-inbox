@@ -13,7 +13,7 @@ import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { NO_POINTS } from "../../src/server/tasks/loop";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { EOL_AFTER_CHECKS, STOPPED_OPENING } from "../../src/server/tasks/pr";
-import { createTaskService, grantHoldOf, PR_GRANT, setGrantHold, setPrGrant, taskDto } from "../../src/server/tasks/tasks";
+import { createTaskService, grantHoldOf, setGrantHold, setPrGrant, taskDto } from "../../src/server/tasks/tasks";
 import { key } from "../support/fake-bitbucket";
 import {
   addedTask,
@@ -461,7 +461,6 @@ describe("the PR grant (spec.md section 6.38)", () => {
   test(
     "AC-PRG66: while the switch is off, a stored grant opens nothing, also after a restart, and the part waits for the click",
     async () => {
-      expect(PR_GRANT).toBe(false);
       const s = await reviewed(await multiTask({ forge: true }));
       const w = wire(s);
       setPrGrant(s.db, false);

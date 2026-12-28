@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The PR grant in the browser (docs/plans/review-v2/spec.md section 6.38, pr-grant.md). The tick at the plan approval opens the PR without
-// a click. A commit of another person on the branch hands the PR back to the user. The stop works while the app writes the PR text. Runs against serve.ts only:
+// a click, and without the tick the PR waits for the click. A commit of another person on the branch hands the PR back to the user. The stop works while the app writes the PR text. Runs against serve.ts only:
 // the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote. tests/tasks/grant-*.test.ts cover the server.
 import { execFileSync } from "node:child_process";
 import { test as base, expect, type Page } from "@playwright/test";
@@ -138,16 +138,31 @@ async function toPlan(page: Page, scenario: ClaudeScenario): Promise<void> {
   await taskPrefix(page);
 }
 
-// The tick is off the first time. The plan request carries it.
-async function approve(page: Page): Promise<void> {
+// The tick is off each time. The plan request carries it.
+async function approve(page: Page, on = true): Promise<void> {
   await expect(tick(page)).not.toBeChecked();
   await expect(page.locator("[data-plan-grant]")).toContainText("A PR can go out with a text that you did not read.");
-  await tick(page).check();
+  if (on) await tick(page).check();
   const sent = page.waitForRequest((r) => r.method() === "POST" && /\/api\/tasks\/\d+\/plan$/.test(r.url()));
   await primary(page).click();
   await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ autoOpen: true });
+  expect((await sent).postDataJSON()).toMatchObject({ autoOpen: on });
 }
+
+test("without the tick, no PR opens and the button waits for the click", async ({ page }) => {
+  test.setTimeout(420_000);
+  await toPlan(page, claude());
+  const branch = ((await page.locator("#task-branch").textContent()) ?? "").trim();
+  await approve(page, false);
+  await expect(primary(page)).toHaveText("Push and open the PR…", { timeout: 240_000 });
+  await expect(page.locator("[data-task-grant]")).toHaveCount(0);
+  // A later look of the app opens nothing either.
+  await page.waitForTimeout(5000);
+  await page.reload();
+  await expect(primary(page)).toHaveText("Push and open the PR…");
+  const remote = await taskRemote();
+  expect([remote.creates, remote.updates[branch]]).toEqual([[], undefined]);
+});
 
 test("the tick opens the PR without a click", async ({ page }) => {
   test.setTimeout(420_000);

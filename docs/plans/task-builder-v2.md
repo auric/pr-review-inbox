@@ -436,7 +436,7 @@ No state is final. The task's FINISHED guard reads the states.
 
 | ID | Question | Recommended |
 |---|---|---|
-| D1 | PR grant at the approval | Yes, as a tick. Off the first time, then the last pick per repository |
+| D1 | PR grant at the approval | Yes, as a tick. Off each time (user decision of 2026-12-28, before: the last pick per repository) |
 | D2 | Spec PR choice for medium too (reverses SA D1) | Yes |
 | D3 | Jenkins rebuild POST | Yes, after CI7 to CI9, CI13, CI14, CI15 and a token with Job/Build |
 | D4 | App-verified remote checks with the real HOME | Yes, wave 4 |
@@ -486,7 +486,7 @@ One implementer at a time. The packages share loop.ts, tasks.ts, and shared/task
 | Gate U2 | user | docs/smoke-task.md part V2 | asks by cause; reuse of an earlier answer | all pass | TB-7W | none |
 | TB-8 Spec part | implementer-xhigh | tasks.ts (spec part at the approval); pr.ts (plan commit, push, PR on the click); loop.ts (plan-edit run from comments); schedule.ts (after the spec part) | tests/tasks/spec-part.test.ts (one push and one PR on the click; code parts wait; Start now; comment edit run touches only specs/; merge moves the stack); control mutation: count NEEDS_WORK as approval | AC-TB20, AC-TB21. Replaced by SP-1 and SP-2 (section 8 note) | Gate U2 | WP-B6 |
 | TB-8W Spec part web | implementer | PlanTab review choice for medium and large; spec part row; e2e | e2e spec PR flow | AC-TB22. Replaced by SP-3 (section 8 note) | TB-8 | WP-B7 |
-| TB-9 PR grant (D1) | G0, G1, G3: implementer; G2: implementer-high | packages G0 to G3 of docs/plans/review-v2/pr-grant.md section 5 (a new grant.ts opens the PRs, not loop.ts) | the test table of pr-grant.md section 5, with one control mutation per row | AC-PRG1 to AC-PRG67 of spec.md section 6.38 (they replace AC-TB23) | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none; G0 to G3 built. The grant is switched off (`PR_GRANT` in src/server/tasks/tasks.ts) until a further attack test finds nothing. |
+| TB-9 PR grant (D1) | G0, G1, G3: implementer; G2: implementer-high | packages G0 to G3 of docs/plans/review-v2/pr-grant.md section 5 (a new grant.ts opens the PRs, not loop.ts) | the test table of pr-grant.md section 5, with one control mutation per row | AC-PRG1 to AC-PRG67 of spec.md section 6.38 (they replace AC-TB23) | nothing (SP-1 to SP-3 replaced TB-8W and are built) | none; G0 to G3 built. The grant is on since 2026-12-28 (user decision), and the tick is off each time. |
 | PS7a-A, PS7a-B | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B400 to AC-B405 | nothing | kept; built 2026-12-11 |
 | PS7b-0, P, A, B, C | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B406 to AC-B416 | PS7a-B | kept |
 | TB-10 Rebuild (D3) | implementer-xhigh | src/server/ci/jenkins.ts (rebuild POST, crumb); loop.ts (infra cause inside the budget); scripts/gate/ci.ts (CI15); BRIEF and CLAUDE.md wording | tests/ci with the fake Jenkins: same parameters, one POST per click, budget cap, no other origin | AC-TB24 | PS7b-C and gates | Layer B (redesigned) |

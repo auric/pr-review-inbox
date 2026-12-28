@@ -211,7 +211,7 @@ test(
     // The approval refuses a start for a part of the approved plan with 409, and nothing changes.
     const approve = (parts: unknown[]) =>
       h.json<TaskDto & ApiError>(`/api/tasks/${h.id}/plan`, {
-        body: { version: t.version, size: "small", commands: [], subtasks: { parts, track: [], maxOpen: 3 } },
+        body: { version: t.version, size: "small", commands: [], autoOpen: true, subtasks: { parts, track: [], maxOpen: 3 } },
       });
     const refused = await approve([{ n: 2, start: "stack", after: "4" }]);
     expect([refused.status, refused.body.error]).toEqual([409, "ABC-13 stays as it is. The changed plan only adds new sub-tasks."]);
@@ -230,7 +230,8 @@ test(
     await ref("-d", "refs/heads/feature");
 
     const ok = await approve([]);
-    expect(ok.status).toBe(200);
+    // spec.md section 6.38: no approval of Add to plan turns the PR grant on.
+    expect([ok.status, ok.body.settings.autoOpen]).toEqual([200, false]);
     expect(h.writes()).toBe(writes);
     const done = ok.body;
     expect(done.state).toBe("implementing");

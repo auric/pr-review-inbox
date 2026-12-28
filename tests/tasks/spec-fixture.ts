@@ -111,13 +111,14 @@ export function spySpawn() {
 // ---------- The plan approval and the spec part build through the app routes ----------
 
 // A task ABC-10 in spec_draft with a plan of three parts. maxOpen: the repository max_open.
-// budget: the repository line budget. seq: more runs of the fake CLI. main: files of one more commit on main before the task base.
+// budget: the repository line budget. prGrant: ReviewJobsOptions.prGrant of the first start. seq: more runs of the fake CLI. main: files of one more commit on main before the task base.
 export async function planned(o: {
   size: "medium" | "large";
   maxOpen?: number;
   budget?: number;
   seq?: FakeScenario["seq"];
   main?: Record<string, string>;
+  prGrant?: boolean;
 }) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-sp1-")));
   dirs.push(root);
@@ -144,35 +145,50 @@ export async function planned(o: {
   writeConfig(dataDir, { baseUrl: fake.url, userSlug: FAKE_USER, notifications: false, taskPlanCheck: false });
   const secrets = createSecrets(null);
   await secrets.set(FAKE_TOKEN);
-  const settings = createSettings({ dir: dataDir, secrets, jiraSecrets: createSecrets(null, "jira-token") });
-  const live = createLive();
-  const review = createReviewJobs({
-    settings,
-    live,
-    dataDir,
-    runnerCommand: runner.command,
-    repoRemote: async () => ({ url: r.remote, config: [] }),
-    listTools: stubListTools,
-    claudeConfigDir: join(root, "no-claude-config"),
-  });
-  const db = review.open() as Database;
-  const sync = createSyncEngine({ settings, live });
   let syncs = 0;
-  sync.syncNow = async () => {
-    syncs++;
+  // One start of the app on the data folder. prGrant: absent is the app as it ships.
+  const boot = (prGrant?: boolean) => {
+    const settings = createSettings({ dir: dataDir, secrets, jiraSecrets: createSecrets(null, "jira-token") });
+    const live = createLive();
+    const review = createReviewJobs({
+      settings,
+      live,
+      dataDir,
+      runnerCommand: runner.command,
+      repoRemote: async () => ({ url: r.remote, config: [] }),
+      listTools: stubListTools,
+      claudeConfigDir: join(root, "no-claude-config"),
+      prGrant,
+    });
+    const db = review.open() as Database;
+    const sync = createSyncEngine({ settings, live });
+    sync.syncNow = async () => {
+      syncs++;
+    };
+    // The task part hook of the sync: the test calls it as a sync of the PR rows would.
+    let synced: ((prs: number[]) => Promise<void> | void) | null = null;
+    const onTaskPrs = sync.onTaskPrs.bind(sync);
+    sync.onTaskPrs = (fn) => {
+      synced = fn;
+      onTaskPrs(fn);
+    };
+    const app = createApp({ port: PORT, token: SESSION, live, settings, review, sync });
+    return { live, review, db, app, synced: (prs: number[]) => (synced as NonNullable<typeof synced>)(prs) };
   };
-  // The task part hook of the sync: the test calls it as a sync of the PR rows would.
-  let synced: ((prs: number[]) => Promise<void> | void) | null = null;
-  const onTaskPrs = sync.onTaskPrs.bind(sync);
-  sync.onTaskPrs = (fn) => {
-    synced = fn;
-    onTaskPrs(fn);
+  let on = boot(o.prGrant);
+  const { live, db } = on;
+  const halt = async () => {
+    await on.review.stop();
+    on.db.close();
   };
-  const app = createApp({ port: PORT, token: SESSION, live, settings, review, sync });
+  // The app stops and starts again on the same data. The db and live of the result belong to the first start.
+  const restart = async () => {
+    await halt();
+    on = boot();
+  };
   cleanup.unshift(async () => {
-    await review.stop();
+    await halt();
     fake.stop();
-    db.close();
   });
   const { base } = await taskCache(dataDir, r.remote);
   const clone = join(root, "clone");
@@ -208,7 +224,7 @@ export async function planned(o: {
       }) as { id: number }
   ).id;
   const json = async <T>(path: string, body?: unknown) => {
-    const res = await app.request(`${ORIGIN}${path}`, {
+    const res = await on.app.request(`${ORIGIN}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: HEADERS,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -238,14 +254,14 @@ export async function planned(o: {
   // The sync of a PR row: its head, its reviewers as [name, status] pairs, its state, and a failed build of the head.
   const prRow = (pr: number, head: string, o2: { reviewers?: [string, string][]; state?: string; failed?: boolean }) => {
     const json2 = JSON.stringify((o2.reviewers ?? []).map(([name, status]) => ({ slug: name.toLowerCase(), name, login: null, status })));
-    db.query("UPDATE pull_request SET reviewers_json = $json, state = $state, source_head = $head WHERE id = $id").run({
+    on.db.query("UPDATE pull_request SET reviewers_json = $json, state = $state, source_head = $head WHERE id = $id").run({
       id: pr,
       json: json2,
       state: o2.state ?? "OPEN",
       head,
     });
     if (o2.failed)
-      db.query("INSERT OR REPLACE INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $head, $stats, NULL, 1)").run({
+      on.db.query("INSERT OR REPLACE INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $head, $stats, NULL, 1)").run({
         pr,
         head,
         stats: JSON.stringify({ successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 }),
@@ -253,7 +269,7 @@ export async function planned(o: {
   };
   const sync1 = async (pr: number, head: string, o2: { reviewers?: [string, string][]; state?: string; failed?: boolean }) => {
     prRow(pr, head, o2);
-    await (synced as NonNullable<typeof synced>)([pr]);
+    await on.synced([pr]);
   };
   const steps = (t: TaskDto, part: number) => t.steps.filter((x) => x.part === part).map((x) => `${x.kind}:${x.item ?? "-"}:${x.state}`);
   return {
@@ -271,6 +287,9 @@ export async function planned(o: {
     get,
     approve,
     settle,
+    restart,
+    // The database of the newest start.
+    now: () => on.db,
     post,
     remote,
     cacheGit,
