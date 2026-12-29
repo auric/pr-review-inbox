@@ -395,26 +395,38 @@ const clashText = (full: string, path: string) =>
 
 // AC-PRG285: throws when the index holds one of these paths under a second name that the disk cannot tell from it. git then has two entries
 // for one file, and a git rm or the next commit loses one of them. The disk decides about the letters, because each file system folds case
-// in its own way. An entry with only the merge base (stage 1) is no file of the result.
-export async function refuseCaseTwin(wt: Worktree, paths: string[], full: string) {
+// in its own way. An entry with only the merge base (stage 1) is no file of the result. before: a pair that this commit holds already passes.
+export async function refuseCaseTwin(wt: Worktree, paths: string[], full: string, before?: string) {
   if (!paths.length || (await wtGit(wt, ["config", "--type=bool", "--default=false", "core.ignorecase"])).trim() !== "true") return;
-  const fold = (p: string) => p.normalize("NFD").toUpperCase().toLowerCase();
-  const entries = await indexEntries(wt, ["-s"]);
-  const isFile = (p: string) => [0, 2, 3].some((k) => entries.get(p)?.[k]);
-  const own = new Map(paths.filter(isFile).map((p) => [fold(p), p]));
+  // One call for all names, because a call for each name is slow in a large repository. No case rule changes a NUL.
+  const fold = (x: string) => x.normalize("NFD").toUpperCase().toLowerCase();
+  const all = await wtGit(wt, ["ls-files", "-z"]);
+  const names = all.split("\0");
+  const own = new Map(paths.map((p) => [fold(p), p]));
+  const near = fold(all)
+    .split("\0")
+    .flatMap((x, k) => {
+      const [mine, p] = [own.get(x), names[k]];
+      return mine && p && mine !== p ? [[mine, p] as const] : [];
+    });
+  if (!near.length) return;
+  const files = new Set<string>();
+  const old = new Set<string>();
+  for (const some of chunks([...new Set(near.flat())])) {
+    for (const [p, e] of await indexEntries(wt, ["-s", "--", ...some])) if (e[0] || e[2] || e[3]) files.add(p);
+    if (before) for (const p of (await wtGit(wt, ["ls-tree", "-z", "--name-only", before, "--", ...some])).split("\0")) old.add(p);
+  }
   const id = (p: string) => {
     const st = lstatSync(join(wt.repo, ...p.split("/")), { bigint: true, throwIfNoEntry: false });
     return st && `${st.dev}:${st.ino}`;
   };
-  if (!own.size) return;
-  const near = [...entries.keys()].flatMap((p) => {
-    const mine = own.get(fold(p));
-    return mine && mine !== p && isFile(p) ? [[mine, p] as const] : [];
-  });
-  const twin = near.find(([a, b]) => id(a) === id(b));
+  const twin = near.find(([a, b]) => files.has(a) && files.has(b) && !(old.has(a) && old.has(b)) && id(a) === id(b));
   if (twin)
     throw new SideLost(
-      `${twin.map((p) => under(full, p)).join(" and ")} differ only in upper and lower case, and this disk can hold only one of them`,
+      `${twin
+        .toSorted()
+        .map((p) => under(full, p))
+        .join(" and ")} differ only in upper and lower case, and this disk can hold only one of them`,
     );
 }
 

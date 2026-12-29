@@ -11,8 +11,8 @@ import { join } from "node:path";
 import { inMerge, inRebase } from "../../src/server/tasks/update";
 import { status, wtGit } from "../../src/server/tasks/worktree";
 import { isVersionNote } from "../../src/shared/task";
-import { byHand, commitMine, get, pushedTask, updates, version } from "./get-commits-fixture";
-import { BRANCH, builtTask, cleanup, headOf, implement, multiTask, remoteCommit, SLOW } from "./update-fixture";
+import { byHand, commitHand, commitMine, get, pushedTask, updates, version } from "./get-commits-fixture";
+import { addedTask, BRANCH, builtTask, cleanup, headOf, implement, multiTask, remoteCommit, SLOW } from "./update-fixture";
 
 console.log(`update-lost-deleted.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/update", import.meta.dir)}`);
 
@@ -58,6 +58,13 @@ async function run(kind: (typeof KINDS)[number], base: Files, mine: (Files | [st
   let head = "";
   for (const x of mine) {
     if (Array.isArray(x)) await wtGit(w, ["mv", ...x]);
+    // git add takes a second name in another case for the first one. So the index gets each file by itself.
+    else
+      for (const [path, text] of Object.entries(x)) {
+        if (text === null) continue;
+        const oid = (await wtGit(w, ["hash-object", "-w", "--stdin"], { stdin: text })).trim();
+        await wtGit(w, ["update-index", "--add", "--cacheinfo", `100644,${oid},${path}`]);
+      }
     head = await commitMine(s, Array.isArray(x) ? {} : x);
   }
   const server = await remoteCommit(s.r, target, theirs);
@@ -144,6 +151,64 @@ test.skipIf(!ignoresCase)(
 
 const F = "f.md";
 const old = { [F]: long("old") };
+describe.each([...KINDS])("%s: a second name in another case, and no conflict", (kind) => {
+  const [mine, theirs] = ["docs/Guide.md", "docs/guide.md"];
+  const why = `${mine} and ${theirs} differ only in upper and lower case, and this disk can hold only one of them`;
+
+  test.skipIf(!ignoresCase)(
+    "AC-PRG285: the update stops when each side adds one of the names, or the other side adds one to a file that the task changed",
+    async () => {
+      const both = await run(kind, { "a.md": "a\n" }, [{ [mine]: "my text\n" }], { [theirs]: "their text\n" });
+      await both.stopped(why);
+      expect(both.disk(mine)).toBe("my text\n");
+      const changed = await run(kind, { [mine]: "old\n" }, [{ [mine]: "my text\n" }], { [theirs]: "their text\n" });
+      // The check for files in the way of the update stops this one first.
+      expect(changed.blocked).toContain("docs/guide.md");
+      expect(changed.dirty).toEqual([]);
+      expect(changed.disk(mine)).toBe("my text\n");
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "AC-PRG285: the update goes on when the pair is older than the update, or comes from the other side only",
+    async () => {
+      const given = await run(kind, { "a.md": "a\n" }, [{ "c.md": "c\n" }], { [mine]: "one\n", [theirs]: "two\n" });
+      expect([given.blocked, await given.file(mine), await given.file(theirs)]).toEqual([null, "one\n", "two\n"]);
+      // git starts no rebase in a folder with such a pair.
+      if (kind === "rebase" && ignoresCase) return;
+      const older = await run(kind, { [mine]: "same\n" }, [{ [theirs]: "same\n" }], { "b.md": "b\n" });
+      expect([older.blocked, await older.file(mine), await older.file(theirs)]).toEqual([null, "same\n", "same\n"]);
+    },
+    SLOW * 2,
+  );
+});
+
+test.skipIf(!ignoresCase)(
+  "AC-PRG285: a submodule and an added repository stop too, and the reason names the path from the folder of the task",
+  async () => {
+    const why = (a: string, b: string) => `${a} and ${b} differ only in upper and lower case, and this disk can hold only one of them.`;
+    const m = await multiTask();
+    await m.commitMore({ "lib/New.h": "int mine;\n" });
+    await remoteCommit(m.m.lib, "main", { "new.h": "int theirs;\n" });
+    expect((await m.loop.update(m.db, m.task, m.part().id, version(m))).status).toBe(202);
+    await m.loop.idle(m.task);
+    expect(m.blocked()?.text).toContain(why("lib/New.h", "lib/new.h"));
+
+    const s = await addedTask({ built: true });
+    const tree = (await s.trees()).find((x) => x.row.id === s.libRow);
+    const wt = tree?.wt as Awaited<ReturnType<typeof s.wt>>;
+    const head = await commitHand(wt, { "New.h": "int mine;\n" });
+    s.db.query("UPDATE task_pr SET head = $head WHERE task_repo = $r").run({ head, r: s.libRow });
+    await remoteCommit(s.lib, "main", { "new.h": "int theirs;\n" });
+    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+    await s.loop.idle(s.task);
+    expect(s.blocked()?.text).toContain(why(`${tree?.full}/New.h`, `${tree?.full}/new.h`));
+    expect([await headOf(wt), await status(wt)]).toEqual([head, []]);
+  },
+  SLOW * 2,
+);
+
 describe.each([...KINDS])("%s: a file that both sides deleted", (kind) => {
   test(
     "AC-PRG286: it does not come back, whatever Claude does, and no note names it; a change of the other side stays",

@@ -37,7 +37,7 @@ The app already accepts a deleted file: `stageResolved` runs `git rm` when the f
 | Same | None, and the file has no change | Abort as today (AC-PRG174) | The reason |
 | Task deleted, other side changed | Any or none | The file stays with their version | N3 |
 | Task changed, other side deleted, and a later commit of the task removes the file too (`settled` of a rebase) | Any | The file goes (AC-PRG286) | None |
-| Two names that differ only in case, on a disk that holds only one of them | None, no run starts | Abort with the way by hand (AC-PRG285) | The reason |
+| Two names that differ only in case, on a disk that holds only one of them, also without a conflict | None, no run starts for that file | Abort with the way by hand (AC-PRG285) | The reason |
 
 **Claude never deletes a file that the other side changed.** A resolve run cannot edit a file without a conflict (`update.ts:945-983`). So it cannot move a colleague's fix to its new place. A delete would lose that fix, and the PR would show only a planned delete.
 

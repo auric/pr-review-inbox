@@ -5635,8 +5635,10 @@ export function createLoop(opts: LoopOptions) {
               stop = await continueUpdate(wt, at.mode, tree.full, links, who, baseCommit).catch(lost);
             }
           }
-          // AC-PRG285: a later commit of a rebase, or a later merge, can add the second name without a conflict.
-          await refuseCaseTwin(wt, met, tree.full).catch((e) => {
+          // AC-PRG285: the second name can also come without a conflict. Each file of the task counts. A pair that only the other side brings is
+          // not of the task.
+          const ours = await wtGit(wt, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", p.newBaseHead, "HEAD"]);
+          await refuseCaseTwin(wt, [...met, ...ours.split("\0").filter(Boolean)], tree.full, at).catch((e) => {
             if (!(e instanceof SideLost)) throw e;
             return hand(p.newBaseHead, e);
           });
