@@ -170,7 +170,15 @@ describe("the PR grant (spec.md section 6.38)", () => {
         await inTree(lib, "commit", "-q", "-m", "by hand");
         await reviewed(s);
         const w = wire(s);
-        if (known) return click(s, w);
+        if (known) {
+          await click(s, w);
+          // The server drops that commit. The branch of lib there has the pointer already, so a new commit of lib goes out.
+          await git(["--git-dir", s.m.deep.remote, "update-ref", "refs/heads/main", `${at}^`], { env: s.m.app.env });
+          await s.commitMore({ "lib/lib.c": "int lib = 7;\n" });
+          expect((await w.prs.pushNow(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+          expect(await remoteHead(s.m.lib)).toBe(subRow(s, "lib")?.head as string);
+          return;
+        }
         await w.prs.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: allRows(s) });
         await w.prs.idle(s.task);
         expect([await remoteHead(s.m.app), await remoteHead(s.m.lib), creates(s)]).toEqual([null, null, []]);

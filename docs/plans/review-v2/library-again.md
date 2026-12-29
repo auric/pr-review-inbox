@@ -125,9 +125,9 @@ One row for each part and library is enough. A second row breaks `UNIQUE (part, 
 
 Migration, next free number (081, if the guard adds none): `ALTER TABLE task_pr ADD COLUMN earlier_json TEXT;`
 
-- Content: a list of `{pr, remotePr, branch, pushed, pointer}`, the oldest first. NULL means no earlier PR.
+- Content: a list of `{pr, remotePr, branch, pushed, base, step}`, the oldest first. base: the base branch of that PR. step: the newest step of the part. NULL means no earlier PR.
 - A new round appends the old values. Then it sets `state = 'changed'`, clears `pr`, `remote_pr`, `pushed`, `pointer_state`, and `error`, and sets `branch` and `base_commit`.
-- The number in the branch name is the count of earlier PRs plus 1, added to the branch of the part.
+- The number in the branch name is the count of earlier PRs plus 1, added to the branch of the part. When that name is taken, the next free number counts.
 - The reverse: a round with no push and no PR whose head is its base commit takes the last entry back. The base commit stays.
 
 Old data:

@@ -11,7 +11,7 @@ import { git } from "../../src/server/review/git";
 import { cachePath } from "../../src/server/review/workspace";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import { roundsDue } from "../../src/server/tasks/gates";
-import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { endStep, insertStep, patchStep } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { buildRecord } from "../../src/server/tasks/record";
 import { sentBranches } from "../../src/server/tasks/repos";
@@ -234,7 +234,7 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
               pointer_state: null,
             },
           });
-          const entry = { pr: old.pr, remotePr: old.remote_pr, branch: BRANCH, pushed: old.pushed, step: expect.any(Number) };
+          const entry = { pr: old.pr, remotePr: old.remote_pr, branch: BRANCH, pushed: old.pushed, base: "main", step: expect.any(Number) };
           expect(JSON.parse(s.row().earlier_json as string)).toEqual([entry]);
           expect(s.lib()).toMatchObject({ remotePr: null, earlier: [{ pr: old.pr, remotePr: old.remote_pr }] });
           expect(otherState(s.lib())).toBe("late");
@@ -273,7 +273,6 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
         await s.more({ "lib.c": THREE });
         await s.round();
         expect([s.row().base_commit, s.picked(), await s.own()]).toEqual([merged, false, [MORE]]);
-        expect(JSON.parse(s.row().earlier_json as string)[0].pointer).toBe("merged_commit");
         expect(await s.review()).toEqual({ commits: [MORE], diff: CHANGE("int lib = 2;", "int lib = 3;") });
       },
       SLOW,
@@ -421,7 +420,8 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
       // Without the name, it is a push of round 1, which says nothing about the branch of round 2.
       endStep(s.db, lost, "failed", { sent: late.head, lost: true });
       expect(sent()).toEqual([]);
-      endStep(s.db, lost, "failed", { sent: late.head, lost: true, branch: `${BRANCH}-2` });
+      patchStep(s.db, lost, { branch: `${BRANCH}-2` });
+      endStep(s.db, lost, "failed", { notes: ["The app got no answer."] });
       expect(sent()).toEqual([`${BRANCH}-2`]);
       s.db.query("DELETE FROM task_step WHERE id = $id").run({ id: lost });
       await s.update();
@@ -713,6 +713,8 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
         },
       });
       expect(await s.inLib("rev-parse", "HEAD")).toBe(merged);
+      // The library was pointed before the round, so the page asks for no pointer click.
+      expect(s.needs()).not.toContain("pointer");
     },
     SLOW,
   );
@@ -987,6 +989,62 @@ describe("the pushes of a round (library-again.md section 4)", () => {
     );
 
   test(
+    "AC-LG61: the name of the round belongs to a branch of somebody else: the round takes the next number, and so does round 3",
+    async () => {
+      const s = await opened("submodule");
+      const theirs = await remoteCommit(s.bare.lib, "main", { "ada.c": "int ada;\n" }, "By a colleague");
+      await s.remote("update-ref", `refs/heads/${NEXT}`, theirs);
+      await s.merge(true);
+      await s.cycle();
+      await s.until(() => s.row().state === "merged", "no merge");
+      await s.point();
+      await s.more({ "lib.c": THREE }, APP);
+      await s.round();
+      expect(s.row().branch).toBe(`${BRANCH}-3`);
+      await s.round2();
+      expect([await s.at("lib", NEXT), await s.at("lib", `${BRANCH}-3`)]).toEqual([theirs, s.row().head]);
+      await s.merge(true);
+      await s.cycle();
+      await s.until(() => s.row().state === "merged", "no merge of PR 2");
+      await s.point();
+      await s.more({ "lib.c": "int lib = 4;\n" });
+      await s.round();
+      expect([s.row().branch, await s.own()]).toEqual([`${BRANCH}-4`, [MORE]]);
+      await s.round2();
+      expect([await s.at("lib", NEXT), await s.at("lib", `${BRANCH}-4`)]).toEqual([theirs, s.row().head]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG61: another task has the name of the round for the library, and nothing of it is on the server",
+    async () => {
+      const s = await opened("submodule");
+      const copy = (table: string, id: number, set: Record<string, string | number>) => {
+        const row = s.db.query(`SELECT * FROM ${table} WHERE id = $id`).get({ id }) as Record<string, string | number | null>;
+        const { id: _, ...cols } = { ...row, ...set };
+        const names = Object.keys(cols);
+        return (
+          s.db
+            .query(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map((n) => `$${n}`).join(", ")}) RETURNING id`)
+            .get(cols) as { id: number }
+        ).id;
+      };
+      const task = copy("task", s.task, { state: "done" });
+      copy("task_repo", s.libId, { task, parent: null as never });
+      copy("task_part", s.part().id, { task, branch: NEXT, pr: null as never, remote_pr: null as never });
+      await s.merge(true);
+      await s.cycle();
+      await s.until(() => s.row().state === "merged", "no merge");
+      await s.point();
+      await s.more({ "lib.c": THREE });
+      await s.round();
+      expect(s.row().branch).toBe(`${BRANCH}-3`);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-LG39: a part on Continue on <branch> with a name that the app would not make pushes that name with -2, and no other part name",
     async () => {
       const s = await opened("alone");
@@ -1034,6 +1092,8 @@ describe("the pushes of a round (library-again.md section 4)", () => {
         const pushes = spyPushes();
         expect(await s.click()).toEqual([202]);
         expect(s.lib()).toMatchObject({ state: "failed", error: expect.stringContaining(`The push of ${NEXT} failed.`) });
+        const last = s.steps().findLast((x) => x.kind === "push" && x.item === "PROJ/lib");
+        expect(last).toMatchObject({ state: "failed", detail: { branch: NEXT } });
         expect([pushes.length, await s.at("app", BRANCH), await s.at("lib", NEXT), s.forge.prs.size]).toEqual([1, app, null, 1]);
         hook(s, "lib", "#!/bin/sh\nexit 0\n");
         await s.round2();
@@ -1354,13 +1414,21 @@ describe("the pushes of a round (library-again.md section 4)", () => {
     `Nothing was pushed. PROJ/app points at commit ${s.row().head?.slice(0, 12)} of PROJ/lib, which is not on the server. Click "Point PROJ/app at the merged commit".`;
   // The click on "Point PROJ/app at the merged commit", and the confirm of the commits that it leaves out.
   const pointAt = async (s: S) => {
+    const old = s.row().head;
     const first = await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version });
     const leave = "leave" in first ? first.leave : undefined;
-    expect([first.status, leave?.count]).toEqual([409, 1]);
-    expect((await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version, leave: leave?.head })).status).toBe(202);
+    if (first.status === 409)
+      expect((await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version, leave: leave?.head })).status).toBe(202);
     await s.op.idle(s.task);
+    const notes = s
+      .steps()
+      .findLast((x) => x.item === "pointer")
+      ?.detail.notes.join(" ");
+    expect(notes).toContain(`The task left out 1 commit of lib. The old head ${old} is at refs/rl/task/`);
     expect([s.row().state, s.row().pointer_state, s.lib().error, s.needs()]).toEqual(["merged", "merged_commit", null, []]);
     expect(await linked(s)).toEqual([true, expect.stringContaining("main")]);
+    // The commits that the click asked for.
+    return leave?.count ?? 0;
   };
 
   test(
@@ -1376,8 +1444,8 @@ describe("the pushes of a round (library-again.md section 4)", () => {
       expect([s.row().state, s.row().pointer_state, s.needs()]).toEqual(["merged", "task_branch", ["pointer"]]);
       const pushes = spyPushes();
       expect([await pushNow(s), pushes]).toEqual([[409, missing(s)], []]);
-      await pointAt(s);
-      expect(s.row().head).toBe(merge);
+      // The merge of main has no edit of its own, so the click asks nothing.
+      expect([await pointAt(s), s.row().head]).toEqual([0, merge]);
     },
     SLOW,
   );
@@ -1422,9 +1490,8 @@ describe("the pushes of a round (library-again.md section 4)", () => {
         await w.rest();
         setGrant(s as never, false);
         expect(pushes).toEqual([]);
-        await pointAt(s);
         // The base branch has the change only from this commit on.
-        expect(s.row().head).toBe(tip);
+        expect([await pointAt(s), s.row().head]).toEqual([1, tip]);
       },
       SLOW,
     );
@@ -1486,6 +1553,66 @@ describe("the pushes of a round (library-again.md section 4)", () => {
     },
     SLOW,
   );
+
+  // back: Claude or the user takes the change back. main: the new base branch gets it as another commit, with or without the merge of PR 1.
+  for (const [how, has] of [
+    ["back", false],
+    ["main", true],
+    ["main", false],
+    ["early", false],
+  ] as const)
+    test(
+      `AC-LG60: the base branch changes ${how === "early" ? "before" : "during"} a round, ${how === "back" ? "and the change is taken back" : `then the new one gets the change, ${has ? "with" : "without"} the merge of PR 1`}: the merged row is back, and app can go out`,
+      async () => {
+        const back = { writes: [{ path: "repo/lib/lib.c", text: "int lib = 2;\n" }], implement: implement() };
+        const s = await opened("submodule", { "implement:instruct": [back] });
+        const release = await s.remote("rev-parse", "main");
+        await s.merge(false);
+        await s.cycle();
+        await s.until(() => s.row().state === "merged", "no merge");
+        await s.point();
+        const { base_commit: merged } = s.row();
+        await s.more({ "lib.c": THREE }, APP);
+        if (how !== "early") await s.round();
+        await s.remote("update-ref", "refs/heads/release", has ? merged : release);
+        // The writes of the click on another base branch (loop.ts repoBranch and prBranch).
+        s.db.query("UPDATE task_repo SET base_branch = 'release' WHERE id = $id").run({ id: s.libId });
+        s.db.query("UPDATE task_pr SET base_branch = 'release' WHERE state <> 'merged'").run();
+        if (how === "back") {
+          const v = { version: s.t().version, part: s.part().id };
+          expect(s.loop.instruct(s.db, s.task, { ...v, text: "Take the lib change back." }).status).toBe(202);
+          await s.loop.idle(s.task);
+        } else await remoteCommit(s.bare.lib, "release", { "lib.c": THREE }, "By hand");
+        await s.cycle();
+        await s.loop.checkBases(s.db, s.task);
+        expect(s.row()).toMatchObject({ state: "merged", branch: BRANCH, remote_pr: 101, earlier_json: null });
+        if (how === "back") {
+          // main has that commit, so app needs no click.
+          expect([s.row().pointer_state, s.lib().baseBranch, s.needs()]).toEqual(["merged_commit", "main", ["push"]]);
+          expect(await pushNow(s)).toEqual([202, null]);
+          expect(await s.at("app", `${BRANCH}:lib`)).toBe(merged);
+          return;
+        }
+        expect([s.row().pointer_state, s.needs()]).toEqual(["task_branch", ["pointer"]]);
+        if (!has) {
+          // Without the change in release, the click never points app at its head.
+          const tip = (await s.at("lib", "release")) as string;
+          await s.remote("update-ref", "refs/heads/release", release);
+          await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version });
+          await s.op.idle(s.task);
+          expect([s.lib().error, s.row().pointer_state]).toEqual([expect.stringContaining("is not on release of PROJ/lib"), "task_branch"]);
+          expect(await s.at("app", `${BRANCH}:lib`)).toBe(merged);
+          await s.remote("update-ref", "refs/heads/release", tip);
+        }
+        const first = await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version });
+        const leave = "leave" in first ? first.leave?.head : undefined;
+        expect((await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version, leave })).status).toBe(202);
+        await s.op.idle(s.task);
+        expect([s.lib().error, s.row().pointer_state]).toEqual([null, "merged_commit"]);
+        expect(await s.at("app", `${BRANCH}:lib`)).toBe(await s.at("lib", "release"));
+      },
+      SLOW,
+    );
 
   test(
     "AC-LG59: the user picked another base branch after PR 1 merged into main: PR 2 brings both changes into it",

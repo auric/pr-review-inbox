@@ -1433,6 +1433,7 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
     aside: prev.aside,
     sent: prev.sent,
     lost: prev.lost,
+    branch: prev.branch,
     byApp: prev.byApp,
   };
   db.query(STEP_SQL.end).run({ id, state, detail: JSON.stringify(stepDetail.parse({ ...keep, ...detail })), now });

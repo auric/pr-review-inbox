@@ -100,6 +100,17 @@ export async function onServer(
   return refs.split("\n").some((r) => r && !not.some((b) => r === `${ns}/heads/${b}`));
 }
 
+// The branches on the server of the submodule, as the last onServer fetched them.
+export async function serverHeads(dataDir: string, task: number, sub: { id: number; project: string; repo: string }): Promise<string[]> {
+  const ns = `refs/rl/task/${task}/server/${sub.id}/heads/`;
+  const cache = cachePath(longPath(dataDir), { project: sub.project, repo: sub.repo, id: task });
+  const out = await git([`--git-dir=${cache}`, "for-each-ref", "--format=%(refname)", ns], { env: gitSetup(longPath(dataDir)).env });
+  return out
+    .split("\n")
+    .filter(Boolean)
+    .map((r) => r.slice(ns.length));
+}
+
 // spec.md AC-PRG70: the pointer of the parent never goes back. It runs after pointerTarget, which gave target. A pointer that holds target
 // stays when the server has it. The task branch does not count for that, because the forge can delete it after the merge. A pointer that
 // only the task branch has goes to the newest base commit that it holds. kept: the pointer stays. settled (library-again.md section 4): a base
@@ -152,7 +163,8 @@ export const POINTER_LEAVE_SHOWN = 20;
 
 // The commits that a move of the submodule branch would drop, after pointerTarget fetched the base: they are not on the base branch and not
 // in source, the head of the merged PR. After a squash merge only source names the merged commits. A source that the cache does not have
-// adds no exclusion. to: the commit that the branch moves to.
+// adds no exclusion. to: the commit that the branch moves to. merges: the merges of the base branch that hold no edit of their own, which count
+// and commits do not have. Git proves it: the tree of the merge is the clean merge of its two parents. Any doubt keeps the commit in count.
 export async function leaveOf(
   dataDir: string,
   task: number,
@@ -160,7 +172,7 @@ export async function leaveOf(
   branch: string,
   source: string,
   to?: string,
-): Promise<PointerLeave> {
+): Promise<PointerLeave & { merges: number }> {
   const { env } = gitSetup(longPath(dataDir));
   const run = (args: string[]) =>
     git([`--git-dir=${cachePath(longPath(dataDir), { project: sub.project, repo: sub.repo, id: task })}`, ...args], { env }).then((x) =>
@@ -169,13 +181,24 @@ export async function leaveOf(
   const head = await run(["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
   const has = HASH.test(source) && (await run(["rev-parse", "--verify", "--quiet", `${source}^{commit}`]).catch(() => "")) !== "";
   const range = [head, `^${pointerRef(task, sub.id)}`, ...(has ? [`^${source}`] : []), ...(to ? [`^${to}`] : [])];
-  const count = Number(await run(["rev-list", "--count", ...range]));
-  const out = count ? await run(["log", `--max-count=${POINTER_LEAVE_SHOWN}`, "--format=%H %s", ...range]) : "";
+  const lines = async (args: string[]) => (await run(args)).split("\n").filter(Boolean);
+  const total = Number(await run(["rev-list", "--count", ...range]));
+  const pairs = total ? await lines(["rev-list", "--parents", "--min-parents=2", "--max-parents=2", ...range]) : [];
+  const own = new Set(pairs.length ? await lines(["rev-list", head, `^${pointerRef(task, sub.id)}`]) : []);
+  const merges = new Set<string>();
+  for (const [merge, first, second] of pairs.map((l) => l.split(" ") as [string, string, string])) {
+    if (own.has(second)) continue;
+    // git-merge-tree(1): it fails on a conflict, and a git before 2.38 has no --write-tree.
+    const clean = await run(["merge-tree", "--write-tree", "--no-messages", first, second]).catch(() => "");
+    if (clean && clean === (await run(["rev-parse", `${merge}^{tree}`]))) merges.add(merge);
+  }
+  const count = total - merges.size;
+  const out = count ? await lines(["log", `--max-count=${POINTER_LEAVE_SHOWN + merges.size}`, "--format=%H %s", ...range]) : [];
   const commits = out
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => ({ hash: l.slice(0, l.indexOf(" ")), subject: l.slice(l.indexOf(" ") + 1) }));
-  return { head, count, commits };
+    .map((l) => ({ hash: l.slice(0, l.indexOf(" ")), subject: l.slice(l.indexOf(" ") + 1) }))
+    .filter((c) => !merges.has(c.hash))
+    .slice(0, POINTER_LEAVE_SHOWN);
+  return { head, count, commits, merges: merges.size };
 }
 
 // Keeps head under an own ref in the app copy of the submodule. The name has the hash, so a second try writes the same ref.

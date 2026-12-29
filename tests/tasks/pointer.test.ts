@@ -67,6 +67,21 @@ async function mergeLib(s: S, o: { activity?: "merge" | null; property?: "merge"
   return merge;
 }
 
+// Bitbucket merges the PR of a submodule as a squash and deletes its source branch. Returns the merge.
+async function squashAway(s: S, repo: "lib" | "other") {
+  const row = rowOf(dto(s), repo);
+  const g = (...args: string[]) => git(["--git-dir", s.m.remotes[repo] as string, ...args], { env: s.m.lib.env }).then((x) => x.trim());
+  const merge = await g("commit-tree", `${row.head}^{tree}`, "-p", await g("rev-parse", "refs/heads/main"), "-m", "Squash");
+  await g("update-ref", "refs/heads/main", merge);
+  await g("update-ref", "-d", `refs/heads/${BRANCH}`);
+  const forge = s.m.forges[repo];
+  const pr = forge?.prs.get(row.remotePr as number);
+  if (pr) pr.fromRef.latestCommit = row.head as string;
+  forge?.merge(row.remotePr as number, { activity: merge });
+  s.db.query("UPDATE task_pr SET state = 'merged' WHERE id = $id").run({ id: row.id });
+  return merge;
+}
+
 // Both PRs open, then Bitbucket merges the lib PR, and the row is merged as after the next sync cycle.
 async function merged({ other, checked, ...o }: Parameters<typeof mergeLib>[1] & { other?: boolean | "late"; checked?: boolean } = {}) {
   const { s, op } = await opened({ other, checked });
@@ -1195,6 +1210,38 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
     SLOW,
   );
 
+  for (const alone of [false, true])
+    test(
+      `two submodules squash merged, and the server deleted both branches: ${alone ? "a change of app alone goes out, then " : ""}one click for each (spec.md AC-PRG46)`,
+      async () => {
+        const { s, op } = await opened({ other: true });
+        const old = rowOf(dto(s), "lib").head as string;
+        const [lib, other] = [await squashAway(s, "lib"), await squashAway(s, "other")];
+        const pins = async () => {
+          const g = (path: string) => git(["--git-dir", s.m.app.remote, "rev-parse", `${BRANCH}:${path}`], { env: s.m.app.env });
+          return [(await g("lib")).trim(), (await g("other")).trim()];
+        };
+        const [, was = ""] = await pins();
+        if (alone) {
+          await s.commitMore({ "src/app.ts": "export const app = 5;\n" });
+          expect((await op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+          expect([(await appRemoteHead(s)).trim(), await pins()]).toEqual([s.part().head as string, [old, was]]);
+        }
+        for (const [repo, now] of [
+          ["lib", [lib, was]],
+          ["other", [lib, other]],
+        ] as const) {
+          const { id } = rowOf(dto(s), repo);
+          expect((await op.pointer(s.db, s.task, id as number, { version: s.t().version })).status).toBe(202);
+          await op.idle(s.task);
+          expect(await pins()).toEqual([...now]);
+          expect(dto(s).prs.map((r) => r.error)).toEqual([null, null, null]);
+        }
+        expect(s.steps().filter((x) => x.state === "failed")).toEqual([]);
+      },
+      SLOW,
+    );
+
   test(
     "the pointer move pushes nothing while the parent names a commit of another submodule that is on no server (spec.md AC-PRG46)",
     async () => {
@@ -1409,7 +1456,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await s.commitMore({ "lib/lib.c": "int lib = 9;\n" }, "K: late");
       const refused = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
       expect(refused).toMatchObject({ status: 409, leave: { count: 1, commits: [{ subject: "K: late" }] } });
-      // The branch took a newer base: the commits of the base are on the server, so only the merge commit is at stake.
+      // The branch took a newer base: the commits of the base are on the server, and the merge has no edit of its own.
       const at = { id: lib.taskRepo, project: "PROJ", repo: "lib", base: "main" };
       const newer = await remoteCommit(s.m.lib, "main", { "new.c": "int fresh;\n" });
       await pointerTarget(s.dataDir, s.task, at, await s.m.remote("PROJ", "lib"), null);
@@ -1422,9 +1469,36 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       await g(["update-ref", `refs/heads/${BRANCH}`, up]);
       expect(await leaveOf(s.dataDir, s.task, at, BRANCH, lib.head as string)).toEqual({
         head: up,
-        count: 1,
-        commits: [{ hash: up, subject: "K: merge main" }],
+        count: 0,
+        commits: [],
+        merges: 1,
       });
+      const leave = async (head: string) => {
+        await g(["update-ref", `refs/heads/${BRANCH}`, head]);
+        const { count, commits, merges } = await leaveOf(s.dataDir, s.task, at, BRANCH, lib.head as string);
+        return [count, commits.map((c) => c.subject), merges];
+      };
+      const commit = (tree: string, parents: string[], subject: string) =>
+        g(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", subject]);
+      const file = async (from: string, name: string, text: string) => {
+        const blob = (await git([`--git-dir=${wt.cache}`, "hash-object", "-w", "--stdin"], { env: wt.env, stdin: text })).trim();
+        const old = (await g(["ls-tree", from])).split("\n").filter((l) => !l.endsWith(`\t${name}`));
+        const stdin = `${[...old, `100644 blob ${blob}\t${name}`].join("\n")}\n`;
+        return (await git([`--git-dir=${wt.cache}`, "mktree"], { env: wt.env, stdin })).trim();
+      };
+      // A clean merge with one more edit in it.
+      const edit = await commit(await file(newer, "new.c", "int edited;\n"), [lib.head as string, newer], "K: merge and edit");
+      expect(await leave(edit)).toEqual([1, ["K: merge and edit"], 0]);
+      // A conflict, and its edit.
+      const late = await commit(await file(lib.head as string, "new.c", "int mine;\n"), [lib.head as string], "K: my new.c");
+      const solved = await commit(await file(newer, "new.c", "int both;\n"), [late, newer], "K: merge with a conflict");
+      expect(await leave(solved)).toEqual([2, ["K: merge with a conflict", "K: my new.c"], 0]);
+      // A clean merge of a branch that is not the base branch, and one with three parents.
+      const theirs = await commit(await file(newer, "their.c", "int their;\n"), [newer], "Their work");
+      const other = await commit(`${theirs}^{tree}`, [up, theirs], "K: merge their branch");
+      expect(await leave(other)).toEqual([2, ["K: merge their branch", "Their work"], 1]);
+      const three = await commit(`${theirs}^{tree}`, [lib.head as string, newer, theirs], "K: merge three");
+      expect(await leave(three)).toEqual([2, ["K: merge three", "Their work"], 0]);
       const t = await merged({ squash: true });
       expect((await t.op.pointer(t.s.db, t.s.task, t.lib.id as number, { version: t.s.t().version })).status).toBe(202);
       await t.op.idle(t.s.task);
