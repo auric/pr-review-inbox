@@ -325,6 +325,7 @@ import {
   fetchBase,
   fetchedBase,
   fetchSub,
+  finalNotes,
   followGitlinks,
   goneText,
   headsOf,
@@ -338,10 +339,12 @@ import {
   ontoText,
   pointerFor,
   pointerText,
+  refuseCaseTwin,
   resetToPre,
   resolveProblems,
   resolveSnapshot,
   SideLost,
+  type SideNotes,
   stageResolved,
   startUpdate,
   UpdateAbort,
@@ -5526,7 +5529,7 @@ export function createLoop(opts: LoopOptions) {
       });
       let stops = 0;
       let resolved = false;
-      const versions = new Map<string, string>();
+      const versions: string[] = [];
       // AC-PRG59: a commit by hand can come after the heads above, while the app reads the servers or a resolve step runs. The row names its
       // repository, so nothing takes it for a commit of the app. seen: the head that the app knows of each repository.
       const heads = pre;
@@ -5578,6 +5581,8 @@ export function createLoop(opts: LoopOptions) {
           const baseCommit = p.mode === "rebase" ? await baseAfter(wt, r.baseCommit, "HEAD", p.newBaseHead) : r.baseCommit;
           const o = { ...p, baseCommit, key: ctx.label, base: r.base, full: tree.full };
           let n = 0;
+          const notes: SideNotes = new Map();
+          const met: string[] = [];
           const hand = (commit: string, e: Error) => {
             throw new UpdateAbort(
               `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${record}`,
@@ -5618,18 +5623,24 @@ export function createLoop(opts: LoopOptions) {
               if (stop.files.length) {
                 send(ctx, { type: "CONFLICT" });
                 forked ||= joined;
-                const got = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined, commits.get(r.row.id)).catch((e) => {
+                const got = await resolveConflicts(ctx, tree, r, at, stop.files, row, joined, notes, commits.get(r.row.id)).catch((e) => {
                   if (!(e instanceof (theirs ? UpdateAbort : SideLost))) throw e;
                   return hand(at.newBaseHead, e);
                 });
-                joined = got.joined;
-                for (const [key, note] of got.notes) versions.set(key, note);
+                joined = got;
+                met.push(...stop.files.map((f) => f.path));
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
               stop = await continueUpdate(wt, at.mode, tree.full, links, who, baseCommit).catch(lost);
             }
           }
+          // AC-PRG285: a later commit of a rebase, or a later merge, can add the second name without a conflict.
+          await refuseCaseTwin(wt, met, tree.full).catch((e) => {
+            if (!(e instanceof SideLost)) throw e;
+            return hand(p.newBaseHead, e);
+          });
+          versions.push(...(await finalNotes(wt, notes, (x) => (tree.full ? `${tree.full}/${x}` : x))));
           stops += n;
           patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), stops, resolved } });
         }
@@ -5760,7 +5771,7 @@ export function createLoop(opts: LoopOptions) {
       const green = spec || k?.green === true;
       send(c, green ? { type: "CHECKS_GREEN" } : { type: "CHECKS_RED" }, { afterUpdate: true });
       db.transaction(() => {
-        for (const note of versions.values()) sayOn(db, row)(note);
+        for (const note of versions) sayOn(db, row)(note);
         endStep(db, row, "ok", { notes: stepDetailOf(db, row).notes }, now());
         patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), result: green ? "green" : "red" } });
         if (k && !k.green)
@@ -5794,7 +5805,8 @@ export function createLoop(opts: LoopOptions) {
   // marker check. Its changes go to patches/<step>.patch. A question, a changed path without a conflict, a remaining marker, or a failed
   // run aborts the update, and so does stageResolved. fork: the session guard held at the update start (part-session.md section 2.13), so
   // the run forks the newest kept transcript; an earlier resolve run of the update replaced it. theirs: the commits that "Get their
-  // commits" merges, absent for a base (AC-PRG171). joined: the run forked the session. notes: of stageResolved.
+  // commits" merges, absent for a base (AC-PRG171). Returns whether the run forked the session. notes: of the stops
+  // before in this repository, for stageResolved.
   async function resolveConflicts(
     c: Ctx,
     tree: RepoTree,
@@ -5803,8 +5815,9 @@ export function createLoop(opts: LoopOptions) {
     files: Conflict[],
     row: number,
     fork: boolean,
+    notes: SideNotes,
     theirs?: TheirCommitsDto,
-  ): Promise<{ joined: boolean; notes: Map<string, string> }> {
+  ): Promise<boolean> {
     const wt = tree.wt as Worktree;
     const paths = files.map((f) => f.path);
     const item = itemOf(c.db, row);
@@ -5855,8 +5868,8 @@ export function createLoop(opts: LoopOptions) {
     if (q) throw new UpdateAbort(`Claude could not resolve ${at(paths[0] as string)}: ${oneLine(q.text).replace(/\.$/, "")}`);
     const left = await markerLeft(wt, files);
     if (left) throw new UpdateAbort(`conflict markers remain in ${at(left)}`);
-    const notes = await stageResolved(wt, files, theirs ? "a colleague" : base, at, out.result.deletedFiles);
-    return { joined: kept !== null, notes };
+    await stageResolved(wt, files, theirs ? "a colleague" : base, at, out.result.deletedFiles, notes);
+    return kept !== null;
   }
 
   // spec.md section 6.20.10 step 3: the merges of a pushed part whose lower part merged, into the main repository. A merge commit or a

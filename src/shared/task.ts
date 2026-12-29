@@ -1667,10 +1667,10 @@ export const implementResult = z.object({
     .describe("Only in a resolve step: each file that the other side deleted and the task changed."),
   coverage,
 });
-// The notes of update.ts stageResolved about a file that ends with one side of a conflict (AC-PRG175, AC-PRG275 to AC-PRG278). A path can
+// The notes of update.ts stageResolved about a file that ends with one side of a conflict (AC-PRG175, AC-PRG275 to AC-PRG278, AC-PRG287). A path can
 // hold a line end.
 export const isVersionNote = (note: string) =>
-  /^(In .+, the result has the version of |.+ (is gone|stays): .+ it, and .+ had (changed|deleted) it\.)/s.test(note);
+  /^(In .+, the result has the version of |.+ (is gone|stays|is a new file now): .+, and .+ had (changed|deleted) it\.)/s.test(note);
 // The result of a comment run. The schema for the CLI has no pushback, because the user chose Fix (task-comments.md section 3.6). The app
 // still reads one, and loop.ts judgeComments stores it as cannot.
 const commentPoints = <const V extends readonly [string, ...string[]]>(verdicts: V) => {

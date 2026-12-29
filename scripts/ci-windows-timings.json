@@ -204,6 +204,7 @@
     "tests/tasks/get-commits-hand.test.ts": 316000,
     "tests/tasks/get-commits.test.ts": 215000,
     "tests/tasks/update-lost.test.ts": 900000,
+    "tests/tasks/update-lost-deleted.test.ts": 480000,
     "tests/tasks/their-commits.test.ts": 480000
   }
 }

@@ -6,7 +6,7 @@
 // heads before the update, and the context file of a resolve step. After a squash merge of the lower part, the squash check and the
 // three merges of section 6.20.10. Every git call runs in the worktree env or the cache env: the isolated config and the empty
 // core.hooksPath. The update pushes nothing.
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { TheirCommitsDto } from "../../shared/dto";
@@ -295,7 +295,8 @@ async function indexEntries(wt: Worktree, args: string[]): Promise<Map<string, E
 // One file with a conflict, before the resolve step: its entry in the merge base (from), on the task side, and on the other side. An absent
 // entry: that side has no file at this path. git-merge(1): stage 1 is the merge base, 2 is HEAD, and 3 is the merged commit. A rebase
 // replays the task commits on the base, so there stage 3 is the task side. marked: git wrote conflict markers into the file. settled: a later
-// commit of the task gives this path the version of the other side, so the replayed commit loses nothing. change: for a file that one side deleted, the diff from the merge base to the file that is left.
+// commit of the task gives this path the version of the other side, so the replayed commit loses nothing. change: for a file that one side deleted, the diff from the merge base to the file that is left. later: the last name that later commits of a rebase give
+// the file.
 export type Conflict = {
   path: string;
   marked: boolean;
@@ -304,6 +305,7 @@ export type Conflict = {
   task?: Entry | undefined;
   other?: Entry | undefined;
   change?: string;
+  later?: string | undefined;
 };
 
 // A stop of a rebase or a merge: the unmerged paths, split into gitlinks (the pointer rule) and files (a resolve step). null: the
@@ -320,9 +322,11 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
     paths.filter((p) => !(entries.get(p)?.[2] && entries.get(p)?.[3])),
   );
   if (clash) throw clashText(full, clash);
+  await refuseCaseTwin(wt, paths, full);
   const out: Stop = { gitlinks: [], files: [] };
   // The branch keeps its old head until the rebase ends. A later commit of the task can move a file to a new name.
-  const { name, moved } = mode === "rebase" ? await laterNames(wt, paths) : { name: new Map<string, string>(), moved: new Set<string>() };
+  const { name, moved } =
+    mode === "rebase" ? await laterNames(wt, paths) : { name: new Map<string, string>(), moved: new Map<string, string>() };
   const last = new Map<string, string>();
   for (const some of mode === "rebase" ? chunks([...new Set([...paths, ...name.values()])]) : [])
     for (const x of (await wtGit(wt, ["ls-tree", "-r", "-z", `refs/heads/${wt.branch}`, "--", ...some])).split("\0")) {
@@ -345,6 +349,7 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
         from,
         task,
         other,
+        later: name.get(p) ?? moved.get(p),
       });
     }
   }
@@ -358,9 +363,9 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
 }
 
 // The paths that the task commits after the stopped one move, by the rename detection of git. name: the last new name, followed from commit
-// to commit, so a later rewrite does not hide it. moved: the paths that have another name in the last commit. Only this comparison finds a
+// to commit, so a later rewrite does not hide it. moved: the paths that have another name in the last commit, with that name. Only this comparison finds a
 // copy whose old file goes in a later commit.
-async function laterNames(wt: Worktree, paths: string[]): Promise<{ name: Map<string, string>; moved: Set<string> }> {
+async function laterNames(wt: Worktree, paths: string[]): Promise<{ name: Map<string, string>; moved: Map<string, string> }> {
   const head = `refs/heads/${wt.branch}`;
   // git-diff(1) --name-status with -z: "R<score>" NUL "<old path>" NUL "<new path>" NUL.
   const renames = async (args: string[]) => {
@@ -370,7 +375,7 @@ async function laterNames(wt: Worktree, paths: string[]): Promise<{ name: Map<st
   const name = new Map<string, string>();
   for (const [from, to] of await renames(["log", "--reverse", "--format=", `REBASE_HEAD..${head}`]))
     for (const p of paths) if ((name.get(p) ?? p) === from) name.set(p, to);
-  return { name, moved: new Set((await renames(["diff", "REBASE_HEAD", head])).map(([from]) => from)) };
+  return { name, moved: new Map(await renames(["diff", "REBASE_HEAD", head])) };
 }
 
 // CONFLICT (file/directory): git keeps the folder and gives the file the name "<path>~<side>" (merge-ort.c, unique_path). Returns the path
@@ -388,6 +393,31 @@ async function folderClash(wt: Worktree, names: string[]): Promise<string | null
 const clashText = (full: string, path: string) =>
   new SideLost(`${full ? `${full}/${path}` : path} is a file on one side and a folder on the other, and git cannot keep both`);
 
+// AC-PRG285: throws when the index holds one of these paths under a second name that the disk cannot tell from it. git then has two entries
+// for one file, and a git rm or the next commit loses one of them. The disk decides about the letters, because each file system folds case
+// in its own way. An entry with only the merge base (stage 1) is no file of the result.
+export async function refuseCaseTwin(wt: Worktree, paths: string[], full: string) {
+  if (!paths.length || (await wtGit(wt, ["config", "--type=bool", "--default=false", "core.ignorecase"])).trim() !== "true") return;
+  const fold = (p: string) => p.normalize("NFD").toUpperCase().toLowerCase();
+  const entries = await indexEntries(wt, ["-s"]);
+  const isFile = (p: string) => [0, 2, 3].some((k) => entries.get(p)?.[k]);
+  const own = new Map(paths.filter(isFile).map((p) => [fold(p), p]));
+  const id = (p: string) => {
+    const st = lstatSync(join(wt.repo, ...p.split("/")), { bigint: true, throwIfNoEntry: false });
+    return st && `${st.dev}:${st.ino}`;
+  };
+  if (!own.size) return;
+  const near = [...entries.keys()].flatMap((p) => {
+    const mine = own.get(fold(p));
+    return mine && mine !== p && isFile(p) ? [[mine, p] as const] : [];
+  });
+  const twin = near.find(([a, b]) => id(a) === id(b));
+  if (twin)
+    throw new SideLost(
+      `${twin.map((p) => under(full, p)).join(" and ")} differ only in upper and lower case, and this disk can hold only one of them`,
+    );
+}
+
 // The note of stageResolved. The Undo takes it out of the Task view. The result can be right: one change can hold the other one.
 const versionNote = (path: string, side: string, lost: string) =>
   `In ${path}, the result has the version of ${side}. Check that no change of ${lost} is missing.`;
@@ -403,20 +433,52 @@ const keptNote = (path: string, who: string, why?: string) =>
   `${path} stays: this task changed it, and ${who} had deleted it.${byClaude(why)}`;
 const backAgainNote = (path: string, who: string) =>
   `${path} stays: ${who} changed it, and this task had deleted it. To delete it again, tell Claude.`;
+const newFileNote = (path: string, who: string, why?: string) =>
+  `${path} is a new file now: ${who} deleted the old one, and this task had changed it. Check that no change of this task is missing.${byClaude(why)}`;
+const movedNote = (path: string, old: string, who: string, why?: string) =>
+  `${path} stays: this task moved it from ${old} and changed it, and ${who} had deleted it.${byClaude(why)}`;
+
+// The notes of the stops of one repository. file: the note is about a file that one side deleted, and finalNotes compares it with the last
+// commit. end: the task change is gone, the file of the task stays, or the file of the other side is back.
+type SideNote = {
+  text: string;
+  file?: { path: string; later?: string | undefined; end: "gone" | "kept" | "back"; who: string; why?: string };
+};
+export type SideNotes = Map<string, SideNote>;
+
+// AC-PRG287: the notes that hold for HEAD, because a later commit can add, delete, or move a file. A note about a lost change of the task never
+// goes. A note about a file that stays goes only when no file is left of it.
+export async function finalNotes(wt: Worktree, notes: SideNotes, at: (path: string) => string): Promise<string[]> {
+  const files = [...notes.values()].flatMap((n) => (n.file ? [n.file.path, n.file.later ?? n.file.path] : []));
+  const there = new Set<string>();
+  // git-ls-tree(1): "<mode> <type> <object>\t<path>".
+  for (const some of chunks([...new Set(files)]))
+    for (const x of (await wtGit(wt, ["ls-tree", "-z", "HEAD", "--", ...some])).split("\0"))
+      if (x.split(" ")[1] === "blob") there.add(x.slice(x.indexOf("\t") + 1));
+  return [...notes.values()].flatMap(({ text, file }) => {
+    if (!file) return [text];
+    const { path, later, end, who, why } = file;
+    if (end === "gone") return [there.has(path) ? newFileNote(at(path), who, why) : text];
+    if (there.has(path)) return [text];
+    return end === "kept" && later && there.has(later) && !notes.has(at(later)) ? [movedNote(at(later), at(path), who, why)] : [];
+  });
+}
 
 // spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
 // `git rm -- <path>` for a deleted path. It throws SideLost when a file without markers ends as the task side had it, and the other side
 // changed it (AC-PRG174). Line ends make no difference here: matchEnds can change them after the resolve step (AC-PRG200). who: the other side. at: the path for the user. said: ImplementResult.deletedFiles. Only an entry for a file that the task changed and the other
-// side deleted counts. A file that the other side changed and the task deleted always gets the version of the other side. Returns the notes
-// about a side whose changes are gone (AC-PRG175, AC-PRG275 to AC-PRG278). A note about a deleted file has the path as its key, so the
-// note of a later stop replaces it.
+// side deleted counts. A file that the other side changed and the task deleted always gets the version of the other side. notes: of the
+// stops before, and this stop adds the notes about a side whose changes are gone (AC-PRG175, AC-PRG275 to AC-PRG278). A note about a deleted
+// file has the path as its key, so the note of a later stop replaces it. A stop without such a note takes an older one out only when nothing
+// is lost: the task deletes the file in the end, or it adds a file again that it had deleted.
 export async function stageResolved(
   wt: Worktree,
   files: Conflict[],
   who: string,
   at: (path: string) => string,
   said: ImplementResult["deletedFiles"],
-): Promise<Map<string, string>> {
+  notes: SideNotes,
+): Promise<void> {
   await matchEnds(wt, files);
   const paths = ["--pathspec-from-file=-", "--pathspec-file-nul"];
   const back = files.filter((f) => f.from && !f.task && f.other).map((f) => f.path);
@@ -433,7 +495,8 @@ export async function stageResolved(
     // Two new files have no merge base, so the bit of either side counts.
     const { from, task, other } = f;
     const mode = task && other ? (task.mode === (from?.mode ?? "100644") ? other : task).mode : (task ?? other)?.mode;
-    const gone = entryOf(f)?.action === "delete" || !statOf(join(wt.repo, ...f.path.split("/")));
+    // AC-PRG286: settled without the other side: the task deletes the file in a later commit, so both sides deleted it.
+    const gone = (f.settled && from && !other) || entryOf(f)?.action === "delete" || !statOf(join(wt.repo, ...f.path.split("/")));
     const how = gone ? "rm -q" : mode ? `add --chmod=${mode === "100755" ? "+x" : "-x"}` : "add";
     stage.set(how, [...(stage.get(how) ?? []), f.path]);
   }
@@ -452,10 +515,9 @@ export async function stageResolved(
     if (x === "-text" || y === "-text" || (x === y && x !== "mixed")) return false;
     return !(await wtGit(wt, ["diff", "--numstat", "--ignore-cr-at-eol", a, b])).trim();
   };
-  const notes = new Map<string, string>();
   const add = (path: string, side: string, lost: string) => {
-    const note = versionNote(path, side, lost);
-    notes.set(note, note);
+    const text = versionNote(path, side, lost);
+    notes.set(text, { text });
   };
   for (const f of files) {
     const [from, task, other, end] = [f.from?.oid, f.task?.oid, f.other?.oid, result(f)];
@@ -463,15 +525,17 @@ export async function stageResolved(
     const twin = !from && !other && end && files.find((x) => !x.from && !x.task && x.other?.oid === task && result(x));
     if (twin && files.some((x) => x.from && !x.task && !x.other))
       throw new SideLost(`${at(f.path)} and ${at(twin.path)} are one file with two new names, one from this task and one from ${who}`);
-    if (f.settled) continue;
     const path = at(f.path);
+    if ((f.settled && !other) || (task && notes.get(path)?.file?.end === "back")) notes.delete(path);
+    if (f.settled) continue;
     if (from && other && !task) {
-      notes.set(path, backAgainNote(path, who));
+      notes.set(path, { text: backAgainNote(path, who), file: { path: f.path, end: "back", who } });
       continue;
     }
     const entry = entryOf(f);
     if (from && task && !other && (!end || entry || !(await same(end, task)))) {
-      notes.set(path, (end ? keptNote : goneNote)(path, who, entry?.why));
+      const file = { path: f.path, later: f.later, end: end ? ("kept" as const) : ("gone" as const), who, why: entry?.why };
+      notes.set(path, { text: (end ? keptNote : goneNote)(path, who, file.why), file });
       continue;
     }
     // A path that only one side has is a new name or a new file. Its other name tells what is lost.
@@ -481,7 +545,6 @@ export async function stageResolved(
       add(path, "this task", who);
     } else if (end && (await same(end, other)) && !(await same(task, from))) add(path, who, "this task");
   }
-  return notes;
 }
 
 // The line ends of each blob, as git-ls-files(1) --eol names them: lf, crlf, mixed, none, or -text for a binary file.
@@ -1062,6 +1125,10 @@ export async function resetToPre(trees: readonly RepoTree[], pre: UpdateDetail["
     else if (await inMerge(t.wt)) await wtGit(t.wt, ["merge", "--abort"]);
     if (t.wt.branch) await wtGit(t.wt, ["symbolic-ref", "HEAD", `refs/heads/${t.wt.branch}`]);
     await resetWorktree(t.wt, p.head, [], say);
+    // The aborted commits can hold a name twice in another case (AC-PRG285). Where one file has both names, the reset deletes it with the
+    // name that goes. git-checkout-index(1): without --force, it writes over no file.
+    const gone = await wtGit(t.wt, ["ls-files", "-z", "--deleted"]);
+    if (gone) await wtGit(t.wt, ["checkout-index", "-z", "--stdin"], { stdin: gone });
   }
 }
 

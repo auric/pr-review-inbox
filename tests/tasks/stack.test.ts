@@ -36,7 +36,8 @@ import { FAKE_TOKEN, FAKE_USER, forgeMerge, key, type Reply, repoWrites, startFa
 import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
-import { remoteCommit, WHO, write } from "./update-fixture";
+import { commitHand } from "./get-commits-fixture";
+import { implement, remoteCommit, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/loop", "tasks/update", "tasks/push", "tasks/tasks", "tasks/subtasks", "tasks/plan"])
   console.log(`stack.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -651,6 +652,30 @@ describe("the move after the lower part merged (spec.md section 6.20.10)", () =>
 });
 
 // spec.md AC-PRG115 and AC-PRG117. The app says that the PR of B is declined.
+test(
+  "AC-PRG287: Claude drops a file that the lower part deleted, and a later merge of the move adds the name again: the note stays and says it",
+  async () => {
+    const file = "src/only-a.txt";
+    const drop = { implement: implement({ deletedFiles: [{ path: file, action: "delete", why: "Dropped." }] }) };
+    const s = await setup({ seq: { "implement:resolve": [drop] } });
+    await newCommit(s, s.pB, 2, B, { [file]: "b changed\n" });
+    const w = await s.wt(1, A, s.part(s.pA).base_commit as string);
+    const head = await commitHand(w, { [file]: null });
+    s.db.query("UPDATE task_part SET head = $head WHERE id = $id").run({ id: s.pA, head });
+    expect((await s.prs.pushNow(s.db, s.task, s.pA, version(s))).status).toBe(202);
+    await s.mergeA({ squash: true });
+    await remoteCommit(s.r, "main", { [file]: "main again\n" }, "Develop two");
+    s.merged("part");
+    expect((await s.update(s.pB)).status).toBe(202);
+    expect(s.blocked()).toBeNull();
+    expect(await s.cacheGit(["show", `${s.part(s.pB).head}:${file}`])).toBe("main again");
+    expect(s.steps().find((x) => x.kind === "update")?.detail.aside).toEqual([
+      `${file} is a new file now: main deleted the old one, and this task had changed it. Check that no change of this task is missing. Claude: Dropped.`,
+    ]);
+  },
+  SLOW,
+);
+
 describe("Push and move when the PR on the server is not as the app shows it", () => {
   type Pr = NonNullable<ReturnType<S["prOf"]>>;
   const declined = async () => {

@@ -36,7 +36,8 @@ The app already accepts a deleted file: `stageResolved` runs `git rm` when the f
 | Same | `keep`, or an edit without an entry | The file stays | N2 |
 | Same | None, and the file has no change | Abort as today (AC-PRG174) | The reason |
 | Task deleted, other side changed | Any or none | The file stays with their version | N3 |
-| A later commit of the task removes the file too (`settled`, `update.ts:343`) | Any | As above | None |
+| Task changed, other side deleted, and a later commit of the task removes the file too (`settled` of a rebase) | Any | The file goes (AC-PRG286) | None |
+| Two names that differ only in case, on a disk that holds only one of them | None, no run starts | Abort with the way by hand (AC-PRG285) | The reason |
 
 **Claude never deletes a file that the other side changed.** A resolve run cannot edit a file without a conflict (`update.ts:945-983`). So it cannot move a colleague's fix to its new place. A delete would lose that fix, and the PR would show only a planned delete.
 
@@ -98,6 +99,7 @@ Without an entry, N2 has no "Claude:" part. In "Get their commits", the name is 
 | The submodule itself was removed | Unchanged: abort (AC-PRG182) |
 | Renamed here, deleted there | git reports the new name, and the rules apply to it |
 | Two new names for one file | Unchanged: a stop. Not in this version |
+| A later commit or merge changes a file with a note | The app compares each note with the last commit of its repository (AC-PRG287) |
 | Hidden file (`.claude`, `CLAUDE.md`, `.gitmodules`), link, denied path | Unchanged: abort before Claude starts (`update.ts:336`) |
 | Binary file | Same rules, because they read only the index. `conflicts.md` says only that it differs |
 | Merge and rebase | Same rules. `stopOf` already swaps the sides (`update.ts:339`) |
@@ -105,6 +107,17 @@ Without an entry, N2 has no "Claude:" part. In "Get their commits", the name is 
 | Restart or Stop in the middle | All repositories go back (`loop.ts:5386`, `5930-5986`). The entries live only in memory, because the next try asks again |
 | Windows cannot delete a file in use | git fails, and all repositories go back |
 | Undo | The file comes back, and the note goes (`loop.ts:7567-7592`) |
+
+## After the last commit (AC-PRG287)
+
+| Note of a stop | The last commit | The user sees |
+|---|---|---|
+| N1 | The path is a file again | "`<path>` is a new file now: `<develop>` deleted the old one, and this task had changed it. Check that no change of this task is missing. Claude: `<why>`" |
+| N2 | The file has a new name | "`<new path>` stays: this task moved it from `<path>` and changed it, and `<develop>` had deleted it. Claude: `<why>`" |
+| N2, N3 | The file is gone | No note |
+| N3 | A later stop has a file of the task at the path | No N3. A lost side gets the note of AC-PRG175 |
+
+A later stop without its own note keeps N1 and N2. So the last sign of a lost change never goes.
 
 ## State machine
 
