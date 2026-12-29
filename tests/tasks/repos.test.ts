@@ -14,7 +14,6 @@ import { openDb } from "../../src/server/storage/db";
 import { partFolders } from "../../src/server/tasks/folders";
 import { commitTask, endStep, insertStep, onlyText, treeCheck, undoTrees } from "../../src/server/tasks/implement";
 import { changedLines } from "../../src/server/tasks/loop";
-import { largeRepoProblem } from "../../src/server/tasks/plan";
 import {
   candidate,
   cloneMatch,
@@ -42,7 +41,7 @@ import {
   type Worktree,
   wtGit,
 } from "../../src/server/tasks/worktree";
-import { LARGE_REPOS_TEXT, REPO_REASON } from "../../src/shared/task";
+import { REPO_REASON } from "../../src/shared/task";
 import { type FakeBitbucket, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { bareRepo, depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
 
@@ -765,20 +764,6 @@ describe("commits and the line budget (AC-B36, AC-B37)", () => {
     expect(await changedLines(p.main, s.m.app.base, head, [])).toEqual({ files: 0, added: 0, removed: 0, lines: 0 });
     // The plain numstat still lists the gitlink, so the parent counts as changed (spec.md section 6.16.6).
     expect((await wtGit(p.main, ["diff", "--numstat", s.m.app.base, head])).trim()).toContain("lib");
-  });
-});
-
-describe("the large-task rule (spec.md section 6.16.5, Size)", () => {
-  const parts = (files: string[]) => [{ tasks: [{ files }] }];
-  const repos = [
-    { role: "main", path: null },
-    { role: "submodule", path: "lib" },
-  ];
-  test("a large plan with a file in a submodule folder, or an added repository, is refused with the sentence", () => {
-    expect(largeRepoProblem("large", parts(["lib/lib.c"]), repos)).toBe(LARGE_REPOS_TEXT);
-    expect(largeRepoProblem("large", parts(["src/app.ts"]), [...repos, { role: "added", path: null }])).toBe(LARGE_REPOS_TEXT);
-    expect(largeRepoProblem("large", parts(["src/app.ts", "library/x.c"]), repos)).toBeNull();
-    expect(largeRepoProblem("medium", parts(["lib/lib.c"]), repos)).toBeNull();
   });
 });
 

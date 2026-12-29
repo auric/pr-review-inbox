@@ -208,14 +208,16 @@ describe("the request of a run (add-repo.md section 4.1)", () => {
   );
 
   test(
-    "a run that may not ask gets the old schema and prompt, and its request only writes a note",
+    "a run of the spec part may not ask: it gets the old schema and prompt, and its request only writes a note",
     async () => {
-      const s = await waiting([ask(), ask("PROJ/tools"), mainOnly]);
-      s.db.query("UPDATE task SET size = 'large' WHERE id = $t").run({ t: s.task });
+      const s = await waiting([ask(), mainOnly], { seq: { "implement:instruct": [{ ...ask("PROJ/tools"), writes: [] }] } });
       expect((await refuse(s)).status).toBe(202);
       await s.loop.idle(s.task);
-      expect(s.blocked()).toBeNull();
-      const run = calls(s, "build")[1] as Call;
+      s.db.query("UPDATE task_part SET kind = 'spec' WHERE task = $t").run({ t: s.task });
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Look again." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()?.kind).not.toBe("repo");
+      const run = calls(s, "instruct")[0] as Call;
       expect(run.argv).toContain(JSON.stringify(implementJsonSchema()));
       expect([run.stdin.includes(ASK_REPO_LINE), run.argv.join().includes("needsRepo")]).toEqual([false, false]);
       expect(run.context["repos.md"]).toBeUndefined();

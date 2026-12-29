@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/self-approved-plans.md sections 3.2 and 5 (SA-2, AC-SA5 to AC-SA12): a large plan that the user approves alone
+// docs/plans/review-v2/self-approved-plans.md sections 3.2 and 5 (SA-2, AC-SA5 to AC-SA11) and large-repos.md (LG-1): a large plan that the user approves alone
 // builds as stacked part PRs on the part engine. Part 1 starts from the target, part k builds on part k-1 and targets its branch, and each
 // part takes the card of its slice and commits no plan file. Temp bare remotes, the fake Bitbucket, and the fake CLI. No test starts the real CLI or
 // reaches a forge or Jira. Each push and PR write runs only on a route call, which stands for the user's click.
@@ -28,12 +28,13 @@ import { liveTaskPart } from "../../src/server/tasks/task-pr";
 import { advancePart, RESTART_TEXT, recoverTasks, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
-import { branchName, LARGE_REPOS_TEXT, specResult, type TaskBlocked } from "../../src/shared/task";
+import { branchName, specResult, type TaskBlocked } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
-import { cleanup as fixtureCleanup, multiTask, remoteCommit, WHO, write } from "./update-fixture";
+import { bareRepo } from "./repos-fixture";
+import { cleanup as fixtureCleanup, implement, multiTask, remoteCommit, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/tasks", "tasks/loop", "tasks/pr", "tasks/subtasks", "tasks/task-pr", "tasks/schedule"])
   console.log(`large.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -732,18 +733,225 @@ describe("Skip and Drop in a stack plan (self-approved-plans.md section 5.8)", (
   );
 });
 
-describe("the size rule in a stack plan (spec.md section 6.16.5)", () => {
-  test(
-    "AC-SA12: a submodule change in a part of a stack plan blocks with LARGE_REPOS_TEXT",
-    async () => {
-      const s = await multiTask({ seq: { "implement:instruct": [{ writes: [{ path: "repo/lib/lib.c", text: "int lib = 3;\n" }] }] } });
-      s.db
-        .query("UPDATE task SET size = 'large', settings_json = json_set(settings_json, '$.planReview', 'self') WHERE id = $id")
-        .run({ id: s.task });
-      s.db.query("UPDATE task_part SET keys_json = '[]', start_mode = 'base' WHERE task = $id").run({ id: s.task });
-      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change lib." }).status).toBe(202);
+describe("a large task with several repositories (large-repos.md)", () => {
+  // The reason that the app stored before large-repos.md LG-1.
+  const OLD_REASON = {
+    kind: "size",
+    cause: "large_repos",
+    step: null,
+    text: "Needs you: large tasks change one repository for now. Make it medium, or split the task.",
+  };
+  const ALL = { path: "*", ids: ["*"] };
+  const app = (name: string, text = "works") => ({ path: `repo/src/${name}.ts`, text: `export const ${name} = "${text}";\n` });
+  const lib = (n: number) => ({ path: "repo/lib/lib.c", text: `int lib = ${n};\n` });
+
+  // An approved large plan of two stacked parts in PROJ/app with the submodule PROJ/lib. The plan names no file of lib, and no part started.
+  async function several(seq: NonNullable<Parameters<typeof multiTask>[0]>["seq"]) {
+    const s = await multiTask({ forge: true, built: false, seq });
+    const spec = specResult.parse({ ...SPEC, parts: ["one", "two"].map((name, i) => planPart(i + 1, name)) });
+    const plan = toPlan(spec, s.base, [false, false], []);
+    const docs = { ...renderDocs(s.t().key, TITLE, "large", plan), version: 1, parsed: plan, approved: true };
+    s.db
+      .query("UPDATE task SET size = 'large', docs_json = $docs, settings_json = $settings WHERE id = $id")
+      .run({ id: s.task, docs: JSON.stringify(docs), settings: JSON.stringify({ planReview: "self", maxOpen: REPO_MAX_OPEN }) });
+    const ids: number[] = [];
+    for (const [i, p] of stackParts(s.t(), plan.parts, "feature/").entries())
+      ids.push(
+        (
+          s.db
+            .query(
+              `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, keys_json, start_mode, after_part, spec_dir,
+                created_at, updated_at)
+              VALUES ($task, $ord, 'single', $title, $branch, $base, 'planned', '[]', $start, $after, $dir, 1, 1) RETURNING id`,
+            )
+            .get({
+              task: s.task,
+              ord: i + 1,
+              title: `Part ${NAMES[i]}`,
+              branch: p.branch,
+              base: "main",
+              start: i ? "stack" : "base",
+              after: ids[i - 1] ?? null,
+              dir: p.specDir,
+            }) as { id: number }
+        ).id,
+      );
+    const [p1, p2] = ids as [number, number];
+    const v = () => ({ version: s.t().version });
+    const dto = () => taskDto(s.db, s.t());
+    const at = (id: number) => dto().parts.find((p) => p.id === id) as TaskDto["parts"][number];
+    const prs = (id: number) =>
+      dto()
+        .prs.filter((r) => r.part === id)
+        .map((r) => [r.repo, r.role, r.state]);
+    const opener = createPrOpener({ review: s.jobs, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
+    const open = async (id: number) => {
+      const rows = dto().prs.flatMap((r) => (r.part === id ? [{ taskRepo: r.taskRepo, reviewers: [] }] : []));
+      expect((await opener.openRows(s.db, s.task, id, { ...v(), rows })).status).toBe(202);
+      await opener.idle(s.task);
+    };
+    const build = async () => {
+      s.loop.build(s.db, s.task);
       await s.loop.idle(s.task);
-      expect(s.blocked()).toEqual({ kind: "size", cause: "large_repos", step: null, text: LARGE_REPOS_TEXT });
+    };
+    // The app has no Git name, so the task stops at the commit, after the green checks: the place of the old size check. Then the task gets
+    // the old reason.
+    const user = (name: string) => git(["-C", join(s.root, "clone"), "config", "user.name", name], { env: s.m.app.env });
+    const oldStop = async (run: () => Promise<void> | void) => {
+      await user("");
+      await run();
+      await s.loop.idle(s.task);
+      expect(s.blocked()?.text).toBe("Needs you: set user.name and user.email in your git config.");
+      await user(WHO.name);
+      s.db.query("UPDATE task SET blocked_json = $b WHERE id = $id").run({ id: s.task, b: JSON.stringify(OLD_REASON) });
+      expect(dto().blocked).toEqual({ kind: "size", step: null, text: OLD_REASON.text });
+    };
+    const resume = async () => {
+      expect(s.loop.resume(s.db, s.task, v()).status).toBe(200);
+      await s.loop.idle(s.task);
+    };
+    const runs = (mode: string) => s.runCalls().filter((c) => s.modeOf(c) === mode).length;
+    return { ...s, p1, p2, v, dto, at, prs, open, build, oldStop, resume, runs };
+  }
+
+  test(
+    "AC-LG1: a large plan that names a submodule file, or that has an added repository, passes the approval",
+    async () => {
+      for (const role of ["submodule", "added"]) {
+        const s = await planned();
+        s.db
+          .query(
+            `INSERT INTO task_repo (task, role, project, repo, path, depth, access, base_branch, base_commit, proposal, created_at)
+            VALUES ($task, $role, 'PROJ', 'lib', $path, $depth, 'edit', 'main', $base, $proposal, 1)`,
+          )
+          .run({
+            task: s.task,
+            role,
+            path: role === "added" ? null : "lib",
+            depth: role === "added" ? 0 : 1,
+            base: s.base,
+            proposal: role === "added" ? "added" : null,
+          });
+        if (role === "submodule")
+          s.db.query("UPDATE task SET docs_json = replace(docs_json, 'src/one.ts', 'lib/one.ts') WHERE id = $id").run({ id: s.task });
+        const r = await s.approve({ size: "large", review: "self" });
+        expect([r.status, r.body.state, r.body.parts?.length]).toEqual([200, "implementing", 3]);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG2, AC-LG6: part 1 commits a submodule change that the plan did not name; part 2 asks to wait for the merge, and the click works",
+    async () => {
+      const s = await several({ "implement:build": [{ writes: [app("feature"), app("one"), lib(2)], ticks: ALL }] });
+      await s.build();
+      expect([s.blocked(), s.at(s.p1).state]).toEqual([null, "self_reviewed"]);
+      expect(s.prs(s.p1)).toEqual([
+        ["lib", "submodule", "changed"],
+        ["app", "main", "changed"],
+      ]);
+      await s.open(s.p1);
+      const branch = s.at(s.p1).branch;
+      const remote = async (r: typeof s.m.app, args: string[]) => (await git(["--git-dir", r.remote, ...args], { env: r.env })).trim();
+      expect(await remote(s.m.lib, ["show", `${branch}:lib.c`])).toBe("int lib = 2;");
+      // The main branch of part 1 points at the pushed commit of the library.
+      expect(await remote(s.m.app, ["rev-parse", `${branch}:lib`])).toBe(await remote(s.m.lib, ["rev-parse", branch]));
+
+      expect(s.loop.startNow(s.db, s.task, s.p2, s.v()).status).toBe(202);
+      await s.loop.idle(s.task);
+      const [one, two] = [1, 2].map((n) => `${s.t().key} (${n} of 2)`);
+      expect(s.blocked()).toEqual({
+        kind: "error",
+        step: null,
+        part: s.p2,
+        text: `Needs you: ${two} builds on ${one}, which also changes PROJ/lib. Let ${two} wait for the merge of ${one}.`,
+      });
+      expect(s.loop.waitMerge(s.db, s.task, s.p2, s.v()).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, "planned", `Waits for ${one} to merge.`]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG3: Continue on the stored old reason commits the kept work of a part in its build, also after a Stop",
+    async () => {
+      for (const stop of [false, true]) {
+        const s = await several({ "implement:build": [{ writes: [app("feature"), app("one"), lib(2)], ticks: ALL }] });
+        await s.oldStop(s.build);
+        expect([s.at(s.p1).state, s.prs(s.p1)]).toEqual(["implementing", []]);
+        if (stop) expect(s.loop.stop(s.db, s.task, s.v()).status).toBe(200);
+        await s.resume();
+        expect([s.blocked(), s.at(s.p1).state, s.runs("build")]).toEqual([null, "self_reviewed", 1]);
+        expect(s.prs(s.p1).map((r) => r[0])).toEqual(["lib", "app"]);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG4: Continue on the stored old reason of a follow-up commits in its part, in implementing and in ready",
+    async () => {
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature"), app("one")], ticks: ALL },
+          { writes: [app("two")], ticks: ALL },
+        ],
+        "implement:instruct": [{ writes: [lib(3)] }, { writes: [lib(4)] }],
+      });
+      await s.build();
+      await s.open(s.p1);
+      expect(s.loop.startNow(s.db, s.task, s.p2, s.v()).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.at(s.p1).state, s.at(s.p2).state]).toEqual(["pr_open", "self_reviewed"]);
+      const head = s.at(s.p2).head;
+      for (const [n, state] of [
+        [3, "implementing"],
+        [4, "ready"],
+      ] as const) {
+        if (state === "ready") await s.open(s.p2);
+        expect(s.t().state).toBe(state);
+        const before = s.at(s.p1).head;
+        await s.oldStop(() => {
+          expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text: "Change lib." }).status).toBe(202);
+        });
+        expect(s.at(s.p1).head).toBe(before);
+        await s.resume();
+        expect([s.blocked(), s.t().state, s.runs("instruct")]).toEqual([null, state, n - 2]);
+        expect(s.at(s.p1).head).not.toBe(before);
+        expect(s.prs(s.p1)[0]?.slice(0, 2)).toEqual(["lib", "submodule"]);
+        // Part 2 is the newest built part, and it got no commit.
+        expect([s.at(s.p2).head, s.prs(s.p2).map((r) => r[0])]).toEqual([head, ["app"]]);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG5: a run of a large part asks for a repository, and Add takes it into the part",
+    async () => {
+      const ask = implement({ done: false, needsRepo: { repo: "PROJ/tools", why: "The helper lives there." } });
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature")], implement: ask },
+          { writes: [app("one"), { path: "repos/PROJ/tools/tool.c", text: "int tool = 2;\n" }], ticks: ALL, implement: implement() },
+        ],
+      });
+      const tools = await bareRepo(s.root, "tools", { "tool.c": "int tool;\n" });
+      s.m.remotes.tools = tools.remote;
+      repoWrites(s.fake, "PROJ", "tools", { remote: tools });
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "repo", text: "Needs you: Claude needs another repository: PROJ/tools." });
+      const step = s.blocked()?.step as number;
+      const add = await s.loop.repoAsk(s.db, s.task, { ...s.v(), step, choice: "add", project: "PROJ", repo: "tools" });
+      expect(add.status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.at(s.p1).state]).toEqual([null, "self_reviewed"]);
+      expect(s.prs(s.p1)).toEqual([
+        ["tools", "added", "changed"],
+        ["app", "main", "changed"],
+      ]);
     },
     SLOW,
   );

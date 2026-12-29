@@ -1791,7 +1791,6 @@ Primary button per state:
 | blocked preflight, base gone | "Needs you: develop no longer exists in PROJ/repo. Pick another base branch." | "Pick a base branch" | Stop |
 | blocked preflight, base gone, and a part holds it | "Needs you: develop no longer exists in PROJ/repo. PR #41 of PROJ/repo uses the base branch develop, so the task cannot take another one. Create develop on the server again, then click "Try again"." | "Try again" | Stop |
 | blocked preflight, branch rule | "Needs you: a branch rule in PROJ/repo forbids pushes to <branch>. Pick another prefix." | "Change the branch" | Stop |
-| blocked size, large with repos | "Needs you: large tasks change one repository for now. Make it medium, or split the task." | "Make it medium" | Close the task |
 | implementing, base moved | "develop has 5 new commits since the branch point." | "Update from develop" | Push and open the PR as is… |
 | implementing, PRs partly open | "2 of 3 PRs are open. The PR for PROJ/lib failed." | "Try again for PROJ/lib" | Go to the PRs |
 | ready, submodule merged | "The PROJ/lib PR merged. PROJ/app still points at the task branch commit." | "Point PROJ/app at the merged commit" | Go to the PR |
@@ -2055,7 +2054,7 @@ Constants: BRANCH_MAX = 100 (characters of the whole branch name, with a suffix)
 - Snapshots: the interview and spec runs get each repository with access edit or read as a sanitized read-only folder at the same relative path. The review snapshot of a PR, and the own review of a part, keep "No submodules" (BRIEF section 3.5): the own review runs once per changed repository on that repository's base..head.
 - context/repos.md (written by the app, untrusted data) lists each repository of the task with its path, access, base branch, and reason. The implement prompt says that only repositories with access edit may change.
 - Proposals: the spec run gets context/repo-list.md: the repositories with REPO_WRITE from GET /rest/api/1.0/repos?permission=REPO_WRITE (Gate G16 PASS: pages of 100 with isLastPage and nextPageStart), at most REPO_LIST_MAX (the app stops after 10 pages), one line "PROJ/slug · name" each. The spec result adds `repos: [{project, repo, reason (max 300 characters)}]`, at most PROPOSALS_MAX. The app drops a proposal that is not in the list, the main repository, or a submodule of the task. The app also drops a proposal that the user skipped before. The dropped ones get a line in the coverage of the run. A kept proposal is a task_repo row with role added, proposal proposed, access none, and Claude's reason in proposal_reason; a new spec run replaces the proposed rows. The plan screen shows "Claude proposes another repository: PROJ/lib. <reason>" with "Add" and "Skip". Add sets proposal added, access edit, and the base branch of the preselection (section 6.16.3), drops the plan, and starts the spec run again with that repository in the snapshot. Skip sets proposal skipped, and the next spec run gets the skipped list under "Skipped by the user" in context/repo-list.md. Only added repositories get a worktree, a branch, and a PR; a proposed or skipped row is no repository of the task.
-- Size: several repositories are allowed for small and medium tasks. A large plan that names another repository, or a large build that changes a submodule, blocks with "Needs you: large tasks change one repository for now. Make it medium, or split the task." and the buttons "Make it medium" and "Close the task".
+- Size: a task of each size can change several repositories (section 6.40).
 
 #### 6.16.6 Build, path check, and commits with several repositories
 
@@ -2170,7 +2169,7 @@ POST /api/tasks/:id/parts/:part/pr stays for a task with one repository. Every m
 - A submodule PR is declined: its row shows "Declined" and the parent keeps the pointer at the task branch commit. The status offers "Open the PR again".
 - The same repository at two submodule paths: the second one is read-only with its reason.
 - A pinned commit on no branch of the server: access none with its reason.
-- A large task needs another repository: blocked with "Make it medium" (section 6.16.5).
+- A large task needs another repository: the part has one PR per changed repository (section 6.40).
 
 #### 6.16.13 Acceptance criteria
 
@@ -2195,7 +2194,7 @@ POST /api/tasks/:id/parts/:part/pr stays for a task with one repository. Every m
 19. AC-B42. Pre-flight: a repository without REPO_WRITE blocks before any Claude step (fake CLI call counter stays 0). A 401 on the restriction search skips the rule check. A BRANCH restriction with the exact task branch blocks with "Pick another prefix".
 20. AC-B43. A moved base shows "<base> has N new commits since the branch point." with "Update from <base>" and "Push and open the PR as is…". A deleted base blocks with "Pick a base branch".
 21. AC-B44. A proposal from the spec result shows with Add and Skip. A proposal outside context/repo-list.md is dropped. Only an added repository gets a worktree, a branch, and a PR.
-22. AC-B45. A large plan with a second repository blocks with "large tasks change one repository for now".
+22. AC-B45. Replaced by AC-LG1 and AC-LG2 (section 6.40).
 
 ### 6.17 Task attachments (user decisions of 2026-10-26)
 
@@ -3424,7 +3423,7 @@ The design file holds the transition tables, the checks of the add, and the cont
 
 - The repository joins the task on the user's click, without a new plan approval (Q11).
 - An added repository has access edit. There are no read-only added repositories for now (Q12).
-- A small or medium task can ask before its first PR and while its PR is open (WAR-4b). Each part of a task with sub-tasks can ask too, also after an earlier part merged (WAR-6). A large task stays in one repository (Q13).
+- A small or medium task can ask before its first PR and while its PR is open (WAR-4b). Each part of a task with sub-tasks can ask too, also after an earlier part merged (WAR-6). Each part of a large task can ask too, but a spec part cannot (section 6.40).
 - No checks run in the added repository at first, and the app says so (Q14). The commands of the task run in the main repository.
 - A task takes at most 10 added repositories. A part asks at most 10 times.
 
@@ -4128,7 +4127,7 @@ The design file holds the full transition tables, the build details, the evidenc
 - The spec PR is a task_part row with kind spec (Q1). The task stays in implementing while colleagues review. The task machine loses spec_pr_open, spec_approved, OPEN_SPEC_PR, SPEC_GATE_PASSED, and OVERRIDE. spec_draft APPROVE always goes to implementing.
 - The choice: radios on the plan screen for medium and large (Q4). Default: the stored planReview, else self. Small and a task with sub-tasks take no choice.
 - Two clicks (Q2): the approval writes the spec part (ord 0, branch `<prefix><KEY>-spec`) and the code parts, and pushes nothing. "Open the spec PR" opens the normal PR dialog and posts to POST /api/tasks/:id/parts/:part/pr. With the PR grant, the app opens the spec PR without the second click (section 6.38).
-- Medium writes one code part on the spec branch. Large writes the stacked code parts, with part 1 on the spec branch. Medium keeps several repositories (Q6). Large stays in one repository.
+- Medium writes one code part on the spec branch. Large writes the stacked code parts, with part 1 on the spec branch. Both can change several repositories (Q6, section 6.40).
 - The spec gate counts approvals and NEEDS_WORK and reads no build (Q7). The spec PR does not count toward max_open.
 - Code part 1 starts by itself when the spec gate passes (Q3). "Start without approval" is the "Start now" of code part 1. "Build without a spec PR" drops or skips the spec part, and code part 1 starts from the target.
 - A comment on the spec PR becomes a plan-edit run (SP-2). It has no Bash and changes only files in spec_dir. A change of the part list or the Outside Claude list is refused (Q5).
@@ -4559,6 +4558,27 @@ The design file holds the states, the texts, and the API. Built: RQ1 (`PrRow.toR
 9. AC-B551. Two confirms, two tabs, and a direct Start never give two runs for one click on a PR. A confirm from an old page never repeats a finished review of the same commit.
 10. AC-B552. A waiting review leaves the list with a reason when its PR or its profile changed (D9). A run that ends with a usage limit, a lost login, or a missing CLI after the click ends every wait. Nothing retries.
 11. AC-B553. Cancel never ends a running review. A change of the Bitbucket URL or user, the app stop, and a restart empty the list (tests/review/queue.test.ts covers AC-B549 to AC-B553).
+
+### 6.40 Large tasks that change several repositories (docs/plans/review-v2/large-repos.md, approved on 2026-12-29)
+
+large-repos.md holds the options, the transition tables, and the packages. It replaces Q46, Q51, and Q13 for large tasks.
+
+#### 6.40.1 Decisions
+
+- A part of a large task can change a submodule or an added repository. It then has one PR per changed repository, the submodules first.
+- A run of a large part can ask for a repository (section 6.24). A run of the spec part cannot.
+- The app sets the reason size/large_repos no more. A stored one reads as size with no cause, and the page shows "Continue".
+- The stored reason names no part. Continue takes the part whose newest Claude step left work with no commit.
+- A part on top of a part that also changes another repository still needs the click "Wait for the merge" (section 6.20.6).
+
+#### 6.40.2 Acceptance criteria
+
+1. AC-LG1. A large plan that names a submodule file, or that has an added repository, passes the approval.
+2. AC-LG2. Part 1 of a large task changes a submodule that the plan did not name. The app commits it, and the part has two PR rows, the submodule first.
+3. AC-LG3. A task with the stored old reason shows Continue. One click commits the kept work of a part in its build.
+4. AC-LG4. The same holds for a part with an open PR, in the task states implementing and ready.
+5. AC-LG5. A run of a large part can ask for a repository. Add takes it into the part. A spec part still cannot ask.
+6. AC-LG6. Part 2 on such a part 1 shows "Wait for the merge", and the click works in a large task.
 
 ## 7. UX rules check
 

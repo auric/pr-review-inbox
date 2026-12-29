@@ -9,7 +9,7 @@ The app builds small, medium, and large tasks.
 - Small and medium give one pull request with the code in each changed repository.
 - A small pull request lists the tasks of its card below the dialog text.
 - A medium pull request links the brief.
-- A large plan changes one repository only.
+- A large plan can change several repositories. Each part then has one pull request in each repository that it changes. The next part then asks you to click "Wait for the merge".
 
 A medium or large plan shows "Plan review" under its size, with two choices.
 

@@ -54,7 +54,6 @@ import {
   type InstructDetail,
   isVersionNote,
   keptOutput,
-  LARGE_REPOS_TEXT,
   LEFT_CHANGES,
   limitText,
   nameClash,
@@ -1134,9 +1133,8 @@ const Q = {
     WHERE s.part = $part AND s.id > COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit'), 0) ORDER BY s.id`,
   allowBlocks: "SELECT COUNT(*) AS n FROM task_step WHERE part = $part AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
   allowAsks: "SELECT detail_json FROM task_step WHERE task = $task AND json_extract(detail_json, '$.allowAsk') IS NOT NULL",
-  // add-repo.md section 4.1: a part whose runs may ask for a repository. A task with sub-tasks has the size small.
-  mayAskRepo: `SELECT 1 FROM task_part p JOIN task t ON t.id = p.task WHERE p.id = $part AND t.size IN ('small', 'medium')
-    AND p.kind <> 'spec'`,
+  // add-repo.md section 4.1: a part whose runs may ask for a repository.
+  mayAskRepo: "SELECT 1 FROM task_part WHERE id = $part AND kind <> 'spec'",
   // spec.md section 6.7, Baseline: the checks on the part base, and whether the part ran them or a Claude step already.
   baseline: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'check' AND item = 'base' AND state IN ('ok', 'failed')
     ORDER BY id DESC LIMIT 1`,
@@ -2593,11 +2591,6 @@ export function createLoop(opts: LoopOptions) {
     if (!c.who) block(c, { kind: "error", cause: "app", step: null, text: "Needs you: set user.name and user.email in your git config." });
     // fix-setup-checks.md section 4.2: the paths that only the setup or check commands changed stay on disk and out of the commit.
     const made = madeSet(c.db, c.part.id, c.wt);
-    // spec.md section 6.16.5, Size: a large build that changes a submodule stops, also in a part of a stack plan.
-    if (c.t.size === "large")
-      for (const s of c.trees)
-        if (s.row.role === "submodule" && s.wt && (await status(s.wt)).some((e) => !made.has(`${s.full}/${e.path}`)))
-          block(c, { kind: "size", cause: "large_repos", step: null, text: LARGE_REPOS_TEXT });
     const keepOut = (await dirty(c.trees)).filter((p) => made.has(p));
     const ticks = await ticksOf(c);
     const r = await commitTask({
@@ -6210,6 +6203,17 @@ export function createLoop(opts: LoopOptions) {
     }
   }
 
+  // large-repos.md table 7.2: a stored reason of the size check that is gone names no part and has no cause that parses. A large task builds
+  // one step at a time, so the reason is of the part whose newest Claude step left work with no commit.
+  function oldSizePart(db: Database, t: TaskRow, b: TaskBlocked | null): number | null {
+    if (t.size !== "large" || b?.kind !== "size" || b.cause !== undefined || b.step !== null) return null;
+    const work = parts(db, t.id).flatMap((p) => {
+      const w = workOf(db, p.id).kept.findLast((x) => !x.detail.same);
+      return w ? [{ part: p.id, step: w.id }] : [];
+    });
+    return work.sort((x, y) => y.step - x.step)[0]?.part ?? null;
+  }
+
   // part-session.md section 9.4 column "Continue does": the reason clears, a follow-up row that did not finish goes in the queue again
   // (ps4-plan.md section 1 gap 14), and the part of the reason runs on (gap 15). The usage timer takes the same path. first: a write in
   // the transaction of the clear.
@@ -6225,7 +6229,7 @@ export function createLoop(opts: LoopOptions) {
       return free(db, id);
     })();
     // The part of a PR click has no work of its own. A task with one PR has nothing else to build then.
-    if (go && !clickReason(b)) goOn(db, id, partOf(db, b), reset, b);
+    if (go && !clickReason(b)) goOn(db, id, partOf(db, b) ?? oldSizePart(db, t, b), reset, b);
     else if (go && partsPlan(t)) goOn(db, id, null, reset);
     changed(id);
   }

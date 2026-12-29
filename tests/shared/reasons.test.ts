@@ -48,6 +48,11 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     expect(BLOCKED_CAUSES.filter((c) => !causes.has(c))).toEqual([]);
   });
 
+  test("large-repos.md table 7.2: a stored reason with the old cause large_repos keeps its kind and text and has no cause", () => {
+    const old = { kind: "size", cause: "large_repos", step: null, text: "Needs you: x." };
+    expect(taskBlocked.parse(old)).toEqual({ kind: "size", step: null, text: "Needs you: x." });
+  });
+
   test("each reason has a primary exit, and each exit names a route or a driver", () => {
     for (const [key, { primary, other }] of entries) {
       expect({ key, primary: typeof primary.label }).toEqual({ key, primary: "string" });

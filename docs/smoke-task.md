@@ -152,6 +152,15 @@ Run this part after part S. You need a second Bitbucket user who can comment on 
    - The plan file, on a medium or large task: repeat the change of the plan. Expect "Before Claude starts, the app also changes this text in the plan file." Send the comment to Claude. Expect the commit "<key>: Change the plan" before the commit of the fix, with only that text changed, and "The app changed the plan file too." Click "Push and post". Expect the path of the plan file in the confirm. After the push, open the plan file in the PR. Expect the new text. When the comment says that the plan file keeps the old text, record the reason.
 9. Open the PR in the PR view and press f. Expect the Task view of `<KEY6>`, not the Judge comments sheet. As the reviewer, add one more comment, and sort it in the task. Open the PR again. Expect its reply card without Accept, no "drafts" count for it in the list, and "Open in the task". Click it, and expect the task at that comment. Tick "Resolve after posting", post, and expect the resolved thread on Bitbucket. Add and sort one more comment, then close the task. Expect the normal card with Accept on the PR.
 
+### LS, a part that also changes a submodule (large-repos.md)
+
+Use a large Jira task for `<MAIN>` of part N whose first part needs a change in the submodule `<SUB>`.
+
+1. Build it as in steps 1 to 6 of part LS. Expect the approval to pass. When part 1 is ready, expect "Push and open 2 PRs…". Click it, and expect `<SUB>` in the first row.
+2. Check Bitbucket: `<SUB>` has one PR into its base branch, and `<MAIN>` has the PR of part 1.
+3. Click "Start now" on part 2. Expect a sentence that names `<SUB>`, and the button "Wait for the merge". Click it. Expect part 2 to wait for the merge of part 1.
+4. Open "More actions" and click "Close the task".
+
 ## N. Several repositories: a repository and its submodule
 
 Write `<KEY7>` so that it changes one file in `<PATH>` and adds or changes one test in `<MAIN>`. The app never runs `git submodule` and never uses your clone of `<MAIN>` for the build.

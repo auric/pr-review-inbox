@@ -16,11 +16,10 @@ import { git } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import { checkProposals, largeRepoProblem, repoListFile } from "../../src/server/tasks/plan";
+import { checkProposals, repoListFile } from "../../src/server/tasks/plan";
 import { taskRepos } from "../../src/server/tasks/repos";
 import { taskRow } from "../../src/server/tasks/tasks";
 import type { TaskConflict, TaskDto, TaskRepoListDto } from "../../src/shared/dto";
-import { LARGE_REPOS_TEXT } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
@@ -188,8 +187,6 @@ describe("proposals of the spec run (spec.md section 6.16.5)", () => {
       expect((s.skippedOf()[1] ?? []).filter((x) => x.startsWith("Map line"))).toEqual([
         `Map line 3: ../repos/PROJ/lib/gone.ts is not found at ${s.base.slice(0, 12)}.`,
       ]);
-      // A large plan with an added repository blocks.
-      expect(largeRepoProblem("large", [], second.repos)).toBe(LARGE_REPOS_TEXT);
 
       const tools = proposal(second, "tools")?.id as number;
       const skip = await s.post(`/repos/${tools}`, { add: false });

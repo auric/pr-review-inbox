@@ -185,7 +185,6 @@ import {
   type Docs,
   docsLevel,
   type ListedRepo,
-  largeRepoProblem,
   levelDocs,
   NEW_COMMAND,
   type ParseError,
@@ -3725,7 +3724,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     if (input.subtasks && !subtasks) return { status: 400, error: `${t.key} builds no sub-tasks.` };
     if (input.review && input.size === "small") return { status: 400, error: "Only a medium or large plan takes a plan review choice." };
     const size = subtasks ? "small" : input.size;
-    const problem = subtasks ? null : (sizeProblem(db, t, docs, size) ?? largeRepoProblem(size, docs.parsed.parts, repoDtos(db, t)));
+    const problem = subtasks ? null : sizeProblem(db, t, docs, size);
     if (problem) return conflict(db, t, problem);
     // spec.md section 6.16.3: each pick names a repository of the task with access edit and the base that the plan was written on. A
     // different base goes through PUT /api/tasks/:id/base, which writes the plan again.

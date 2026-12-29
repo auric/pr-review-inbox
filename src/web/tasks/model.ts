@@ -1694,9 +1694,8 @@ export function taskView(
         return blocked({ kind: "answer", label: "Answer the question" }, [STOP], "questions");
       }
       case "size":
-        // loop.ts commit() sets size/large_repos for a large task only, and no large task builds yet (G13, WP-B8). So Stop is its only
-        // exit. A legacy size reason takes the plain Continue row.
-        return b.cause === "large_repos" ? blocked(STOP, []) : blocked(go, [...why, STOP, ...leave]);
+        // No code sets this kind now. A stored one takes the plain Continue row.
+        return blocked(go, [...why, STOP, ...leave]);
       case "spec_change":
         return blocked({ kind: "review-change", label: "Review the change" }, [{ kind: "reject-change", label: "Reject" }, STOP], "change");
       case "slot":

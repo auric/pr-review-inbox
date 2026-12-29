@@ -196,8 +196,6 @@ export const REPO_REASON = {
   noBranch: "Its pinned commit is on no branch of the server.",
   left: "The main repository no longer has this submodule.",
 } as const;
-// spec.md section 6.16.5, Size.
-export const LARGE_REPOS_TEXT = "Needs you: large tasks change one repository for now. Make it medium, or split the task.";
 // spec.md section 6.3: the time limit of one app-run command. Setup and build get more time by default, because they download and build.
 export const CHECK_TIMEOUT_SEC = 600;
 export const SETUP_TIMEOUT_SEC = 3600;
@@ -565,7 +563,6 @@ export const BLOCKED_CAUSES = [
   "time",
   "cost",
   "budget",
-  "large_repos",
   "stall",
   "loop",
   "turns",
@@ -692,8 +689,6 @@ export const REASON_EXITS = {
   // Continue answers 409 while the cost is over the limit (Q-SM5). No route changes the cost limit yet.
   "budget/cost": PLAIN,
   "size/budget": PLAIN,
-  // No code sets this reason (G13). Stop is the only exit until WP-B8.
-  "size/large_repos": { primary: STOP, other: [] },
   push: PLAIN,
   slot: { primary: { label: "The run slot frees", app: "loop" }, other: [STOP] },
   usage: { primary: exit("Resume at the reset time", "POST /tasks/:id/resume"), other: [STOP] },

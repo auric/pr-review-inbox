@@ -327,7 +327,7 @@ export async function builtTask(o: Setup = {}) {
 // PROJ/app with the submodules of repos-fixture.ts: lib (edit), lib/deep (read), and vendor (another server). The base of app is
 // appBase; lib takes its default branch main. One commit changes src/feature.ts in app and lib.c in lib, with the parent gitlink.
 // forge: the fake Bitbucket is the configured server. other: a second editable submodule PROJ/other at other/, which the commit also
-// changes. "late": the commit leaves it as it is, and a later commitMore can change it.
+// changes. "late": the commit leaves it as it is, and a later commitMore can change it. built false: no part, so the test writes its own.
 export async function multiTask(
   o: {
     seq?: FakeScenario["seq"];
@@ -335,6 +335,7 @@ export async function multiTask(
     forge?: boolean;
     other?: boolean | "late";
     multi?: Parameters<typeof multiRepo>[2];
+    built?: false;
   } = {},
 ) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-tu1m-")));
@@ -354,14 +355,11 @@ export async function multiTask(
   const { id: task, plan } = a.addTask(m.app.base, appBase);
   await mainCache(dataDir, m);
   await resolveTaskRepos(db, depsOf(m, dataDir), taskRow(db, task) as NonNullable<ReturnType<typeof taskRow>>, m.app.base);
-  const part = (
-    db
-      .query(
-        `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
-        VALUES ($task, 1, 'single', 'Add the feature', $branch, $base, 'self_reviewed', 1, 1) RETURNING id`,
-      )
-      .get({ task, branch: BRANCH, base: appBase }) as { id: number }
-  ).id;
+  if (o.built !== false)
+    db.query(
+      `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+      VALUES ($task, 1, 'single', 'Add the feature', $branch, $base, 'self_reviewed', 1, 1)`,
+    ).run({ task, branch: BRANCH, base: appBase });
   const wt = () => openWorktree({ dataDir, db, project: "PROJ", repo: "app", task, ord: 1, branch: BRANCH, base: m.app.base });
   const trees = async () =>
     openRepoTrees({
@@ -374,8 +372,6 @@ export async function multiTask(
       rows: taskRepos(db, taskRow(db, task) as NonNullable<ReturnType<typeof taskRow>>),
     });
   const tree = async (full: string) => (await trees()).find((x) => x.full === full) as RepoTree;
-  const main = await wt();
-  await trees();
   const files = {
     [`specs/${KEY}/plan.md`]: plan,
     "src/feature.ts": "export const feature = 'works';\n",
@@ -383,6 +379,10 @@ export async function multiTask(
     ...(o.other === true && { "other/other.c": "int other = 2;\n" }),
   };
   const commitMore = async (files: Record<string, string>, message = `${KEY}: more`) => {
+    const main = await wt();
+    // The submodule worktrees exist before the files in them.
+    const all = await trees();
+    const { id: part } = db.query("SELECT id FROM task_part WHERE task = $task ORDER BY id").get({ task }) as { id: number };
     await write(main, files);
     const r = await commitTask({
       db,
@@ -395,11 +395,11 @@ export async function multiTask(
       allow: [],
       // The fixture stands in for the steps that wrote these files.
       own: Object.keys(files).map((p) => join(main.repo, ...p.split("/"))),
-      trees: await trees(),
+      trees: all,
     });
     if (r.status !== "committed") throw new Error(`The fixture commit failed: ${JSON.stringify(r)}`);
   };
-  await commitMore(files, `${KEY}: Add the plan`);
+  if (o.built !== false) await commitMore(files, `${KEY}: Add the plan`);
   return { root, m, fake, other, commitMore, ...a, base: m.app.base, task, wt, trees, tree, ...views(root, db, task, wt, m.app.base) };
 }
 

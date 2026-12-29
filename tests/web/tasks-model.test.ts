@@ -671,12 +671,13 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(v)).toEqual({ status: text, primary: "Continue", more: ["See why", "Stop"], screen: "build" });
   });
 
-  test("ps5-plan.md section 4.6: a legacy size reason takes the plain Continue row; size/large_repos has Stop only", () => {
+  test("ps5-plan.md section 4.6: a legacy size reason takes the plain Continue row", () => {
     const text = "Needs you: this PR would have 520 changed lines, over your 400 limit.";
     const v = view(building({ blocked: { kind: "size", step: 6, text } }));
     expect(shape(v)).toEqual({ status: text, primary: "Continue", more: ["See why", "Stop"], screen: "build" });
-    const large = view(building({ blocked: { kind: "size", cause: "large_repos", step: null, text: "Needs you: x." } }));
-    expect([large.primary?.kind, large.more]).toEqual(["stop", []]);
+    // large-repos.md table 7.2: the old large task reason has no step.
+    const large = view(building({ blocked: { kind: "size", step: null, text: "Needs you: x." } }));
+    expect(shape(large)).toMatchObject({ primary: "Continue", more: ["Stop"] });
   });
 
   test("blocked spec_change: Review the change, Reject in More", () => {
@@ -862,7 +863,7 @@ describe("rules over every row (spec.md section 7.1)", () => {
         ["stuck", "stall"],
       ] as const
     ).map(([kind, cause]) => building({ blocked: { kind, cause, step: 4, text: `Needs you: ${kind}.` } })),
-    // ps5-plan.md section 3: the rows in ready with Leave it, the push row, a build stop, and the large size reason.
+    // ps5-plan.md section 3: the rows in ready with Leave it, the push row, and a build stop.
     ...(["red", "blocker", "denied_path", "question", "update", "preflight", "error"] as const).map((kind) =>
       building({
         state: "ready",
@@ -873,7 +874,6 @@ describe("rules over every row (spec.md section 7.1)", () => {
     ),
     building({ state: "ready", parts: [part({ ...PR_PART, head: "d".repeat(40) })] }),
     building({ state: "stopped", stoppedFrom: "implementing", parts: [part({ id: 6, state: "self_reviewed" }), part({ ord: 2 })] }),
-    building({ blocked: { kind: "size", cause: "large_repos", step: null, text: "Needs you: size." } }),
   ];
 
   test("AC-UX1: at most one primary action, and no primary action also in More", () => {

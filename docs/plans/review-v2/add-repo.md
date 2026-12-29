@@ -40,7 +40,7 @@ The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also
 The user answered Q11 to Q14 on 2026-12-23, all as recommended:
 - Q11: the repository joins the task on the user's click, without a new plan approval. This replaces decisions 2 and 4.
 - Q12: no read-only repositories for now.
-- Q13: small and medium tasks before their first PR. Tasks with open PRs and sub-task parts come later. A large task stays in one repository.
+- Q13: small and medium tasks before their first PR. Tasks with open PRs and sub-task parts come later. A large task stays in one repository. large-repos.md changed this on 2026-12-29: each part of a large task can ask, but a spec part cannot.
 - Q14: no checks run in the added repository at first, and the app says so.
 
 No answer of Q1 to Q10 is wrong.
@@ -298,7 +298,7 @@ z.discriminatedUnion("choice", [
 |---|---|
 | Plan screen | No change. Proposals stay as built. |
 | Spec PR of a medium task | The spec part cannot ask. Its code part can. |
-| Stacked large tasks | Cannot ask. The rule "large changes one repository" stays (BRIEF.md:93). |
+| Stacked large tasks | Each part can ask since 2026-12-29 (large-repos.md section 7.4). A spec part cannot. |
 | Sub-task parts | Each part can ask (WAR-6). The repository joins the task, so a later part has it from its start. A refusal counts only for the part that asked. |
 | "Add to plan" | It keeps the rows and the base commits of added rows (WAR-5). |
 | "Change the plan" (verdict-talk.md) | Its rows need a PR thread and a quote from the plan, so the request does not reuse them. The add changes no plan file. |
