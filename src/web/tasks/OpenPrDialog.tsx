@@ -29,6 +29,7 @@ import { type PrOwnText, usePrText, useStartPrText, useTaskDiff, useUncommitted 
 import { loadPrText, markPrTextSent, type PrTextDraft, prSlot, savePrText } from "./drafts";
 import {
   alsoPushed,
+  alsoText,
   closed,
   listText,
   NO_REVIEW,
@@ -554,7 +555,7 @@ export function OpenPrsDialog(props: {
           <DialogDescription>
             The app pushes only {branches.length > 1 ? "these branches" : "this branch"}, and only now. It never pushes to a base branch.
             Submodules go first, because their parent points at their commit.
-            {also.length > 0 && ` The app also pushes the new commits of ${listText(also.map(prName))}.${noReviewText(also)}`}
+            {also.length > 0 && ` The app ${alsoText(also)}${noReviewText(also)}`}
           </DialogDescription>
         </DialogHeader>
         {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}

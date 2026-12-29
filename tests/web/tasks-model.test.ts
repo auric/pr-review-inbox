@@ -2171,7 +2171,7 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     };
 
     test("row 1: the new PR, and PROJ/repo only when it has commits that the click pushes", () => {
-      same([next, main], `${NEEDS} The button also pushes the new commits of PROJ/repo.`, OPEN);
+      same([next, main], `${NEEDS} The button also pushes the new commits of PROJ/repo when they can go out.`, OPEN);
       same([next, opened(MAIN, 101)], NEEDS, OPEN);
       same([{ ...next, role: "added", path: null }, opened(MAIN, 101)], NEEDS, OPEN);
       // PROJ/tools has no PR and is not in the click, so the click holds PROJ/repo back.
@@ -2225,11 +2225,36 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
       const why = `Needs you: ${next.branch} of PROJ/lib already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
       same(
         [{ ...next, state: "failed", error: why }, main],
-        "1 of 2 PRs are open. The PR for PROJ/lib failed. “Try again” also pushes the new commits of PROJ/repo.",
+        "1 of 2 PRs are open. The PR for PROJ/lib failed. “Try again” also pushes the new commits of PROJ/repo when they can go out.",
         { kind: "retry-prs", label: "Try again for PROJ/lib" },
         {},
         why,
       );
+    });
+
+    test("AC-LG56: the refusal names the pointer button, and the page has it beside Try again for the main PR", () => {
+      const why =
+        'Nothing was pushed. PROJ/repo points at commit cccccccccccc of PROJ/lib, which is not on the server. Click "Point PROJ/repo at the merged commit".';
+      const merged: TaskPrDto = { ...opened(LIB, 12), state: "merged" };
+      const point = { kind: "pointer" as const, label: "Point PROJ/repo at the merged commit" };
+      // The main PR is open: the button is the main button, so no text of the list names another one.
+      same([merged, main], "The PROJ/lib PR merged. PROJ/repo still points at the task branch commit.", point);
+      const none = { state: "self_reviewed" as const, pr: null, remotePr: null, prState: null, pushed: null };
+      const { one, sub, row } = shown([merged, { ...MAIN, state: "failed", error: why }], none);
+      for (const v of [one, sub]) {
+        expect<unknown>([v.primary?.kind, v.detail]).toEqual(["retry-prs", why]);
+        expect(v.more).toContainEqual(point);
+      }
+      expect(row?.text).toEndWith(why);
+      expect<unknown>([row?.action?.kind, row?.settle]).toEqual(["retry-prs", point]);
+    });
+
+    test("a push of round 1 that an app end cut says nothing about round 2", () => {
+      const cut = (branch?: string) =>
+        step({ id: 8, part: 7, kind: "push", item: "PROJ/lib", state: "failed", detail: stepDetail.parse({ branch }) });
+      expect(prRowLook(next, [cut()], null).text).toBe("Not pushed");
+      expect(prRowLook(next, [cut(next.branch)], null).text).toBe("Push not confirmed");
+      expect(prRowLook(LIB, [cut(next.branch)], null).text).toBe("Not pushed");
     });
 
     test("before the base check starts the round, the page says what the app does, without a button for the PR", () => {
@@ -2237,9 +2262,20 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
       const text = `${NEEDS} The app reads main of PROJ/lib before it offers the PR.`;
       const live = shown([again, opened(MAIN, 101)]);
       expect([live.one.detail, live.sub.detail, live.row?.text, live.row?.actor]).toEqual([text, text, text, "The app"]);
-      // The Tasks row says "push the new commits" then.
+      // The server refuses the push of the parent until the round starts. An added repository holds no push back.
       const ahead = shown([again, main]);
-      expect([ahead.one.primary?.kind, ahead.one.detail, ahead.sub.detail]).toEqual(["push", text, text]);
+      for (const v of [ahead.one, ahead.sub]) {
+        expect(v.detail).toBe(text);
+        expect([v.primary, v.second, ...v.more].map((a) => a?.kind)).not.toContain("push");
+      }
+      expect(ahead.row).toMatchObject({ text, actor: "The app", action: { kind: "go-pr" } });
+      const beside = shown([{ ...again, role: "added", path: null }, main]);
+      expect([beside.one.primary?.kind, beside.one.detail, beside.sub.primary?.kind, beside.sub.detail]).toEqual([
+        "push",
+        text,
+        "push",
+        text,
+      ]);
       const hold = { kind: "unread" as const, text: "The app could not read main of PROJ/lib. It tries again after each sync." };
       const end = shown([again, { ...main, state: "merged" }], { state: "merged", prState: "MERGED", hold });
       expect([end.one.status, end.one.primary, end.one.needsYou]).toEqual([`The main PR merged. ${text} ${hold.text}`, null, false]);

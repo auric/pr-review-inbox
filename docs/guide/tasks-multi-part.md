@@ -241,7 +241,7 @@ You can ask for more changes in a submodule or in an added repository after its 
 
 | The view says | What you do |
 |---|---|
-| "PR #12 of PROJ/lib merged. PROJ/lib has new commits and needs a new PR." | Click "Push and open the PR for PROJ/lib…". When the view says so, the button also pushes the new commits of the main repository. |
+| "PR #12 of PROJ/lib merged. PROJ/lib has new commits and needs a new PR." | Click "Push and open the PR for PROJ/lib…". When the view says so, the button also pushes the new commits of the main repository when they can go out. When they stay, "Push to <branch>" shows after it. |
 | "PR #12 of PROJ/lib merged. Update from main first. The new PR then has only the new commits." | Click "Update from main". The view shows this after a squash or a rebase merge. |
 | "… The app reads main of PROJ/lib before it offers the PR." | Nothing. The button shows after the next sync. |
 | "… already exists on the server. Look at its commits there." | Look at that branch. When nobody needs it, delete it on the server and click the button again. |

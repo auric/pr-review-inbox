@@ -76,6 +76,7 @@ import {
   failedPrs,
   hasPost,
   latePrs,
+  mainPush,
   noChange,
   openGroups,
   openSubPrs,
@@ -1774,6 +1775,7 @@ export function taskView(
   const auto = part && grantOf(t, part, o.others);
   if (all.length > 1) {
     const failed = failedPrs(all);
+    const sub = pointerRow(all);
     const opened = rows.filter((r) => r.remotePr !== null).length;
     // spec.md section 6.38: a refused opening marks one row only. While no PR is open, the normal button sends every row.
     const first = wants === "theirs" || wants === "base" || (auto && !opened) ? undefined : failed[0];
@@ -1783,12 +1785,12 @@ export function taskView(
         status: failedStatus(all),
         detail: failed.find((r) => r.error)?.error ?? (auto && !auto.opens ? auto.text : null),
         primary: retryPrs(failed),
-        more: opened ? [goPr] : [{ kind: "show-diff", label: "Show the diff" }],
+        // The error of the row can name the pointer button.
+        more: [...(sub ? [pointAt(t, sub, o.newest)] : []), opened ? goPr : { kind: "show-diff", label: "Show the diff" }],
         screen: "pr",
         needsYou: true,
       };
     }
-    const sub = pointerRow(all);
     if (sub && wants !== "theirs" && wants !== "base") {
       return {
         ...base,
@@ -2370,18 +2372,6 @@ const againText = (rows: readonly TaskPrDto[]) => {
   return `${lateText(list)} The app reads ${what} before it offers the ${list.length === 1 ? "PR" : "PRs"}.`;
 };
 
-// library-again.md section 4: the open main PR whose new commits go out in the same click as the next PR of a library. A repository without
-// a PR that is not in the click holds them. The server decides with the same rule (pr.ts open).
-const mainPush = (all: readonly TaskPrDto[], click: readonly TaskPrDto[]) =>
-  click.some((r) => r.earlier)
-    ? all.find(
-        (r) =>
-          r.role === "main" &&
-          r.state === "pr_open" &&
-          ahead(r) &&
-          childPushes(all, [r]).every((c) => c.remotePr !== null || click.includes(c)),
-      )
-    : undefined;
 // The repositories with an open PR whose new commits a click on the rows of click also pushes. A push goes out only on a click that names
 // its repository (BRIEF 3.6).
 export function alsoPushed(all: readonly TaskPrDto[], click: readonly TaskPrDto[]): TaskPrDto[] {
@@ -2389,6 +2379,10 @@ export function alsoPushed(all: readonly TaskPrDto[], click: readonly TaskPrDto[
   const own = main ? [main] : [];
   return [...childPushes(all, [...click, ...own]).filter((r) => r.remotePr !== null), ...own];
 }
+// spec.md AC-LG56: the server holds the main repository back while it points at a commit that the server of a submodule does not have. The
+// page does not know this before the click.
+export const alsoText = (also: readonly TaskPrDto[]) =>
+  `also pushes the new commits of ${listText(also.map(prName))}${also.some((r) => r.role === "main") ? " when they can go out" : ""}.`;
 
 // The sentences of a part with an open PR, in the Task view and in the list of parts.
 function lateStatus(all: readonly TaskPrDto[]): string {
@@ -2396,7 +2390,7 @@ function lateStatus(all: readonly TaskPrDto[]): string {
   const late = latePrs(rows);
   const also = alsoPushed(all, late);
   const left = rows.some((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined" && ahead(r) && !also.includes(r));
-  return `${lateText(late)}${also.length ? ` The button also pushes the new commits of ${listText(also.map(prName))}.` : ""}${
+  return `${lateText(late)}${also.length ? ` The button ${alsoText(also)}` : ""}${
     left ? ` Open ${late.length === 1 ? "its PR" : "their PRs"} first. Then push the other new commits.` : ""
   }`;
 }
@@ -2409,7 +2403,7 @@ function failedStatus(all: readonly TaskPrDto[]): string {
     failed.some((r) => r.error)
       ? `The ${failed.length === 1 ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.`
       : `The app stopped before the server confirmed the PR for ${listText(failed.map(prName))}.`
-  }${also.length ? ` “Try again” also pushes the new commits of ${listText(also.map(prName))}.` : ""}`;
+  }${also.length ? ` “Try again” ${alsoText(also)}` : ""}`;
 }
 const retryPrs = (failed: readonly TaskPrDto[]): Action => ({
   kind: "retry-prs",
@@ -2679,9 +2673,17 @@ export function prRowLook(r: TaskPrDto, steps: readonly TaskStepDto[], sentAt: n
   if (r.state === "failed")
     return { state: "failed", text: r.error ? `Failed: ${r.error}` : `${r.pushed === r.head ? "PR" : "Push"} not confirmed` };
   if (r.state === "pushed") return { state: "waiting", text: "Pushed, no PR yet" };
-  // spec.md AC-PRG42: an app end during a push ends its step without a note, and the server can hold the branch.
+  // spec.md AC-PRG42: an app end during a push ends its step without a note, and the server can hold the branch. A push of an earlier round
+  // went to another branch (library-again.md).
+  const round = r.earlier ? r.branch : undefined;
   const cut = steps.some(
-    (s) => s.part === r.part && s.kind === "push" && s.item === name && s.state === "failed" && !s.detail.notes.length,
+    (s) =>
+      s.part === r.part &&
+      s.kind === "push" &&
+      s.item === name &&
+      s.detail.branch === round &&
+      s.state === "failed" &&
+      !s.detail.notes.length,
   );
   return { state: "waiting", text: r.pushed === null && cut ? "Push not confirmed" : "Not pushed" };
 }
@@ -3062,7 +3064,8 @@ export function defaultFocus(t: TaskDto): TaskPartDto | null {
 
 // One row of the sub-task list: one sentence and one actor (spec.md section 6.20.13). part: null for a sub-task without a part.
 // action: the secondary action of the row. status: the tracker status of the first sub-task. hint: a tracker status that does not fit
-// the PR, never a move. settle: a second action of a part whose change the target can have already (AC-PRG197).
+// the PR, never a move. settle: a second action of a part whose change the target can have already (AC-PRG197), or the pointer
+// button beside a failed PR.
 export type SubRow = {
   id: string;
   part: TaskPartDto | null;
@@ -3203,14 +3206,18 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
     };
   if (wants === "other-declined") return { text: reopenText(t, p, R), actor: "You", action: { kind: "tell", label: `Tell ${R}` } };
   // library-again.md section 2: the list says the same as the Task view.
-  if (WITH_PR.has(p.state) && !p.adopted) {
+  // A part whose main PR failed stays self_reviewed while the PR of another repository is open or merged.
+  if ((WITH_PR.has(p.state) || (p.state === "self_reviewed" && anyPr(t, p))) && !p.adopted) {
     const all = partRows(t, p);
     const you = (text: string, action: Action) => ({ text, actor: "You", action });
     if (wants === "late-pr") return you(lateStatus(all), openLate(latePrs(all.filter((r) => !skipsPr(r)))));
     const failed = failedPrs(all);
-    if (wants === "open-failed")
-      return you([failedStatus(all), failed.find((r) => r.error)?.error].filter(Boolean).join(" "), retryPrs(failed));
     const sub = pointerRow(all);
+    if (wants === "open-failed")
+      return {
+        ...you([failedStatus(all), failed.find((r) => r.error)?.error].filter(Boolean).join(" "), retryPrs(failed)),
+        ...(sub && { settle: pointAt(t, sub) }),
+      };
     if (wants === "pointer" && sub) return you([pointerStatus(t, all, sub), sub.error].filter(Boolean).join(" "), pointAt(t, sub));
     const again = againText(all);
     if (again && (!wants || wants === "push")) return { text: again, actor: "The app", action: goPr };

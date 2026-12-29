@@ -365,14 +365,16 @@ test("a submodule that changes after the PR opened: its own button, a dialog wit
   await tell.getByRole("textbox").fill("Set the lib value to 3.");
   await tell.getByRole("button", { name: /^Send to \S+$/ }).click();
   const NEEDS = `PR #${id} of ${LIB} merged. ${LIB} has new commits and needs a new PR.`;
-  await expect(status(page)).toHaveText(`${NEEDS} The button also pushes the new commits of ${MAIN}.`, { timeout: 180_000 });
+  await expect(status(page)).toHaveText(`${NEEDS} The button also pushes the new commits of ${MAIN} when they can go out.`, {
+    timeout: 180_000,
+  });
   const list = page.getByRole("list", { name: "Pull requests of the task" });
   await expect(list.getByRole("listitem").filter({ hasText: `${BRANCH}-2 → main` })).toContainText(`PR #${id} merged before.`);
   await expect(list.getByRole("link", { name: `PR #${id}`, exact: true })).toBeVisible();
   await expect(primary(page)).toHaveText(`Push and open the PR for ${LIB}…`);
   await primary(page).click();
   await expect(dialog.getByRole("heading")).toHaveText(`Push ${BRANCH}-2 and open 1 PR?`);
-  await expect(dialog).toContainText(`The app also pushes the new commits of ${MAIN}.`);
+  await expect(dialog).toContainText(`The app also pushes the new commits of ${MAIN} when they can go out.`);
   await expect(dialog.locator("[data-pr-row]")).toHaveCount(1);
   await expect(row).toContainText(`PR #${id} merged before.`);
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -380,4 +382,33 @@ test("a submodule that changes after the PR opened: its own button, a dialog wit
   // Nothing went out before the click.
   const quiet = await taskRepos();
   expect([quiet.heads.app, Object.keys(quiet.heads.lib)]).toEqual([pushed.heads.app, Object.keys(pushed.heads.lib)]);
+
+  // 6. AC-LG30: one click pushes lib to a new branch, opens its second PR, and pushes PROJ1/app. Each push sends --force-with-lease with
+  // the head that the app knows (push.ts). Git refuses a lease that names a commit when the branch is not there, so only an empty lease
+  // makes this branch.
+  const NEXT = `${BRANCH}-2`;
+  expect(quiet.heads.lib[NEXT]).toBeUndefined();
+  await primary(page).click();
+  await expect(row.locator('[data-pr-text="done"]')).toBeVisible({ timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Push and open 1 PR" }).click();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  await expect(status(page)).toHaveText(/^All 2 PRs are open\./, { timeout: 60_000 });
+  const second = await taskRepos({ branch: BRANCH });
+  expect(second.heads.lib[NEXT]).toBeTruthy();
+  expect(second.gitlink).toBe(second.heads.lib[NEXT]);
+  // The branch of the merged PR stays as it was.
+  expect(second.heads.lib[BRANCH]).toBe(quiet.heads.lib[BRANCH]);
+  expect(second.creates).toEqual([...opened.creates, createOf("lib")]);
+  const id2 = second.prs.lib.find((p) => p.state === "OPEN")?.id;
+  expect(id2).not.toBe(id);
+  await expect(list.getByRole("listitem").filter({ hasText: `PR #${id2} open` })).toContainText(`PR #${id} merged before.`);
+
+  // 7. The second PR merges, and the pointer moves to its merge commit without a confirm.
+  const { merged } = await taskRepos({ merge: true });
+  await expect(status(page)).toHaveText(`The ${LIB} PR merged. ${MAIN} still points at the task branch commit.`, { timeout: 30_000 });
+  await primary(page).click();
+  await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.", { timeout: 60_000 });
+  const pointed = await taskRepos({ branch: BRANCH });
+  expect(pointed.gitlink).toBe(merged);
+  expect(pointed.creates).toEqual(second.creates);
 });
