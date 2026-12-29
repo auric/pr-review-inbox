@@ -5,7 +5,7 @@
 // first and the branch after them. A ref names the new commit until the move ends. openRepoTrees calls settleMove, so no run and no
 // commit of the app starts on files between two commits.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../review/git";
 import { locked, WorkspaceError } from "../review/workspace";
@@ -16,7 +16,7 @@ const SHOWN = 3;
 const shownOf = (paths: readonly string[]) =>
   `${paths.slice(0, SHOWN).join(", ")}${paths.length > SHOWN ? `, and ${paths.length - SHOWN} more` : ""}`;
 
-// Files that no commit of the move holds stop it.
+// Files that no commit of the move holds stop it. pointer.ts already refused two names that differ only in case (splitWay).
 class InTheWay extends WorkspaceError {
   constructor(readonly paths: string[]) {
     super(`Files are in the way: ${paths.join(", ")}`);
@@ -62,6 +62,72 @@ export async function heldBy(wt: Worktree, from: string, to: string): Promise<(p
   };
 }
 
+export type Twin = readonly [string, string];
+const ignoresCase = async (wt: Worktree) =>
+  (await wtGit(wt, ["config", "--type=bool", "--default=false", "core.ignorecase"])).trim() === "true";
+const fold = (x: string) => x.normalize("NFD").toUpperCase().toLowerCase();
+// AC-PRG285: each of these paths with another name of the index that differs only in case, when the disk has one file for both. The disk
+// decides about the letters, because each file system folds case in its own way.
+export async function caseTwins(wt: Worktree, paths: readonly string[]): Promise<Twin[]> {
+  if (!paths.length || !(await ignoresCase(wt))) return [];
+  const id = (p: string) => {
+    const st = lstatSync(join(wt.repo, ...p.split("/")), { bigint: true, throwIfNoEntry: false });
+    return st && `${st.dev}:${st.ino}`;
+  };
+  return namesakes(paths, await wtGit(wt, ["ls-files", "-z"])).filter(([a, b]) => id(a) === id(b));
+}
+// all: names with a NUL after each. One fold call for all of them, because a call for each name is slow in a large repository. No case rule
+// changes a NUL.
+function namesakes(paths: readonly string[], all: string): Twin[] {
+  const names = all.split("\0");
+  // Both names of a pair can be in paths.
+  const own = Map.groupBy(new Set(paths), fold);
+  return fold(all)
+    .split("\0")
+    .flatMap((x, k) => {
+      const p = names[k];
+      return p ? (own.get(x) ?? []).filter((mine) => mine !== p).map((mine) => [mine, p] as const) : [];
+    });
+}
+
+// AC-PRG302: a name that the commits after base have and the branch does not, with a name of onto that differs only in case. A rebase
+// would write both names on its way. The later commit that drops the first one then deletes the file of the second one from the disk.
+export async function replayTwin(wt: Worktree, base: string, onto: string): Promise<Twin | null> {
+  if (!(await ignoresCase(wt))) return null;
+  const tree = (rev: string) => wtGit(wt, ["ls-tree", "-r", "-z", "--name-only", rev]);
+  const now = new Set(list(await tree("HEAD")));
+  const seen = list(await wtGit(wt, ["log", "-z", "--format=", "--name-only", "--no-renames", `${base}..HEAD`, `^${onto}`, "--"]));
+  return (
+    namesakes(
+      seen.filter((p) => !now.has(p)),
+      await tree(onto),
+    )[0] ?? null
+  );
+}
+
+// AC-PRG285: the reason and the way out for two names that differ only in case. A merge by hand is no way out: git commits both names, and
+// the disk keeps one text. own: the name that only the branch has. null: the new commits have both. point: this submodule only follows a
+// pointer. shell: the runs of Claude can move a file. again: a send
+// that changed files clears the reason, so "Try again" can be gone. This sentence names the next click.
+export function twinText(
+  full: string,
+  twin: Twin,
+  o: { own?: string | null; point?: boolean; repo?: string; shell?: boolean; again?: string } = {},
+): string {
+  const at = (p: string) => (full ? `${full}/${p}` : p);
+  const names = `${twin.toSorted().map(at).join(" and ")} differ only in upper and lower case, and this disk can hold only one of them.`;
+  if (!o.own)
+    return `${names} Rename one of them in a new commit on the server${o.point ? `, point ${full} at that commit` : ""}, then try again`;
+  const hand = `un git mv in the folder ${o.repo} and commit`;
+  return `${names} Give ${at(o.own)} another name in this task, with more than a change of upper and lower case. ${o.shell ? `Tell Claude to rename it, or r${hand}` : `R${hand}`}. ${o.again}`;
+}
+
+// AC-PRG300: the paths of inTheWay that really have no commit. twin: a path that is a tracked file of the branch under another name.
+export async function splitWay(wt: Worktree, way: string[]): Promise<{ loose: string[]; twin: Twin | null }> {
+  const twins = await caseTwins(wt, way);
+  return { loose: way.filter((p) => !twins.some(([x]) => x === p)), twin: twins[0] ?? null };
+}
+
 // The untracked paths on disk that a move of the files of wt from one commit to another would replace. git replaces some of them without a
 // word: the files that git ignores, and the files in a folder that becomes a file. A path that differs only in case from a path that goes
 // away can be the same file. A file that the new commit holds is not in the way.
@@ -75,11 +141,11 @@ export async function inTheWay(wt: Worktree, from: string, to: string): Promise<
 // The untracked paths on disk that a rebase onto another commit would replace or delete: it writes each path of the commits after base
 // again, also a path that a later one of them removes. A file with the same content also goes, so it counts.
 export async function inTheReplay(wt: Worktree, base: string): Promise<string[]> {
-  const fold = (p: string) => (process.platform === "linux" ? p : p.toLowerCase());
+  const lower = (p: string) => (process.platform === "linux" ? p : p.toLowerCase());
   const args = ["log", "-z", "--format=", "--name-only", "--no-renames", `${base}..refs/heads/${wt.branch}`, "--"];
-  const tracked = new Set(list(await wtGit(wt, ["ls-files", "-z"])).map(fold));
-  const paths = new Set(list(await wtGit(wt, args)).filter((p) => !tracked.has(fold(p))));
-  return blocking(wt, paths, (at) => tracked.has(fold(at)));
+  const tracked = new Set(list(await wtGit(wt, ["ls-files", "-z"])).map(lower));
+  const paths = new Set(list(await wtGit(wt, args)).filter((p) => !tracked.has(lower(p))));
+  return blocking(wt, paths, (at) => tracked.has(lower(at)));
 }
 
 // The untracked paths on disk in the way of new files at paths. goes: the file at a path on the way is not untracked, or it goes itself.

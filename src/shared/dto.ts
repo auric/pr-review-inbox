@@ -2118,7 +2118,8 @@ export type BranchSearchDto = { defaultBranch: string | null; branches: { name: 
 export const branchCheckInput = z.object({ prefix: branchPrefix.optional() });
 // exists: the repositories with access edit where name exists, with the remote head. taskRepo: null for the main repository. openPr: the
 // synced open PR of the main repository from name to the base. nextFree: the first name with a suffix that no repository has.
-// blockedBy: a server branch whose path blocks name, so git cannot create it (worktree.ts pathBlock). null: none. blockedRepo:
+// blockedBy: a server branch whose path blocks name, so git cannot create it (worktree.ts pathBlock). null: none. A branch above name comes
+// before a branch below it, because it blocks nextFree too. blockedRepo:
 // "PROJ/lib" when that branch is not in the main repository, else null. ruled: "PROJ/lib" when a branch rule there forbids pushes to name.
 export type BranchCheckDto = {
   name: string;

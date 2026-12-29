@@ -1771,6 +1771,18 @@ describe("an existing branch on the server (spec.md section 6.16.4)", () => {
   );
 
   test(
+    "AC-PRG301: Start a new branch skips each name that has a branch below it",
+    async () => {
+      const s = await setup({ settings: { existing: "new" } });
+      const id = s.addTask(PUSH_KEY, "Add the feature");
+      for (const n of ["/old", "-2/old"]) await s.r.g(["update-ref", `refs/heads/${NAME}${n}`, s.base]);
+      await s.build(id);
+      expect(s.part(id).branch).toBe(`${NAME}-3`);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-B32: Start a new branch takes the first free suffix and an empty lease",
     async () => {
       const s = await setup({ settings: { existing: "new" } });

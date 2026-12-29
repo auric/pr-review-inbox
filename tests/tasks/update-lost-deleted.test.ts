@@ -5,31 +5,23 @@
 // too, and when a later commit makes a note false. update-lost.test.ts holds the rules of one stop, and stack.test.ts the merges after a
 // squash of the lower part.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { git } from "../../src/server/review/git";
+import { taskDto } from "../../src/server/tasks/tasks";
 import { inMerge, inRebase } from "../../src/server/tasks/update";
 import { status, wtGit } from "../../src/server/tasks/worktree";
 import { isVersionNote } from "../../src/shared/task";
-import { byHand, commitHand, commitMine, get, pushedTask, updates, version } from "./get-commits-fixture";
-import { addedTask, BRANCH, builtTask, cleanup, headOf, implement, multiTask, remoteCommit, SLOW } from "./update-fixture";
+import { taskView } from "../../src/web/tasks/model";
+import { commitHand, commitMine, get, pushedTask, updates, version } from "./get-commits-fixture";
+import { addedTask, BRANCH, builtTask, cleanup, headOf, ignoresCase, implement, multiTask, remoteCommit, SLOW } from "./update-fixture";
 
 console.log(`update-lost-deleted.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/update", import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
 afterEach(cleanup);
 
-// The disk of the temp folder decides, because macOS and Windows can have a folder of each kind.
-const ignoresCase = (() => {
-  const dir = mkdtempSync(join(tmpdir(), "rl-case-"));
-  try {
-    writeFileSync(join(dir, "Probe"), "");
-    return existsSync(join(dir, "pROBE"));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-})();
-
+const OPTS = { runner: "Claude", forge: "Bitbucket", now: 1 };
 type Files = Record<string, string | null>;
 type Said = { path: string; action: "delete" | "keep"; why: string };
 type Stop = { writes?: { path: string; text: string }[]; said?: Said[] };
@@ -67,7 +59,7 @@ async function run(kind: (typeof KINDS)[number], base: Files, mine: (Files | [st
       }
     head = await commitMine(s, Array.isArray(x) ? {} : x);
   }
-  const server = await remoteCommit(s.r, target, theirs);
+  await remoteCommit(s.r, target, theirs);
   await go();
   return {
     who: kind === "get" ? "a colleague" : "main",
@@ -77,10 +69,30 @@ async function run(kind: (typeof KINDS)[number], base: Files, mine: (Files | [st
     dirty: await status(w),
     file: (path: string) => wtGit(w, ["show", `HEAD:${path}`]).catch(() => null),
     disk: (path: string) => readFileSync(join(w.repo, path), "utf8"),
-    // The branch is as it was, and the reason has the way by hand.
+    s,
+    repo: w.repo,
+    again: go,
+    // The rename of the task: a run of Claude that can delete a file, then "Try again".
+    rename: async (from: string, to: string, text: string, stops: Stop[] = []) => {
+      const writes = [
+        { path: `repo/${from}`, remove: true as const },
+        { path: `repo/${to}`, text },
+      ];
+      s.scenario({ "implement:instruct": [{ writes, implement: implement() }], "implement:resolve": answers(stops) } as never);
+      expect(s.loop.instruct(s.db, s.task, { ...version(s), text: `Rename ${from} to ${to}.` }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(await wtGit(w, ["show", `HEAD:${to}`])).toBe(text);
+      // The page offers the same update again.
+      expect(s.blocked()).toBeNull();
+      await s.loop.checkBases(s.db, s.task);
+      const v = taskView(taskDto(s.db, s.t()), OPTS);
+      expect([v.primary, v.second, ...v.more].map((a) => a?.kind)).toContain(kind === "get" ? "get-commits" : "update");
+      await go();
+    },
+    // The branch is as it was, and the reason has the way out.
     stopped: async (why: string) => {
       const start = kind === "get" ? `The app did not get the commits of ${BRANCH}: ` : "The update from main stopped: ";
-      expect(s.blocked()?.text).toBe(`${start}${why}. ${byHand(w.repo, server)}. The branch is as it was.`);
+      expect(s.blocked()?.text).toBe(`${start}${why}. The branch is as it was.`);
       expect([s.part().head, await headOf(w), await inMerge(w), await inRebase(w), await status(w)]).toEqual([
         head,
         head,
@@ -92,8 +104,12 @@ async function run(kind: (typeof KINDS)[number], base: Files, mine: (Files | [st
   };
 }
 
+const twins = (a: string, b: string) => `${a} and ${b} differ only in upper and lower case, and this disk can hold only one of them.`;
+const ownWay = (own: string, repo: string, again = "Then update again") =>
+  `Give ${own} another name in this task, with more than a change of upper and lower case. Run git mv in the folder ${repo} and commit. ${again}`;
+const SERVER_WAY = "Rename one of them in a new commit on the server, then try again";
 describe.each([...KINDS])("%s: two names that differ only in case", (kind) => {
-  const twins = (a: string, b: string) => `${a} and ${b} differ only in upper and lower case, and this disk can hold only one of them`;
+  const then = kind === "get" ? "Then get the commits again" : "Then update again";
   const [old, now] = ["docs/Guide.md", "docs/guide.md"];
   const base = { [old]: long("old") };
 
@@ -104,13 +120,13 @@ describe.each([...KINDS])("%s: two names that differ only in case", (kind) => {
         { said: said(old, "delete") },
       ]);
       expect(added.asked).toBe(0);
-      await added.stopped(twins(old, now));
+      await added.stopped(`${twins(old, now)} ${ownWay(old, added.repo, then)}`);
       expect(added.disk(old)).toBe(long("mine"));
 
       const mine = await run(kind, base, [{ [old]: null }, { [now]: "my new text\n" }], { [old]: long("theirs") });
       // The rebase stops for the delete, and its next commit adds the second name.
       expect(mine.asked).toBe(kind === "rebase" ? 1 : 0);
-      await mine.stopped(twins(old, now));
+      await mine.stopped(`${twins(old, now)} ${ownWay(now, mine.repo, then)}`);
       expect(mine.disk(now)).toBe("my new text\n");
     },
     SLOW * 2,
@@ -152,20 +168,73 @@ test.skipIf(!ignoresCase)(
 const F = "f.md";
 const old = { [F]: long("old") };
 describe.each([...KINDS])("%s: a second name in another case, and no conflict", (kind) => {
+  const then = kind === "get" ? "Then get the commits again" : "Then update again";
   const [mine, theirs] = ["docs/Guide.md", "docs/guide.md"];
-  const why = `${mine} and ${theirs} differ only in upper and lower case, and this disk can hold only one of them`;
+  const why = twins(mine, theirs);
 
   test.skipIf(!ignoresCase)(
     "AC-PRG285: the update stops when each side adds one of the names, or the other side adds one to a file that the task changed",
     async () => {
       const both = await run(kind, { "a.md": "a\n" }, [{ [mine]: "my text\n" }], { [theirs]: "their text\n" });
-      await both.stopped(why);
+      await both.stopped(`${why} ${ownWay(mine, both.repo, then)}`);
       expect(both.disk(mine)).toBe("my text\n");
       const changed = await run(kind, { [mine]: "old\n" }, [{ [mine]: "my text\n" }], { [theirs]: "their text\n" });
-      // The check for files in the way of the update stops this one first.
-      expect(changed.blocked).toContain("docs/guide.md");
-      expect(changed.dirty).toEqual([]);
+      // AC-PRG300: the check for files in the way of the update stops this one first, with the same reason.
+      await changed.stopped(`${why} ${SERVER_WAY}`);
       expect(changed.disk(mine)).toBe("my text\n");
+    },
+    SLOW * 2,
+  );
+
+  test.skipIf(!ignoresCase)(
+    "AC-PRG285: each way out ends with a green update, and the disk has the text of both sides",
+    async () => {
+      const green = async (c: Awaited<ReturnType<typeof run>>, files: Record<string, string>) => {
+        expect([c.s.blocked()?.text ?? null, updates(c.s).at(-1)?.detail.update?.result]).toEqual([null, "green"]);
+        for (const [path, text] of Object.entries(files)) expect([path, await c.file(path), c.disk(path)]).toEqual([path, text, text]);
+        expect(await status(await c.s.wt())).toEqual([]);
+      };
+      // Tell Claude renames the file of the task. The history of the branch keeps the old name.
+      const told = await run(kind, { "a.md": "a\n" }, [{ [mine]: "my text\n" }], { [theirs]: "their text\n" });
+      await told.rename(mine, "docs/Task guide.md", "my text\n");
+      await green(told, { [theirs]: "their text\n", "docs/Task guide.md": "my text\n" });
+      expect(await told.file(mine)).toBeNull();
+      // The same by hand.
+      const hand = await run(kind, { "a.md": "a\n" }, [{ [mine]: "my text\n" }], { [theirs]: "their text\n" });
+      const w = await hand.s.wt();
+      await wtGit(w, ["mv", mine, "docs/mine.md"]);
+      await wtGit(w, ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "commit", "-q", "-m", "by hand"]);
+      await hand.again();
+      await green(hand, { [theirs]: "their text\n", "docs/mine.md": "my text\n" });
+      // Both names are on the server, and a colleague renames one of them there.
+      const both = await run(kind, { [mine]: long("old") }, [{ [mine]: long("mine") }], { [theirs]: "their text\n" });
+      await remoteCommit(both.s.r, kind === "get" ? BRANCH : "main", { [theirs]: null, "docs/other.md": "their text\n" });
+      await both.again();
+      await green(both, { [mine]: long("mine"), "docs/other.md": "their text\n" });
+    },
+    SLOW * 2,
+  );
+
+  test.skipIf(!ignoresCase)(
+    "AC-PRG285: a rename of the task also helps after one side deleted the other name",
+    async () => {
+      const added = await run(kind, { [mine]: long("old") }, [{ [mine]: long("mine") }], { [mine]: null, [theirs]: "their text\n" });
+      await added.rename(mine, "docs/task.md", long("mine"), [{ said: said("docs/task.md", "keep") }]);
+      expect([added.s.blocked()?.text ?? null, await added.file(mine), await added.file("docs/task.md")]).toEqual([
+        null,
+        null,
+        long("mine"),
+      ]);
+      expect([await added.file(theirs), added.disk(theirs)]).toEqual(["their text\n", "their text\n"]);
+      expect(await status(await added.s.wt())).toEqual([]);
+
+      // The task has the new name, and the other side changed the file with the old name.
+      const moved = await run(kind, { [mine]: long("old") }, [{ [mine]: null }, { [theirs]: "my text\n" }], { [mine]: long("theirs") }, [
+        { said: said(mine, "delete") },
+      ]);
+      await moved.rename(theirs, "docs/task.md", "my text\n", [{}]);
+      expect([moved.s.blocked()?.text ?? null, moved.disk(mine), moved.disk("docs/task.md")]).toEqual([null, long("theirs"), "my text\n"]);
+      expect(await status(await moved.s.wt())).toEqual([]);
     },
     SLOW * 2,
   );
@@ -185,15 +254,38 @@ describe.each([...KINDS])("%s: a second name in another case, and no conflict", 
 });
 
 test.skipIf(!ignoresCase)(
-  "AC-PRG285: a submodule and an added repository stop too, and the reason names the path from the folder of the task",
+  "AC-PRG285: a submodule and an added repository stop too, the reason names the path from the folder of the task, and its way out helps",
   async () => {
-    const why = (a: string, b: string) => `${a} and ${b} differ only in upper and lower case, and this disk can hold only one of them.`;
+    const byGit = ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"];
     const m = await multiTask();
+    // The runs of Claude can move a file here, so the reason names Claude.
+    m.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
     await m.commitMore({ "lib/New.h": "int mine;\n" });
     await remoteCommit(m.m.lib, "main", { "new.h": "int theirs;\n" });
-    expect((await m.loop.update(m.db, m.task, m.part().id, version(m))).status).toBe(202);
+    const again = async (x: Pick<typeof m, "loop" | "db" | "task" | "part" | "t">) => {
+      expect((await x.loop.update(x.db, x.task, x.part().id, version(x))).status).toBe(202);
+      await x.loop.idle(x.task);
+    };
+    await again(m);
+    const lib = (await m.tree("lib")).wt as Awaited<ReturnType<typeof m.wt>>;
+    expect(m.blocked()?.text).toContain(
+      `${twins("lib/New.h", "lib/new.h")} Give lib/New.h another name in this task, with more than a change of upper and lower case. Tell Claude to rename it, or run git mv in the folder ${lib.repo} and commit. Then update again. The branch is as it was.`,
+    );
+    const writes = [
+      { path: "repo/lib/New.h", remove: true as const },
+      { path: "repo/lib/task.h", text: "int mine;\n" },
+    ];
+    m.scenario({ "implement:instruct": [{ writes, implement: implement() }] });
+    expect(m.loop.instruct(m.db, m.task, { ...version(m), text: "Rename lib/New.h to lib/task.h." }).status).toBe(202);
     await m.loop.idle(m.task);
-    expect(m.blocked()?.text).toContain(why("lib/New.h", "lib/new.h"));
+    await again(m);
+    expect([m.blocked()?.text ?? null, updates(m).at(-1)?.detail.update?.result]).toEqual([null, "green"]);
+    for (const [f, text] of [
+      ["new.h", "int theirs;\n"],
+      ["task.h", "int mine;\n"],
+    ] as const)
+      expect(readFileSync(join(lib.repo, f), "utf8")).toBe(text);
+    expect(await status(lib)).toEqual([]);
 
     const s = await addedTask({ built: true });
     const tree = (await s.trees()).find((x) => x.row.id === s.libRow);
@@ -201,12 +293,55 @@ test.skipIf(!ignoresCase)(
     const head = await commitHand(wt, { "New.h": "int mine;\n" });
     s.db.query("UPDATE task_pr SET head = $head WHERE task_repo = $r").run({ head, r: s.libRow });
     await remoteCommit(s.lib, "main", { "new.h": "int theirs;\n" });
-    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
-    await s.loop.idle(s.task);
-    expect(s.blocked()?.text).toContain(why(`${tree?.full}/New.h`, `${tree?.full}/new.h`));
+    await again(s);
+    const [a, b] = [`${tree?.full}/New.h`, `${tree?.full}/new.h`];
+    expect(s.blocked()?.text).toContain(`${twins(a, b)} ${ownWay(a, wt.repo)}. The branch is as it was.`);
     expect([await headOf(wt), await status(wt)]).toEqual([head, []]);
+    await wtGit(wt, ["mv", "New.h", "task.h"]);
+    await wtGit(wt, [...byGit, "commit", "-q", "-m", "by hand"]);
+    await again(s);
+    expect([s.blocked()?.text ?? null, updates(s).at(-1)?.detail.update?.result]).toEqual([null, "green"]);
+    expect(readFileSync(join(wt.repo, "new.h"), "utf8")).toBe("int theirs;\n");
+    expect(await status(wt)).toEqual([]);
   },
   SLOW * 2,
+);
+
+test.skipIf(!ignoresCase)(
+  "AC-PRG302: a picked base needs a rebase, so a name of an earlier commit stops it, and one commit in its place helps",
+  async () => {
+    const s = await builtTask({ base: "develop" });
+    const go = async () => {
+      expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      await s.loop.idle(s.task);
+    };
+    const old = await remoteCommit(s.r, "develop", { "develop.txt": "old base\n" });
+    await go();
+    await commitMine(s, { "Guide.md": "my text\n" });
+    const head = await commitMine(s, { "Guide.md": null, "task.md": "my text\n" });
+    await remoteCommit(s.r, "main", { "guide.md": "their text\n" });
+    await git(["--git-dir", s.r.remote, "update-ref", "-d", "refs/heads/develop"], { env: s.r.env });
+    s.loop.build(s.db, s.task);
+    await s.loop.idle(s.task);
+    expect((await s.loop.base(s.db, s.task, { ...version(s), taskRepo: 0, branch: "main" })).status).toBe(200);
+    await s.loop.idle(s.task);
+    await go();
+    const w = await s.wt();
+    expect(s.blocked()?.text).toBe(
+      `The update from main stopped: an earlier commit of the branch has Guide.md, and main has guide.md. This disk can hold only one of them. In the folder ${w.repo}, run git reset --soft ${old.slice(0, 12)} and commit, so the branch has one commit. Then update again. The branch is as it was.`,
+    );
+    expect(await headOf(w)).toBe(head);
+    await wtGit(w, ["reset", "-q", "--soft", old]);
+    await wtGit(w, ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "commit", "-q", "-m", "one commit"]);
+    await go();
+    expect([s.blocked()?.text ?? null, updates(s).at(-1)?.detail.update?.result]).toEqual([null, "green"]);
+    expect([readFileSync(join(w.repo, "guide.md"), "utf8"), readFileSync(join(w.repo, "task.md"), "utf8")]).toEqual([
+      "their text\n",
+      "my text\n",
+    ]);
+    expect([await status(w), (await wtGit(w, ["ls-tree", "--name-only", "HEAD", "develop.txt"])).trim()]).toEqual([[], ""]);
+  },
+  SLOW,
 );
 
 describe.each([...KINDS])("%s: a file that both sides deleted", (kind) => {

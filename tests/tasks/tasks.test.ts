@@ -1977,7 +1977,18 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       await h.branchAt(name);
       expect((await form()).body).toMatchObject({ exists: [{ taskRepo: null, repo: "repo" }], blockedRepo: "PROJ/core" });
       expect((await approve("continue")).body.error).toBe(sentence("PROJ/core"));
+      // A branch above the name blocks each suffix too.
+      expect((await approve("new")).body.error).toBe(sentence("PROJ/core"));
       await cont.drop("task");
+      // AC-PRG301: a branch below the name blocks Continue, and "Start a new branch" with a free suffix is the way out.
+      await cont.branch(`${name}/old`);
+      await cont.branch(`${name}-2/old`);
+      expect((await form()).body).toMatchObject({ blockedBy: `${name}/old`, blockedRepo: "PROJ/core", nextFree: `${name}-3` });
+      expect((await approve("continue")).body.error).toBe(
+        `PROJ/core has the branch ${name}/old, so git cannot create ${name}. Pick "Start a new branch" or another branch type.`,
+      );
+      await cont.drop(`${name}/old`);
+      await cont.drop(`${name}-2/old`);
       // The form offers the choice for a name in any repository, and the suffix is free in all of them.
       await cont.branch(name);
       await cont.branch(`${name}-2`);
@@ -1991,6 +2002,21 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       const after = await h.get(t.id);
       expect([after.state, after.version]).toEqual(["spec_draft", t.version]);
       const ok = await approve("continue");
+      expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG301: a branch below the name in another repository does not refuse a new branch with a free suffix",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const name = `task/${ISSUE_KEY}-flush-the-cache-before-the-write-lock`;
+      const lib = await second(h, t.id, "lib", "submodule");
+      await h.branchAt(name);
+      await lib.branch(`${name}/old`);
+      const ok = await approval(h, t, { prefix: "task/", existing: "new" });
       expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
     },
     SLOW,

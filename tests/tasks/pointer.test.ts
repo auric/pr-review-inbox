@@ -20,7 +20,7 @@ import type { TaskDto } from "../../src/shared/dto";
 import { pushNeedsYou, staleText } from "../../src/shared/task";
 import { closeConfirm, taskView } from "../../src/web/tasks/model";
 import { key } from "../support/fake-bitbucket";
-import { BRANCH, cleanup, implement, KEY, multiTask, remoteCommit, SLOW, until, WHO } from "./update-fixture";
+import { BRANCH, cleanup, ignoresCase, implement, KEY, multiTask, remoteCommit, SLOW, until, WHO } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/pointer", "tasks/update", "tasks/repos", "sync/engine", "bitbucket/provider"])
   console.log(`pointer.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -309,8 +309,8 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
   );
 
   // spec.md AC-PRG67. The merge brings also a new file of a colleague into lib.
-  async function clicked(o: { fresh?: string } = {}) {
-    const { s, op } = await opened();
+  async function clicked(o: { fresh?: string; checked?: true } = {}) {
+    const { s, op } = await opened({ checked: o.checked });
     if (o.fresh) await remoteCommit(s.m.lib, "main", { [o.fresh]: "int colleague;\n" });
     const lib = rowOf(dto(s), "lib");
     const g = (args: string[]) => git(["--git-dir", s.m.lib.remote, ...args], { env: s.m.lib.env }).then((x) => x.trim());
@@ -477,6 +477,29 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect(text("lib/lib.c")).toBe("int lib = 2;\n");
       expect(readFileSync(join(own, "lib.c"), "utf8")).toBe("mine\n");
       expect(pointerNotes(s).join()).toContain("The app removed the link lib.c from the folder");
+    },
+    SLOW,
+  );
+
+  test.skipIf(!ignoresCase)(
+    "AC-PRG300: the merged commit has a second name in another case for a tracked file: the click names both, and a rename on the server helps",
+    async () => {
+      const { s, inRepo, click, text, heads } = await clicked({ fresh: "LIB.c", checked: true });
+      const before = await heads();
+      const mine = text("lib/lib.c");
+      expect((await click()).error).toBe(
+        "lib/LIB.c and lib/lib.c differ only in upper and lower case, and this disk can hold only one of them. Rename one of them in a new commit on the server, point lib at that commit, then try again.",
+      );
+      expect([await heads(), text("lib/lib.c"), await inRepo("-C", "lib", "status", "--porcelain")]).toEqual([before, mine, ""]);
+
+      const newer = await remoteCommit(s.m.lib, "main", { "LIB.c": null, "other.c": "int colleague;\n" });
+      const by = ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"];
+      await inRepo("-C", "lib", "fetch", "-q", s.m.lib.remote, "main");
+      await inRepo("-C", "lib", ...by, "merge", "-q", "FETCH_HEAD");
+      await inRepo(...by, "commit", "-q", "-m", "point lib by hand", "--", "lib");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(await click()).toMatchObject({ pointer: "merged_commit", head: newer, error: null });
     },
     SLOW,
   );

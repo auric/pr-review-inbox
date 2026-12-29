@@ -1133,13 +1133,22 @@ const APPROVE_CHECK_MS = 15_000;
 // The server branches of one repository of the branch check. repo: "PROJ/lib", null for the main repository.
 // ruled: the planned name that a branch rule of that repository forbids, with "PROJ/lib".
 type RepoHeads = { repo: string | null; heads: readonly string[]; ruled?: [name: string, repo: string] | null };
-// The first name that a branch of a repository blocks, with that branch and its repository.
-const firstBlock = (names: readonly string[], read: readonly RepoHeads[]): [name: string, by: string, repo: string | null] | null => {
-  for (const r of read)
-    for (const name of names) {
-      const by = pathBlock(name, r.heads);
-      if (by !== null) return [name, by, r.repo];
-    }
+// The first name that a branch of a repository blocks, with that branch and its repository. A branch above a name also blocks each suffix,
+// so it comes before a branch below one. suffix: "Start a new branch" takes a free suffix, so a branch below the name blocks nothing.
+const firstBlock = (
+  names: readonly string[],
+  read: readonly RepoHeads[],
+  suffix = false,
+): [name: string, by: string, repo: string | null] | null => {
+  for (const below of suffix ? [false] : [false, true])
+    for (const r of read)
+      for (const name of names) {
+        const by = pathBlock(
+          name,
+          r.heads.filter((h) => h.startsWith(`${name}/`) === below),
+        );
+        if (by !== null) return [name, by, r.repo];
+      }
   return null;
 };
 
@@ -3801,8 +3810,10 @@ export function createTaskService(opts: TaskServiceOptions) {
       ? sub.parts.filter((p) => !p.pr).map((p) => p.branch)
       : [branchName(prefix, t.key, { kind: "small", title: t.title })];
     if (heads === null) return { t, names };
-    const taken = firstBlock(names, heads);
-    if (taken) return { ...conflict(db, t, blockedBranch(...taken)), field: "branch" } as TaskResult;
+    // The rows of the sub-tasks have their own pick, and approveSubtasks took the suffix.
+    const taken = firstBlock(names, heads, !subtasks && input.existing === "new");
+    const found = !subtasks && !!taken && heads.some((h) => h.heads.includes(taken[0]));
+    if (taken) return { ...conflict(db, t, blockedBranch(...taken, found)), field: "branch" } as TaskResult;
     const ruled = heads.find((h) => h.ruled)?.ruled;
     if (ruled) return { ...conflict(db, t, ruledBranch(...ruled)), field: "branch" } as TaskResult;
     // task-commands.md R2: a picked proposal gets the first free ID cmd<n> of the task and of the defaults.

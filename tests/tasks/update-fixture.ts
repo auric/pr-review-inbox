@@ -7,7 +7,7 @@
 // user's clone or data folder.
 import type { Database } from "bun:sqlite";
 import { expect } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBitbucketProvider } from "../../src/server/bitbucket/provider";
@@ -36,6 +36,17 @@ export const KEY = "TU-1";
 export const BRANCH = "feature/TU-1-add-the-feature";
 export const WHO = { name: "Ada Example", email: "ada@example.invalid" };
 export const SLOW = 240_000;
+
+// The disk of the temp folder decides, because macOS and Windows can have a folder of each kind.
+export const ignoresCase = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "rl-case-"));
+  try {
+    writeFileSync(join(dir, "Probe"), "");
+    return existsSync(join(dir, "pROBE"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
 export const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
 
 // The approved test command: green while src/feature.ts holds "works" and no conflict marker; check-mode.txt "red" makes it red.

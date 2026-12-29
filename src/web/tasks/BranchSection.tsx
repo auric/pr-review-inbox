@@ -52,6 +52,7 @@ export function BranchSection(props: {
   const lead = one ? "The change goes to" : "The branches of this task start with";
   // The check of the picked prefix. A typed prefix reaches it after the wait, so a check of an earlier prefix shows nothing.
   const current = check.checked !== null && check.checked === prefix;
+  const problem = current && check.data && pick ? nameProblem(check.data, pick.existing) : null;
   const found = current && check.data?.exists.length ? check.data : null;
   const prId = found?.openPr != null ? (prs.data?.find((p) => p.id === found.openPr)?.prId ?? null) : null;
   return (
@@ -145,10 +146,10 @@ export function BranchSection(props: {
               ? `${lead} ${plannedBranch(check.checked, t, size)}.${found ? ` It already exists ${existsIn(found.exists)}.` : ""}`
               : ""}
           </p>
-          {current && check.data && nameProblem(check.data) && (
+          {problem && (
             <p role="alert" data-branch-blocked className="m-0 flex items-start gap-1.5 text-sm text-destructive">
               <CircleAlert aria-hidden className="mt-0.5 size-[15px] shrink-0" />
-              {nameProblem(check.data)}
+              {problem}
             </p>
           )}
           {current && check.error && (

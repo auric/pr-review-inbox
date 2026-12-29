@@ -57,6 +57,8 @@ describe("branch names (spec.md section 6.16.2)", () => {
     expect(firstFree("a", new Set())).toBe("a");
     expect(firstFree("a", new Set(["a", "a-2"]))).toBe("a-3");
     expect(firstFree("a", new Set(["a"]), 2)).toBe("a-2");
+    // git keeps no branch a-2 beside a-2/x.
+    expect(firstFree("x/a", new Set(["x/a", "x/a-2/x"]))).toBe("x/a-3");
     expect(() => firstFree("a", new Set(Array.from({ length: 99 }, (_, i) => (i ? `a-${i + 1}` : "a"))))).toThrow(
       "The branch names a to a-99 are all taken.",
     );

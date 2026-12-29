@@ -6,7 +6,7 @@
 // heads before the update, and the context file of a resolve step. After a squash merge of the lower part, the squash check and the
 // three merges of section 6.20.10. Every git call runs in the worktree env or the cache env: the isolated config and the empty
 // core.hooksPath. The update pushes nothing.
-import { existsSync, lstatSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { TheirCommitsDto } from "../../shared/dto";
@@ -18,7 +18,7 @@ import { deniedPath } from "../review/edits";
 import { GitError, git } from "../review/git";
 import { type BranchRemote, type ContextFile, cachePath, fetchInto, gitSetup, longPath } from "../review/workspace";
 import { listOf, outsideRepo, type PathProblem, sparseHidden } from "./implement";
-import { inTheReplay, inTheWay, moveText } from "./move";
+import { caseTwins, inTheReplay, inTheWay, moveText, splitWay, type Twin, twinText } from "./move";
 import { type Start, sourceOf, type TaskRepoRow, type UpdateRepo } from "./repos";
 import {
   addedFolders,
@@ -61,6 +61,23 @@ export const goneText = (branch: string, repo: string) =>
   `${branch} no longer exists in ${repo}. Create ${branch} on the server again, then try again.`;
 // A conflict without markers that would end with the version of the task only. The way by hand goes on (AC-PRG174).
 export class SideLost extends UpdateAbort {}
+// AC-PRG285: two names that differ only in case, and only one of them is on the other side or both are. The caller knows the commit.
+export class CaseTwin extends SideLost {
+  constructor(
+    readonly wt: Worktree,
+    readonly full: string,
+    readonly twin: Twin,
+  ) {
+    super(twinText(full, twin));
+  }
+  // commit: the head of the other side.
+  async way(commit: string, shell: boolean, again: string): Promise<UpdateAbort> {
+    const has = (await wtGit(this.wt, ["ls-tree", "-z", "--name-only", commit, "--", ...this.twin])).split("\0");
+    return new UpdateAbort(
+      twinText(this.full, this.twin, { own: this.twin.find((p) => !has.includes(p)) ?? null, repo: this.wt.repo, shell, again }),
+    );
+  }
+}
 
 // A moved base (spec.md section 6.18.5, Base check). newHead: the fetched base head; null when the base did not move. theirs: AC-PRG97.
 // their: the fetched head of the task branch when the task does not hold it. rewritten: the number of pushed commits that their does not
@@ -394,21 +411,10 @@ const clashText = (full: string, path: string) =>
   new SideLost(`${full ? `${full}/${path}` : path} is a file on one side and a folder on the other, and git cannot keep both`);
 
 // AC-PRG285: throws when the index holds one of these paths under a second name that the disk cannot tell from it. git then has two entries
-// for one file, and a git rm or the next commit loses one of them. The disk decides about the letters, because each file system folds case
-// in its own way. An entry with only the merge base (stage 1) is no file of the result. before: a pair that this commit holds already passes.
+// for one file, and a git rm or the next commit loses one of them. An entry with only the merge base (stage 1) is no file of the result.
+// before: a pair that this commit holds already passes.
 export async function refuseCaseTwin(wt: Worktree, paths: string[], full: string, before?: string) {
-  if (!paths.length || (await wtGit(wt, ["config", "--type=bool", "--default=false", "core.ignorecase"])).trim() !== "true") return;
-  // One call for all names, because a call for each name is slow in a large repository. No case rule changes a NUL.
-  const fold = (x: string) => x.normalize("NFD").toUpperCase().toLowerCase();
-  const all = await wtGit(wt, ["ls-files", "-z"]);
-  const names = all.split("\0");
-  const own = new Map(paths.map((p) => [fold(p), p]));
-  const near = fold(all)
-    .split("\0")
-    .flatMap((x, k) => {
-      const [mine, p] = [own.get(x), names[k]];
-      return mine && p && mine !== p ? [[mine, p] as const] : [];
-    });
+  const near = await caseTwins(wt, paths);
   if (!near.length) return;
   const files = new Set<string>();
   const old = new Set<string>();
@@ -416,18 +422,8 @@ export async function refuseCaseTwin(wt: Worktree, paths: string[], full: string
     for (const [p, e] of await indexEntries(wt, ["-s", "--", ...some])) if (e[0] || e[2] || e[3]) files.add(p);
     if (before) for (const p of (await wtGit(wt, ["ls-tree", "-z", "--name-only", before, "--", ...some])).split("\0")) old.add(p);
   }
-  const id = (p: string) => {
-    const st = lstatSync(join(wt.repo, ...p.split("/")), { bigint: true, throwIfNoEntry: false });
-    return st && `${st.dev}:${st.ino}`;
-  };
-  const twin = near.find(([a, b]) => files.has(a) && files.has(b) && !(old.has(a) && old.has(b)) && id(a) === id(b));
-  if (twin)
-    throw new SideLost(
-      `${twin
-        .toSorted()
-        .map((p) => under(full, p))
-        .join(" and ")} differ only in upper and lower case, and this disk can hold only one of them`,
-    );
+  const twin = near.find(([a, b]) => files.has(a) && files.has(b) && !(old.has(a) && old.has(b)));
+  if (twin) throw new CaseTwin(wt, full, twin);
 }
 
 // The note of stageResolved. The Undo takes it out of the Task view. The result can be right: one change can hold the other one.
@@ -620,9 +616,10 @@ async function matchEnds(wt: Worktree, files: Conflict[]) {
 
 // Stops the update before git replaces files that no commit holds. git-merge(1) and git-reset(1) --hard replace an ignored file without a
 // word, and git deletes the ignored files in a folder that commit makes a file. merge: git writes no file that only the task branch
-// deleted, so that file is not in the way.
+// deleted, so that file is not in the way. A tracked file under another name in upper and lower case gives the reason of refuseCaseTwin
+// (AC-PRG300): commit has both names, or the tracked one would go away. point: of twinText.
 // shortcut: a file that git puts into a renamed folder has another name than in commit; read `git merge-tree` when that happens.
-async function refuseWay(wt: Worktree, commit: string, full: string, merge = false) {
+async function refuseWay(wt: Worktree, commit: string, full: string, merge = false, point = false) {
   const names = async (args: string[]) => (await wtGit(wt, args)).split("\0").filter(Boolean);
   const diff = ["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
   const way = await inTheWay(wt, "HEAD", commit);
@@ -630,7 +627,9 @@ async function refuseWay(wt: Worktree, commit: string, full: string, merge = fal
   const from = merge && (await wtGit(wt, ["merge-base", "HEAD", commit]).catch(() => "")).trim();
   const theirs = from ? await names([...diff, from, commit]) : null;
   const real = theirs ? way.filter((w) => theirs.some((p) => p === w || p.startsWith(`${w}/`) || w.startsWith(`${p}/`))) : way;
-  if (real.length) throw wayText(wt, full, "no commit holds", real);
+  const { loose, twin } = await splitWay(wt, real);
+  if (loose.length) throw wayText(wt, full, "no commit holds", loose);
+  if (twin) throw new UpdateAbort(twinText(full, twin, { point }));
 }
 const wayText = (wt: Worktree, full: string, what: string, paths: string[]) =>
   new UpdateAbort(
@@ -1211,7 +1210,7 @@ export async function followGitlinks(
     if (!want || want === (await headOf(t.wt))) continue;
     if (!(await fetchSub(dataDir, task, trees, t, want, remote)))
       throw new UpdateAbort(`${source} of the repository points ${t.full} at a commit that is on no branch of its server.`);
-    await refuseWay(t.wt, want, t.full);
+    await refuseWay(t.wt, want, t.full, false, true);
     await keep(t, want);
     await resetWorktree(t.wt, want, [], say);
     moved.push({ row: t.row, commit: want });

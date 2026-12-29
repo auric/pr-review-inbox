@@ -114,7 +114,7 @@ When the branch already exists on the server, you pick one:
 - "Continue on" it (the default). The app builds on top of its commits and never overwrites them.
 - "Start a new branch" with the next free name, such as `-2`.
 
-The app checks the name in each repository that the task changes. When a branch or a branch rule of the server stops the name, the message names the repository, and you pick another branch type. The app sees branch rules only when your token can read them.
+The app checks the name in each repository that the task changes. When a branch or a branch rule of the server stops the name, the message names the repository, and you pick another branch type. When only a branch below the name is in the way, such as `feature/ABC-1-fix/old`, "Start a new branch" also works if the page offers it. The app sees branch rules only when your token can read them.
 
 ### Commands that the app runs
 
@@ -571,7 +571,7 @@ Click "Get their commits". When your task has something to push, this is the mai
 - When your files and their commits change the same lines, Claude resolves the conflicts and keeps the intent of both sides. The view names the files, and "Stop" in More works. Read the result before you push. When Claude cannot resolve a file, the branch stays as it was and the text says why. Click "Try again", or merge by hand with the steps below.
 - When your colleague deleted a file that your task changed, Claude decides whether the file goes or stays. The page names the file and the reason until you push.
 - When your task deleted a file that your colleague changed, the file comes back with their version. To delete it again, tell Claude.
-- When two file names differ only in upper and lower case, most Windows and macOS disks can hold only one of them. When your task has one of the names and the new commits bring the other one, the app stops and names both files. Merge it by hand.
+- When two file names differ only in upper and lower case, most Windows and macOS disks can hold only one of them. When your task has one of the names and the new commits bring the other one, the app stops and names both files. The message says which file to rename. When only your task has one of the names, tell Claude to rename that file, or run `git mv` in the folder and commit. Then update again. Claude can rename a file only when the shell mode of the repository is not Allowlist. When the new commits have both names, rename one of them on the server. Do not merge by hand: git commits both names, and your disk keeps only one text.
 - Some conflicts have no lines to merge: an image, or a file that got two new names. When the result would drop the change of your colleague, or Claude does not decide about a deleted file, the app stops and names the file. Merge it by hand.
 - Sometimes the result of a text file has only your version. The task then says "In <file>, the result has the version of this task. Check that no change of a colleague is missing." It says the same when the result has only the version of your colleague. Look at that file before you push. "Update from <base>" does the same for the changes of the base branch.
 - When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay, and click "Run the checks again" in More.

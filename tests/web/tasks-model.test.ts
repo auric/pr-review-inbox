@@ -1534,6 +1534,29 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
     });
   });
 
+  test("AC-PRG301: a branch below the planned name blocks Continue, and not a new branch with a suffix", () => {
+    const pick = { chip: "task/", other: "", existing: "continue" } as const;
+    const name = "task/ABC-12-trim-spaces-in-user-names";
+    const below = { checked: "task/", data: check({ blockedBy: `${name}/old`, blockedRepo: "PROJ/lib" }) };
+    expect(branchApproval(pick, below)).toEqual({
+      problem: `PROJ/lib has the branch ${name}/old, so git cannot create ${name}. Pick "Start a new branch" or another branch type.`,
+    });
+    expect(branchApproval({ ...pick, existing: "new" }, below)).toEqual({ prefix: "task/", existing: "new" });
+    // The page offers no new branch for a name that no repository has. A branch above the name blocks each suffix.
+    const free = { checked: "task/", data: check({ exists: [], blockedBy: `${name}/old`, blockedRepo: "PROJ/lib" }) };
+    expect(branchApproval({ ...pick, existing: "new" }, free)).toEqual({
+      problem: `PROJ/lib has the branch ${name}/old, so git cannot create ${name}. Pick another branch type.`,
+    });
+    expect(branchApproval({ ...pick, existing: "new" }, { checked: "task/", data: check({ blockedBy: "task" }) })).toEqual({
+      problem: `The server has the branch task, so git cannot create ${name}. Pick another branch type.`,
+    });
+    // A branch rule still holds a new branch back.
+    const ruled = { checked: "task/", data: check({ blockedBy: `${name}/old`, ruled: "PROJ/lib" }) };
+    expect(branchApproval({ ...pick, existing: "new" }, ruled)).toEqual({
+      problem: `A branch rule in PROJ/lib forbids pushes to ${name}. Pick another branch type.`,
+    });
+  });
+
   test("a branch rule of a repository holds the approval back with its sentence", () => {
     const pick = { chip: null, other: "task/", existing: "continue" } as const;
     expect(branchApproval(pick, { checked: "task/", data: check({ ruled: "PROJ/lib" }) })).toEqual({

@@ -2684,8 +2684,13 @@ export function firstPick(stored: string | undefined, prefixes: string[]): Branc
 export const pickedPrefix = (p: BranchPick) => p.chip ?? p.other;
 
 // Why no branch can have the planned name: a server branch or a branch rule. The plan approval refuses with the same sentence.
-export const nameProblem = (d: BranchCheckDto) =>
-  d.blockedBy ? blockedBranch(d.name, d.blockedBy, d.blockedRepo) : d.ruled ? ruledBranch(d.name, d.ruled) : null;
+// "Start a new branch" takes a free suffix, so only a server branch above the name blocks it.
+export const nameProblem = (d: BranchCheckDto, existing: BranchPick["existing"]) => {
+  const found = d.exists.length > 0;
+  if (d.blockedBy && !(found && existing === "new" && d.blockedBy.startsWith(`${d.name}/`)))
+    return blockedBranch(d.name, d.blockedBy, d.blockedRepo, found);
+  return d.ruled ? ruledBranch(d.name, d.ruled) : null;
+};
 
 // The branch part of the plan approval. existing goes only with a check of the picked prefix that found the name on the server.
 // checked: the prefix of that check.
@@ -2697,7 +2702,7 @@ export function branchApproval(
   const problem = prefixProblem(prefix);
   if (problem) return { problem };
   const d = check.checked === prefix ? check.data : undefined;
-  const blocked = d ? nameProblem(d) : null;
+  const blocked = d ? nameProblem(d, p.existing) : null;
   if (blocked) return { problem: blocked };
   const found = check.checked === prefix && !!check.data?.exists.length;
   return found ? { prefix, existing: p.existing } : { prefix };

@@ -166,11 +166,12 @@ export const pathBlock = (name: string, heads: Iterable<string>): string | null 
   return null;
 };
 
-// The first of name-<from>, ..., name-99 (name itself for from 1) that taken does not hold.
+// The first of name-<from>, ..., name-99 (name itself for from 1) that taken does not hold, also not as the folder of a branch. A branch
+// above name blocks each of them, so it does not count here.
 export function firstFree(name: string, taken: ReadonlySet<string>, from = 1): string {
   for (let i = from; i <= MAX_SUFFIX; i++) {
     const n = i === 1 ? name : `${name}-${i}`;
-    if (!taken.has(n)) return n;
+    if (!taken.has(n) && ![...taken].some((t) => t.startsWith(`${n}/`))) return n;
   }
   throw new WorkspaceError(`The branch names ${name} to ${name}-${MAX_SUFFIX} are all taken.`);
 }
@@ -224,10 +225,10 @@ export async function freeBranch(dataDir: string, cache: string, remote: BranchR
   return firstFree(name, await takenBranches(dataDir, cache, remote, name));
 }
 
-// The branches name and name-* of the remote and of the cache.
+// The branches name and name-* of the remote and of the cache, and the remote branches whose path blocks name.
 export async function takenBranches(dataDir: string, cache: string, remote: BranchRemote, name: string): Promise<Set<string>> {
   const { env } = gitSetup(longPath(dataDir));
-  const taken = new Set((await remoteBranches(dataDir, remote, name)).keys());
+  const taken = new Set((await remoteBranches(dataDir, remote, name, true)).keys());
   const local = existsSync(join(cache, "HEAD"))
     ? (
         await git([`--git-dir=${cache}`, "for-each-ref", "--format=%(refname:lstrip=2)", `refs/heads/${name}`, `refs/heads/${name}-*`], {

@@ -341,7 +341,7 @@ Decisions of the build:
 - The form lists each repository that has the name, and the suffix is free in all of them. Before, Continue took a branch of a submodule that the form did not name.
 - A repository that does not answer blocks no approval. The form shows its error only when no other repository has a result to show. An error of the main repository always shows, as before.
 - The pre-flight stops at the first "no" of the main or an added repository, and the reason ends the driver. A submodule with a "no" gets access read and is not asked again. So a "no" that is not stored makes no loop of reads.
-- Known limit: with "Start a new branch", a branch below the name in another repository still refuses the approval, although the suffix is free. Another branch type is the way out.
+- With "Start a new branch", a branch below the name in another repository does not refuse the approval, because the suffix is free (spec.md AC-PRG301).
 
 ### WAR-1. Contracts
 - Files: `shared/task.ts`, `shared/dto.ts`, `shared/task-status.ts`, `machine.ts`, the `repoAsk` line of `taskDto` in `tasks.ts`, the reason row in `web/tasks/model.ts` with its action case in `TaskView.tsx`, `tests/support/task-samples.ts`.

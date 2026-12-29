@@ -168,6 +168,7 @@ import {
   RESTART_ITEM,
   repoAskMachine,
 } from "./machine";
+import { replayTwin } from "./move";
 import { noteTaskWaits } from "./notify";
 import {
   closedTask,
@@ -315,6 +316,7 @@ import {
   BranchGone,
   baseAfter,
   baseIn,
+  CaseTwin,
   type Conflict,
   checkBase,
   commitPointer,
@@ -5507,7 +5509,14 @@ export function createLoop(opts: LoopOptions) {
           // no-main-pr.md rule 10: a branch without a commit goes to the new base commit. A merge commit would look like a change.
           const at = pre.find((h) => h.taskRepo === r.row.id)?.head;
           const same = at === r.baseCommit && (await holds(wt, r.baseCommit, head));
-          plan.set(r.row.id, { newBaseHead: head, mode: !same && (r.published || late || joins) ? "merge" : "rebase" });
+          const merge = r.published || late || joins;
+          // AC-PRG302: a merge writes only the files of the end, so an old name of the branch does no harm.
+          const old = same || merge ? null : await replayTwin(wt, r.baseCommit, head);
+          if (old && r.picked && (await ontoText(dataDir, id, r, part.branch, wt.repo)))
+            throw new UpdateAbort(
+              `an earlier commit of the branch has ${old[0]}, and ${r.base} has ${old[1]}. This disk can hold only one of them. In the folder ${wt.repo}, run git reset --soft ${r.baseCommit.slice(0, 12)} and commit, so the branch has one commit. ${again}`,
+            );
+          plan.set(r.row.id, { newBaseHead: head, mode: !same && (merge || old) ? "merge" : "rebase" });
         }
       }
       if (!plan.size) throw new UpdateAbort(theirs ? NOTHING_NEW : `${label} has no new commits`);
@@ -5583,7 +5592,8 @@ export function createLoop(opts: LoopOptions) {
           let n = 0;
           const notes: SideNotes = new Map();
           const met: string[] = [];
-          const hand = (commit: string, e: Error) => {
+          const hand = async (commit: string, e: Error) => {
+            if (e instanceof CaseTwin) throw await e.way(commit, repoSettings(db, t.project, t.repo).shellMode !== "allowlist", again);
             throw new UpdateAbort(
               `${e.message.replace(/([^.?!])$/, "$1.")} To merge by hand, run git merge ${commit.slice(0, 12)} in the folder ${wt.repo}, solve the conflicts, and commit. Then click ${record}`,
             );

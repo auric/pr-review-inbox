@@ -36,7 +36,7 @@ import {
 } from "../../src/server/tasks/worktree";
 import { patchText, sendOf, shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
-import { builtTask, cleanup, headOf, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
+import { builtTask, cleanup, headOf, ignoresCase, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/update", "tasks/worktree"])
   console.log(`update-files.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -283,6 +283,32 @@ test(
     expect(read(w, "README.md")).toBe("my readme\n");
   },
   SLOW,
+);
+
+test.skipIf(!ignoresCase)(
+  "AC-PRG300: the update stops when a submodule follows to a commit with a second name in another case; an untracked file keeps its own reason",
+  async () => {
+    const s = await multiTask({});
+    const env = s.m.app.env;
+    const deep = (await s.tree("lib/deep")).wt as Worktree;
+    const at = await headOf(deep);
+    const next = await remoteCommit({ remote: s.m.deep.remote, env }, "main", { "DEEP.txt": "theirs\n", "a.txt": "server\n" });
+    await remoteCommit({ remote: s.m.lib.remote, env }, "main", { deep: { gitlink: next } });
+    const file = read(deep, "deep.txt");
+    const exclude = (await wtGit(deep, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])).trim();
+    mkdirSync(join(exclude, ".."), { recursive: true });
+    writeFileSync(exclude, "A.txt\n");
+    await write(deep, { "A.txt": "my a\n" });
+    expect((await update(s))?.detail.update?.result).toBe("aborted");
+    expect(s.blocked()?.text).toContain("lib/deep has files that no commit holds, and the update would replace them: a.txt. Move them");
+    rmSync(join(deep.repo, "A.txt"));
+    expect((await update(s))?.detail.update?.result).toBe("aborted");
+    expect(s.blocked()?.text).toBe(
+      "The update from main stopped: lib/deep/DEEP.txt and lib/deep/deep.txt differ only in upper and lower case, and this disk can hold only one of them. Rename one of them in a new commit on the server, point lib/deep at that commit, then try again. The branch is as it was.",
+    );
+    expect([await headOf(deep), read(deep, "deep.txt"), await status(deep)]).toEqual([at, file, []]);
+  },
+  SLOW * 2,
 );
 
 test(

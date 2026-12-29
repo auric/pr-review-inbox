@@ -12,7 +12,7 @@ import { removePath } from "../remove";
 import { git } from "../review/git";
 import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
 import { listOf, madeSet, patchStep, recordGo, repoLabel, stepDetailOf, unrecorded } from "./implement";
-import { heldBy, inTheWay, moveText, moveTree, others } from "./move";
+import { heldBy, inTheWay, moveText, moveTree, others, splitWay, twinText } from "./move";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { BranchGone, commitPointer, fetchBranch, fetchSub } from "./update";
 import {
@@ -275,11 +275,15 @@ export async function commitGitlink(i: {
       };
     if (m.from === m.to) continue;
     const all = m.to ? await inTheWay(wt, m.from, m.to) : await others(wt);
-    const way = all.filter((p) => !isMade(p));
+    const { loose: way, twin } = await splitWay(
+      wt,
+      all.filter((p) => !isMade(p)),
+    );
     if (way.length)
       return {
         error: `${full} has files that no commit holds, and the merged commit would replace them: ${listOf(way)}. Move them out of the folder ${wt.repo}, then try again.`,
       };
+    if (twin) return { error: `${twinText(full, twin, { point: true })}.` };
     const loose = (await status(wt)).filter((e) => e.xy === "??").map((e) => e.path);
     drops.push({ t: m.t, paths: [...new Set([...tracked, ...loose, ...all])].filter(isMade) });
   }

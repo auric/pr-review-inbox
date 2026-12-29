@@ -428,8 +428,9 @@ export function pushNeedsYou(error: string, branch: string): boolean {
 
 // A server branch whose path blocks the planned name (worktree.ts pathBlock). The plan form and the plan approval say the same sentence.
 // It names the same cause as the push error (blockedPush). repo: "PROJ/lib" for another repository than the main one, else null.
-export const blockedBranch = (name: string, by: string, repo: string | null) =>
-  `${repo ?? "The server"} has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
+// found: name exists in a repository of the task, so the form offers "Start a new branch". That helps against a branch below name only.
+export const blockedBranch = (name: string, by: string, repo: string | null, found: boolean) =>
+  `${repo ?? "The server"} has the branch ${by}, so git cannot create ${name}. Pick ${found && by.startsWith(`${name}/`) ? '"Start a new branch" or ' : ""}another branch type.`;
 // A branch rule of the server that refuses the planned name. repo: "PROJ/lib", also for the main repository.
 export const ruledBranch = (name: string, repo: string, way = "Pick another branch type.") =>
   `A branch rule in ${repo} forbids pushes to ${name}. ${way}`;
