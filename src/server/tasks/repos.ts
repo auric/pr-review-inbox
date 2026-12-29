@@ -485,7 +485,8 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     return s?.state === "running" ? s.kind : null;
   };
   // AC-PRG261: a good update of the repository, or a good move of the part to another target, ends the reason of a refused opening.
-  // While a PR of the part is open, the failed row keeps its own "Try again". A step without a note was cut, and it has no reason.
+  // While a PR of the part is open, the failed row keeps its own "Try again" and its reason (reasonOf). A step without a note was
+  // cut, and it has no reason.
   const moves = db
     .query(
       `SELECT s.id, COALESCE(r.value ->> '$.taskRepo', $main) AS repo FROM task_step s
@@ -493,10 +494,25 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       WHERE s.part = $part AND s.kind IN ('update', 'retarget') AND s.state = 'ok' AND COALESCE(s.detail_json ->> '$.update.undone', 0) = 0`,
     )
     .all({ part: part.id, main: main.id }) as { id: number; repo: number }[];
-  const settled = (items: string[], repo: number) => {
+  const opened = () => part.remote_pr !== null || prs.some((p) => p.remote_pr !== null);
+  const movedOn = (items: string[], repo: number) => {
     const s = newest(items);
-    if (s?.state !== "failed" || !notesOf(s)[0] || part.remote_pr !== null || prs.some((p) => p.remote_pr !== null)) return false;
-    return moves.some((m) => m.id > s.id && m.repo === repo);
+    return s?.state === "failed" && !!notesOf(s)[0] && moves.some((m) => m.id > s.id && m.repo === repo);
+  };
+  const settled = (items: string[], repo: number) => !opened() && movedOn(items, repo);
+  // AC-PRG284: the reason can still be true, so it stays. head: a commit step names the commit that it made (implement.ts).
+  const reasonOf = (text: string | null, items: string[], repo: number, head: string | null) => {
+    const s = newest(items);
+    if (!text || s?.state !== "failed" || !opened()) return text;
+    const old =
+      movedOn(items, repo) ||
+      db
+        .query(
+          `SELECT 1 FROM task_step s, json_each(s.detail_json, '$.notes') n WHERE s.part = $part AND s.id > $id AND s.kind = 'commit'
+          AND s.state = 'ok' AND (n.value = 'Commit ' || $head OR n.value LIKE 'Commit ' || $head || ' in %')`,
+        )
+        .get({ part: part.id, id: s.id, head }) !== null;
+    return old ? `The last try was before the newest change of this part: ${text}` : text;
   };
   const notesOf = (s: { detail_json: string }) => (JSON.parse(s.detail_json) as { notes?: string[] }).notes ?? [];
   const landedOf = (s: { detail_json: string }) => (JSON.parse(s.detail_json) as Pick<StepDetail, "landed">).landed;
@@ -535,7 +551,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       pr: p.pr,
       remotePr: p.remote_pr,
       state: old ? (p.pushed !== null && p.pushed === p.head ? "pushed" : "changed") : p.state,
-      error: old ? null : p.error,
+      error: old ? null : p.state === "failed" ? reasonOf(p.error, [`${r.project}/${r.repo}`], r.id, p.head) : p.error,
       running: running([`${r.project}/${r.repo}`]),
       pointer: p.pointer_state,
       waits: null,
@@ -598,7 +614,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     pr: part.pr,
     remotePr: part.remote_pr,
     state,
-    error: (failed && notesOf(last)[0]) || null,
+    error: failed ? reasonOf(notesOf(last)[0] ?? null, items, main.id, part.head) : null,
     running: running(items),
     pointer: null,
     waits: null,

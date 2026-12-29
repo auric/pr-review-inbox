@@ -445,6 +445,34 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
   const OLDER = (repo: string, commit: string | null) =>
     `The branch ${BRANCH} of PROJ/${repo} was at commit ${commit?.slice(0, 12)} on the server, without the last push of the app. Your click sent those commits again. If a colleague took them back, ask them before you merge the PR.`;
 
+  test.each(["app", "lib"])(
+    "AC-PRG284: after a new commit, the reason of the failed PR of %s says that it is older, and the next click opens the PR",
+    async (repo) => {
+      const s = await multiTask({ forge: true });
+      const { click } = clicks(s, opener(s).op);
+      const free = block(s, repo);
+      await click(["lib", "app"]);
+      const other = repo === "app" ? "lib" : "app";
+      if (rowOf(dto(s), other).remotePr === null) await click([other]);
+      const why = rowOf(dto(s), repo).error as string;
+      expect(why).toContain(`PROJ/${repo}`);
+      expect([rowOf(dto(s), other).state, rowOf(dto(s), repo).state]).toEqual(["pr_open", "failed"]);
+
+      await s.commitMore(repo === "app" ? { "src/more.ts": "export const more = 2;\n" } : { "lib/lib.c": "int lib = 9;\n" });
+      expect(rowOf(dto(s), repo)).toMatchObject({
+        state: "failed",
+        error: `The last try was before the newest change of this part: ${why}`,
+      });
+      // The next try fails for the same cause, so its reason is new.
+      await click([repo]);
+      expect(rowOf(dto(s), repo).error).toBe(why);
+      free();
+      await click([repo]);
+      expect(rowOf(dto(s), repo)).toMatchObject({ state: "pr_open", error: null });
+    },
+    SLOW,
+  );
+
   test(
     "AC-PRG82: the branch of an ended PR of somebody else does not come back, and the click says what to do",
     async () => {

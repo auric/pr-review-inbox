@@ -14,6 +14,7 @@
 - Build a Jira task: "Skip this part" now also shows for a part whose branch is on the server and that has no pull request.
 - Build a Jira task: "Skip this part" now also shows for a built part on top of a part whose pull request was declined. Before, "Drop this part" asked for that skip, and the page did not offer it.
 - Build a Jira task: after "Update from <base>" or "Move <part> to <target>", the page no longer shows the old reason why a pull request did not open.
+- Build a Jira task: when one pull request of a part is open and another one failed, the reason of the failed one now says when it is older than the newest change of the part.
 - Build a Jira task: when a task branch already exists on the server, the message names its repository in a task with several repositories.
 - Build a Jira task: after you pick another base branch, the page offers "Update from <base>" first. Before, it could offer a push that the app then refused.
 - Build a Jira task: when a colleague pushed to the branch of your task, the page lists their commits. "Get their commits" merges them, lets Claude resolve conflicts, runs the checks, and reviews the result. "Leave their commits out" takes them out again when your tests fail. When you merged them in the folder yourself, the same button takes your merge.

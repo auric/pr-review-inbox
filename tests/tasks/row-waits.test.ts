@@ -284,6 +284,55 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
   });
 });
 
+// AC-PRG284: one PR is open and the other one failed. The reason stays, and says when a later step changed its repository.
+describe("the reason of a failed PR after a change of the part", () => {
+  const OLD = "The last try was before the newest change of this part: The server is down.";
+  const WHY = "The server is down.";
+  for (const failed of ["main", "submodule"] as const)
+    test(`the PR of the ${failed} repository failed`, () => {
+      const h = setup("ready", "one", [open({})]);
+      h.lib({});
+      const part = h.ids[0] as number;
+      const lib = h.one("SELECT id FROM task_repo WHERE role = 'submodule'").id;
+      if (failed === "main") h.db.query("UPDATE task_part SET pr = NULL, remote_pr = NULL, pushed = NULL WHERE id = $part").run({ part });
+      else h.db.query("UPDATE task_pr SET pr = NULL, remote_pr = NULL, pushed = NULL, state = 'failed', error = $e").run({ e: WHY });
+      const step = (kind: string, state: string, item: string | null, detail: object) =>
+        h.one(
+          `INSERT INTO task_step (task, part, ord, kind, state, item, detail_json, started_at)
+            VALUES ($id, $part, (SELECT COALESCE(MAX(ord), 0) + 1 FROM task_step), $kind, $state, $item, $d, 1) RETURNING id`,
+          { id: h.id, part, kind, state, item, d: JSON.stringify(detail) },
+        ).id;
+      const name = failed === "main" ? "PROJ/repo" : "PROJ/lib";
+      const [own, other] = failed === "main" ? [h.main, lib] : [lib, h.main];
+      const update = (taskRepo: number) =>
+        step("update", "ok", "U1", { update: { repos: [{ taskRepo, base: "main", mode: "merge", newBaseHead: "x" }], preHeads: [] } });
+      const said = () => {
+        const v = taskView({ ...taskDto(h.db, h.row()), progress: rowDto(h.db, h.row(), ME).progress }, OPTS);
+        return [v.detail, v.primary?.label];
+      };
+      const again = `Try again for ${name}`;
+
+      step("push", "failed", name, { notes: [WHY] });
+      expect(said()).toEqual([WHY, again]);
+      // The other repository changed, so the reason is still about the newest state.
+      update(other);
+      step("commit", "ok", "I1", { notes: [`Commit ${BASE}`] });
+      expect(said()).toEqual([WHY, again]);
+
+      const row = update(own);
+      expect(said()).toEqual([OLD, again]);
+      expect(h.look()).toEqual(["Needs you: a PR did not open", true, "retry-prs"]);
+      h.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.update.undone', json('true')) WHERE id = $row").run({ row });
+      expect(said()).toEqual([WHY, again]);
+
+      // A commit of a send. A new try has its own reason again.
+      step("commit", "ok", "I2", { notes: [failed === "main" ? `Commit ${HEAD}` : `Commit ${HEAD} in lib`] });
+      expect(said()).toEqual([OLD, again]);
+      step("push", "failed", name, { notes: [WHY] });
+      expect(said()).toEqual([WHY, again]);
+    });
+});
+
 describe("a part with a submodule PR and a main PR (build-record.md section 15.6)", () => {
   const cases: [string, Facts, Facts, [string, boolean, string | null]][] = [
     ["nothing waits", {}, {}, ["Waiting for review", false, "go-pr"]],
@@ -449,6 +498,24 @@ describe("commits of other people on the task branch", () => {
       setBaseMoves(h.db, h.id, [move], 1);
       expect(h.look()).toEqual([LOST, true, null]);
     }
+  });
+
+  test("one branch is only new and the other one is rewritten: no button for both, and the row says so", () => {
+    const LOST = "Needs you: commits of the branch are missing";
+    for (const plan of ["one", "parts"] as const)
+      for (const lost of ["main", "submodule"]) {
+        const h = setup("ready", plan, [open({ unpushed: true })]);
+        h.lib({ unpushed: true });
+        const news = { count: 1, newest: [{ hash: NEW, author: "Anna", title: "Fix" }] };
+        const moves = (h.db.query("SELECT id, role FROM task_repo").all() as { id: number; role: string }[]).map((r) => ({
+          part: h.ids[0] as number,
+          taskRepo: r.id,
+          newCommits: 0,
+          ...(r.role === lost ? { theirs: null, rewrote: "Somebody rewrote the branch." } : { theirs: news }),
+        }));
+        setBaseMoves(h.db, h.id, moves, 1);
+        expect(h.look()).toEqual([LOST, true, null]);
+      }
   });
 
   test("the lower part merged and this part has new commits", () => {
