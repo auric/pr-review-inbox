@@ -16,10 +16,10 @@ import { createLive } from "../../src/server/live";
 import type { SESSION_GATES } from "../../src/server/review/claude";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
-import { cachePath, fetchInto } from "../../src/server/review/workspace";
+import { fetchInto } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import { commitTask, endStep, insertStep } from "../../src/server/tasks/implement";
+import { commitTask } from "../../src/server/tasks/implement";
 import { createLoop, type PhaseStep } from "../../src/server/tasks/loop";
 import { renderLevel, toPlan } from "../../src/server/tasks/plan";
 import { type RepoDeps, resolveTaskRepos, taskRepos } from "../../src/server/tasks/repos";
@@ -91,40 +91,6 @@ export const implement = (o: Record<string, unknown> = {}) => ({
   coverage: NO_COVERAGE,
   ...o,
 });
-
-// library-again.md: PR 2 of PROJ/lib, as the click of package LA2 leaves it. The branch of the round is on the server, and its PR is open.
-export async function openNextPr(
-  s: { db: Database; dataDir: string; task: number; fake: { url: string } },
-  part: number,
-  lib: { remote: string; env: Record<string, string> },
-  forge: { path: string },
-) {
-  const { db, task } = s;
-  const { id, branch, head } = db
-    .query("SELECT x.id, x.branch, x.head FROM task_pr x JOIN task_repo q ON q.id = x.task_repo WHERE x.part = $part AND q.repo = 'lib'")
-    .get({ part }) as { id: number; branch: string; head: string };
-  const cache = cachePath(s.dataDir, { project: "PROJ", repo: "lib", id: task });
-  await git([`--git-dir=${cache}`, "push", "-q", lib.remote, `${head}:refs/heads/${branch}`], { env: lib.env });
-  const made = await fetch(`${s.fake.url}${forge.path}/pull-requests`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${FAKE_TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      ...{ title: "PR 2", description: "", reviewers: [] },
-      ...{ fromRef: { id: `refs/heads/${branch}` }, toRef: { id: "refs/heads/main" } },
-    }),
-  });
-  const { id: remote } = (await made.json()) as { id: number };
-  const { pr } = db
-    .query(
-      `INSERT INTO pull_request (project, repo, pr_id, state, source_branch, target_branch, source_head)
-      VALUES ('PROJ', 'lib', $remote, 'OPEN', $branch, 'main', $head) RETURNING id AS pr`,
-    )
-    .get({ remote, branch, head }) as { pr: number };
-  endStep(db, insertStep(db, { task, part, kind: "push", item: "PROJ/lib" }), "ok", { sent: head });
-  db.query(
-    "UPDATE task_pr SET pr = $pr, remote_pr = $remote, pushed = head, state = 'pr_open', pointer_state = 'task_branch' WHERE id = $id",
-  ).run({ pr, remote, id });
-}
 
 export type Call = { argv: string[]; cwd: string; stdin: string; context: Record<string, string> };
 export type Step = { id: number; kind: string; state: string; item: string | null; attempt: number; detail: StepDetail };

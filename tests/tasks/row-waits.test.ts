@@ -16,7 +16,7 @@ import { partComments } from "../../src/server/tasks/task-pr";
 import { rowDto, rowDtos, setBaseMoves, setLowerHow, setPartHold, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
 import type { PartKind, PartState, TaskState } from "../../src/shared/task";
-import { otherOpen, otherState, rowStatus } from "../../src/shared/task-status";
+import { otherOpen, otherState, type PartFacts, partWait, rowStatus } from "../../src/shared/task-status";
 import { partsPlan, subtaskView, taskView } from "../../src/web/tasks/model";
 
 for (const m of ["server/tasks/tasks", "shared/task-status", "web/tasks/model"])
@@ -653,6 +653,40 @@ describe("a late repository without a PR", () => {
       // The merged main row never goes on.
       expect(otherOpen([{ ...r, role: "main" }])).toBe(false);
     }
+  });
+
+  test("a push of the main repository waits for the base check only while a submodule has the state again", () => {
+    const pr = { pointer: null, path: "lib", same: undefined, project: "PROJ", landed: undefined, error: null } as const;
+    const main = {
+      ...pr,
+      id: null,
+      taskRepo: 1,
+      role: "main",
+      path: null,
+      repo: "app",
+      state: "pr_open",
+      remotePr: 5,
+      head: NEW,
+      pushed: HEAD,
+    };
+    const kind = (role: string, again?: true) =>
+      partWait({
+        id: 1,
+        ord: 1,
+        kind: "single",
+        state: "pr_open",
+        adopted: false,
+        head: NEW,
+        pushed: HEAD,
+        prState: "OPEN",
+        bases: [],
+        busy: false,
+        lower: false,
+        asked: false,
+        build: null,
+        prs: [main, { ...pr, id: 1, taskRepo: 2, role, repo: "lib", state: "merged", remotePr: 9, head: NEW, pushed: HEAD, again }],
+      } as unknown as PartFacts)?.kind;
+    expect([kind("submodule", true), kind("submodule"), kind("added", true)]).toEqual([undefined, "push", "push"]);
   });
 
   test("after the main PR merged, each other repository waits until its own PR ends; a declined main PR takes no late PR", () => {

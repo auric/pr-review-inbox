@@ -316,7 +316,7 @@ describe("a push after commits of a colleague", () => {
       };
       expect(await push()).toEqual([
         409,
-        `Someone else pushed to ${BRANCH} of PROJ/lib. The main PR merged, so the app cannot merge these commits. Open the folder ${tree.repo}, fetch and merge that branch, and push the result with git. Then click the push button again.`,
+        `Someone else pushed to ${BRANCH} of PROJ/lib. The main PR merged, so the app cannot merge these commits. Open the folder ${tree.repo}, fetch and merge that branch, and push the result to it with git. Then click the push button again.`,
       ]);
       expect(await get(s)).toEqual([409, "The main PR of this part merged, so the app cannot merge new commits into it."]);
       expect(await remoteHead(s.lib)).toBe(theirs);

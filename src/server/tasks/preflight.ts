@@ -119,7 +119,7 @@ export async function ruledName(
   }
 }
 
-// Returns the first reason that stops the build or the push, or null. branch: the task branch. leases: the lease of the next push per
+// Returns the first reason that stops the build or the push, or null. branch: the task branch, or its name on the server per task_repo id. leases: the lease of the next push per
 // task_repo id (main: id of its row, or 0 for a task without rows); absent or null: the branch must not exist yet. landed: gets each head
 // that is not the lease, and null for no branch on the server. true: the push can go on from that head (pr.ts beforePush). A text: the reason
 // that it cannot. A first-level submodule without write gets access read with its reason. sent: AC-WAR49, the task_repo ids of the push that
@@ -128,7 +128,7 @@ export async function preflight(
   db: Database,
   deps: PreflightDeps,
   t: TaskRef,
-  branch: string,
+  branches: string | ((taskRepo: number) => string),
   leases: ReadonlyMap<number, string | null> | null = null,
   landed: (taskRepo: number, head: string | null) => Promise<boolean | string> = async () => false,
   sent: ReadonlySet<number> = new Set(),
@@ -159,6 +159,7 @@ export async function preflight(
   }
   for (const r of rows) {
     const name = `${r.project}/${r.repo}`;
+    const branch = typeof branches === "string" ? branches : branches(r.id);
     const base = r.role === "main" ? t.target_branch : (r.base_branch ?? "");
     let remote: BranchRemote | null = null;
     let found: Map<string, string>;

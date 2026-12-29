@@ -1163,6 +1163,8 @@ export const stepDetail = z.object({
   sent: z.string().optional(),
   // spec.md AC-PRG118: a push row. The app got no answer, so nobody knows if sent is on the server. An answer removes it.
   lost: z.literal(true).optional(),
+  // docs/plans/review-v2/library-again.md: a push row of a later round. The branch name of that round. Absent: the branch of the part.
+  branch: z.string().optional(),
   // spec.md AC-PRG84: a push row. The line of TaskPrDto.movedBack. It is in notes too.
   movedBack: z.string().optional(),
   // task-builder-v2.md section 7.6: the files that the run left in ./out and the app kept. null: none, or a row from before.

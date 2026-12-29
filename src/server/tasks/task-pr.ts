@@ -30,6 +30,7 @@ import {
   verdictOf,
   worksOn,
 } from "./plan-changes";
+import { ROUND_PRS } from "./repos";
 import { committedPlan, partDocsOf, shownAnswers, sliced, taskRow } from "./tasks";
 
 // A live task PR: the PR of a task_part or task_pr row whose part is not adopted and whose task is not done or failed. The newest
@@ -41,7 +42,7 @@ const LIVE = `SELECT t.id AS task, t.key, p.id AS part, p.kind, p.pr = $pr AS ma
     t.subtasks, t.settings_json, (SELECT json_group_array(d.key) FROM json_each(t.docs_json) d) AS docs
   FROM task_part p JOIN task t ON t.id = p.task
   WHERE p.adopted = 0 AND t.state NOT IN ('done', 'failed')
-    AND (p.pr = $pr OR EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND x.pr = $pr))
+    AND (p.pr = $pr OR EXISTS (SELECT 1 FROM ${ROUND_PRS} x WHERE x.part = p.id AND x.pr = $pr))
   ORDER BY p.id DESC LIMIT 1`;
 
 // The same path as "<spec_dir>/<name>.md" in tasks/loop.ts specPath.
@@ -153,7 +154,7 @@ const LIST = {
   sorts: `SELECT r.id AS run, p.project, p.repo, p.pr_id AS prId, r.status, r.idem_key AS key, r.started_at AS startedAt, r.error_text AS error
     FROM review_run r JOIN pull_request p ON p.id = r.pr
     WHERE r.kind = 'reply' AND (r.pr IN (SELECT pr FROM task_part WHERE task = $task)
-      OR r.pr IN (SELECT x.pr FROM task_pr x JOIN task_part t ON t.id = x.part WHERE t.task = $task))
+      OR r.pr IN (SELECT x.pr FROM ${ROUND_PRS} x JOIN task_part t ON t.id = x.part WHERE t.task = $task))
     ORDER BY r.id DESC LIMIT ${MAX_SORTS}`,
   at: "SELECT my_role, source_head AS head FROM pull_request WHERE id = $pr",
   // The reply posts that did not end, and the sent ones with a failed resolve. body: the text that went to the outbox, with its AI mark.

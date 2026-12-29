@@ -584,6 +584,8 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
     "AC-PRG70: a newer pointer that only this computer has stops the click, also when the app cannot read the server; the task branch is no safe place",
     async () => {
       const { s, wt, sub, g, newer, before, click, at, appHead } = await ahead({ local: true });
+      // No base check read the commit yet. After it, a round starts, or the pointer goes to main (library-rounds.test.ts AC-LG56).
+      s.db.query("UPDATE task_pr SET base_commit = $newer WHERE state = 'merged'").run({ newer });
       const same = async () => {
         expect([await headOf(wt), await headOf(sub), (await appRemoteHead(s)).trim()]).toEqual([before, at, appHead]);
         expect(rowOf(dto(s), "lib").pointer).toBe("task_branch");

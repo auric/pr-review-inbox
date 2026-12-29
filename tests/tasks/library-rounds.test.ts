@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/library-again.md, package LA1: the start of a new round of a library after its PR merged. Temp bare remotes, the fake
-// Bitbucket, the fake CLI, and the real sync engine and routes. The clicks of PR 2 are package LA2, so round2 writes the rows of a PR 2 as
-// the click will. No test reaches a forge or starts the real CLI.
+// docs/plans/review-v2/library-again.md, packages LA1 and LA2: a new round of a library after its PR merged, and its pushes. Temp bare remotes,
+// the fake Bitbucket, the fake CLI, and the real sync engine and routes. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
@@ -14,14 +13,17 @@ import { createSyncEngine } from "../../src/server/sync/engine";
 import { roundsDue } from "../../src/server/tasks/gates";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
+import { buildRecord } from "../../src/server/tasks/record";
 import { sentBranches } from "../../src/server/tasks/repos";
+import { liveTaskPart, taskSorts } from "../../src/server/tasks/task-pr";
 import { rowDto, taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import { otherState, repoHold } from "../../src/shared/task-status";
 import { forgeMerge, key } from "../support/fake-bitbucket";
-import { addedTask, BRANCH, cleanup, implement, multiTask, openNextPr, remoteCommit, SLOW } from "./update-fixture";
+import { setGrant, wire } from "./grant-fixture";
+import { addedTask, BRANCH, cleanup, implement, multiTask, remoteCommit, SLOW } from "./update-fixture";
 
-for (const m of ["tasks/loop", "tasks/repos", "tasks/gates", "tasks/implement", "sync/engine"])
+for (const m of ["tasks/loop", "tasks/repos", "tasks/gates", "tasks/implement", "tasks/pr", "tasks/preflight", "sync/engine"])
   console.log(`library-rounds.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -49,14 +51,15 @@ async function opened(place: Place, seq?: NonNullable<Parameters<typeof multiTas
           bare: x.m,
           forge: x.m.forges.lib as NonNullable<typeof x.m.forges.lib>,
           appForge: x.m.forges.app as NonNullable<typeof x.m.forges.app>,
-          more: (text: Record<string, string>) => x.commitMore(Object.fromEntries(Object.entries(text).map(([p, t]) => [`lib/${p}`, t]))),
+          more: (text: Record<string, string>, app: Record<string, string> = {}) =>
+            x.commitMore({ ...app, ...Object.fromEntries(Object.entries(text).map(([p, t]) => [`lib/${p}`, t])) }),
         }))
       : await addedTask({ built: place === "alone" ? "lib" : true, seq }).then((x) => ({
           ...x,
           bare: { app: x.appRepo, lib: x.lib },
           forge: x.forges.lib,
           appForge: x.forges.app,
-          more: (lib: Record<string, string>) => x.commitMore({ lib }),
+          more: (lib: Record<string, string>, app?: Record<string, string>) => x.commitMore({ lib, ...(app && { app }) }),
         }));
   const { db, task } = s;
   const libId = (db.query("SELECT id FROM task_repo WHERE repo = 'lib'").get() as { id: number }).id;
@@ -157,7 +160,20 @@ async function opened(place: Place, seq?: NonNullable<Parameters<typeof multiTas
     await s.loop.idle(task);
     expect(s.blocked()).toBeNull();
   };
-  const round2 = () => openNextPr(s, s.part().id, s.bare.lib, s.forge);
+  // The click on "Push and open the PR for PROJ/lib".
+  const click = async () => {
+    const r = await op.openRows(db, task, s.part().id, { version: s.t().version, rows: [{ taskRepo: libId, reviewers: [] }] });
+    await op.idle(task);
+    return "error" in r ? [r.status, r.error] : [r.status];
+  };
+  const round2 = async () => {
+    expect(await click()).toEqual([202]);
+    expect(row()).toMatchObject({ state: "pr_open", pushed: row().head });
+  };
+  // A new commit of a colleague on a branch of a server, without a checkout.
+  const at = async (repo: "app" | "lib", ref: string) =>
+    (await git(["--git-dir", s.bare[repo].remote, "rev-parse", "--verify", "-q", ref], { env: s.bare[repo].env }).catch(() => "")).trim() ||
+    null;
   const needs = () => rowDto(db, s.t(), null).progress.waits.map((w) => w.kind);
   return {
     ...s,
@@ -184,7 +200,7 @@ async function opened(place: Place, seq?: NonNullable<Parameters<typeof multiTas
       checked,
       update,
     },
-    ...{ round2, needs },
+    ...{ round2, needs, click, at },
   };
 }
 type S = Awaited<ReturnType<typeof opened>>;
@@ -218,7 +234,7 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
               pointer_state: null,
             },
           });
-          const entry = { pr: old.pr, remotePr: old.remote_pr, branch: BRANCH, pushed: old.pushed, pointer: "task_branch" };
+          const entry = { pr: old.pr, remotePr: old.remote_pr, branch: BRANCH, pushed: old.pushed, step: expect.any(Number) };
           expect(JSON.parse(s.row().earlier_json as string)).toEqual([entry]);
           expect(s.lib()).toMatchObject({ remotePr: null, earlier: [{ pr: old.pr, remotePr: old.remote_pr }] });
           expect(otherState(s.lib())).toBe("late");
@@ -401,8 +417,12 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
       const late = s.row();
       // AC-PRG133: a push of the round without an answer can have made this branch.
       const lost = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" });
+      const sent = () => sentBranches(s.db, s.task, { project: "PROJ", repo: "lib" }, false);
+      // Without the name, it is a push of round 1, which says nothing about the branch of round 2.
       endStep(s.db, lost, "failed", { sent: late.head, lost: true });
-      expect(sentBranches(s.db, s.task, { project: "PROJ", repo: "lib" }, false)).toEqual([`${BRANCH}-2`]);
+      expect(sent()).toEqual([]);
+      endStep(s.db, lost, "failed", { sent: late.head, lost: true, branch: `${BRANCH}-2` });
+      expect(sent()).toEqual([`${BRANCH}-2`]);
       s.db.query("DELETE FROM task_step WHERE id = $id").run({ id: lost });
       await s.update();
       expect([s.picked(), s.row().head === late.head]).toEqual([false, false]);
@@ -777,10 +797,711 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
       const wt = await s.wt();
       const pin = async () => (await git([`--git-dir=${wt.admin}`, "rev-parse", "HEAD:lib"], { env: wt.env })).trim();
       expect(await pin()).toBe(merged);
-      // The app does not know that pin, so the click for the pointer still comes.
-      expect(s.needs()).toEqual(["pointer"]);
-      await s.point();
-      expect(await pin()).toBe(merged);
+      // main of the library has that commit, so app needs no pointer click before its push.
+      expect([s.row().pointer_state, s.needs()]).toEqual(["merged_commit", ["push"]]);
+      expect((await s.op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(202);
+      await s.op.idle(s.task);
+      expect(await s.at("app", `${BRANCH}:lib`)).toBe(merged);
+    },
+    SLOW,
+  );
+});
+
+// Each push of the app while a test runs, without the git options that every push has. hook: runs before the push starts.
+function spyPushes(hook: (ref: string) => void = () => {}) {
+  const spawn = Bun.spawn;
+  const calls: string[][] = [];
+  (Bun as { spawn: unknown }).spawn = ((cmd: unknown, o: unknown) => {
+    const a = Array.isArray(cmd) ? cmd.map(String) : [];
+    if (a[0] === "git" && a[1]?.startsWith("--git-dir=") && a[2] === "push" && a.includes("--no-verify")) {
+      calls.push(a.slice(3));
+      hook(a.at(-1) as string);
+    }
+    return (spawn as (a: unknown, b: unknown) => unknown)(cmd, o);
+  }) as unknown;
+  stops.unshift(() => {
+    (Bun as { spawn: unknown }).spawn = spawn;
+  });
+  return calls;
+}
+const pushOf = (s: S, repo: "app" | "lib", branch: string, lease: string | null, commit: string) => [
+  "--no-verify",
+  `--force-with-lease=refs/heads/${branch}:${lease ?? ""}`,
+  "--end-of-options",
+  s.bare[repo].remote,
+  `${commit}:refs/heads/${branch}`,
+];
+const NEXT = `${BRANCH}-2`;
+// What Bitbucket shows for the PR from branch into main: its commits and its diff.
+const shown = async (s: S, branch: string) => ({
+  commits: (await s.remote("log", "--no-merges", "--format=%s", `main..${branch}`)).split("\n").filter(Boolean),
+  diff: await s.remote("diff", "-U0", "--format=", `main...${branch}`),
+});
+const creates = (s: S) => s.forge.writes.filter((w) => w.method === "POST" && w.path.endsWith("/pull-requests")).map((w) => w.body);
+const REFUSE = "#!/bin/sh\nexit 1\n";
+const hook = (s: S, repo: "app" | "lib", text: string) => {
+  const dir = join(s.bare[repo].remote, "hooks");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "pre-receive"), text);
+  chmodSync(join(dir, "pre-receive"), 0o755);
+};
+const APP = { "more.ts": "export const more = 1;\n" };
+// PR 1 merged, the pointer is at the merge, and the next change of the library waits for its PR.
+async function late(place: Place, kind: Kind, seq?: Parameters<typeof opened>[1]) {
+  const s = await opened(place, seq);
+  await s.merge(kind);
+  await s.cycle();
+  if (place === "submodule") {
+    await s.until(() => s.row().state === "merged", "no merge");
+    await s.point();
+  }
+  await s.more({ "lib.c": THREE }, place === "alone" ? undefined : APP);
+  await s.round();
+  return s;
+}
+
+describe("the pushes of a round (library-again.md section 4)", () => {
+  for (const [name, kind] of KINDS)
+    test(
+      `AC-LG30, AC-LG31, AC-LG40, AC-LG50: submodule, pointed, ${name}: one click pushes the library, then app, and opens PR 2 with only the new commits`,
+      async () => {
+        const s = await late("submodule", kind);
+        const sent = s.part().pushed;
+        const pushes = spyPushes();
+        await s.round2();
+        const [lib, app] = [s.row().head, s.part().head as string];
+        expect(pushes).toEqual([pushOf(s, "lib", NEXT, null, lib), pushOf(s, "app", BRANCH, sent, app)]);
+        expect([s.row().branch, s.part().pushed]).toEqual([NEXT, app]);
+        expect(await shown(s, NEXT)).toEqual({ commits: [MORE], diff: CHANGE("int lib = 2;", "int lib = 3;") });
+        expect(creates(s).at(-1)).toMatchObject({ fromRef: { id: `refs/heads/${NEXT}` }, toRef: { id: "refs/heads/main" } });
+        // The library server can give the commit of the pointer to everybody.
+        const pointer = (await git(["--git-dir", s.bare.app.remote, "rev-parse", `${BRANCH}:lib`], { env: s.bare.app.env })).trim();
+        expect([pointer, await s.at("lib", NEXT)]).toEqual([lib, lib]);
+        const base = `${s.fake.url}/projects/PROJ/repos`;
+        const main = `- [PROJ/app #101](${base}/app/pull-requests/101)`;
+        const [one = "", two = ""] = [101, 102].map((n) => `- [PROJ/lib #${n}](${base}/lib/pull-requests/${n})`);
+        const related = (pr?: { description?: string | undefined }) => pr?.description?.split("Related PRs:\n")[1]?.split("\n");
+        expect(related(s.forge.prs.get(102))).toEqual([one, main]);
+        expect(related(s.appForge.prs.get(101))).toEqual([one, two]);
+      },
+      SLOW,
+    );
+
+  for (const place of ["submodule", "added"] as const)
+    for (const [name, kind] of KINDS.slice(1))
+      test(
+        `AC-LG31, AC-LG33: ${place}, not pointed, ${name}: the click asks for the update, and after it PR 2 has only the new commits`,
+        async () => {
+          const s = await opened(place);
+          await remoteCommit(s.bare.lib, "main", { "other.c": "int other;\n" }, "By a colleague");
+          await s.more({ "lib.c": THREE }, APP);
+          await s.merge(kind);
+          await s.round();
+          const before = await s.refs();
+          expect(await s.click()).toEqual([
+            409,
+            "PR #101 of PROJ/lib merged. Update from main first. The new PR then has only the new commits.",
+          ]);
+          expect(await s.refs()).toEqual(before);
+          await s.update();
+          const sent = s.part().pushed;
+          const pushes = spyPushes();
+          await s.round2();
+          expect(pushes).toEqual([pushOf(s, "lib", NEXT, null, s.row().head), pushOf(s, "app", BRANCH, sent, s.part().head as string)]);
+          expect(await shown(s, NEXT)).toEqual({ commits: [MORE], diff: CHANGE("int lib = 2;", "int lib = 3;") });
+        },
+        SLOW,
+      );
+
+  test(
+    "AC-LG36, AC-LG37: PR 1 deleted its branch; a third change goes into the open PR 2, also after commits of a colleague; the next one gets the name -3",
+    async () => {
+      const s = await opened("alone");
+      await s.merge(false);
+      await s.remote("update-ref", "-d", `refs/heads/${BRANCH}`);
+      await s.more({ "lib.c": THREE });
+      await s.round();
+      const pushes = spyPushes();
+      await s.round2();
+      const two = s.row().head;
+      await s.more({ "lib.c": "int lib = 4;\n" });
+      const push = () => s.op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      expect(await push()).toMatchObject({ status: 202 });
+      const three = s.row().head;
+      expect(pushes).toEqual([pushOf(s, "lib", NEXT, null, two), pushOf(s, "lib", NEXT, two, three)]);
+      expect([await s.at("lib", NEXT), s.row().pushed, s.forge.prs.size]).toEqual([three, three, 2]);
+      // Nothing takes the commits of a colleague away.
+      const theirs = await remoteCommit(s.bare.lib, NEXT, { "ada.c": "int ada;\n" }, "By a colleague");
+      await s.more({ "lib.c": "int lib = 5;\n" });
+      expect(await push()).toMatchObject({ status: 409, error: expect.stringContaining(`Someone else pushed to ${NEXT} of PROJ/lib.`) });
+      expect([await s.at("lib", NEXT), pushes.length]).toEqual([theirs, 2]);
+      await s.loop.checkBases(s.db, s.task);
+      const get = await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version }, "branch");
+      expect(get).toMatchObject({ status: 202 });
+      await s.loop.idle(s.task);
+      expect(await push()).toMatchObject({ status: 202 });
+      expect(pushes.at(-1)).toEqual(pushOf(s, "lib", NEXT, theirs, s.row().head));
+      await s.merge(false);
+      await s.more({ "lib.c": "int lib = 6;\n" });
+      await s.round();
+      await s.round2();
+      expect(pushes.at(-1)).toEqual(pushOf(s, "lib", `${BRANCH}-3`, null, s.row().head));
+      expect(await shown(s, `${BRANCH}-3`)).toEqual({ commits: [MORE], diff: CHANGE("int lib = 5;", "int lib = 6;") });
+      const lines = s.forge.prs.get(103)?.description?.split("Related PRs:\n")[1] ?? "";
+      expect(lines.match(/PROJ\/lib #\d+/g)).toEqual(["PROJ/lib #101", "PROJ/lib #102"]);
+    },
+    SLOW,
+  );
+
+  for (const when of ["before the click", "between the pre-flight and the push"])
+    test(
+      `AC-LG38: the name of the round is taken ${when}: no repository gets a push; after its deletion the click works`,
+      async () => {
+        const s = await late("submodule", false);
+        const app = await s.at("app", BRANCH);
+        const take = () =>
+          void Bun.spawnSync(["git", "--git-dir", s.bare.lib.remote, "update-ref", `refs/heads/${NEXT}`, "refs/heads/main"]);
+        let race = when !== "before the click";
+        if (!race) take();
+        const pushes = spyPushes((ref) => {
+          if (race && ref.endsWith(NEXT)) take();
+          race = false;
+        });
+        const why = `Needs you: ${NEXT} of PROJ/lib already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
+        const first = await s.click();
+        if (when === "before the click") expect([first, pushes]).toEqual([[409, why], []]);
+        else {
+          expect([first, pushes.length]).toEqual([[202], 1]);
+          expect(s.lib()).toMatchObject({
+            state: "failed",
+            error: `Someone else pushed to ${NEXT} of PROJ/lib. The status of the task says what to do.`,
+          });
+          expect(await s.click()).toEqual([409, why]);
+        }
+        expect([await s.at("app", BRANCH), await s.at("lib", NEXT), s.forge.prs.size]).toEqual([app, await s.at("lib", "main"), 1]);
+        await s.remote("update-ref", "-d", `refs/heads/${NEXT}`);
+        await s.round2();
+        expect([await s.at("lib", NEXT), await s.at("app", BRANCH)]).toEqual([s.row().head, s.part().head]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-LG39: a part on Continue on <branch> with a name that the app would not make pushes that name with -2, and no other part name",
+    async () => {
+      const s = await opened("alone");
+      const odd = "feature/TU-1-Old_Work.v2";
+      // As the plan approval of "Continue on" leaves the part, with its branch in both folders.
+      s.db.query("UPDATE task_part SET branch = $odd").run({ odd });
+      s.db.query("UPDATE task_pr SET branch = $odd").run({ odd });
+      await s.inLib("branch", "-m", odd);
+      const wt = await s.wt();
+      await git(["-C", wt.repo, "branch", "-m", odd], { env: wt.env }).catch(() => "");
+      await s.remote("branch", "-m", BRANCH, odd);
+      await s.merge(false);
+      const pr = s.forge.prs.get(101);
+      if (pr) pr.fromRef.id = `refs/heads/${odd}`;
+      // The fixture opens only folders with its own branch name.
+      writeFileSync(join((await s.libWt()).repo, "lib.c"), THREE);
+      await s.inLib("commit", "-qam", MORE);
+      s.db.query("UPDATE task_pr SET head = $head").run({ head: await s.inLib("rev-parse", "HEAD") });
+      await s.round();
+      expect(s.row().branch).toBe(`${odd}-2`);
+      expect(await s.click()).toEqual([202]);
+      expect(s.lib()).toMatchObject({ state: "failed", error: `${odd}-2 is not a task branch name.` });
+      expect(await s.at("lib", `${odd}-2`)).toBeNull();
+      s.db.query("UPDATE task SET subtasks = 1").run();
+      s.db
+        .query(
+          `INSERT INTO task_subtask (task, key, ord, summary, status, category, issue_json, links_json, found_json, read_at, status_at)
+          VALUES ($task, 'TU-1', 1, 's', 'Open', 'new', '{}', '[]', $found, 1, 1)`,
+        )
+        .run({ task: s.task, found: JSON.stringify([{ kind: "branch", name: odd, error: null }]) });
+      const pushes = spyPushes();
+      await s.round2();
+      expect(pushes).toEqual([pushOf(s, "lib", `${odd}-2`, null, s.row().head)]);
+    },
+    SLOW,
+  );
+
+  for (const place of ["submodule", "added"] as const)
+    test(
+      `AC-LG40: ${place}: the server refuses the library, so nothing of app goes out; "Try again" then sends both`,
+      async () => {
+        const s = await late(place, false);
+        const app = await s.at("app", BRANCH);
+        hook(s, "lib", REFUSE);
+        const pushes = spyPushes();
+        expect(await s.click()).toEqual([202]);
+        expect(s.lib()).toMatchObject({ state: "failed", error: expect.stringContaining(`The push of ${NEXT} failed.`) });
+        expect([pushes.length, await s.at("app", BRANCH), await s.at("lib", NEXT), s.forge.prs.size]).toEqual([1, app, null, 1]);
+        hook(s, "lib", "#!/bin/sh\nexit 0\n");
+        await s.round2();
+        expect([await s.at("lib", NEXT), await s.at("app", BRANCH)]).toEqual([s.row().head, s.part().head]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-LG40: the server refuses app, or a pointer of app is in no repository: PR 2 opens, and the push button of app stays",
+    async () => {
+      const s = await late("submodule", false);
+      const app = await s.at("app", BRANCH);
+      hook(s, "app", REFUSE);
+      await s.round2();
+      expect([await s.at("app", BRANCH), s.needs()]).toEqual([app, ["push"]]);
+      hook(s, "app", "#!/bin/sh\nexit 0\n");
+      expect(await s.op.pushNow(s.db, s.task, s.part().id, { version: s.t().version })).toMatchObject({ status: 202 });
+      expect(await s.at("app", BRANCH)).toBe(s.part().head);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG40: a colleague pushed to the branch of app: the pre-flight refuses the click, so the library gets no push either",
+    async () => {
+      const s = await late("submodule", false);
+      const theirs = await remoteCommit(s.bare.app, BRANCH, { "ada.ts": "export const ada = 1;\n" }, "By a colleague");
+      const pushes = spyPushes();
+      expect(await s.click()).toEqual([409, expect.stringContaining(`Someone else pushed to ${BRANCH} of PROJ/app.`)]);
+      expect([pushes, await s.at("app", BRANCH), await s.at("lib", NEXT)]).toEqual([[], theirs, null]);
+    },
+    SLOW,
+  );
+
+  for (const when of ["the pre-flight", "the line end repair"])
+    test(
+      `library-again.md section 3: main of the library gets the new commits during ${when} of the click: the merged row is back, and nothing goes out`,
+      async () => {
+        const s = await late("submodule", false);
+        const wt = await s.libWt();
+        let done = false;
+        const arrive = async (now: string) => {
+          if (done || now !== when) return;
+          done = true;
+          await git([`--git-dir=${wt.admin}`, "push", "-q", s.bare.lib.remote, `${s.row().head}:refs/heads/main`], { env: wt.env });
+          await s.loop.checkBases(s.db, s.task);
+        };
+        const taskRemote: typeof s.jobs.taskRemote = async (...a) => {
+          if (a[1] === "lib") await arrive("the pre-flight");
+          return s.jobs.taskRemote(...a);
+        };
+        const op = createPrOpener({
+          review: { ...s.jobs, taskRemote },
+          settings: s.settings,
+          live: s.live,
+          working: s.loop.running,
+          matchBase: () => arrive("the line end repair"),
+          syncNow: () => {},
+        });
+        const pushes = spyPushes();
+        const rows = [{ taskRepo: s.libId, reviewers: [] }];
+        await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows });
+        await op.idle(s.task);
+        expect([done, s.row().state, s.row().branch, s.row().remote_pr]).toEqual([true, "merged", BRANCH, 101]);
+        expect([pushes, s.forge.prs.size]).toEqual([[], 1]);
+      },
+      SLOW,
+    );
+
+  test(
+    "library-again.md section 3: the app ends between the pushes and the PR; the next click sends the rest once and opens one PR",
+    async () => {
+      const s = await late("submodule", false);
+      const pushes = spyPushes();
+      // The server took the library push, and the app ended before it stored that. The restart ends the step as failed.
+      const wt = await s.libWt();
+      await git([`--git-dir=${wt.admin}`, "push", "-q", s.bare.lib.remote, `${s.row().head}:refs/heads/${NEXT}`], { env: wt.env });
+      const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" });
+      endStep(s.db, step, "failed", { sent: s.row().head, lost: true, branch: NEXT });
+      const sent = s.part().pushed;
+      hook(s, "app", REFUSE);
+      const route = key("POST", `${s.forge.path}/pull-requests`);
+      const create = s.fake.routes[route] as (r: Request) => Promise<unknown>;
+      s.fake.routes[route] = { status: 400, body: { errors: [{ message: "No." }] } };
+      expect(await s.click()).toEqual([202]);
+      expect([s.row().state, s.row().pushed, s.forge.prs.size]).toEqual(["failed", s.row().head, 1]);
+      // The server made the PR of a later try, and the app ended before the answer.
+      const body = { title: "PR 2", fromRef: { id: `refs/heads/${NEXT}` }, toRef: { id: "refs/heads/main" } };
+      await create(new Request(`${s.fake.url}${s.forge.path}/pull-requests`, { method: "POST", body: JSON.stringify(body) }));
+      s.fake.routes[route] = create as never;
+      hook(s, "app", "#!/bin/sh\nexit 0\n");
+      await s.round2();
+      const app = pushOf(s, "app", BRANCH, sent, s.part().head as string);
+      expect(pushes).toEqual([app, app]);
+      expect([s.row().remote_pr, s.forge.prs.size, await s.at("app", BRANCH)]).toEqual([102, 2, s.part().head]);
+    },
+    SLOW,
+  );
+
+  test(
+    "two clicks at the same time open one PR 2; a base check beside the click starts nothing more",
+    async () => {
+      const s = await late("submodule", false);
+      // AC-PRG84: a line of the last push of round 1 is not of PR 2.
+      const old = insertStep(s.db, { task: s.task, part: s.part().id, kind: "push", item: "PROJ/lib" });
+      endStep(s.db, old, "ok", { movedBack: "Somebody took a commit back." });
+      const pushes = spyPushes();
+      const ends = await Promise.all([s.click(), s.click(), s.loop.checkBases(s.db, s.task)]);
+      expect(ends.slice(0, 2)).toEqual([[202], [409, "The app works on the PRs of this task now. Wait until it is done, then try again."]]);
+      expect([pushes.length, creates(s).length, s.row().state, s.row().branch]).toEqual([2, 2, "pr_open", NEXT]);
+      expect(s.lib().movedBack).toBeUndefined();
+      // A click that comes later finds the open PR.
+      expect(await s.click()).toEqual([200]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a colleague pushes to the branch of the round between the pushes: app goes out, PR 2 opens, and no commit of the colleague is lost",
+    async () => {
+      const s = await late("submodule", false);
+      const { remote, env } = s.bare.lib;
+      const g = (...a: string[]) =>
+        Bun.spawnSync(["git", "--git-dir", remote, ...a], { env })
+          .stdout.toString()
+          .trim();
+      let theirs = "";
+      spyPushes((ref) => {
+        if (theirs || !ref.endsWith(BRANCH)) return;
+        const who = ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid"];
+        theirs = g(...who, "commit-tree", `${NEXT}^{tree}`, "-p", NEXT, "-m", "By a colleague");
+        g("update-ref", `refs/heads/${NEXT}`, theirs);
+      });
+      await s.round2();
+      expect([await s.at("lib", NEXT), await s.at("app", BRANCH), s.forge.prs.size]).toEqual([theirs, s.part().head, 2]);
+      expect(theirs).toHaveLength(40);
+      await s.loop.checkBases(s.db, s.task);
+      // AC-LG54: the commit is on the branch of the round, so "Get their commits" brings it.
+      const theirsOf = () => s.dto().bases.find((b) => b.taskRepo === s.libId)?.theirs;
+      expect(theirsOf()).toMatchObject({ count: 1, newest: [{ title: "By a colleague" }] });
+      expect(await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version }, "branch")).toMatchObject({ status: 202 });
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.row().head, s.row().pushed]).toEqual([null, theirs, theirs]);
+      await s.loop.checkBases(s.db, s.task);
+      expect(theirsOf()).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG41: the main PR merged first, also only on the server: app gets no push, PR 2 opens, and its merge ends the task",
+    async () => {
+      const s = await late("submodule", false);
+      const app = await s.at("app", BRANCH);
+      s.appForge.merge(101, { activity: app as string });
+      const pushes = spyPushes();
+      await s.round2();
+      expect(pushes).toEqual([pushOf(s, "lib", NEXT, null, s.row().head)]);
+      await s.cycle();
+      await s.until(() => s.part().state === "merged", "the main PR does not end");
+      expect([s.t().state, await s.at("app", BRANCH)]).toEqual(["ready", app]);
+      await s.merge(true);
+      await s.cycle();
+      await s.until(() => s.t().state === "done", "the task does not end");
+      expect(pushes).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG41: the main PR merged, and the library after a squash still has the merged commits: the text gives the commands, and the pushed branch has only the new change",
+    async () => {
+      const s = await opened("added");
+      await remoteCommit(s.bare.lib, "main", { "other.c": "int other;\n" }, "By a colleague");
+      await s.more({ "lib.c": THREE });
+      await s.merge(true);
+      await s.round();
+      s.appForge.merge(101, { activity: (await s.at("app", BRANCH)) as string });
+      await s.cycle();
+      await s.until(() => s.part().state === "merged", "the main PR does not end");
+      const [status, text] = await s.click();
+      const wt = await s.libWt();
+      const m =
+        /^(.+) of PROJ\/lib has commits that its next PR must not show\. The app cannot update \1, because the main PR merged\. Run git (rebase --onto \w+ \w+) in the folder of PROJ\/lib\. Then push HEAD to a new branch (\S+), and open its PR in Bitbucket\. Then close the task\.$/.exec(
+          String(text),
+        );
+      expect([status, m?.[1], m?.[3], text]).toEqual([409, BRANCH, NEXT, expect.any(String)]);
+      await s.inLib(...(m?.[2] ?? "").split(" "));
+      await s.inLib("push", "-q", s.bare.lib.remote, `HEAD:refs/heads/${m?.[3]}`);
+      expect(await shown(s, NEXT)).toEqual({ commits: [MORE], diff: CHANGE("int lib = 2;", "int lib = 3;") });
+      expect((await git(["-C", wt.repo, "branch", "--show-current"], { env: wt.env })).trim()).toBe(BRANCH);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-WAR39 in a round: the main PR merged, and a colleague pushed to the branch of PR 2: after a merge by hand the push goes on",
+    async () => {
+      const s = await late("submodule", false);
+      await s.round2();
+      s.appForge.merge(101, { activity: (await s.at("app", BRANCH)) as string });
+      await s.cycle();
+      await s.until(() => s.part().state === "merged", "the main PR does not end");
+      const pr = s.row();
+      // As after a declined PR that somebody removed: the row has its commits on the server and no PR.
+      s.db.query("UPDATE task_pr SET pr = NULL, remote_pr = NULL, state = 'pushed' WHERE id = $id").run({ id: pr.id });
+      const theirs = await remoteCommit(s.bare.lib, NEXT, { "ada.c": "int ada;\n" }, "By a colleague");
+      expect(await s.click()).toEqual([409, expect.stringContaining(`Someone else pushed to ${NEXT} of PROJ/lib.`)]);
+      await s.inLib("fetch", "-q", s.bare.lib.remote, theirs);
+      await s.inLib("merge", "-q", "--ff-only", theirs);
+      expect(await s.click()).toEqual([202]);
+      expect([s.row().remote_pr, await s.at("lib", NEXT)]).toEqual([102, theirs]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG55: the verdicts on the comments of PR 1 stay with the task when the round starts",
+    async () => {
+      const s = await opened("alone");
+      const { pr } = s.row();
+      const { id: run } = s.db
+        .query(
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
+          VALUES ($pr, 'reply', 'general', '', '7', 'a', 'b', 'completed', 1, 1) RETURNING id`,
+        )
+        .get({ pr }) as { id: number };
+      const payload = { action: "reply", body: "b", reason: "r", evidenceStatus: "code", replyTo: 7, thread: 7, judgement: "valid" };
+      s.db.query("INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'b', 'new', 7)").run({
+        run,
+        p: JSON.stringify(payload),
+      });
+      const task = () => [taskSorts(s.db, s.task), liveTaskPart(s.db, pr as number), buildRecord(s.db, s.part().id).text];
+      const before = task();
+      expect(before).toMatchObject([[{ run }], { task: s.task }, expect.stringContaining("### Sort of PR #101 of PROJ/lib")]);
+      await s.more({ "lib.c": THREE });
+      await s.merge(false);
+      await s.round();
+      expect(task()).toEqual(before);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG23, AC-LG25 in a round: PR 2 is declined, Claude takes its change back, the PR opens again, and the next change goes into it",
+    async () => {
+      const lib = (n: number) => ({ writes: [{ path: "repo/lib/lib.c", text: `int lib = ${n};\n` }], implement: implement() });
+      const s = await late("submodule", false, { "implement:instruct": [lib(2), lib(5)] });
+      const { base_commit: merged } = s.row();
+      const pushes = spyPushes();
+      await s.round2();
+      const two = s.row().head;
+      const set = async (state: "OPEN" | "DECLINED") => {
+        const pr = s.forge.prs.get(102);
+        if (!pr) throw new Error("No PR 2.");
+        Object.assign(pr, { state, open: state === "OPEN", closed: state !== "OPEN", updatedDate: pr.updatedDate + 1 });
+        // A new engine reads a closed PR again at once.
+        await s.start()();
+        await s.until(() => s.row().state === (state === "OPEN" ? "pr_open" : "declined"), `PR 2 is not ${state}`);
+      };
+      const tell = async (text: string) => {
+        expect(s.loop.instruct(s.db, s.task, { version: s.t().version, part: s.part().id, text }).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(s.blocked()).toBeNull();
+      };
+      const push = () => s.op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+      await set("DECLINED");
+      await tell("Take the lib change back.");
+      // The branch goes back to the start of the round, and PR 2 stays the PR of the round.
+      expect(s.row()).toMatchObject({ state: "declined", branch: NEXT, head: merged, pushed: two, remote_pr: 102 });
+      expect(await push()).toMatchObject({ status: 202 });
+      await set("OPEN");
+      await tell("Change lib in another way.");
+      expect(await push()).toMatchObject({ status: 202 });
+      const { head } = s.row();
+      expect(pushes.filter((a) => a.includes(s.bare.lib.remote))).toEqual([
+        pushOf(s, "lib", NEXT, null, two),
+        pushOf(s, "lib", NEXT, two, head),
+      ]);
+      expect([await s.at("lib", NEXT), await s.at("app", BRANCH)]).toEqual([head, s.part().head]);
+      expect((await shown(s, NEXT)).diff).toEqual(CHANGE("int lib = 2;", "int lib = 5;"));
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG47: the PR grant pushes nothing and opens no PR of a round, also while the main PR is not open",
+    async () => {
+      const s = await late("submodule", false);
+      const w = wire(s as never);
+      setGrant(s as never, true);
+      const pushes = spyPushes();
+      const grant = async () => {
+        w.grant.check(s.task);
+        await w.rest();
+        return [pushes, creates(s).length];
+      };
+      expect(await grant()).toEqual([[], 1]);
+      s.db.query("UPDATE task_part SET state = 'self_reviewed', pr = NULL, remote_pr = NULL").run();
+      s.db.query("UPDATE task SET state = 'implementing'").run();
+      expect(await grant()).toEqual([[], 1]);
+    },
+    SLOW,
+  );
+
+  // The branches of the library server that have the commit that app points at, on the server and in the folder. "" for a missing commit.
+  const linked = async (s: S) => {
+    const link = await s.at("app", `${BRANCH}:lib`);
+    return [link === (await s.libWt().then(() => s.row().head)), await s.remote("branch", "--contains", link as string).catch(() => "")];
+  };
+  const pushNow = async (s: S) => {
+    const r = await s.op.pushNow(s.db, s.task, s.part().id, { version: s.t().version });
+    await s.op.idle(s.task);
+    return [r.status, "error" in r ? r.error : null];
+  };
+  const missing = (s: S) =>
+    `Nothing was pushed. PROJ/app points at commit ${s.row().head?.slice(0, 12)} of PROJ/lib, which is not on the server. Click "Point PROJ/app at the merged commit".`;
+  // The click on "Point PROJ/app at the merged commit", and the confirm of the commits that it leaves out.
+  const pointAt = async (s: S) => {
+    const first = await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version });
+    const leave = "leave" in first ? first.leave : undefined;
+    expect([first.status, leave?.count]).toEqual([409, 1]);
+    expect((await s.op.pointer(s.db, s.task, s.row().id, { version: s.t().version, leave: leave?.head })).status).toBe(202);
+    await s.op.idle(s.task);
+    expect([s.row().state, s.row().pointer_state, s.lib().error, s.needs()]).toEqual(["merged", "merged_commit", null, []]);
+    expect(await linked(s)).toEqual([true, expect.stringContaining("main")]);
+  };
+
+  test(
+    "AC-LG56: Update from main, the library PR merges before the push: app does not go out before the pointer moved",
+    async () => {
+      const s = await opened("submodule");
+      await remoteCommit(s.bare.lib, "main", { "other.c": "int other;\n" }, "By a colleague");
+      s.checked();
+      await s.update();
+      const merge = await s.merge(false);
+      await s.cycle();
+      await s.loop.checkBases(s.db, s.task);
+      expect([s.row().state, s.row().pointer_state, s.needs()]).toEqual(["merged", "task_branch", ["pointer"]]);
+      const pushes = spyPushes();
+      expect([await pushNow(s), pushes]).toEqual([[409, missing(s)], []]);
+      await pointAt(s);
+      expect(s.row().head).toBe(merge);
+    },
+    SLOW,
+  );
+
+  // round: the new change started its round before main got it.
+  for (const round of [false, true])
+    test(
+      `AC-LG56: main of the library gets the new change as another commit${round ? " during the round, also with a failed read and two checks at once" : ""}: app does not go out before the pointer moved`,
+      async () => {
+        const s = await opened("submodule");
+        await s.merge(true);
+        await s.cycle();
+        await s.until(() => s.row().state === "merged", "no merge");
+        await s.point();
+        await s.more({ "lib.c": THREE });
+        // library-again.md section 3: the next base check comes first, so no push of app is on offer.
+        expect([otherState(s.lib()), s.needs()]).toEqual(["again", []]);
+        if (round) await s.round();
+        const tip = await remoteCommit(s.bare.lib, "main", { "lib.c": THREE }, "By hand");
+        if (round) {
+          const { state, head, earlier_json } = s.row();
+          renameSync(s.bare.lib.remote, `${s.bare.lib.remote}-away`);
+          await s.loop.checkBases(s.db, s.task);
+          expect(s.row()).toMatchObject({ state, head, earlier_json });
+          renameSync(`${s.bare.lib.remote}-away`, s.bare.lib.remote);
+          await Promise.all([s.start()(), s.cycle(), s.loop.checkBases(s.db, s.task)]);
+        } else await s.cycle();
+        await s.loop.checkBases(s.db, s.task);
+        expect(s.row()).toMatchObject({
+          state: "merged",
+          branch: BRANCH,
+          remote_pr: 101,
+          pointer_state: "task_branch",
+          earlier_json: null,
+        });
+        expect(s.needs()).toEqual(["pointer"]);
+        const pushes = spyPushes();
+        expect([await pushNow(s), pushes]).toEqual([[409, missing(s)], []]);
+        const w = wire(s as never);
+        setGrant(s as never, true);
+        w.grant.check(s.task);
+        await w.rest();
+        setGrant(s as never, false);
+        expect(pushes).toEqual([]);
+        await pointAt(s);
+        // The base branch has the change only from this commit on.
+        expect(s.row().head).toBe(tip);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-LG57: the server of the library loses the branch between the pushes, or the app cannot read it: app does not go out",
+    async () => {
+      const s = await late("submodule", false);
+      const app = await s.at("app", BRANCH);
+      let lost = false;
+      const taskRemote: typeof s.jobs.taskRemote = async (...a) => {
+        if (a[1] === "app" && !lost && (await s.at("lib", NEXT))) {
+          lost = true;
+          await s.remote("update-ref", "-d", `refs/heads/${NEXT}`);
+        }
+        return s.jobs.taskRemote(...a);
+      };
+      const opener = (review: typeof s.jobs) =>
+        createPrOpener({ review, settings: s.settings, live: s.live, working: s.loop.running, syncNow: () => {} });
+      const op = opener({ ...s.jobs, taskRemote });
+      await op.openRows(s.db, s.task, s.part().id, { version: s.t().version, rows: [{ taskRepo: s.libId, reviewers: [] }] });
+      await op.idle(s.task);
+      expect([lost, await s.at("app", BRANCH)]).toEqual([true, app]);
+      const text = (x: string) => [409, expect.stringContaining(x)];
+      expect(await pushNow({ ...s, op })).toEqual(text("which is not on the server"));
+      const away = opener({
+        ...s.jobs,
+        taskRemote: async (...a) => {
+          if (a[1] === "lib") throw new Error("No access.");
+          return s.jobs.taskRemote(...a);
+        },
+      });
+      expect((await pushNow({ ...s, op: away }))[0]).toBe(409);
+      expect(await s.at("app", BRANCH)).toBe(app);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG58: the squash merge before the update, and the round after it: Undo is refused, and PR 2 has only the new change",
+    async () => {
+      const s = await opened("submodule");
+      s.checked();
+      await s.more({ "n.c": "int n;\n" });
+      s.checked();
+      await s.merge(true);
+      await s.update();
+      await s.round();
+      expect(s.dto().canUndoUpdate).toBe(false);
+      expect(await s.loop.undoUpdate(s.db, s.task, s.part().id, { version: s.t().version })).toMatchObject({
+        status: 409,
+        error: "The PR of PROJ/lib merged after the update, and its next PR started. Undo works only before that.",
+      });
+      await s.loop.checkBases(s.db, s.task);
+      // The update merged main, so the old commit stays in the list, and the change of the PR does not have it.
+      await s.round2();
+      const files = await s.remote("diff", "--name-only", `main...${NEXT}`);
+      expect([files, await s.remote("show", `${NEXT}:lib.c`)]).toEqual(["n.c", "int lib = 2;"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG59: the user picked another base branch after PR 1 merged into main: PR 2 brings both changes into it",
+    async () => {
+      const s = await opened("submodule");
+      await s.remote("update-ref", "refs/heads/release", "main");
+      await s.merge(true);
+      await s.cycle();
+      await s.loop.checkBases(s.db, s.task);
+      s.db.query("UPDATE task_repo SET base_branch = 'release' WHERE id = $id").run({ id: s.libId });
+      await s.more({ "n.c": "int n;\n" });
+      await s.round();
+      expect([s.picked(), s.lib().baseBranch]).toEqual([false, "release"]);
+      await s.round2();
+      expect(await s.remote("show", `${NEXT}:lib.c`)).toBe("int lib = 2;");
+      expect((await s.remote("log", "--format=%s", `release..${NEXT}`)).split("\n")).toHaveLength(2);
     },
     SLOW,
   );

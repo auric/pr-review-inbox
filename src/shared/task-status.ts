@@ -207,6 +207,19 @@ export const childPushes = <T extends PushRow>(rows: readonly T[], parents: read
       parents.some((p) => p.role === "main" || (p.path !== null && r.path?.startsWith(`${p.path}/`))),
   );
 
+// library-again.md section 4: the open main PR whose new commits go out in the same click as the next PR of a library. A repository of the part
+// that has no PR and is not in the click holds them, because the main commits can point at its commit.
+export const mainPush = <T extends PrFacts>(rows: readonly T[], click: readonly T[]): T | undefined =>
+  click.some((r) => r.earlier)
+    ? rows.find(
+        (r) =>
+          r.role === "main" &&
+          r.state === "pr_open" &&
+          ahead(r) &&
+          childPushes(rows, [r]).every((c) => c.remotePr !== null || click.includes(c)),
+      )
+    : undefined;
+
 // jenkins-logs.md section 2: the PRs of the other repositories of a part whose builds count.
 export const openSubPrs = <T extends Pick<TaskPrDto, "role" | "state" | "remotePr">>(rows: readonly T[]): T[] =>
   rows.filter((r) => r.role !== "main" && r.remotePr !== null && r.state !== "merged" && r.state !== "declined");
@@ -250,7 +263,8 @@ export function partWait(p: PartFacts): PartWait | null {
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
   // Before the push: the main commit can move the pin of a late submodule.
   if (late.length) return refused(late) ? theirs() : wait("late-pr", late.length);
-  if (unpushed(p)) return their.size ? theirs() : wait("push");
+  // library-again.md section 3: the server refuses the push of the parent until the next base check, which the app does by itself.
+  if (unpushed(p) && !p.prs.some((r) => r.role === "submodule" && r.again)) return their.size ? theirs() : wait("push");
   if (p.hold) return held();
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);

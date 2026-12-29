@@ -246,13 +246,15 @@ test(
 );
 
 test(
-  "a submodule shows its own commits; a merged repository shows none, and a declined one only while the task has commits to push",
+  "a submodule shows its own commits; a merged repository and its next round show none of the old branch, and a declined one only while the task has commits to push",
   async () => {
     const s = await multiTask();
     const row = () =>
-      s.db.query("SELECT head, pushed FROM task_pr").get() as {
+      s.db.query("SELECT head, pushed, state, branch FROM task_pr").get() as {
         head: string;
         pushed: string | null;
+        state: string;
+        branch: string;
       };
     const old = row().head;
     await land(s.dataDir, s.m.lib, "lib", old);
@@ -268,8 +270,16 @@ test(
     expect(row().head).not.toBe(old);
     expect((await theirs(s))[0]).toMatchObject({ count: 1 });
     // A merged repository is not in the list, so only the main repository is left.
-    s.db.query("UPDATE task_pr SET state = 'merged'").run();
+    const { head } = row();
+    s.db.query("UPDATE task_pr SET state = 'merged', head = pushed").run();
     expect(await theirs(s)).toEqual([null]);
+    expect(row()).toEqual({ head: old, pushed: old, state: "merged", branch: BRANCH });
+    // library-again.md section 3: with a new commit, the base check starts the next round, so the repository is in the list again. The
+    // commit of the colleague is on the branch of the merged PR, and the branch of the round is not on the server.
+    s.db.query("UPDATE task_pr SET head = $head").run({ head });
+    expect(await theirs(s)).toEqual([null, null]);
+    expect(row()).toEqual({ head, pushed: null, state: "changed", branch: `${BRANCH}-2` });
+    expect(await theirs(s)).toEqual([null, null]);
   },
   SLOW,
 );

@@ -2300,6 +2300,14 @@ export function undoTarget(
     return { error: "The app got no answer to its last push, so the update can be on the server. Push again and go on from there." };
   if (db.query(Q.busy).get({ id: t.id })) return { error: WORKING };
   const rows = repoDtos(db, t);
+  // library-again.md section 3: the heads of before the update belong to the merged PR, and the start commit of the round does not.
+  const round = db
+    .query("SELECT task_repo FROM task_pr WHERE part = $part AND earlier_json ->> '$[#-1].step' >= $id")
+    .get({ part: part.id, id: u.id }) as { task_repo: number } | null;
+  if (round) {
+    const r = rows.find((x) => x.id === round.task_repo);
+    return { error: `The PR of ${r?.project}/${r?.repo} merged after the update, and its next PR started. Undo works only before that.` };
+  }
   for (const h of d.postHeads) {
     const role = rows.find((r) => r.id === h.taskRepo)?.role;
     const now =

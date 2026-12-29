@@ -13,8 +13,8 @@ import { git } from "../review/git";
 import { type BranchRemote, cachePath, fetchInto, gitSetup, locked, longPath } from "../review/workspace";
 import { listOf, madeSet, patchStep, recordGo, repoLabel, stepDetailOf, unrecorded } from "./implement";
 import { heldBy, inTheWay, moveText, moveTree, others, splitWay, twinText } from "./move";
-import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
-import { BranchGone, commitPointer, fetchBranch, fetchSub } from "./update";
+import { fullPath, type Start, type TaskRepoRow, taskRepos } from "./repos";
+import { BranchGone, commitPointer, fetchBranch, fetchSub, landedIn } from "./update";
 import {
   copyNotes,
   dropLinks,
@@ -102,7 +102,8 @@ export async function onServer(
 
 // spec.md AC-PRG70: the pointer of the parent never goes back. It runs after pointerTarget, which gave target. A pointer that holds target
 // stays when the server has it. The task branch does not count for that, because the forge can delete it after the merge. A pointer that
-// only the task branch has goes to the newest base commit that it holds. kept: the pointer stays.
+// only the task branch has goes to the newest base commit that it holds. kept: the pointer stays. settled (library-again.md section 4): a base
+// check found the changes of this head in the base branch as other commits. The pointer then goes to the head of the base branch.
 export async function notBehind(
   dataDir: string,
   task: number,
@@ -112,6 +113,7 @@ export async function notBehind(
   sub: { id: number; project: string; repo: string },
   remote: BranchRemote,
   target: string,
+  settled: { head: string; starts: readonly Start[] } | null,
 ): Promise<{ commit: string; kept?: true } | { error: string }> {
   const { env } = gitSetup(longPath(dataDir));
   const run = (r: { project: string; repo: string }, args: string[]) =>
@@ -132,10 +134,16 @@ export async function notBehind(
   if (!(await holds(at))) return { commit: target };
   if (elsewhere) return { commit: at, kept: true };
   const name = `${sub.project}/${sub.repo}`;
-  if (!(await onServer(dataDir, task, sub, remote, at)))
+  if (!(await onServer(dataDir, task, sub, remote, at))) {
+    if (settled?.head === at) {
+      const cache = cachePath(longPath(dataDir), { project: sub.project, repo: sub.repo, id: task });
+      const tip = await run(sub, ["rev-parse", pointerRef(task, sub.id)]);
+      if ((await landedIn(dataDir, cache, target, at, tip, settled.starts, true).catch(() => "no")) === "yes") return { commit: tip };
+    }
     return {
       error: `${main.project}/${main.repo} points ${path} at ${at.slice(0, 12)}, which already holds the merged commit. No branch or tag of ${name} on the server has it. Push that commit to ${name}, then try again.`,
     };
+  }
   const base = await run(sub, ["merge-base", at, pointerRef(task, sub.id)]);
   return { commit: (await holds(base)) ? base : target };
 }

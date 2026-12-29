@@ -434,6 +434,10 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
         s.db.query("UPDATE task_part SET pr = NULL, remote_pr = NULL, state = $state WHERE id = $id").run({ id: s.p3, state });
         expect(subtaskPrText(s.db, s.t(), s.p1, false)?.description).toContain(`ABC-13: PROJ/tools #8 (${says})`);
       }
+      // library-again.md: the next round of the repository waits for its PR.
+      s.db.query("UPDATE task_pr SET remote_pr = NULL, state = 'changed', earlier_json = '[{\"pr\":1,\"remotePr\":8}]'").run();
+      s.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: s.p3 });
+      expect(subtaskPrText(s.db, s.t(), s.p1, false)?.description).toContain("ABC-13: PROJ/tools #8 (in review)");
       s.db.run("ROLLBACK");
 
       // The base check of part 3 sees new commits on the branch of part 1.

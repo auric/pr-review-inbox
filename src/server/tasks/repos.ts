@@ -475,12 +475,13 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     return text ? { otherHead: text } : null;
   };
   // AC-PRG84: a row with movedBack comes just before or after the row of its push. No line before that push, and a later push ends it.
-  const movedBack = (state: TaskPrDto["state"], items: string[], sent: boolean) => {
+  // round: the branch name of a later round, whose first push has no line of the round before.
+  const movedBack = (state: TaskPrDto["state"], items: string[], sent: boolean, round?: string) => {
     const pushes = steps.filter((s) => s.kind === "push" && s.state === "ok" && s.item !== null && items.includes(s.item));
     const line = pushes
       .slice(0, 2)
-      .map((s) => (JSON.parse(s.detail_json) as { movedBack?: string }).movedBack)
-      .find((x) => x);
+      .map((s) => JSON.parse(s.detail_json) as Pick<StepDetail, "movedBack" | "branch">)
+      .find((x) => x.movedBack && x.branch === round)?.movedBack;
     return line && sent && state !== "merged" && state !== "declined" ? { movedBack: line } : null;
   };
   const newest = (items: string[]) => steps.find((s) => s.item !== null && items.includes(s.item));
@@ -584,7 +585,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       ...(fresh(p, `${r.project}/${r.repo}`) && (p.head === p.other_head ? { elsewhere: true as const } : { again: true as const })),
       ...(earlier.length && { earlier: earlier.map(({ pr, remotePr }) => ({ pr, remotePr })) }),
       ...otherHead(p.state, [`${r.project}/${r.repo}`], p.pushed, p.source_head),
-      ...movedBack(p.state, [`${r.project}/${r.repo}`], p.pushed === p.head),
+      ...movedBack(p.state, [`${r.project}/${r.repo}`], p.pushed === p.head, earlier.length ? p.branch : undefined),
       parent: r.parent,
       depth: r.depth,
       access: r.access,
@@ -668,6 +669,10 @@ export const unsentChild = (rows: readonly PrRow[], r: PrRow, there: ReadonlySet
       (c.head === null || c.pushed !== c.head),
   );
 
+// The pull_request rows of the parts in their other repositories, with the merged PRs of earlier rounds (library-again.md section 5).
+export const ROUND_PRS = `(SELECT x.part, x.pr FROM task_pr x WHERE x.pr IS NOT NULL
+  UNION ALL SELECT x.part, e.value ->> '$.pr' FROM task_pr x, json_each(x.earlier_json) e)`;
+
 // The commit that the changes of a row start from.
 export const baseCommitOf = (db: Database, t: TaskRef, r: Pick<PrRow, "id" | "part">): string | null =>
   (
@@ -718,15 +723,17 @@ export type UpdateRepo = {
 };
 
 // AC-PRG118, AC-PRG127, AC-PRG133: a push of the repository got no answer, or it failed and can still arrive. So its commits can be on the
-// server, and only the server knows it.
+// server, and only the server knows it. Only the pushes of the current round of the repository count (library-again.md section 5).
 const sentPush = (db: Database, part: number, r: { project: string | null; repo: string | null }, main = false): boolean =>
   !!db
     .query(
       `SELECT 1 FROM task_step WHERE part = $part AND kind = 'push'
       AND (json_extract(detail_json, '$.lost') = 1 OR (state = 'failed' AND json_extract(detail_json, '$.sent') IS NOT NULL))
-      AND (item = $name OR ($main AND item = (SELECT branch FROM task_part WHERE id = $part))) LIMIT 1`,
+      AND (item = $name OR ($main AND item = (SELECT branch FROM task_part WHERE id = $part)))
+      AND json_extract(detail_json, '$.branch') IS (SELECT x.branch FROM task_pr x JOIN task_repo q ON q.id = x.task_repo
+        WHERE x.part = $part AND x.earlier_json IS NOT NULL AND q.project = $project AND q.repo = $repo AND NOT $main) LIMIT 1`,
     )
-    .get({ part, name: `${r.project}/${r.repo}`, main });
+    .get({ part, name: `${r.project}/${r.repo}`, project: r.project, repo: r.repo, main });
 
 // AC-PRG133: the branches of a task that such a push can have made in one repository. A later round of a repository has its own name
 // (library-again.md section 5).

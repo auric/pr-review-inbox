@@ -11,6 +11,7 @@ import type { ReplyPayload } from "../../shared/review";
 import { type InstructComments, stepDetail } from "../../shared/task";
 import { cutBytes } from "../review/submodules";
 import { type ContextFile, UNTRUSTED } from "../review/workspace";
+import { ROUND_PRS } from "./repos";
 import { liveTaskPart } from "./task-pr";
 
 export const RECORD_FILE = "build-record.md";
@@ -31,7 +32,7 @@ const SQL = {
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve', 'spec_change') ORDER BY id DESC`,
   // A task run has no PR, so this lookup has no pr filter.
   raw: "SELECT raw_output FROM review_run WHERE id = $id",
-  prs: `SELECT id FROM pull_request WHERE id IN (SELECT pr FROM task_part WHERE id = $part UNION SELECT pr FROM task_pr WHERE part = $part)
+  prs: `SELECT id FROM pull_request WHERE id IN (SELECT pr FROM task_part WHERE id = $part UNION SELECT pr FROM ${ROUND_PRS} WHERE part = $part)
     ORDER BY id`,
   prId: `SELECT pr_id, project, repo, EXISTS (SELECT 1 FROM task_part WHERE id = $part AND pr = $id) AS main
     FROM pull_request WHERE id = $id`,

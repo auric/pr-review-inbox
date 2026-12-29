@@ -37,7 +37,7 @@ import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
 import { bareRepo, depsOf } from "./repos-fixture";
-import { cleanup as fixtureCleanup, implement, multiTask, openNextPr, remoteCommit, WHO, write } from "./update-fixture";
+import { cleanup as fixtureCleanup, implement, multiTask, remoteCommit, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/tasks", "tasks/loop", "tasks/pr", "tasks/subtasks", "tasks/task-pr", "tasks/schedule"])
   console.log(`large.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -1519,11 +1519,6 @@ describe("a large task with several repositories (large-repos.md)", () => {
         const row = () => s.db.query("SELECT * FROM task_pr WHERE part = $part").get({ part: s.p1 }) as { state: string; branch: string };
         expect(row()).toMatchObject({ state: "changed", branch: `${branch}-2`, base_commit: merged, remote_pr: null });
         expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.open, ["late-pr"]]);
-        // The page can push the round only with package LA2 of library-again.md. Until then the server refuses, and nothing goes out.
-        const pushes = () => s.dto().steps.filter((x) => x.kind === "push").length;
-        const sent = pushes();
-        expect((await web.post(`/parts/${s.p1}/push`))[0]).toBe(409);
-        expect(pushes()).toBe(sent);
         // The server of app does not point at a library commit that is in no PR.
         expect(await s.git1("app", "rev-parse", `${branch}:lib`)).toBe(merged);
         expect(await s.git1("lib", "for-each-ref", "--format=%(refname:short)", "refs/heads")).not.toContain(`${branch}-2`);
@@ -1892,6 +1887,45 @@ describe("a large task with several repositories (large-repos.md)", () => {
     );
 
   test(
+    "AC-LG56: main of the library gets the new change as another commit: part 2 waits for the pointer, and then starts at a commit that the server has",
+    async () => {
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+          { writes: [app("two")], ticks: ALL },
+        ],
+        "implement:instruct": [{ writes: [lib(3)] }],
+      });
+      await s.build();
+      await s.open(s.p1);
+      s.approve(s.p1);
+      const web = s.start();
+      await s.merge("lib", s.p1, false);
+      await web.cycle();
+      await s.point(s.p1);
+      expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text: "Change lib again." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      const tip = await remoteCommit(s.m.lib, "main", { "lib.c": lib(3).text }, "By hand");
+      for (let i = 0; i < 2; i++) {
+        await web.cycle();
+        await s.loop.checkBases(s.db, s.task);
+        await s.loop.idle(s.task);
+        expect([s.blocked(), s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, "planned", WAIT.pointer]);
+      }
+      const { id } = s.prAt("lib", s.p1).row;
+      const r = await s.opener.pointer(s.db, s.task, id as number, s.v());
+      const leave = "leave" in r ? r.leave?.head : undefined;
+      expect((await s.opener.pointer(s.db, s.task, id as number, { ...s.v(), leave })).status).toBe(202);
+      await s.opener.idle(s.task);
+      await web.cycle();
+      await s.built(s.p2);
+      const { branch } = s.at(s.p1);
+      expect([s.at(s.p2).baseBranch, await s.git1("app", "rev-parse", `${branch}:lib`)]).toEqual([branch, tip]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-LG42, AC-LG43: part 2 waits for PR 2 of the library, also a declined one, then for the pointer; then it starts by itself",
     async () => {
       const s = await several({
@@ -1916,9 +1950,9 @@ describe("a large task with several repositories (large-repos.md)", () => {
         expect([s.blocked(), s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, "planned", text]);
       };
       await waits(WAIT.open);
-      const forge = s.m.forges.lib;
-      if (!forge) throw new Error("No lib.");
-      await openNextPr(s, s.p1, s.m.lib, forge);
+      await s.open(s.p1);
+      // The new link lines are a write of the main PR, and the fake then forgets its approval.
+      s.approve(s.p1);
       await waits(WAIT.open);
       const { pr } = s.prAt("lib", s.p1);
       const set = (state: string) => {
