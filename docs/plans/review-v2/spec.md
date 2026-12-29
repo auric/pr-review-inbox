@@ -4609,6 +4609,10 @@ large-repos.md holds the options, the transition tables, and the packages. It re
 20. AC-LG20. After the merge and the pointer move, "Tell Claude" changes the library again. Part 2 waits, before and after the push, until part 1 merged or Claude took the change back.
 21. AC-LG21. After the decline, Claude takes the library change back. Part 1 points at its start commit again, its push passes, and part 2 starts. Before that, the refused push of part 1 names both ways out. When the PR opens again after the take back, the push says to decline it.
 22. AC-LG22. The library change after the merge goes to the server before the main repository. When the server refuses it, as after a squash merge, nothing of the main repository goes out, and the page says why. After Claude took the change back, the push passes.
+23. AC-LG23. Claude took the library change back, and the PR opens again. A new library change then goes out with a normal push, before or after the PR opens. Its commit also has the earlier commits of the server branch as a parent. The PR shows only the new change. This also holds for an added repository, after an update from the base, and after a second take back. Commits that somebody else pushed still stop the push until "Get their commits".
+24. AC-LG24. After the merge and the pointer move, a commit by hand points the submodule at a commit of another branch on its server. The push skips the submodule, and the main repository goes out. Part 2 waits until part 1 merged.
+25. AC-LG25. The commit step can end after the library went back to its start commit, before the main commit or before the rows. "Run the checks again", an update, and the next change then go on from there. No step reports a commit by hand.
+26. AC-LG26. With the PR grant, part 2 waits for the library change as without it. The user still moves the pointer. Part 2 then builds and opens its PR by itself.
 
 ## 7. UX rules check
 

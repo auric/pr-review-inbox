@@ -111,6 +111,7 @@ import {
   gitlinkAt,
   headOf,
   type IgnoredSnapshot,
+  idsOf,
   ignoredChanges,
   ignoredSnapshot,
   ignoredSnapshotSync,
@@ -1794,10 +1795,12 @@ export async function commitTask(i: {
     const from = (await recordedHead(i.db, i.part, trees ?? [], t)) ?? head;
     const made = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full));
     const other = await learn(t.wt, t.row, from, made);
-    const commit = (made && (await takenBack(i.db, i.part, t, made))) ?? made ?? (tips.get(t.row.id) as string);
-    if (commit === from) continue;
+    const tip = tips.get(t.row.id) as string;
+    const end = (made && (await takenBack(i.db, i.part, t, made))) ?? made ?? tip;
+    if (end === from) continue;
+    const onBase = other && !made && t.row.role === "submodule" && (end === base || ((await i.onBase?.(t, end)) ?? false));
+    const commit = onBase ? end : await afterTakenBack(i.db, i.part, t, tip, end, i.who);
     await count(t.wt, from, commit);
-    const onBase = other && !made && t.row.role === "submodule" && (commit === base || ((await i.onBase?.(t, commit)) ?? false));
     subs.push({ tree: t, base, commit, onBase });
   }
   const main = i.trees?.find((t) => t.row.role === "main")?.row ?? (i.db.query(MAIN_REPO).get({ id: i.task }) as RepoId);
@@ -1884,8 +1887,39 @@ async function takenBack(db: Database, part: number, t: RepoTree, made: string):
   // The clone can miss the head that somebody pushed before the merge.
   const [a, b] = (await wtGit(t.wt, ["rev-parse", `${made}^{tree}`, `${row.base}^{tree}`]).catch(() => "")).trim().split("\n");
   if (!a || a !== b) return null;
-  await wtGit(t.wt, ["reset", "-q", "--soft", row.base]);
-  return row.base;
+  return moveTo(db, part, t.wt, row.base);
+}
+
+// Two commits with the same files. The app names the new one first: a cut before the row of the commit then leaves a HEAD that the next
+// commitTask records as its own.
+async function moveTo(db: Database, part: number, wt: Worktree, commit: string): Promise<string> {
+  db.query(OWN_COMMIT.add).run({ part, commit });
+  await wtGit(wt, ["reset", "-q", "--soft", commit]);
+  return commit;
+}
+
+// AC-LG23: the first commit after takenBack does not hold the commits that the task branch has on the server, and the app never force-pushes.
+// So a commit with the files of head joins both. tip: HEAD before the commit of the app, else head.
+async function afterTakenBack(
+  db: Database,
+  part: number,
+  t: RepoTree,
+  tip: string,
+  head: string,
+  who: { name: string; email: string },
+): Promise<string> {
+  const row = db
+    .query(
+      `SELECT base_commit AS base, head, pushed FROM task_pr
+      WHERE part = $part AND task_repo = $repo AND remote_pr IS NOT NULL AND state <> 'merged' AND pushed IS NOT NULL`,
+    )
+    .get({ part, repo: t.row.id }) as { base: string; head: string; pushed: string } | null;
+  if (!row || !t.wt || head === row.base || (tip !== row.base && row.head !== row.base)) return head;
+  // Empty also when git pruned the pushed commit.
+  if (!(await wtGit(t.wt, ["rev-list", "--max-count=1", row.pushed, `^${head}`]).catch(() => "")).trim()) return head;
+  const message = `Keep the earlier commits of ${t.wt.branch}`;
+  const args = ["commit-tree", `${head}^{tree}`, "-p", head, "-p", row.pushed, "-m", message];
+  return moveTo(db, part, t.wt, (await wtGit(t.wt, args, { extra: idsOf(who) })).trim());
 }
 
 // ---------- One Claude step ----------

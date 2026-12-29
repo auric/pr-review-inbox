@@ -28,7 +28,7 @@ import { resolveTaskRepos } from "../../src/server/tasks/repos";
 import { stackParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
 import { advancePart, RESTART_TEXT, recoverTasks, rowDto, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
-import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
+import { commitStep, openWorktree, partDir } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { branchName, specResult, type TaskBlocked } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
@@ -1340,7 +1340,9 @@ describe("a large task with several repositories (large-repos.md)", () => {
       const m = await forgeMerge(tools, { target: "main", source, squash: true });
       forge.merge(pr.id, { activity: m.commit, parents: m.parents });
     };
-    return { ...s, ok, mergeTools };
+    const git1 = async (repo: "app" | "lib" | "tools", ...args: string[]) =>
+      repo === "tools" ? (await git(["--git-dir", tools.remote, ...args], { env: tools.env })).trim() : s.git1(repo, ...args);
+    return { ...s, git1, prOf, ok, mergeTools };
   }
   const tool = { path: "repos/PROJ/tools/tool.c", text: "int tool = 2;\n" };
 
@@ -1546,4 +1548,257 @@ describe("a large task with several repositories (large-repos.md)", () => {
       },
       SLOW,
     );
+
+  // Part 1 changes app and lib, and its library PR is declined. later: the messages after it, the first one takes the change back.
+  async function declinedLib(later: { writes: { path: string; text: string }[] }[]) {
+    const s = await several({
+      "implement:build": [{ writes: [app("feature"), app("one"), lib(2)], ticks: ALL }],
+      "implement:instruct": [{ writes: [{ path: "repo/lib/lib.c", text: "int lib;\n" }] }, ...later],
+    });
+    await s.build();
+    await s.open(s.p1);
+    const { pr } = s.prAt("lib", s.p1);
+    let web = s.start();
+    // The sync reads a declined PR again only after some minutes, or after a start of the app.
+    const set = async (state: string) => {
+      pr.state = state;
+      pr.updatedDate++;
+      web = s.start();
+      await web.cycle();
+    };
+    await set("DECLINED");
+    const send = async (text: string) => {
+      expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text }).status).toBe(202);
+      await s.loop.idle(s.task);
+    };
+    const tell = async (text: string) => {
+      await send(text);
+      expect(s.blocked()).toBeNull();
+    };
+    const push = () => web.post(`/parts/${s.p1}/push`);
+    const row = () => s.prAt("lib", s.p1).row;
+    const libHead = () => row().head as string;
+    const { branch } = s.at(s.p1);
+    // The files of the library PR on the server, and lib.c in it.
+    const shown = async () => {
+      const files = await s.git1("lib", "diff", "--name-only", `main...${branch}`);
+      return [files.split("\n"), await s.git1("lib", "show", `${branch}:lib.c`), await s.git1("app", "rev-parse", `${branch}:lib`)];
+    };
+    const update = async (from?: "branch") => {
+      expect((await s.loop.update(s.db, s.task, s.p1, s.v(), from)).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+    };
+    return { ...s, set, send, tell, push, row, libHead, shown, update, branch };
+  }
+  const OK = [202, undefined] as const;
+
+  test(
+    "AC-LG23: take back, push, the PR opens again, an update from the base, a new library change: the push passes, and the PR shows only the new change",
+    async () => {
+      const s = await declinedLib([{ writes: [lib(5)] }]);
+      await s.tell("Take the lib change back.");
+      expect(await s.push()).toEqual(OK);
+      await s.set("OPEN");
+      const gitlink = await remoteCommit(s.m.lib, "main", { "base.c": "int base;\n" });
+      await remoteCommit(s.m.app, "main", { lib: { gitlink } });
+      await s.loop.checkBases(s.db, s.task);
+      await s.update();
+      await s.tell("Change lib in another way.");
+      expect(s.row()).toMatchObject({ files: 1, lines: 2 });
+      expect(await s.push()).toEqual(OK);
+      expect(await s.shown()).toEqual([["lib.c"], "int lib = 5;", s.libHead()]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG23: the PR opens again before the new change, and a colleague pushed to it: the push waits for Get their commits, and nothing gets lost",
+    async () => {
+      const s = await declinedLib([{ writes: [lib(5)] }]);
+      await s.tell("Take the lib change back.");
+      await s.set("OPEN");
+      const theirs = await remoteCommit(s.m.lib, s.branch, { "ada.c": "int ada;\n" });
+      await s.tell("Change lib in another way.");
+      const before = s.row().head;
+      const refused = await s.push();
+      expect([refused[0], await s.git1("lib", "rev-parse", s.branch)]).toEqual([409, theirs]);
+      await s.loop.checkBases(s.db, s.task);
+      await s.update("branch");
+      expect(s.row().head).not.toBe(before);
+      expect(await s.push()).toEqual(OK);
+      expect(await s.shown()).toEqual([["ada.c", "lib.c"], "int lib = 5;", s.libHead()]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG23: a second take back after the new change goes to the start commit again, and the next change still goes out",
+    async () => {
+      const s = await declinedLib([
+        { writes: [lib(5)] },
+        { writes: [{ path: "repo/lib/lib.c", text: "int lib;\n" }] },
+        { writes: [lib(6)] },
+      ]);
+      await s.tell("Take the lib change back.");
+      await s.tell("Change lib in another way.");
+      await s.set("OPEN");
+      expect(await s.push()).toEqual(OK);
+      await s.set("DECLINED");
+      await s.tell("Take the lib change back again.");
+      expect(s.row().head).toBe(s.m.lib.base);
+      await s.tell("Change lib once more.");
+      await s.set("OPEN");
+      expect(await s.push()).toEqual(OK);
+      expect(await s.shown()).toEqual([["lib.c"], "int lib = 6;", s.libHead()]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG23: the same with an added repository",
+    async () => {
+      const at = (text: string) => ({ path: tool.path, text });
+      const s = await withTools({
+        "implement:build": [{ writes: [app("feature"), tool], ticks: ALL }],
+        "implement:instruct": [{ writes: [at("int tool;\n")] }, { writes: [at("int tool = 5;\n")] }],
+      });
+      await s.build();
+      await s.open(s.p1);
+      const row = () => s.dto().prs.find((r) => r.part === s.p1 && r.repo === "tools") as TaskDto["prs"][number];
+      const pr = s.prOf(s.p1);
+      let web = s.start();
+      const step = async (state: string, text?: string) => {
+        pr.state = state;
+        pr.updatedDate++;
+        web = s.start();
+        await web.cycle();
+        if (!text) return;
+        expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text }).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(s.blocked()).toBeNull();
+      };
+      await step("DECLINED", "Take the tool change back.");
+      expect(row().same).toBe(true);
+      await step("OPEN", "Change the tool in another way.");
+      expect(await web.post(`/parts/${s.p1}/push`)).toEqual(OK);
+      const { branch } = s.at(s.p1);
+      expect(await s.git1("tools", "diff", "--name-only", `main...${branch}`)).toBe("tool.c");
+      expect(await s.git1("tools", "show", `${branch}:tool.c`)).toBe("int tool = 5;");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG24: a commit by hand points a merged submodule at a commit of another branch on its server: the main repository goes out",
+    async () => {
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+          { writes: [app("two")], ticks: ALL },
+        ],
+        "implement:instruct": [{ writes: [app("more")] }],
+      });
+      await s.build();
+      await s.open(s.p1);
+      const web = s.start();
+      await s.merge("lib", s.p1, true);
+      await web.cycle();
+      await s.point(s.p1);
+      await s.git1("lib", "update-ref", "refs/heads/release", "refs/heads/main");
+      const n = await remoteCommit(s.m.lib, "release", { "n.c": "int n;\n" });
+      const dir = join(partDir(s.dataDir, s.db, s.task, 1), "repo");
+      const { env } = gitSetup(longPath(s.dataDir));
+      await git(["-C", join(dir, "lib"), "fetch", "-q", s.m.lib.remote, n], { env });
+      await git(["-C", join(dir, "lib"), "merge", "-q", "--ff-only", n], { env });
+      await git(["-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.invalid", "commit", "-qam", "Move lib by hand"], { env });
+      expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text: "App only." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      const { branch } = s.at(s.p1);
+      const old = await s.git1("lib", "rev-parse", branch);
+      expect(await web.post(`/parts/${s.p1}/push`)).toEqual(OK);
+      expect([await s.git1("app", "rev-parse", `${branch}:lib`), await s.git1("lib", "rev-parse", branch)]).toEqual([n, old]);
+      // The commit is not in the base branch of lib, so part 2 waits for the merge of part 1.
+      s.approve(s.p1);
+      await web.cycle();
+      await s.loop.idle(s.task);
+      expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.open, []]);
+      await s.merge("app", s.p1, false);
+      await web.cycle();
+      await s.built(s.p2);
+      expect(s.at(s.p2).baseBranch).toBe("main");
+    },
+    SLOW,
+  );
+
+  for (const cut of ["before the main commit", "before the rows"])
+    test(
+      `AC-LG25: the commit step ends after the library went back to its start commit, ${cut}: the next steps go on from there`,
+      async () => {
+        const s = await declinedLib([{ writes: [lib(5)] }]);
+        if (cut === "before the rows")
+          s.db.run("CREATE TRIGGER cut BEFORE UPDATE OF head ON task_part BEGIN SELECT RAISE(ABORT, 'cut'); END");
+        const spawn = Bun.spawn;
+        let back = false;
+        const restore = () => {
+          (Bun as { spawn: unknown }).spawn = spawn;
+        };
+        cleanup.unshift(restore);
+        (Bun as { spawn: unknown }).spawn = ((cmd: string[], o: unknown) => {
+          if (back && cut === "before the main commit" && cmd.includes("commit")) throw new Error("cut");
+          back ||= cmd.includes("--soft");
+          return (spawn as (a: unknown, b: unknown) => unknown)(cmd, o);
+        }) as unknown;
+        await s.send("Take the lib change back.");
+        expect([back, s.blocked() !== null, s.row().head === s.m.lib.base]).toEqual([true, true, false]);
+        restore();
+        s.db.run("DROP TRIGGER IF EXISTS cut");
+        expect(s.loop.resume(s.db, s.task, s.v()).status).toBe(200);
+        await s.loop.idle(s.task);
+        expect([s.blocked(), await s.loop.dueWork(s.db, s.task, s.p1)]).toEqual([null, "checks"]);
+        if (cut === "before the main commit") {
+          expect(s.loop.resume(s.db, s.task, { ...s.v(), option: "checks", part: s.p1 }).status).toBe(202);
+          await s.loop.idle(s.task);
+          expect([s.blocked(), s.row().head, s.row().same]).toEqual([null, s.m.lib.base, true]);
+          expect(await s.push()).toEqual(OK);
+          expect(await s.git1("app", "rev-parse", `${s.branch}:lib`)).toBe(s.m.lib.base);
+        }
+        await s.tell("Change lib in another way.");
+        await s.set("OPEN");
+        expect(await s.push()).toEqual(OK);
+        expect(await s.shown()).toEqual([["lib.c"], "int lib = 5;", s.libHead()]);
+        // The app made each commit, so no step reports one by hand.
+        expect(s.dto().steps.filter((x) => x.detail.foreign?.length)).toEqual([]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-LG26: the grant opens the PRs of part 1, holds nothing while part 2 waits for the library change, and opens part 2 after its build",
+    async () => {
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+          { writes: [app("two")], ticks: ALL },
+        ],
+      });
+      s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.autoOpen', json('true')) WHERE id = $id").run({ id: s.task });
+      const web = s.start();
+      await s.build();
+      await s.reached(s.p1, "pr_open");
+      s.approve(s.p1);
+      await web.cycle();
+      expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.open, []]);
+      // The grant covers no push after the first one, so the user moves the pointer.
+      await s.merge("lib", s.p1, true);
+      await web.cycle();
+      expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.pointer, ["pointer"]]);
+      await s.point(s.p1);
+      await web.cycle();
+      await s.reached(s.p2, "pr_open");
+      expect(s.prs(s.p2)).toEqual([["app", "main", "pr_open"]]);
+      expect(s.runs("build")).toBe(2);
+    },
+    SLOW,
+  );
 });

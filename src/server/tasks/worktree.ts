@@ -1849,12 +1849,18 @@ export function refusePaused(wt: Pick<Worktree, "admin">) {
   if (paused.length) throw new WorkspaceError(`The app did not commit: the worktree has a paused git operation (${paused.join(", ")}).`);
 }
 
+export const idsOf = (who: { name: string; email: string }) => ({
+  GIT_AUTHOR_NAME: who.name,
+  GIT_AUTHOR_EMAIL: who.email,
+  GIT_COMMITTER_NAME: who.name,
+  GIT_COMMITTER_EMAIL: who.email,
+});
+
 // `git commit -F -` of the index with the isolated git config, the empty core.hooksPath, and the user's name and email, then oneParent.
 // --no-verify also skips the hooks that core.hooksPath would name. Call refusePaused first.
 export async function commitIndex(wt: Worktree, message: string, who: { name: string; email: string }): Promise<string> {
-  const ids = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email };
   const before = await headOf(wt);
-  await wtGit(wt, ["commit", "-q", "--no-verify", "-F", "-"], { stdin: message, extra: ids });
+  await wtGit(wt, ["commit", "-q", "--no-verify", "-F", "-"], { stdin: message, extra: idsOf(who) });
   const made = await headOf(wt);
   await oneParent(wt, before, made);
   return made;

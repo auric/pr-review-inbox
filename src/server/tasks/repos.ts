@@ -627,18 +627,23 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     access: main.access,
     mark,
   });
-  // A parent commit points at the commit of each changed child. A child whose PR ended with no change after it is on its base branch.
   for (const r of out) {
-    const child = out.find(
-      (c) =>
-        c.parent === r.taskRepo &&
-        !(c.same && (c.state === "merged" || c.state === "declined")) &&
-        (c.head === null || c.pushed !== c.head),
-    );
+    const child = unsentChild(out, r);
     if (child) r.waits = `${child.project}/${child.repo}`;
   }
   return out;
 }
+
+// A parent commit points at the commit of each changed child, so such a child goes to the server first. A child whose PR ended with no change
+// after it is on its base branch. there: the children whose commit the server has.
+export const unsentChild = (rows: readonly PrRow[], r: PrRow, there: ReadonlySet<number> = new Set()): PrRow | undefined =>
+  rows.find(
+    (c) =>
+      c.parent === r.taskRepo &&
+      !there.has(c.taskRepo) &&
+      !(c.same && (c.state === "merged" || c.state === "declined")) &&
+      (c.head === null || c.pushed !== c.head),
+  );
 
 // The commit that the changes of a row start from.
 export const baseCommitOf = (db: Database, t: TaskRef, r: Pick<PrRow, "id" | "part">): string | null =>

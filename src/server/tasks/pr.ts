@@ -49,6 +49,7 @@ import {
   type TaskRepoRow,
   taskRepos,
   type UpdateRepo,
+  unsentChild,
   updateRepos,
 } from "./repos";
 import { liveTaskPart } from "./task-pr";
@@ -1216,7 +1217,20 @@ export function createPrOpener(deps: OpenPrDeps) {
     const picked = want.length ? await baseChanged(db, start.t, start.part, want) : null;
     if (picked) return { error: picked, git: false };
     const order = start.rows.filter((r) => want.includes(r.taskRepo)).map((r) => r.taskRepo);
+    // AC-LG24: a commit by hand can point a merged submodule at a commit of another branch of its server. It needs no push.
+    const there = new Set<number>();
+    for (const c of start.rows) {
+      if (c.role !== "submodule" || c.state !== "merged" || c.same || !c.head || c.pushed === c.head) continue;
+      const at = { id: c.taskRepo, project: c.project, repo: c.repo };
+      try {
+        if (await onServer(longPath(deps.review.dataDir), id, at, await deps.review.taskRemote(c.project, c.repo), c.head))
+          there.add(c.taskRepo);
+      } catch {
+        // The push of this repository reports the error.
+      }
+    }
     for (const taskRepo of order) {
+      if (there.has(taskRepo)) continue;
       const { t, part, rows } = fresh(db, id, partId);
       const r = rows.find((x) => x.taskRepo === taskRepo) as PrRow;
       if (r.head && r.pushed === r.head) continue;
@@ -1226,7 +1240,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push.
       let out: { error: string | null; failed: boolean; notes?: string[] };
       try {
-        out = r.waits ? { error: waitsText(r, rows), failed: false } : await pushOne(db, t, part, r, step, stop);
+        const child = unsentChild(rows, r, there);
+        out = child ? { error: waitsText({ ...r, waits: nameOf(child) }, rows), failed: false } : await pushOne(db, t, part, r, step, stop);
       } catch (e) {
         out = { ...thrown(r.branch, e), failed: true };
       }
