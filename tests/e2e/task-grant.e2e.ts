@@ -63,11 +63,11 @@ import { readFileSync } from "node:fs";
 test("the README title says that the app works", () => expect(readFileSync("README.md", "utf8")).toContain("works"));
 `;
 const RESULT = { summary: "Done.", done: true, tests: [], question: null, specChange: "", notes: [], coverage: NO_COVERAGE };
-const claude = (o: { hold?: true } = {}) =>
+const claude = (o: { hold?: true; findings?: unknown[] } = {}) =>
   ({
     stream: "task",
     spec: SPEC,
-    review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
+    review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: o.findings ?? [] },
     ...(o.hold && { bySchema: { describe: { hang: true } } }),
     seq: {
       "implement:build": [
@@ -166,7 +166,22 @@ test("without the tick, no PR opens and the button waits for the click", async (
 
 test("the tick opens the PR without a click", async ({ page }) => {
   test.setTimeout(420_000);
-  await toPlan(page, claude());
+  const minor = {
+    path: "README.md",
+    side: "new",
+    line: 1,
+    lineEnd: null,
+    anchorText: "# Sample works",
+    severity: "minor",
+    category: "Maintainability",
+    body: "Say what works.",
+    evidence: "README.md:1 has only the title.",
+    evidenceStatus: "code",
+    confidence: "high",
+    agent: null,
+    trigger: "A reader of the file learns only the title.",
+  };
+  await toPlan(page, claude({ findings: [minor] }));
   await approve(page);
   await expect(page.locator("[data-task-grant]")).toContainText("The app opens the PR by itself when your change is ready.");
   await expect(status(page)).toHaveText("Waiting for the review of your PR.", { timeout: 240_000 });
@@ -183,6 +198,13 @@ test("the tick opens the PR without a click", async ({ page }) => {
   await page.goto(task);
   await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.");
   await expect(opened).toHaveCount(0);
+  // AC-PRG295 and AC-PRG296: the minor point stays to read beside the open PR.
+  const fold = page.locator("[data-left-points]");
+  await fold.getByText(/^1 point of \S+'s own review$/).click();
+  await expect(fold.getByRole("list", { name: "Points of the own review" })).toContainText("README.md:1");
+  await expect(fold.getByText("Say what works.")).toBeVisible();
+  await expect(fold.getByText(/To fix it, tell \S+\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fix the point" })).toHaveCount(0);
 });
 
 test("another commit on the branch: the reason, the normal button, no PR, and no second try", async ({ page }) => {

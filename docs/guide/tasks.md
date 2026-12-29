@@ -197,6 +197,8 @@ The loop fixes only the blocker and major points that its check confirms. The ot
 - The app runs your commands, commits the fix, and runs its own review again.
 - While a run works on the task, the button is disabled and says why.
 
+When the PR opens, the points that nobody fixed stay in the closed fold "2 points of Claude's own review" below the pull request. They wait for nothing. To fix one there, tell Claude. A new commit of Claude gets its own review, and the fold then shows only the points of that review. The fold goes when the pull request is merged or declined, or when you close the task.
+
 ### Hold, Stop, and Continue
 
 | Button | Effect |

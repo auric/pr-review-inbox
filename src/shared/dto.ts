@@ -2529,7 +2529,8 @@ export type TaskPartDto = {
   lower: { key: string; how: "merge" | "squash" | "other" } | null;
   gate: { pass: boolean; why: string } | null;
   wait: string | null;
-  // The points of the own reviews of this part that "Fix all" fixes. Empty after the commit of their fix.
+  // The points of the own reviews of this part that "Fix all" fixes while the part waits for its PR. They stay while the PR is open.
+  // Empty after the next commit of Claude's work, until its own review.
   points: TaskPointDto[];
   // spec.md section 6.25: the reason that waits in this part row while TaskDto.blocked holds the reason of another part.
   blocked: TaskBlocked | null;

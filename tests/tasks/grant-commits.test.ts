@@ -8,6 +8,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { insertStep } from "../../src/server/tasks/implement";
+import { grantHoldOf, openPoints, rowDto, taskDto } from "../../src/server/tasks/tasks";
+import { rowStatus } from "../../src/shared/task-status";
 import {
   addedTask,
   allRows,
@@ -33,7 +36,7 @@ import {
   type W,
   wire,
 } from "./grant-fixture";
-import { review } from "./loop-fixture";
+import { point, review } from "./loop-fixture";
 import { BRANCH, cleanup, remoteCommit, SLOW } from "./update-fixture";
 
 for (const m of ["tasks/grant", "tasks/pr", "tasks/notify", "tasks/loop", "live"])
@@ -475,6 +478,47 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await tell(s, "Use blue now.");
       await w.rest(() => s.part().state === "pr_open");
       expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "a minor point stays readable while the PR is open, asks for nothing, and leaves with the next own review or the end of the PR (AC-PRG295, AC-PRG296, AC-PRG297)",
+    async () => {
+      const minor = { ...point("minor"), path: "src/feature.ts", body: "Name the value." };
+      const s = await multiTask({ forge: true, seq: { review: [{ review: review([minor]) }] } });
+      await reviewed(s);
+      const shown = () => taskDto(s.db, s.t()).parts[0]?.points.map((p) => p.text);
+      expect(shown()).toEqual(["Name the value."]);
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open" || held(s) !== undefined);
+      expect([s.part().state, held(s), shown()]).toEqual(["pr_open", undefined, ["Name the value."]]);
+      expect([rowStatus(rowDto(s.db, s.t(), null)).needsYou, grantHoldOf(s.db, s.part())]).toEqual([false, null]);
+      // "Fix all" takes a part that waits for its PR only.
+      const { version: v } = s.t();
+      expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: v }).status).toBe(409);
+      const set = (state: string) => s.db.query("UPDATE task_part SET state = $state").run({ state });
+      const by = (state: string) => {
+        set(state);
+        return openPoints(s.db, s.part().id).length;
+      };
+      expect(["changes_requested", "approved", "merged", "declined", "abandoned"].map(by)).toEqual([1, 1, 0, 0, 0]);
+      set("pr_open");
+
+      // A request with a commit gets its own review, and only the points of that review show.
+      const writes = [{ path: "repo/src/feature.ts", text: "export const feature = 'works in blue';\n" }];
+      s.scenario({
+        "implement:instruct": [{ writes }],
+        review: [{ review: review([{ ...minor, body: "Name the color.", anchorText: "export const feature = 'works in blue';" }]) }],
+      });
+      await tell(s, "Name the value.");
+      expect([s.part().state, shown()]).toEqual(["pr_open", ["Name the color."]]);
+      // A commit without its own review yet has no current points.
+      insertStep(s.db, { task: s.task, part: s.part().id, kind: "commit", item: "I9", state: "ok" });
+      s.db.query("UPDATE task_part SET head = $head").run({ head: "f".repeat(40) });
+      expect(shown()).toEqual([]);
     },
     SLOW,
   );

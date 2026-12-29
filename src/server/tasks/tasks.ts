@@ -1264,13 +1264,14 @@ export function fromRoot(db: Database, run: number, p: FindingPayload): FindingP
   return row ? { ...p, path: `${fullPath(rows, row)}/${p.path}` } : p;
 }
 
-// spec.md section 6.7: the points that "Fix all" fixes in one part that waits for its PR, without the points that the verify phase
+// spec.md section 6.7: the points that "Fix all" fixes in one part that waits for its PR. They stay to read while the PR is open
+// (AC-PRG295). The list is without the points that the verify phase
 // discarded or demoted, or that the user discarded. Each repository of the part gives its own review after the newest commit of Claude's
 // work. A review at the head that the repository still has counts too, because an unchanged head gets no new review (loop.ts reviewRun).
 // Empty after the commit of their fix.
 export function openPoints(db: Database, part: number): (TaskPointDto & { payload: FindingPayload })[] {
   const p = db.query(POINTS.part).get({ part }) as { task: number; state: PartState; head: string | null } | null;
-  if (p?.state !== "self_reviewed") return [];
+  if (!p || !BUILT_PARTS.has(p.state)) return [];
   const work = workCommit(db, part);
   const fixed = (db.query(POINTS.fixed).get({ part }) as { id: number | null }).id ?? 0;
   const heads = new Map(

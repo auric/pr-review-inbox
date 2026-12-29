@@ -23,6 +23,7 @@ import {
   type SubtaskDto,
   type TaskDto,
   type TaskPartDto,
+  type TaskPointDto,
   type TaskPrDto,
   type TaskQuestionDto,
   type TaskRepoDto,
@@ -3394,6 +3395,11 @@ const beforeStop = (more: Action[], a: Action): Action[] => {
 // The label of the fix button of the own review points. picked: the ticked points, fewer than all when the user leaves some out.
 export const fixPointsLabel = (all: number, picked = all) =>
   picked < all ? `Fix selected (${picked})` : all === 1 ? "Fix the point" : `Fix all (${all})`;
+// spec.md AC-PRG295 to AC-PRG298: the points of the own review that stay to read beside a PR. The screen "ready" lists them with "Fix all".
+export function leftPoints(t: Pick<TaskDto, "state">, part: TaskPartDto | null, screen: Screen): TaskPointDto[] {
+  if (!part || t.state === "done" || part.away) return [];
+  return WITH_PR.has(part.state) || screen === "pr" ? part.points : [];
+}
 
 // spec-pr-path.md sections 3.3 and 7: the view of the spec part, from the view of a code part in its state. The words name the plan.
 // "Build without a spec PR" shows where the server drops or skips the part, and "Start without approval" starts code part 1 while

@@ -6,6 +6,7 @@
 - Build a Jira task: tick "Open the PRs when they are ready" when you approve the plan. The app then pushes each part and opens its first pull requests by itself, after the checks and its own review pass. A pull request goes out with the title and the text of Claude before you read them.
 - Build a Jira task: the tick is off each time, and without it nothing opens by itself. Sometimes a pull request still waits for your click, and the task then says why. "Stop opening PRs by itself" ends it.
 - Build a Jira task: Claude no longer reviews a repository of the task that has no change. Each changed repository still gets its own review.
+- Build a Jira task: the points of Claude's own review that nobody fixed now stay on the page while the pull request is open, in a closed fold. Before, they went away when the pull request opened.
 - Build a Jira task: when a pull request merges into the branch of the part below and not into the target branch, the page says so and gives the next click. Before, it said "Merged" or "In review", and the task could end without that change in the target branch.
 - Build a Jira task: the page says when somebody reverted a part in the branch of the part below, and when two parts merged into each other. It names the commit or the branch, and "Move <part> to <target>" ends the wait.
 - Build a Jira task: the page says when a part merged with commits that were never pushed, also in a finished task. It names the branch and the folder that have them.

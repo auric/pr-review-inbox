@@ -76,6 +76,7 @@ import {
   keepsFocus,
   latePrs,
   leaveConfirm,
+  leftPoints,
   NO_MERGE,
   NO_REVIEW,
   noChange,
@@ -136,7 +137,7 @@ import {
   withoutSpecConfirm,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput, UncommittedNote } from "./OpenPrDialog";
-import { GrantFolder, GrantPoints, OwnPoints } from "./OwnPoints";
+import { GrantFolder, GrantPoints, LeftPoints, OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
@@ -1368,6 +1369,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         stopping={act.isPending}
         onRepo={answerRepo}
       />
+
+      <LeftPoints key={`points-${part?.id ?? 0}`} points={leftPoints(t, part, view.screen)} runner={runner} tell={box !== "none"} />
 
       <Assumptions t={t} runner={runner} />
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { TaskPartDto, TaskPointDto } from "../../shared/dto";
@@ -45,6 +46,42 @@ export const GrantFolder = ({ path }: { path: string }) => (
     Folder of the app: <code translate="no">{path}</code>
     <CopyButton text={path} label="Copy the folder path" title="Copy the folder path" className="ml-1 align-middle" />
   </p>
+);
+
+// The points that nobody settled, beside an open PR (spec.md AC-PRG295). tell: the box that sends a text to the runner shows.
+export function LeftPoints({ points, runner, tell }: { points: TaskPointDto[]; runner: string; tell: boolean }) {
+  if (!points.length) return null;
+  return (
+    <details data-left-points>
+      <summary className="inline-flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded text-xs font-medium text-ink-2 hover:text-foreground">
+        <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0" />
+        {points.length > 1 ? `${points.length} points` : "1 point"} of {runner}'s own review
+      </summary>
+      <div className="mt-1.5 grid gap-2 pl-[19px]">
+        <p className="m-0 text-xs text-ink-2">
+          {points.length > 1 ? "These points are" : "This point is"} not fixed.
+          {tell && ` To fix ${points.length > 1 ? "one" : "it"}, tell ${runner}.`}
+        </p>
+        <ul aria-label="Points of the own review" className="m-0 grid list-none gap-1.5 p-0 text-sm">
+          {points.map((p, i) => (
+            <li key={p.id} className="grid min-w-0 gap-0.5">
+              <PointHead point={p} />
+              <ClampText text={p.text} name={`point ${i + 1}`} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
+const PointHead = ({ point }: { point: TaskPointDto }) => (
+  <span className="text-xs text-ink-2 [overflow-wrap:anywhere]">
+    <span className="font-medium capitalize">{point.severity}</span>{" "}
+    <code translate="no" className="font-mono">
+      {placeOf(point)}
+    </code>
+  </span>
 );
 
 // The points of the own review that the loop does not fix. One click fixes all ticked points in one run. points: absent when all
@@ -99,12 +136,7 @@ export function OwnPoints(props: {
           const place = placeOf(p);
           const body = (
             <span className="grid min-w-0 gap-0.5">
-              <span className="text-xs text-ink-2">
-                <span className="font-medium capitalize">{p.severity}</span>{" "}
-                <code translate="no" className="font-mono">
-                  {place}
-                </code>
-              </span>
+              <PointHead point={p} />
               <span className="line-clamp-3 whitespace-pre-wrap">{p.text}</span>
             </span>
           );

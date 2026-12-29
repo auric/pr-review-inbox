@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskPointDto } from "../../src/shared/dto";
 import { fixPointsLabel } from "../../src/web/tasks/model";
-import { OwnPoints } from "../../src/web/tasks/OwnPoints";
+import { LeftPoints, OwnPoints } from "../../src/web/tasks/OwnPoints";
 
 const point = (id: number): TaskPointDto => ({ id, severity: "minor", path: `src/f${id}.ts`, line: id, text: `Point ${id}.` });
 const html = (points: TaskPointDto[], working = false) =>
@@ -14,6 +14,20 @@ const html = (points: TaskPointDto[], working = false) =>
 const buttonOf = (h: string) => h.match(/<button[^>]*>[^<]*<\/button>/)?.[0] ?? "";
 
 describe("own review points", () => {
+  test("beside an open PR: a closed fold with each place and text, no button to fix, and the hint only with the Tell box (AC-PRG295, AC-PRG296)", () => {
+    const left = (points: TaskPointDto[], tell: boolean) =>
+      renderToStaticMarkup(<LeftPoints points={points} runner="Claude" tell={tell} />).replaceAll("&#x27;", "'");
+    const two = left([point(1), point(2)], true);
+    expect(two).toContain('<details data-left-points="true"><summary');
+    for (const text of ["2 points of Claude's own review", "src/f1.ts:1", "Point 2.", "To fix one, tell Claude."])
+      expect(two).toContain(text);
+    expect(two).not.toContain("<button");
+    const one = left([point(1)], false);
+    expect(one).toContain("1 point of Claude's own review");
+    expect(one).not.toContain("tell Claude");
+    expect(left([], true)).toBe("");
+  });
+
   test("the label counts all points, or the ticked points when the user leaves some out", () => {
     expect([fixPointsLabel(1), fixPointsLabel(5), fixPointsLabel(5, 3), fixPointsLabel(5, 0)]).toEqual([
       "Fix the point",

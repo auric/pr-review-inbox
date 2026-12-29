@@ -75,6 +75,7 @@ import {
   inTask,
   keepsFocus,
   leaveConfirm,
+  leftPoints,
   listText,
   logRows,
   NO_MERGE,
@@ -3981,6 +3982,21 @@ describe("part-session.md section 2.17: the ready row", () => {
       ["restart", "Start this part again"],
     ]);
     expect(ready({ pushed: "b".repeat(40) }).more.map((a) => a.kind)).toEqual(["show-diff"]);
+  });
+
+  test("points beside an open PR change no status and no button, and they go with the merge below and the close (AC-PRG296, AC-PRG298)", () => {
+    const points = [{ id: 3, severity: "minor" as const, path: "src/a.ts", line: 2, text: "Name the lock." }];
+    const task = (o: Partial<TaskPartDto>, t: Partial<TaskDto> = {}) =>
+      building({ state: "ready", parts: [part({ state: "pr_open", remotePr: 5, ...o })], steps: [check("ok")], ...t });
+    // implementing: another part of the task still builds.
+    for (const state of ["ready", "implementing"] as const) expect(view(task({ points }, { state }))).toEqual(view(task({}, { state })));
+    const left = (o: Partial<TaskPartDto>, t: Partial<TaskDto> = {}, screen: "pr" | "ready" = "pr") =>
+      leftPoints(task({}, t), part({ points, ...o }), screen);
+    for (const state of ["pr_open", "changes_requested", "approved"] as const) expect(left({ state })).toEqual(points);
+    // A PR that did not open keeps the part in self_reviewed. The screen "ready" lists the points with "Fix all".
+    expect([left({ state: "self_reviewed" }), left({ state: "self_reviewed" }, {}, "ready")]).toEqual([points, []]);
+    expect(left({ state: "pr_open", away: { pr: 5, into: "feature/a", lower: "ABC-11", state: "waits" } })).toEqual([]);
+    expect(left({ state: "pr_open" }, { state: "done" })).toEqual([]);
   });
 });
 
