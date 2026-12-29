@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { oneLine } from "../../shared/consult";
 import type { RunSummary } from "../../shared/dto";
 import type { FindingPayload } from "../../shared/review";
-import { GRANT_BASE, type PartKind } from "../../shared/task";
+import { GRANT_BASE, isVersionNote, type PartKind } from "../../shared/task";
 import { noChange } from "../../shared/task-status";
 import type { Live } from "../live";
 import { log } from "../log";
@@ -24,7 +24,6 @@ import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
 import { defaultReviewers, hasGrant, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow } from "./tasks";
-import { isVersionNote } from "./update";
 import { OffBranch, partDir } from "./worktree";
 
 const Q = {
@@ -105,7 +104,7 @@ const HOLD = {
   lower: "The PR of the part below this one was declined. Look at that part first, or open the PR.",
   base: GRANT_BASE,
   moved: "Claude moved a plan task to your checklist. Look at it, then open the PR.",
-  oneSide: "Claude kept only one side of a conflict in a file. Look at that file, then open the PR.",
+  oneSide: "An update kept only one side of a conflict in a file. Read the note about that file, then open the PR.",
   unreviewed: "No own review covers the newest commit. Look at the change, then open the PR.",
   question: "The own review has an open question. Answer it in Tell Claude, or open the PR.",
   blocker: "The own review has a possible blocker that it could not confirm. Look at it, or open the PR.",

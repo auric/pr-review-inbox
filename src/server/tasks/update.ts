@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { TheirCommitsDto } from "../../shared/dto";
-import type { UpdateDetail } from "../../shared/task";
+import type { ImplementResult, UpdateDetail } from "../../shared/task";
 import { removePath } from "../remove";
 import { CONTROL } from "../review/connectors";
 import { mergeTree } from "../review/diff";
@@ -295,7 +295,7 @@ async function indexEntries(wt: Worktree, args: string[]): Promise<Map<string, E
 // One file with a conflict, before the resolve step: its entry in the merge base (from), on the task side, and on the other side. An absent
 // entry: that side has no file at this path. git-merge(1): stage 1 is the merge base, 2 is HEAD, and 3 is the merged commit. A rebase
 // replays the task commits on the base, so there stage 3 is the task side. marked: git wrote conflict markers into the file. settled: a later
-// commit of the task gives this path the version of the other side, so the replayed commit loses nothing.
+// commit of the task gives this path the version of the other side, so the replayed commit loses nothing. change: for a file that one side deleted, the diff from the merge base to the file that is left.
 export type Conflict = {
   path: string;
   marked: boolean;
@@ -303,6 +303,7 @@ export type Conflict = {
   from?: Entry | undefined;
   task?: Entry | undefined;
   other?: Entry | undefined;
+  change?: string;
 };
 
 // A stop of a rebase or a merge: the unmerged paths, split into gitlinks (the pointer rule) and files (a resolve step). null: the
@@ -348,7 +349,11 @@ async function stopOf(wt: Worktree, mode: "rebase" | "merge", full: string): Pro
     }
   }
   const marked = new Set(await withMarkers(wt, out.files));
-  for (const f of out.files) f.marked = marked.has(f.path);
+  for (const f of out.files) {
+    f.marked = marked.has(f.path);
+    const left = f.task && f.other ? undefined : (f.task ?? f.other);
+    if (f.from && left) f.change = await wtGit(wt, ["diff", f.from.oid, left.oid]);
+  }
   return out;
 }
 
@@ -386,24 +391,53 @@ const clashText = (full: string, path: string) =>
 // The note of stageResolved. The Undo takes it out of the Task view. The result can be right: one change can hold the other one.
 const versionNote = (path: string, side: string, lost: string) =>
   `In ${path}, the result has the version of ${side}. Check that no change of ${lost} is missing.`;
-export const isVersionNote = (note: string) => /^In .+, the result has the version of /s.test(note);
+// The notes about a file that one side deleted (delete-conflicts.md, Rules). why: text of Claude. shared/task.ts isVersionNote reads them.
+const WHY_MAX = 300;
+const byClaude = (why = "") => {
+  const text = oneLine(why, WHY_MAX);
+  return text ? ` Claude: ${text}` : "";
+};
+const goneNote = (path: string, who: string, why?: string) =>
+  `${path} is gone: ${who} deleted it, and this task had changed it. Check that no change of this task is missing.${byClaude(why)}`;
+const keptNote = (path: string, who: string, why?: string) =>
+  `${path} stays: this task changed it, and ${who} had deleted it.${byClaude(why)}`;
+const backAgainNote = (path: string, who: string) =>
+  `${path} stays: ${who} changed it, and this task had deleted it. To delete it again, tell Claude.`;
 
 // spec.md section 6.18.4, Continue: the line ends of the resolved files (spec.md section 6.7, Line endings), then `git add -- <path>` or
 // `git rm -- <path>` for a deleted path. It throws SideLost when a file without markers ends as the task side had it, and the other side
-// changed it (AC-PRG174). Line ends make no difference here: matchEnds can change them after the resolve step (AC-PRG200). who: the other side. at: the path for the user. Returns the notes about a side whose changes are gone (AC-PRG175).
-export async function stageResolved(wt: Worktree, files: Conflict[], who: string, at: (path: string) => string): Promise<string[]> {
+// changed it (AC-PRG174). Line ends make no difference here: matchEnds can change them after the resolve step (AC-PRG200). who: the other side. at: the path for the user. said: ImplementResult.deletedFiles. Only an entry for a file that the task changed and the other
+// side deleted counts. A file that the other side changed and the task deleted always gets the version of the other side. Returns the notes
+// about a side whose changes are gone (AC-PRG175, AC-PRG275 to AC-PRG278). A note about a deleted file has the path as its key, so the
+// note of a later stop replaces it.
+export async function stageResolved(
+  wt: Worktree,
+  files: Conflict[],
+  who: string,
+  at: (path: string) => string,
+  said: ImplementResult["deletedFiles"],
+): Promise<Map<string, string>> {
   await matchEnds(wt, files);
+  const paths = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+  const back = files.filter((f) => f.from && !f.task && f.other).map((f) => f.path);
+  // git-checkout(1): --ours is stage 2 and --theirs is stage 3.
+  if (back.length) await wtGit(wt, ["checkout", (await inMerge(wt)) ? "--theirs" : "--ours", ...paths], { stdin: nul(back) });
+  // Two entries that disagree keep the file.
+  const entryOf = (f: Conflict) => {
+    const mine = f.from && f.task && !f.other ? said.filter((x) => x.path === at(f.path)) : [];
+    return mine.find((x) => x.action === "keep") ?? mine[0];
+  };
   const stage = new Map<string, string[]>();
   for (const f of files) {
     // git-config(1), core.fileMode: without it, git add takes the mode of HEAD or of the merge base. The side that changed the mode gives it.
     // Two new files have no merge base, so the bit of either side counts.
     const { from, task, other } = f;
     const mode = task && other ? (task.mode === (from?.mode ?? "100644") ? other : task).mode : (task ?? other)?.mode;
-    const how = !statOf(join(wt.repo, ...f.path.split("/"))) ? "rm -q" : mode ? `add --chmod=${mode === "100755" ? "+x" : "-x"}` : "add";
+    const gone = entryOf(f)?.action === "delete" || !statOf(join(wt.repo, ...f.path.split("/")));
+    const how = gone ? "rm -q" : mode ? `add --chmod=${mode === "100755" ? "+x" : "-x"}` : "add";
     stage.set(how, [...(stage.get(how) ?? []), f.path]);
   }
-  for (const [how, list] of stage)
-    await wtGit(wt, [...how.split(" "), "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: nul(list) });
+  for (const [how, list] of stage) await wtGit(wt, [...how.split(" "), ...paths], { stdin: nul(list) });
   const now = new Map<string, Entry[]>();
   for (const some of chunks(files.map((f) => f.path))) for (const [p, e] of await indexEntries(wt, ["-s", "--", ...some])) now.set(p, e);
   const result = (f: Conflict) => now.get(f.path)?.[0]?.oid;
@@ -418,19 +452,34 @@ export async function stageResolved(wt: Worktree, files: Conflict[], who: string
     if (x === "-text" || y === "-text" || (x === y && x !== "mixed")) return false;
     return !(await wtGit(wt, ["diff", "--numstat", "--ignore-cr-at-eol", a, b])).trim();
   };
-  const notes: string[] = [];
+  const notes = new Map<string, string>();
+  const add = (path: string, side: string, lost: string) => {
+    const note = versionNote(path, side, lost);
+    notes.set(note, note);
+  };
   for (const f of files) {
     const [from, task, other, end] = [f.from?.oid, f.task?.oid, f.other?.oid, result(f)];
     // git-merge-tree(1), CONFLICT (rename/rename): one file with two new names has one entry per name, with the same merged object.
     const twin = !from && !other && end && files.find((x) => !x.from && !x.task && x.other?.oid === task && result(x));
     if (twin && files.some((x) => x.from && !x.task && !x.other))
       throw new SideLost(`${at(f.path)} and ${at(twin.path)} are one file with two new names, one from this task and one from ${who}`);
+    if (f.settled) continue;
+    const path = at(f.path);
+    if (from && other && !task) {
+      notes.set(path, backAgainNote(path, who));
+      continue;
+    }
+    const entry = entryOf(f);
+    if (from && task && !other && (!end || entry || !(await same(end, task)))) {
+      notes.set(path, (end ? keptNote : goneNote)(path, who, entry?.why));
+      continue;
+    }
     // A path that only one side has is a new name or a new file. Its other name tells what is lost.
-    if (f.settled || (!from && !(task && other)) || (await same(task, other))) continue;
+    if ((!from && !(task && other)) || (await same(task, other))) continue;
     if ((await same(end, task)) && !(await same(other, from))) {
-      if (!f.marked) throw new SideLost(`${at(f.path)} is still as this task has it, but ${who} ${other ? "changed" : "deleted"} it`);
-      notes.push(versionNote(at(f.path), "this task", who));
-    } else if (end && (await same(end, other)) && !(await same(task, from))) notes.push(versionNote(at(f.path), who, "this task"));
+      if (!f.marked) throw new SideLost(`${path} is still as this task has it, but ${who} ${other ? "changed" : "deleted"} it`);
+      add(path, "this task", who);
+    } else if (end && (await same(end, other)) && !(await same(task, from))) add(path, who, "this task");
   }
   return notes;
 }
@@ -851,6 +900,8 @@ async function withMarkers(wt: Worktree, all: Marked[]): Promise<string[]> {
     .map(({ f }) => f.path);
 }
 
+// delete-conflicts.md, step 2: per file, because one large file must not hide the change of another one.
+const CHANGE_MAX = 10_000;
 // spec.md section 6.18.4: context/conflicts.md, untrusted data. It names the sides "base side" and "task side", because a rebase and a
 // merge swap ours and theirs. theirs: the commits of the server branch base in "Get their commits" (AC-PRG171). Then the other side is the
 // "server side".
@@ -906,6 +957,19 @@ export function conflictsFile(o: {
       "",
       ...o.files.map((f) => `- ${at(f.path)} (${kind(f)})`),
       "",
+      ...o.files.flatMap((f) => {
+        if (!f.change) return [];
+        const cut = f.change.length > CHANGE_MAX ? ", the first 10,000 characters" : "";
+        return [
+          `## The change of ${at(f.path)} on the ${f.task ? "task side" : side}${cut}`,
+          "",
+          ...f.change
+            .slice(0, CHANGE_MAX)
+            .split(/\r?\n|\r/)
+            .map((l) => `    ${l}`),
+          "",
+        ];
+      }),
     ].join("\n"),
   };
 }

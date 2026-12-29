@@ -58,6 +58,39 @@ describe("several repositories", () => {
   );
 
   test(
+    "AC-PRG279: a file of a submodule that a colleague deleted: the entry has the path from ./repo, and the parent points at the merge",
+    async () => {
+      const file = "lib.c";
+      const s = await pushedMulti({
+        seq: {
+          "implement:resolve": [
+            {
+              implement: implement({
+                deletedFiles: [
+                  { path: file, action: "keep", why: "" },
+                  { path: `lib/${file}`, action: "delete", why: "It moved." },
+                ],
+              }),
+            },
+          ],
+        },
+      });
+      const sub = await libTree(s);
+      await s.commitMore({ ...MINE, [`lib/${file}`]: "int lib = 5;\n" });
+      await remoteCommit(s.m.lib, BRANCH, { [file]: null });
+      expect(await get(s)).toEqual([202]);
+      expect(s.blocked()).toBeNull();
+      expect(updates(s)[0]?.detail.aside).toEqual([
+        "lib/lib.c is gone: a colleague deleted it, and this task had changed it. Check that no change of this task is missing. Claude: It moved.",
+      ]);
+      const head = await headOf(sub);
+      expect(await wtGit(sub, ["ls-tree", "HEAD", file])).toBe("");
+      expect([lib(s).head, await gitlinkAt(await s.wt(), "HEAD", "lib"), await status(sub)]).toEqual([head, head, []]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-PRG101: a conflict in the parent that Claude cannot resolve puts the submodule back too, and the way by hand of the reason works",
     async () => {
       const q = { text: "Which name wins?", why: "Both change the line.", options: [], recommended: null };

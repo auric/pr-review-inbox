@@ -118,6 +118,7 @@ describe("the CLI schema keeps only the exact caps", () => {
         "commandChange[].argv",
         "commandChange[].argv[]",
         "outside[].task",
+        "deletedFiles[].path",
       ],
     ],
   ];

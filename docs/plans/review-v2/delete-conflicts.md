@@ -1,6 +1,6 @@
 # Files that one side deleted (WP-DC): design
 
-Status: approved for the build on 2026-12-28. The guard G17 comes first, alone. The question at the end has the answer yes, because the app works this way today. Base: `ed80086d`. I ran no test and no build.
+Status: built (G17, DC1, DC2) on 2026-12-29. Approved on 2026-12-28. The question at the end has the answer yes, because the app works this way today. Base: `ed80086d`.
 
 ## Decision
 
@@ -83,7 +83,7 @@ deletedFiles: z.array(z.object({
 | N1 | "`<path>` is gone: `<develop>` deleted it, and this task had changed it. Check that no change of this task is missing. Claude: `<why>`" |
 | N2 | "`<path>` stays: this task changed it, and `<develop>` had deleted it. Claude: `<why>`" |
 | N3 | "`<path>` stays: `<develop>` changed it, and this task had deleted it. To delete it again, tell Claude." |
-| G17 | "Claude kept only one side of a conflict in a file. Look at that file, then open the PR." |
+| G17 | "An update kept only one side of a conflict in a file. Read the note about that file, then open the PR." |
 
 Without an entry, N2 has no "Claude:" part. In "Get their commits", the name is "a colleague".
 

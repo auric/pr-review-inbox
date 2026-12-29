@@ -375,7 +375,7 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       });
       expect([s.w.writes, partOf(await s.get(), 0).grantHold]).toEqual([
         [],
-        "Claude kept only one side of a conflict in a file. Look at that file, then open the PR.",
+        "An update kept only one side of a conflict in a file. Read the note about that file, then open the PR.",
       ]);
       expect((await s.post(`/parts/${spec.id}/pr`, { reviewers: [] })).status).toBe(200);
       expect(partOf(await s.get(), 0).state).toBe("pr_open");

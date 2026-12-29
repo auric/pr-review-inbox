@@ -52,6 +52,7 @@ import {
   type InstructCi,
   type InstructComments,
   type InstructDetail,
+  isVersionNote,
   keptOutput,
   LARGE_REPOS_TEXT,
   LEFT_CHANGES,
@@ -330,7 +331,6 @@ import {
   holds,
   inMerge,
   inRebase,
-  isVersionNote,
   landedIn,
   lowerMerge,
   markerLeft,
@@ -5526,7 +5526,7 @@ export function createLoop(opts: LoopOptions) {
       });
       let stops = 0;
       let resolved = false;
-      const versions = new Set<string>();
+      const versions = new Map<string, string>();
       // AC-PRG59: a commit by hand can come after the heads above, while the app reads the servers or a resolve step runs. The row names its
       // repository, so nothing takes it for a commit of the app. seen: the head that the app knows of each repository.
       const heads = pre;
@@ -5623,7 +5623,7 @@ export function createLoop(opts: LoopOptions) {
                   return hand(at.newBaseHead, e);
                 });
                 joined = got.joined;
-                for (const note of got.notes) versions.add(note);
+                for (const [key, note] of got.notes) versions.set(key, note);
                 send(ctx, { type: "RUN_DONE" });
                 resolved = true;
               }
@@ -5760,7 +5760,7 @@ export function createLoop(opts: LoopOptions) {
       const green = spec || k?.green === true;
       send(c, green ? { type: "CHECKS_GREEN" } : { type: "CHECKS_RED" }, { afterUpdate: true });
       db.transaction(() => {
-        for (const note of versions) sayOn(db, row)(note);
+        for (const note of versions.values()) sayOn(db, row)(note);
         endStep(db, row, "ok", { notes: stepDetailOf(db, row).notes }, now());
         patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), result: green ? "green" : "red" } });
         if (k && !k.green)
@@ -5804,7 +5804,7 @@ export function createLoop(opts: LoopOptions) {
     row: number,
     fork: boolean,
     theirs?: TheirCommitsDto,
-  ): Promise<{ joined: boolean; notes: string[] }> {
+  ): Promise<{ joined: boolean; notes: Map<string, string> }> {
     const wt = tree.wt as Worktree;
     const paths = files.map((f) => f.path);
     const item = itemOf(c.db, row);
@@ -5855,7 +5855,8 @@ export function createLoop(opts: LoopOptions) {
     if (q) throw new UpdateAbort(`Claude could not resolve ${at(paths[0] as string)}: ${oneLine(q.text).replace(/\.$/, "")}`);
     const left = await markerLeft(wt, files);
     if (left) throw new UpdateAbort(`conflict markers remain in ${at(left)}`);
-    return { joined: kept !== null, notes: await stageResolved(wt, files, theirs ? "a colleague" : base, at) };
+    const notes = await stageResolved(wt, files, theirs ? "a colleague" : base, at, out.result.deletedFiles);
+    return { joined: kept !== null, notes };
   }
 
   // spec.md section 6.20.10 step 3: the merges of a pushed part whose lower part merged, into the main repository. A merge commit or a

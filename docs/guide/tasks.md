@@ -394,7 +394,7 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - The pull request of the part below was declined.
 - Claude moved a planned step to your checklist.
 - You changed the commits in the folder of the part, for example with a commit, a merge, or a rebase by hand. A check command that commits counts too. Look at these commits, then open the pull request.
-- Claude kept only one side of a conflict in a file during an update. The Log names the file. Look at that file, then open the pull request.
+- An update kept only one side of a conflict in a file. The task page and the Log name the file. Read that note, then open the pull request.
 - The folder of the part is not on its branch, for example during a rebase by hand. End that work first.
 - You changed a file in the folder, and no commit has the change. If it belongs to the pull request, click "Run the checks again" in More.
 - The app's own review did not finish.
@@ -563,7 +563,9 @@ Click "Get their commits". When your task has something to push, this is the mai
 - The app pushes nothing. When your task has commits of its own, click "Push to <branch>" after it.
 - When your tests fail with the new commits, the commits stay. Tell Claude what to fix, or click "Leave their commits out" in More. This works only before the next push. When your colleague pushes a fix in the meantime, click "Leave their commits out" and then "Get their commits". You then get all their commits.
 - When your files and their commits change the same lines, Claude resolves the conflicts and keeps the intent of both sides. The view names the files, and "Stop" in More works. Read the result before you push. When Claude cannot resolve a file, the branch stays as it was and the text says why. Click "Try again", or merge by hand with the steps below.
-- Some conflicts have no lines to merge: an image, a file that one side deleted, or a file that got two new names. When the result would drop the change of your colleague, the app stops and names the file. Merge it by hand.
+- When your colleague deleted a file that your task changed, Claude decides whether the file goes or stays. The page names the file and the reason until you push.
+- When your task deleted a file that your colleague changed, the file comes back with their version. To delete it again, tell Claude.
+- Some conflicts have no lines to merge: an image, or a file that got two new names. When the result would drop the change of your colleague, or Claude does not decide about a deleted file, the app stops and names the file. Merge it by hand.
 - Sometimes the result of a text file has only your version. The task then says "In <file>, the result has the version of this task. Check that no change of a colleague is missing." It says the same when the result has only the version of your colleague. Look at that file before you push. "Update from <base>" does the same for the changes of the base branch.
 - When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay, and click "Run the checks again" in More.
 - When you amend or reset commits that are on the server, the task folder loses them. The app then names the folder and the `git merge` command that brings them back. It never replaces them on the server.
@@ -614,6 +616,7 @@ How the update works:
 - Before the first push, it rebases the task branch on the new base. When you merged by hand in the task folder, it merges the new base instead, so your merge stays.
 - After the first push, it merges the base into the branch, so the next push needs no force.
 - Claude resolves conflicts in a step that may change only the files with conflicts.
+- When the base branch deleted a file that the task changed, Claude decides whether the file goes or stays, and the app deletes it. When the task deleted a file that the base branch changed, the file comes back. The view names each such file until the push. Read these lines first.
 - It moves your files that are not committed into a patch first. A line under the buttons names the repositories with such files before you click.
 - After the update, the view shows the path of the patch and the command that brings the files back. When git refuses the patch, add `--3way` after `apply`. Solve each conflict that git marks, then run `git restore --staged .` in that folder.
 - The files that changed while a setup or check command ran go into a patch of their own. An edit of yours can be among them.

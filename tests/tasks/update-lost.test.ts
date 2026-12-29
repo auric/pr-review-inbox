@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// spec.md AC-PRG173 to AC-PRG176, AC-PRG186, AC-PRG188 to AC-PRG190, AC-PRG200, AC-PRG201, and AC-PRG204: a resolve step may not lose the change of one side without a word. "Get their commits" merges the server
+// spec.md AC-PRG173 to AC-PRG176, AC-PRG186, AC-PRG188 to AC-PRG190, AC-PRG200, AC-PRG201, AC-PRG204, AC-PRG275 to AC-PRG281, and AC-PRG283: a resolve step may not lose the change of one side without a word. "Get their commits" merges the server
 // branch, and "Update from <base>" merges or rebases. A rebase swaps the index stages of the two sides.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { inMerge, inRebase } from "../../src/server/tasks/update";
 import { status, wtGit } from "../../src/server/tasks/worktree";
 import { byHand, commitMine, get, pushedTask, updates, version } from "./get-commits-fixture";
-import { BRANCH, builtTask, cleanup, headOf, remoteCommit, SLOW } from "./update-fixture";
+import { BRANCH, builtTask, cleanup, headOf, implement, remoteCommit, SLOW } from "./update-fixture";
 
 console.log(`update-lost.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/update", import.meta.dir)}`);
 
@@ -18,22 +18,26 @@ afterEach(cleanup);
 
 type Files = Record<string, string | null>;
 type Write = { path: string; text?: string; remove?: true };
+type Said = { path: string; action: "delete" | "keep"; why: string };
 const KINDS = ["get", "merge", "rebase"] as const;
 // The remote of the fixture has this file with this text.
 const FILE = "README.md";
 const TEXT = "README.md\n";
 // kind: "Get their commits", or the update from the base after or before the first push. mine: one commit per entry. bits: the sides that
-// make the file o.path executable. o.base: the files that both sides have before they change them.
+// make the file o.path executable. o.base: the files that both sides have before they change them. o.said: deletedFiles of
+// the result, one list per stop.
 async function conflict(
   kind: (typeof KINDS)[number],
   mine: Files | Files[],
   theirs: Files,
   writes: Write[],
   bits: ("mine" | "theirs")[] = [],
-  o: { base?: Files; path?: string } = {},
+  o: { base?: Files; path?: string; said?: Said[][] } = {},
 ) {
   const path = o.path ?? FILE;
-  const seq = { "implement:resolve": [{ writes: writes.map((w) => ({ ...w, path: `repo/${w.path}` })) }] } as never;
+  const step = { writes: writes.map((w) => ({ ...w, path: `repo/${w.path}` })) };
+  const steps = o.said?.map((deletedFiles) => ({ ...step, implement: implement({ deletedFiles }) })) ?? [step];
+  const seq = { "implement:resolve": steps } as never;
   const s = await (kind === "rebase" ? builtTask : pushedTask)({ seq });
   const target = kind === "get" ? BRANCH : "main";
   const go = async () => {
@@ -65,7 +69,8 @@ async function conflict(
   }
   await go();
   const asked = s.runCalls().find((c) => s.modeOf(c) === "resolve");
-  const list = (asked?.context["conflicts.md"] ?? "").split("## Files with conflicts (paths from ./repo)\n\n")[1]?.trim().split("\n");
+  const text = asked?.context["conflicts.md"] ?? "";
+  const list = text.split("## Files with conflicts (paths from ./repo)\n\n")[1]?.split("\n\n")[0]?.trim().split("\n");
   // The branch is as it was, and the reason has the way by hand.
   const stopped = async (why: string) => {
     const start = kind === "get" ? `The app did not get the commits of ${BRANCH}: ` : "The update from main stopped: ";
@@ -77,6 +82,7 @@ async function conflict(
     s,
     w,
     asked,
+    text,
     list,
     stopped,
     row,
@@ -84,6 +90,16 @@ async function conflict(
     side: kind === "get" ? "server side" : "base side",
   };
 }
+
+const by = (why?: string) => (why ? ` Claude: ${why}` : "");
+const n1 = (path: string, who: string, why?: string) =>
+  `${path} is gone: ${who} deleted it, and this task had changed it. Check that no change of this task is missing.${by(why)}`;
+const n2 = (path: string, who: string, why?: string) => `${path} stays: this task changed it, and ${who} had deleted it.${by(why)}`;
+const n3 = (path: string, who: string) =>
+  `${path} stays: ${who} changed it, and this task had deleted it. To delete it again, tell Claude.`;
+const long = (x: string) => `${"some line of the document\n".repeat(12)}${x}\n`;
+const has = (c: { w: { repo: string } }, path: string) => existsSync(join(c.w.repo, path));
+const read = (c: { w: { repo: string } }, path: string) => readFileSync(join(c.w.repo, path), "utf8");
 
 describe.each([...KINDS])("%s: a resolve step that changes nothing", (kind) => {
   test(
@@ -120,12 +136,148 @@ describe.each([...KINDS])("%s: a resolve step that changes nothing", (kind) => {
   );
 });
 
+describe.each([...KINDS])("%s: a file that one side deleted", (kind) => {
+  const [mine, gone] = [{ [FILE]: "my text\n" }, { [FILE]: null }];
+
+  test(
+    "AC-PRG275: delete removes the file, the update goes on, and the note has the reason on one line",
+    async () => {
+      const said = [{ path: FILE, action: "delete" as const, why: "Its text moved\n to docs/guide.md." }];
+      const c = await conflict(kind, mine, gone, [], [], { said: [said] });
+      const note = n1(FILE, c.who, "Its text moved to docs/guide.md.");
+      expect([c.s.blocked(), has(c, FILE), c.row()?.aside, c.row()?.notes]).toEqual([null, false, [note], [note]]);
+      expect([await status(c.w), await inMerge(c.w), await inRebase(c.w)]).toEqual([[], false, false]);
+      expect(c.asked?.stdin).toContain("add an entry to deletedFiles");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG276: keep, or an edit without an entry, keeps the file with a note",
+    async () => {
+      const said = [{ path: FILE, action: "keep" as const, why: "The task needs it." }];
+      const keep = await conflict(kind, mine, gone, [], [], { said: [said] });
+      expect([keep.s.blocked(), read(keep, FILE), keep.row()?.aside]).toEqual([
+        null,
+        "my text\n",
+        [n2(FILE, keep.who, "The task needs it.")],
+      ]);
+      const edit = await conflict(kind, mine, gone, [{ path: FILE, text: "new text\n" }]);
+      expect([edit.s.blocked(), read(edit, FILE), edit.row()?.aside]).toEqual([null, "new text\n", [n2(FILE, edit.who)]]);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "AC-PRG277: an entry for another path or for another kind of conflict deletes nothing",
+    async () => {
+      const said = [`./${FILE}`, ` ${FILE}`, FILE.toLowerCase(), "src/feature.ts", "../step.md", "*"].map((path) => ({
+        path,
+        action: "delete" as const,
+        why: "",
+      }));
+      const c = await conflict(kind, mine, gone, [], [], { said: [said] });
+      await c.stopped(`${FILE} is still as this task has it, but ${c.who} deleted it`);
+      expect([has(c, FILE), has(c, "src/feature.ts")]).toEqual([true, true]);
+
+      const text = await conflict(kind, mine, { [FILE]: "their text\n" }, [{ path: FILE, text: "both\n" }], [], {
+        said: [[{ path: FILE, action: "delete", why: "" }]],
+      });
+      expect([text.s.blocked(), read(text, FILE), text.row()?.aside]).toEqual([null, "both\n", []]);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "AC-PRG278: a file that the task deleted and the other side changed stays with their version, whatever Claude says or writes",
+    async () => {
+      const said = [[{ path: FILE, action: "delete" as const, why: "The task deleted it." }]];
+      const theirs = { [FILE]: "their text\n" };
+      for (const writes of [[], [{ path: FILE, text: "cut\n" }], [{ path: FILE, remove: true as const }]]) {
+        const c = await conflict(kind, gone, theirs, writes, [], { said });
+        expect([c.s.blocked(), await wtGit(c.w, ["show", `HEAD:${FILE}`]), read(c, FILE), c.row()?.aside]).toEqual([
+          null,
+          "their text\n",
+          "their text\n",
+          [n3(FILE, c.who)],
+        ]);
+      }
+    },
+    SLOW * 3,
+  );
+
+  test(
+    "AC-PRG279: the rules hold for a file that the task renamed, and for a binary file",
+    async () => {
+      const base = { "guide.md": long("old") };
+      const moved = { "guide.md": null, "docs/guide.md": long("mine") };
+      const name = await conflict(kind, moved, { "guide.md": null }, [], [], {
+        base,
+        said: [[{ path: "docs/guide.md", action: "delete", why: "" }]],
+      });
+      expect([name.s.blocked(), has(name, "guide.md"), has(name, "docs/guide.md"), name.row()?.aside]).toEqual([
+        null,
+        false,
+        false,
+        [n1("docs/guide.md", name.who)],
+      ]);
+      const binary = await conflict(kind, { [FILE]: "\0mine" }, gone, [], [], { said: [[{ path: FILE, action: "keep", why: "" }]] });
+      expect(binary.text).toMatch(/\n {4}Binary files \S+ and \S+ differ\n/);
+      expect([binary.s.blocked(), read(binary, FILE), binary.row()?.aside]).toEqual([null, "\0mine", [n2(FILE, binary.who)]]);
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "AC-PRG281: the Undo brings the file back and takes the note out",
+    async () => {
+      // The red check gives the Undo.
+      const c = await conflict(kind, { ...mine, "src/feature.ts": "broken\n" }, gone, [], [], {
+        said: [[{ path: FILE, action: "delete", why: "" }]],
+      });
+      expect([c.s.blocked()?.kind, has(c, FILE), c.row()?.aside]).toEqual(["red", false, [n1(FILE, c.who)]]);
+      expect((await c.s.loop.undoUpdate(c.s.db, c.s.task, c.s.part().id, version(c.s))).status).toBe(200);
+      expect([read(c, FILE), c.row()?.aside]).toEqual(["my text\n", []]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG283: conflicts.md shows the change of the file that is left, at most 10,000 characters",
+    async () => {
+      const c = await conflict(kind, { [FILE]: "my text\n# Not a heading\n" }, gone, [], []);
+      expect(c.text).toContain(`## The change of ${FILE} on the task side\n\n    diff --git `);
+      expect(c.text).toContain("\n    -README.md\n    +my text\n    +# Not a heading\n");
+      const big = await conflict(kind, gone, { [FILE]: "their text\n".repeat(2000) }, []);
+      const shown = big.text.split(`## The change of ${FILE} on the ${big.side}, the first 10,000 characters\n\n`)[1] as string;
+      const cut = shown.trimEnd().split("\n");
+      expect(cut.every((l) => l.startsWith("    "))).toBe(true);
+      // trimEnd takes a last line end.
+      expect([9_999, 10_000]).toContain(cut.map((l) => l.slice(4)).join("\n").length);
+    },
+    SLOW * 2,
+  );
+});
+
+test(
+  "AC-PRG280: two stops of one rebase for one file: only the note of the last stop shows",
+  async () => {
+    const mine = [{ [FILE]: "one\n" }, { [FILE]: "two\n" }];
+    const entry = (action: Said["action"]) => [{ path: FILE, action, why: `${action} it.` }];
+    const keep = await conflict("rebase", mine, { [FILE]: null }, [], [], { said: [entry("delete"), entry("keep")] });
+    expect([keep.s.blocked(), read(keep, FILE), keep.row()?.aside]).toEqual([null, "two\n", [n2(FILE, "main", "keep it.")]]);
+    const gone = await conflict("rebase", mine, { [FILE]: null }, [], [], { said: [entry("delete"), entry("delete")] });
+    expect([gone.s.blocked(), has(gone, FILE), gone.row()?.aside]).toEqual([null, false, [n1(FILE, "main", "delete it.")]]);
+  },
+  SLOW * 2,
+);
+
 describe.each([...KINDS])("%s: a resolve step that decides", (kind) => {
   test(
     "AC-PRG174: a delete, one of two new names, and a file of the other side that the task deleted go on",
     async () => {
       const gone = await conflict(kind, { [FILE]: "my text\n" }, { [FILE]: null }, [{ path: FILE, remove: true }]);
-      expect([gone.s.blocked(), existsSync(join(gone.w.repo, FILE)), gone.row()?.aside]).toEqual([null, false, []]);
+      expect([gone.s.blocked(), existsSync(join(gone.w.repo, FILE)), gone.row()?.aside]).toEqual([null, false, [n1(FILE, gone.who)]]);
 
       const name = await conflict(kind, { [FILE]: null, "mine.md": TEXT }, { [FILE]: null, "theirs.md": TEXT }, [
         { path: "theirs.md", remove: true },
@@ -301,7 +453,6 @@ test(
   SLOW,
 );
 
-const long = (x: string) => `${"some line of the document\n".repeat(12)}${x}\n`;
 test(
   "AC-PRG201: a rebase stops when the base deleted a file that a later commit of the task moves, and goes on when that new name is deleted too",
   async () => {

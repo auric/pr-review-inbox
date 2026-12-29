@@ -45,6 +45,7 @@ import {
   type FoundItem,
   GRANT_BASE,
   GRANT_BASE_HERE,
+  isVersionNote,
   LEFT_CHANGES,
   PART_STATE_TEXT,
   PATCH_LOST,
@@ -2129,9 +2130,14 @@ function withAside(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView 
   if (v.running || !part) return v;
   const mine = t.steps.filter((s) => s.part === part.id);
   const end = mine.findIndex((s) => !AFTER_UPDATE.has(s.kind) && !(s.kind === "commit" && s.item === "pointer"));
-  const aside = mine.slice(0, end < 0 ? mine.length : end + 1).flatMap((s) => s.detail.aside);
+  const aside = mine.slice(0, end < 0 ? mine.length : end + 1).flatMap((s) => s.detail.aside.filter((a) => !isVersionNote(a)));
   if (aside.some((a) => a.endsWith(BACK))) aside.push(BACK_HELP);
-  return aside.length ? { ...v, detail: [v.detail, ...aside].filter(Boolean).join(" ") } : v;
+  // AC-PRG281: a fix step or a request does not end the note about one side of a conflict. A push does.
+  const sent = mine.findIndex(
+    (s) => (s.state === "ok" && (s.kind === "push" || s.kind === "implement")) || (s.kind === "commit" && s.item === "restart"),
+  );
+  const sides = mine.slice(0, sent < 0 ? mine.length : sent).flatMap((s) => s.detail.aside.filter(isVersionNote));
+  return aside.length || sides.length ? { ...v, detail: [v.detail, ...sides, ...aside].filter(Boolean).join(" ") } : v;
 }
 
 // spec.md section 6.35: a task that builds nothing now always has a way to end it. machine.ts takes no CLOSE in implementing, so data.ts

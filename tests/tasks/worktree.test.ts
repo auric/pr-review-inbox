@@ -663,7 +663,7 @@ describe("line endings (spec.md section 6.7, AC-B170)", () => {
       const stop = await mergeInto(wt, { head: side, message: "K-1: merge", full: "" }, WHO);
       expect(stop?.files).toMatchObject([{ path: "lf.txt", marked: true }]);
       writeFileSync(join(wt.repo, "lf.txt"), "a\r\nY\r\nc\r\n");
-      expect(await stageResolved(wt, stop?.files ?? [], "main", (p) => p)).toEqual([]);
+      expect(await stageResolved(wt, stop?.files ?? [], "main", (p) => p, [])).toEqual(new Map());
       expect(await continueUpdate(wt, "merge", "", new Map(), WHO, s.base)).toBeNull();
       expect(await blob(wt, "HEAD", "lf.txt")).toBe("a\nY\nc\n");
     },

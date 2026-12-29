@@ -888,7 +888,7 @@ describe("the PR grant (spec.md section 6.38)", () => {
   );
 
   // AC-PRG282: a real update whose resolve step keeps the version of the task. path: from the folder of the main repository.
-  const ONE_SIDE = "Claude kept only one side of a conflict in a file. Look at that file, then open the PR.";
+  const ONE_SIDE = "An update kept only one side of a conflict in a file. Read the note about that file, then open the PR.";
   async function keepsOneSide(
     s: S,
     remote: Parameters<typeof remoteCommit>[0],
@@ -936,6 +936,30 @@ describe("the PR grant (spec.md section 6.38)", () => {
       await w.rest();
       expect([s.steps().filter((x) => x.kind === "update" && x.state === "ok").length, opening(s), held(s)]).toEqual([2, [], ONE_SIDE]);
       await click(s, w);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG282: each note about a file that one side deleted holds, also with a line end in the path",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      const w = await keepsOneSide(s, s.m.app, "src/feature.ts", THEIRS, FEATURE);
+      const row = s.steps().findLast((x) => x.kind === "update")?.id as number;
+      // The tests of update-lost.test.ts make these texts.
+      for (const note of [
+        "a\nb.md is gone: main deleted it, and this task had changed it. Check that no change of this task is missing. Claude: Moved.",
+        "a\nb.md stays: this task changed it, and main had deleted it. Claude: The task needs it.",
+        "a\nb.md stays: main changed it, and this task had deleted it. To delete it again, tell Claude.",
+      ]) {
+        s.db
+          .query("UPDATE task_step SET detail_json = json_set(detail_json, '$.aside', json(?)) WHERE id = ?")
+          .run(JSON.stringify([note]), row);
+        setGrantHold(s.db, s.part().id, null);
+        poke(s);
+        await w.rest(() => held(s) !== undefined || s.part().state === "pr_open");
+        expect([note, opening(s), held(s)]).toEqual([note, [], ONE_SIDE]);
+      }
     },
     SLOW,
   );

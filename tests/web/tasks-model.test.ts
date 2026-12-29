@@ -1292,6 +1292,24 @@ test("the page names each patch until the part gets new work, also after a push 
   expect(of([at(40, "commit"), ...steps])).not.toContain("patch");
 });
 
+test("AC-PRG281: a note about one side of a conflict stays after a fix step and a request, until the next good push", () => {
+  const gone =
+    "a.md is gone: main deleted it, and this task had changed it. Check that no change of this task is missing. Claude: Its patch brings them back.";
+  const text = "In b.md, the result has the version of main. Check that no change of this task is missing.";
+  const at = (id: number, kind: TaskStepDto["kind"], o: { aside?: string[]; item?: string; state?: "ok" | "failed" } = {}) =>
+    step({ id, kind, part: 7, item: o.item ?? null, state: o.state ?? "ok", detail: stepDetail.parse({ aside: o.aside ?? [] }) });
+  const of = (rows: TaskStepDto[]) =>
+    shownView(building({ state: "ready", parts: [part({ state: "self_reviewed" })], steps: rows }), 7, SUB_OPTS).view.detail ?? "";
+  const update = at(30, "update", { aside: ["Patch note.", gone, text] });
+  // The reason of Claude is no patch, so the help for a patch does not show.
+  expect(of([update])).toEndWith(`${gone} ${text} Patch note.`);
+  const later = [at(34, "push", { state: "failed" }), at(33, "commit"), at(32, "instruct"), at(31, "fix"), update];
+  expect(of(later)).toEndWith(`${gone} ${text}`);
+  expect(of(later)).not.toContain("Patch note.");
+  for (const end of [at(35, "push"), at(35, "implement"), at(35, "commit", { item: "restart" })])
+    expect(of([end, ...later])).not.toContain("a.md");
+});
+
 describe("the plan check rows (spec.md section 6.22.9)", () => {
   type Check = NonNullable<NonNullable<TaskDto["plan"]>["check"]>;
   const p = (id: string, severity: "blocker" | "major" | "minor" | "info", part: number | null = null) => ({
