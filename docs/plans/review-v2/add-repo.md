@@ -177,7 +177,7 @@ The state comes from task_repo, task_pr, and the worktree. No new column stores 
 | The worktree folder is gone | same | O | C | P | F | R | M | D (note 4) |
 
 - "n/a": the event cannot occur in that state, because the thing it needs does not exist.
-- Note 1: the commit stays local. After a decline, the push of the parent of a submodule is refused too, because its pin would name that commit. A merged or declined PR takes no push (`task-status.ts:115-116`).
+- Note 1: the commit stays local. After a merge, the next base check starts a new round: the row goes back to C without a PR, and a second PR can open (library-again.md). After a decline, the push of the parent of a submodule is refused too, because its pin would name that commit. A declined PR takes no push.
 - Note 2: refused when any repository of the part is on the server (`loop.ts:5119`).
 - Note 3: the pre-flight blocks the task with the existing sentence. The row does not change.
 - Note 4: the next driver makes the folder again from the branch in the app copy. Uncommitted work in it is lost, as for the main repository.

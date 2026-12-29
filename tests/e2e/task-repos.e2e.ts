@@ -353,5 +353,31 @@ test("a submodule that changes after the PR opened: its own button, a dialog wit
   await expect(primary(page)).toHaveText(`Push to ${BRANCH}`);
   await primary(page).click();
   await expect(status(page)).toHaveText(/^All 2 PRs are open\./, { timeout: 60_000 });
-  expect((await taskRepos({ branch: BRANCH })).gitlink).toBe(opened.heads.lib[BRANCH]);
+  const pushed = await taskRepos({ branch: BRANCH });
+  expect(pushed.gitlink).toBe(opened.heads.lib[BRANCH]);
+
+  // 5. AC-LG52: the lib PR merges, and Claude changes lib again. The page asks for a new PR and names both repositories of the click.
+  await taskRepos({ merge: true });
+  const id = pushed.prs.lib[0]?.id;
+  await expect(status(page)).toHaveText(`The ${LIB} PR merged. ${MAIN} still points at the task branch commit.`, { timeout: 30_000 });
+  const more = { writes: [{ path: "repo/lib/lib.c", text: "int lib = 3;\n" }] };
+  await control("claude", { ...claude, seq: { "implement:instruct": [more] } });
+  await tell.getByRole("textbox").fill("Set the lib value to 3.");
+  await tell.getByRole("button", { name: /^Send to \S+$/ }).click();
+  const NEEDS = `PR #${id} of ${LIB} merged. ${LIB} has new commits and needs a new PR.`;
+  await expect(status(page)).toHaveText(`${NEEDS} The button also pushes the new commits of ${MAIN}.`, { timeout: 180_000 });
+  const list = page.getByRole("list", { name: "Pull requests of the task" });
+  await expect(list.getByRole("listitem").filter({ hasText: `${BRANCH}-2 → main` })).toContainText(`PR #${id} merged before.`);
+  await expect(list.getByRole("link", { name: `PR #${id}`, exact: true })).toBeVisible();
+  await expect(primary(page)).toHaveText(`Push and open the PR for ${LIB}…`);
+  await primary(page).click();
+  await expect(dialog.getByRole("heading")).toHaveText(`Push ${BRANCH}-2 and open 1 PR?`);
+  await expect(dialog).toContainText(`The app also pushes the new commits of ${MAIN}.`);
+  await expect(dialog.locator("[data-pr-row]")).toHaveCount(1);
+  await expect(row).toContainText(`PR #${id} merged before.`);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  // Nothing went out before the click.
+  const quiet = await taskRepos();
+  expect([quiet.heads.app, Object.keys(quiet.heads.lib)]).toEqual([pushed.heads.app, Object.keys(pushed.heads.lib)]);
 });

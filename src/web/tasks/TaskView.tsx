@@ -424,15 +424,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   };
   // spec.md section 6.16.8: "Push and open N PRs" and "Try again" of some rows. The pushes and creates run after the 202, and the rows
   // show their progress from the task.
-  const sendRows = (list: PrRowInput[]) => {
-    if (!part || !list.length) return;
+  const sendRows = (list: PrRowInput[], to = part) => {
+    if (!to || !list.length) return;
     const at = Math.max(0, ...t.steps.map((s) => s.id));
     const inDialog = prOpen;
     setPrError(null);
     setErrorText(null);
     setSent((s) => ({ ...s, ...Object.fromEntries(list.map((r) => [r.taskRepo, at])) }));
     act.mutate(
-      { kind: "prs", part: part.id, rows: list },
+      { kind: "prs", part: to.id, rows: list },
       {
         onError: (e) => {
           setSent((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !list.some((r) => String(r.taskRepo) === k))));
@@ -511,8 +511,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       });
     if (!r.part) return;
     setFocusId(r.part.id);
-    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update" || a.kind === "get-commits" || a.kind === "skip")
-      return run(a.kind, r.part, a.pr);
+    if (["open-pr", "retry-prs", "pointer", "go-pr", "update", "get-commits", "skip"].includes(a.kind)) return run(a.kind, r.part, a.pr);
     return partAction(a.kind, r.part);
   };
 
@@ -738,11 +737,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         const moved = (x: TaskDto) => x.bases.some((b) => b.newCommits > 0);
         // get-commits.md section 5: the server would refuse the push of this dialog.
         const theirs = (x: TaskDto) => x.progress.waits.some((w) => w.part === target?.id && w.kind === "theirs");
+        // A click in the list also moves the focus to its part, and this closure still has the part from before.
+        const open = () => setPrFor(target?.id ?? null);
+        const late = latePrs(partRows(t, target)).length > 0;
         return act.mutate(
           { kind: "base-check" },
           {
-            onSuccess: (d) => (!theirs(d) && (lateRows.length || moved(t) || !moved(d)) ? setPrOpen(true) : undefined),
-            onError: () => setPrOpen(true),
+            onSuccess: (d) => (!theirs(d) && (late || moved(t) || !moved(d)) ? open() : undefined),
+            onError: open,
           },
         );
       }
@@ -763,8 +765,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         if (p?.remotePr) return onPr({ project: t.project, repo: t.repo, id: p.remotePr });
         // The main PR failed, or the main repository has no change: the first open PR of another repository.
         const others = target ? partRows(t, target) : t.prs;
-        const r = openSubPrs(others)[0] ?? others.find((x) => x.remotePr !== null);
-        return r?.remotePr && onPr({ project: r.project, repo: r.repo, id: r.remotePr });
+        const r = openSubPrs(others)[0] ?? others.find((x) => x.remotePr !== null) ?? others.find((x) => x.earlier);
+        const id = r?.remotePr ?? r?.earlier?.at(-1)?.remotePr;
+        return r && id && onPr({ project: r.project, repo: r.repo, id });
       }
       case "sort-comments":
         return void sortNow();
@@ -806,12 +809,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         return focus(PICK_BASE);
       case "retry-prs":
         return sendRows(
-          rows
+          partRows(t, target)
             .filter((r) => r.state === "failed" && r.remotePr === null)
             .map((r) => ({ taskRepo: r.taskRepo, reviewers: picks[r.taskRepo] ?? r.reviewers })),
+          target,
         );
       case "pointer": {
-        const row = pointerRow(rows);
+        const row = pointerRow(partRows(t, target));
         if (row?.id == null) return;
         const { id } = row;
         const move = (leave?: string) => {
@@ -1960,6 +1964,17 @@ export function Content(props: {
               <span translate="no" className="font-mono text-xs text-ink-2 [overflow-wrap:anywhere]">
                 {r.branch} → {r.baseBranch}
               </span>
+              {r.earlier?.map(
+                (e) =>
+                  e.remotePr !== null && (
+                    <span key={e.remotePr} className="text-xs text-ink-2">
+                      <PrLink pr={{ project: r.project, repo: r.repo, id: e.remotePr }} onPr={props.onPr}>
+                        PR #{e.remotePr}
+                      </PrLink>{" "}
+                      merged before.
+                    </span>
+                  ),
+              )}
               {r.noReview && !r.landed && <span className="text-xs text-ink-2">{NO_REVIEW}</span>}
             </li>
           );

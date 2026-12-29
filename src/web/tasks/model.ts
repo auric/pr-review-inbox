@@ -684,8 +684,12 @@ const updateFrom = (t: Pick<TaskDto, "bases">): Action => ({
   label: `Update from ${baseLabel(movedBases(t).map((b) => b.branch))}`,
 });
 // spec.md section 6.16.7: the commits stand on the old base, so the PR waits for the update.
-function pickedText(t: Pick<TaskDto, "bases">): string | null {
+// library-again.md section 2: a squash or a rebase merge gives a new round the same mark, and no base branch changed.
+function pickedText(t: Pick<TaskDto, "bases">, rows: readonly TaskPrDto[]): string | null {
   const picked = t.bases.filter((b) => b.changed);
+  const next = rows.filter((r) => r.earlier && picked.some((b) => b.taskRepo === r.taskRepo));
+  if (picked.length && next.length === picked.length)
+    return `${mergedBefore(next)}Update from ${baseLabel(picked.map((b) => b.branch))} first. The new ${next.length === 1 ? "PR then has" : "PRs then have"} only the new commits.`;
   return picked.length ? `The base branch is now ${baseLabel(picked.map((b) => b.branch))}. Update the branch before the PR.` : null;
 }
 
@@ -1765,10 +1769,6 @@ export function taskView(
   // no-main-pr.md rule 2: a repository without a change gets no PR, so no list and no count holds it.
   const all = partRows(t, part);
   const rows = all.filter((r) => !skipsPr(r));
-  const pointAt = (parent: string, sub: TaskPrDto): Action => ({
-    kind: "pointer",
-    label: o.newest === sub.id ? `Point ${parent} at the newest ${sub.baseBranch} commit` : `Point ${parent} at the merged commit`,
-  });
   // The wait of the part decides the row below, and the Tasks row reads the same wait (shared/task-status.ts partWait).
   const wants = part && partWait({ ...partFacts(t, part, prBuild(t)), bases: t.bases })?.kind;
   const auto = part && grantOf(t, part, o.others);
@@ -1777,21 +1777,12 @@ export function taskView(
     const opened = rows.filter((r) => r.remotePr !== null).length;
     // spec.md section 6.38: a refused opening marks one row only. While no PR is open, the normal button sends every row.
     const first = wants === "theirs" || wants === "base" || (auto && !opened) ? undefined : failed[0];
-    // A push goes out only on a click that names its repository (BRIEF 3.6).
-    const kids = (parents: TaskPrDto[]) => childPushes(all, parents);
     if (first) {
-      const one = failed.length === 1;
-      const also = kids(failed).filter((r) => r.remotePr !== null);
       return {
         ...base,
-        // spec.md AC-PRG81: a failed row without a sentence was cut by an app end.
-        status: `${rows.length > 1 ? `${opened} of ${rows.length} PRs are open. ` : ""}${
-          failed.some((r) => r.error)
-            ? `The ${one ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.`
-            : `The app stopped before the server confirmed the PR for ${listText(failed.map(prName))}.`
-        }${also.length ? ` “Try again” also pushes the new commits of ${listText(also.map(prName))}.` : ""}`,
+        status: failedStatus(all),
         detail: failed.find((r) => r.error)?.error ?? (auto && !auto.opens ? auto.text : null),
-        primary: { kind: "retry-prs", label: one ? `Try again for ${prName(first)}` : `Try again for ${failed.length} PRs` },
+        primary: retryPrs(failed),
         more: opened ? [goPr] : [{ kind: "show-diff", label: "Show the diff" }],
         screen: "pr",
         needsYou: true,
@@ -1799,16 +1790,11 @@ export function taskView(
     }
     const sub = pointerRow(all);
     if (sub && wants !== "theirs" && wants !== "base") {
-      const parent = `${t.project}/${t.repo}`;
-      // A landed main repository gets the pointer commit too.
-      const also = kids(all.filter((r) => r.role === "main"));
       return {
         ...base,
-        status: `The ${prName(sub)} PR merged. ${parent} still points at the task branch commit.${
-          also.length ? ` The button pushes ${listText([...also.map(prName), parent])}.` : ""
-        }`,
+        status: pointerStatus(t, all, sub),
         detail: sub.error,
-        primary: pointAt(parent, sub),
+        primary: pointAt(t, sub, o.newest),
         more: [goPr],
         screen: "pr",
         needsYou: true,
@@ -1819,7 +1805,7 @@ export function taskView(
   // The waits of a built part (spec.md sections 6.12 and 6.18.5).
   const moved = t.bases.some((x) => x.newCommits > 0);
   const conflicted = t.bases.filter((x) => x.conflicted);
-  const pickedStatus = pickedText(t);
+  const pickedStatus = pickedText(t, all);
   const bases = movedBases(t);
   const update: Action | null = bases.length ? updateFrom(t) : null;
   const asked = t.needsBase;
@@ -1828,7 +1814,7 @@ export function taskView(
     sendNote(t, part?.id ?? null, R) ??
     (asked && !moved && part?.grantHold !== GRANT_BASE ? `${R} asked for the newest ${label(t.bases)}. The branch already has it.` : null);
   const none = t.state === "implementing" && rows.length ? all.filter((r) => r.landed || (r.role === "main" && noChange(r))) : [];
-  const detail = [...none.map(noPrText), note, auto && !auto.opens && auto.text].filter(Boolean).join(" ") || null;
+  const detail = [...none.map(noPrText), againText(all), note, auto && !auto.opens && auto.text].filter(Boolean).join(" ") || null;
   const why = asked?.reason.trim().replace(/[^.?!]$/, "$&.");
   const askedStatus = asked && `${R} says the branch needs the newest ${label(bases)}${why ? `: ${why}` : "."}`;
   const wait = (status: string, primary: Action | null, more: Action[], screen: Screen, needsYou: boolean): TaskView => ({
@@ -1950,15 +1936,9 @@ export function taskView(
     };
   }
   if (part && wants === "late-pr") {
-    const late = latePrs(rows);
-    const one = late.length === 1;
     return wait(
-      `${o.name ? `${o.name}: ` : ""}${lateText(late)}${
-        rows.some((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined" && ahead(r))
-          ? ` Open ${one ? "its PR" : "their PRs"} first. Then push the other new commits.`
-          : ""
-      }${posts ? ` ${waits(posts)}` : ""}`,
-      openLate(late),
+      `${o.name ? `${o.name}: ` : ""}${lateStatus(all)}${posts ? ` ${waits(posts)}` : ""}`,
+      openLate(latePrs(rows)),
       [{ kind: "show-diff", label: "Show the diff" }, ...goPrs, ...(update ? [update] : []), CLOSE],
       "pr",
       true,
@@ -2346,7 +2326,7 @@ export const partRows = (t: Pick<TaskDto, "prs">, part: Pick<TaskPartDto, "id"> 
 
 const noMainChange = (t: Pick<TaskDto, "prs">, p: Pick<TaskPartDto, "id">) => partRows(t, p).some((r) => r.role === "main" && noChange(r));
 const anyPr = (t: Pick<TaskDto, "prs">, p: Pick<TaskPartDto, "id" | "remotePr">) =>
-  p.remotePr !== null || partRows(t, p).some((r) => r.remotePr !== null);
+  p.remotePr !== null || partRows(t, p).some((r) => r.remotePr !== null || r.earlier);
 // no-main-pr.md rule 5: the part follows the PRs of its other repositories, because its main repository has no change.
 export const withoutMain = (t: Pick<TaskDto, "prs">, p: Pick<TaskPartDto, "id" | "remotePr">) => noMainChange(t, p) && anyPr(t, p);
 const mainMerged = (t: Pick<TaskDto, "prs">, p: TaskPartDto) => (withoutMain(t, p) ? "A PR merged." : "The main PR merged.");
@@ -2360,8 +2340,99 @@ const reopenText = (t: Pick<TaskDto, "prs">, p: TaskPartDto, runner: string) => 
   return `${declinedText(t, p)} Reopen ${one ? "it" : "them"}, or tell ${runner} to take ${one ? "its change" : "their changes"} back.`;
 };
 
-// The repositories that got their first commit after the main PR opened (add-repo.md, WAR-4), and the button for their PRs.
-const lateText = (late: TaskPrDto[]) => `${listText(late.map(prName))} ${late.length === 1 ? "has" : "have"} commits and no PR yet.`;
+// library-again.md section 2: "PR #12 of PROJ/lib merged. ", the merged PR before the new commits of each row.
+const mergedBefore = (rows: readonly TaskPrDto[]) => {
+  const prs = rows.flatMap((r) => {
+    const n = r.again ? r.remotePr : r.earlier?.at(-1)?.remotePr;
+    return n == null ? [] : [`PR #${n} of ${prName(r)}`];
+  });
+  return prs.length ? `${listText(prs)} merged. ` : "";
+};
+// The repositories that got their first commit after the main PR opened (add-repo.md, WAR-4), then those with new commits after their PR
+// merged, and the button for their PRs.
+const lateText = (late: readonly TaskPrDto[]) => {
+  const next = late.filter((r) => r.again || r.earlier);
+  const first = late.filter((r) => !next.includes(r));
+  return [
+    ...(first.length ? [`${listText(first.map(prName))} ${first.length === 1 ? "has" : "have"} commits and no PR yet.`] : []),
+    ...(next.length
+      ? [
+          `${mergedBefore(next)}${listText(next.map(prName))} ${next.length === 1 ? "has new commits and needs a new PR" : "have new commits and need new PRs"}.`,
+        ]
+      : []),
+  ].join(" ");
+};
+// library-again.md section 3, state again: the next base check reads the base branch of the repository, then the button shows. null: none.
+const againText = (rows: readonly TaskPrDto[]) => {
+  const list = rows.filter((r) => r.again);
+  if (!list.length) return null;
+  const what = listText(list.map((r) => `${r.baseBranch} of ${prName(r)}`));
+  return `${lateText(list)} The app reads ${what} before it offers the ${list.length === 1 ? "PR" : "PRs"}.`;
+};
+
+// library-again.md section 4: the open main PR whose new commits go out in the same click as the next PR of a library. A repository without
+// a PR that is not in the click holds them. The server decides with the same rule (pr.ts open).
+const mainPush = (all: readonly TaskPrDto[], click: readonly TaskPrDto[]) =>
+  click.some((r) => r.earlier)
+    ? all.find(
+        (r) =>
+          r.role === "main" &&
+          r.state === "pr_open" &&
+          ahead(r) &&
+          childPushes(all, [r]).every((c) => c.remotePr !== null || click.includes(c)),
+      )
+    : undefined;
+// The repositories with an open PR whose new commits a click on the rows of click also pushes. A push goes out only on a click that names
+// its repository (BRIEF 3.6).
+export function alsoPushed(all: readonly TaskPrDto[], click: readonly TaskPrDto[]): TaskPrDto[] {
+  const main = mainPush(all, click);
+  const own = main ? [main] : [];
+  return [...childPushes(all, [...click, ...own]).filter((r) => r.remotePr !== null), ...own];
+}
+
+// The sentences of a part with an open PR, in the Task view and in the list of parts.
+function lateStatus(all: readonly TaskPrDto[]): string {
+  const rows = all.filter((r) => !skipsPr(r));
+  const late = latePrs(rows);
+  const also = alsoPushed(all, late);
+  const left = rows.some((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined" && ahead(r) && !also.includes(r));
+  return `${lateText(late)}${also.length ? ` The button also pushes the new commits of ${listText(also.map(prName))}.` : ""}${
+    left ? ` Open ${late.length === 1 ? "its PR" : "their PRs"} first. Then push the other new commits.` : ""
+  }`;
+}
+function failedStatus(all: readonly TaskPrDto[]): string {
+  const rows = all.filter((r) => !skipsPr(r));
+  const failed = failedPrs(all);
+  const also = alsoPushed(all, failed);
+  return `${rows.length > 1 ? `${rows.filter((r) => r.remotePr !== null).length} of ${rows.length} PRs are open. ` : ""}${
+    // spec.md AC-PRG81: a failed row without a sentence was cut by an app end.
+    failed.some((r) => r.error)
+      ? `The ${failed.length === 1 ? "PR" : "PRs"} for ${listText(failed.map(prName))} failed.`
+      : `The app stopped before the server confirmed the PR for ${listText(failed.map(prName))}.`
+  }${also.length ? ` “Try again” also pushes the new commits of ${listText(also.map(prName))}.` : ""}`;
+}
+const retryPrs = (failed: readonly TaskPrDto[]): Action => ({
+  kind: "retry-prs",
+  label: failed.length === 1 ? `Try again for ${listText(failed.map(prName))}` : `Try again for ${failed.length} PRs`,
+});
+function pointerStatus(t: Pick<TaskDto, "project" | "repo">, all: readonly TaskPrDto[], sub: TaskPrDto): string {
+  const parent = `${t.project}/${t.repo}`;
+  // A landed main repository gets the pointer commit too.
+  const also = childPushes(
+    all,
+    all.filter((r) => r.role === "main"),
+  );
+  return `The ${prName(sub)} PR merged. ${parent} still points at the task branch commit.${
+    also.length ? ` The button pushes ${listText([...also.map(prName), parent])}.` : ""
+  }`;
+}
+const pointAt = (t: Pick<TaskDto, "project" | "repo">, sub: TaskPrDto, newest?: number | null): Action => ({
+  kind: "pointer",
+  label:
+    newest === sub.id
+      ? `Point ${t.project}/${t.repo} at the newest ${sub.baseBranch} commit`
+      : `Point ${t.project}/${t.repo} at the merged commit`,
+});
 const openLate = (late: TaskPrDto[]): Action => ({
   kind: "open-pr",
   label: late.length === 1 ? `Push and open the PR for ${listText(late.map(prName))}…` : `Push and open ${late.length} PRs…`,
@@ -2375,6 +2446,7 @@ function otherWait(t: TaskDto, p: TaskPartDto) {
   const late = kind === "late-pr" ? latePrs(rows) : [];
   const push = kind === "push" ? rows.filter((r) => r.role !== "main" && otherState(r) === "ahead") : [];
   const open = openSubPrs(rows);
+  const again = againText(rows);
   const names = (list: TaskPrDto[]) => listText(list.map(prName));
   const goTo = open.map((r): Action => ({ kind: "go-pr", label: `Go to ${prName(r)} #${r.remotePr}`, pr: r.pr ?? undefined }));
   const sends = [...late, ...push];
@@ -2386,6 +2458,7 @@ function otherWait(t: TaskDto, p: TaskPartDto) {
     detail:
       [
         late.find((r) => r.error)?.error,
+        sends.length + open.length > 0 && again,
         open.length &&
           `Open the ${one ? "page" : "pages"} of the ${names(open)} ${one ? "PR" : "PRs"} to answer or fix ${one ? "its" : "their"} comments.`,
       ]
@@ -2402,9 +2475,13 @@ function otherWait(t: TaskDto, p: TaskPartDto) {
       text: `${names(push)} ${push.length === 1 ? "has" : "have"} new commits that are not on the server yet.${pin}`,
       primary: { kind: "push", label: `Push to ${first.branch}` } satisfies Action,
     };
-  // Without an open PR, a step of the part works on it now.
+  // Without an open PR, the base check starts the next round (library-again.md), or a step of the part works on it now.
   const [primary = null, ...links] = goTo;
-  const text = open.length ? `Waiting for the ${names(open)} ${one ? "PR" : "PRs"}.` : "The app works on the other repositories.";
+  const text = open.length
+    ? `Waiting for the ${names(open)} ${one ? "PR" : "PRs"}.`
+    : again
+      ? [again, endHold(t, p)?.text].filter(Boolean).join(" ")
+      : "The app works on the other repositories.";
   return { ...base, text, primary, links, needsYou: false };
 }
 
@@ -2426,13 +2503,16 @@ function endText(t: TaskDto, parts: TaskPartDto[]): string {
   if (!others.length) return `${parts.length > 1 ? `All ${parts.length} PRs merged.` : "The PR merged."}${away}`;
   const declined = others.filter((r) => r.state === "declined");
   const mains = parts.filter((p) => p.state !== "abandoned" && !withoutMain(t, p)).length;
-  const alone = parts.filter((p) => withoutMain(t, p)).flatMap((p) => partRows(t, p).filter((r) => r.state === "merged"));
+  const alone = parts.filter((p) => withoutMain(t, p)).flatMap((p) => partRows(t, p).filter((r) => r.state === "merged" || r.earlier));
+  // library-again.md section 3: the first PR merged, and a later one of the same repository was declined.
+  const names = (list: TaskPrDto[], n: (r: TaskPrDto) => number | null | undefined) =>
+    listText([...new Set(list.map((r) => (r.state === "declined" && r.earlier ? `${prName(r)} #${n(r)}` : prName(r))))]);
   const ended = [
     ...(mains ? [`The main ${mains > 1 ? "PRs" : "PR"} merged.`] : []),
-    ...(alone.length ? [`The ${listText([...new Set(alone.map(prName))])} ${alone.length > 1 ? "PRs" : "PR"} merged.`] : []),
+    ...(alone.length ? [`The ${names(alone, (r) => r.earlier?.at(-1)?.remotePr)} ${alone.length > 1 ? "PRs" : "PR"} merged.`] : []),
   ].join(" ");
   const head = declined.length
-    ? `${ended} The ${listText([...new Set(declined.map(prName))])} ${declined.length > 1 ? "PRs were" : "PR was"} declined.`
+    ? `${ended} The ${names(declined, (r) => r.remotePr)} ${declined.length > 1 ? "PRs were" : "PR was"} declined.`
     : "All PRs merged.";
   // The newest part with a merged PR of the submodule tells where the pin is.
   // A main repository without a change has the pin already.
@@ -3107,7 +3187,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
   const wants = reasonOf(t, p) ? undefined : partWait(partFacts(t, p, p.build))?.kind;
   if (wants === "theirs" && !inLower(p)) return { text: theirText(t, p), actor: "You", action: rewroteText(t, p) ? null : GET_COMMITS };
   if (p.away) return awayRow(t, p, p.away, o);
-  if (wants === "base") return { text: pickedText(p) ?? "", actor: "You", action: updateFrom(p) };
+  if (wants === "base") return { text: pickedText(p, partRows(t, p)) ?? "", actor: "You", action: updateFrom(p) };
   if (p.lower !== null && !FINAL.has(p.state) && p.state !== "planned")
     return {
       text: `${p.lower.key} merged. Move ${name} to ${t.targetBranch}.`,
@@ -3122,6 +3202,19 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       action: null,
     };
   if (wants === "other-declined") return { text: reopenText(t, p, R), actor: "You", action: { kind: "tell", label: `Tell ${R}` } };
+  // library-again.md section 2: the list says the same as the Task view.
+  if (WITH_PR.has(p.state) && !p.adopted) {
+    const all = partRows(t, p);
+    const you = (text: string, action: Action) => ({ text, actor: "You", action });
+    if (wants === "late-pr") return you(lateStatus(all), openLate(latePrs(all.filter((r) => !skipsPr(r)))));
+    const failed = failedPrs(all);
+    if (wants === "open-failed")
+      return you([failedStatus(all), failed.find((r) => r.error)?.error].filter(Boolean).join(" "), retryPrs(failed));
+    const sub = pointerRow(all);
+    if (wants === "pointer" && sub) return you([pointerStatus(t, all, sub), sub.error].filter(Boolean).join(" "), pointAt(t, sub));
+    const again = againText(all);
+    if (again && (!wants || wants === "push")) return { text: again, actor: "The app", action: goPr };
+  }
   switch (p.state) {
     case "planned": {
       if (doneInTracker(t, p)) return { text: `Done in ${o.tracker}.`, actor: "No one", action: drop };
@@ -3616,6 +3709,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
   if (wants === "push" && (p.comments?.length ?? 0) < 2)
     return {
       ...base,
+      detail: [againText(partRows(t, p)), base.detail].filter(Boolean).join(" ") || null,
       status: `${name} has new commits that are not on the server yet.`,
       primary: { kind: "push", label: `Push to ${p.branch}` },
       more: [{ kind: "show-diff", label: "Show the diff" }, goPr, ...extra],

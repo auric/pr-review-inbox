@@ -46,6 +46,7 @@ import {
   ACCESS_TEXT,
   type ActionKind,
   addPlanSentence,
+  alsoPushed,
   argvDiff,
   basePicks,
   branchApproval,
@@ -2136,6 +2137,123 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
       const external = [{ id: 1, text: "Tell the team", origin: "plan", state: "open", reason: null, doneAt: null }] as never;
       expect(view(one([end(added, "declined")], { external })).status).toBe(
         "The main PR merged. The PROJ/lib PR was declined. Finish your checklist: 1 step is open.",
+      );
+    });
+  });
+
+  // docs/plans/review-v2/library-again.md section 2. PR 12 of PROJ/lib merged, and the part changed PROJ/lib again.
+  describe("AC-LG52: a new change of a library after its PR merged", () => {
+    const NEXT = "c".repeat(40);
+    const next: TaskPrDto = { ...LIB, branch: `${LIB.branch}-2`, earlier: [{ pr: 1012, remotePr: 12 }] };
+    const main = { ...opened(MAIN, 101), head: NEXT };
+    const mark = { taskRepo: 2, branch: "main", newCommits: 0, conflicted: false, changed: true };
+    const OPEN = { kind: "open-pr" as const, label: "Push and open the PR for PROJ/lib…" };
+    const NEEDS = "PR #12 of PROJ/lib merged. PROJ/lib has new commits and needs a new PR.";
+    // The view of one part, the view of a part of several, and its row in the list.
+    const shown = (prs: TaskPrDto[], o: Partial<TaskPartDto> = {}) => {
+      const own = { ...PR_PART, ...o };
+      const one = multi(prs, { state: "ready", parts: [part(own)], bases: own.bases ?? [] });
+      const t = subTask([p12({ state: "merged" }), p13(own)], {
+        state: "ready",
+        repos: REPOS,
+        prs: prs.map((r) => ({ ...r, part: 13 })),
+      });
+      const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13);
+      return { one: view(one), sub: subtaskView(t, null, SUB_OPTS), row };
+    };
+    // detail: the list has no detail line, so its text holds it.
+    const same = (prs: TaskPrDto[], text: string, action: unknown, o: Partial<TaskPartDto> = {}, detail: string | null = null) => {
+      const { one, sub, row } = shown(prs, o);
+      expect<unknown>([one.status, one.primary, one.detail]).toEqual([text, action, detail]);
+      expect(sub.status.replace(/^ABC-13 \(2 of 2\): (.)/, (_, x) => x.toUpperCase())).toBe(text);
+      expect<unknown>([sub.primary, sub.detail]).toEqual([action, detail]);
+      expect<unknown>([row?.text, row?.actor, row?.action]).toEqual([detail ? `${text} ${detail}` : text, "You", action]);
+    };
+
+    test("row 1: the new PR, and PROJ/repo only when it has commits that the click pushes", () => {
+      same([next, main], `${NEEDS} The button also pushes the new commits of PROJ/repo.`, OPEN);
+      same([next, opened(MAIN, 101)], NEEDS, OPEN);
+      same([{ ...next, role: "added", path: null }, opened(MAIN, 101)], NEEDS, OPEN);
+      // PROJ/tools has no PR and is not in the click, so the click holds PROJ/repo back.
+      const tools = prRow({ taskRepo: 6, repo: "tools" });
+      expect(alsoPushed([next, tools, main], [next])).toEqual([]);
+      expect(alsoPushed([next, tools, main], [next, tools])).toEqual([main]);
+      // The first PR of a repository takes no other repository along.
+      expect(alsoPushed([LIB, main], [LIB])).toEqual([]);
+    });
+
+    test("row 1 with several repositories: each merged PR has its name, and the first PRs keep their words", () => {
+      const tools = { ...next, taskRepo: 6, repo: "tools", earlier: [...(next.earlier ?? []), { pr: 1015, remotePr: 15 }] };
+      const two = { kind: "open-pr", label: "Push and open 2 PRs…" };
+      same(
+        [next, tools, opened(MAIN, 101)],
+        "PR #12 of PROJ/lib and PR #15 of PROJ/tools merged. PROJ/lib and PROJ/tools have new commits and need new PRs.",
+        two,
+      );
+      const first = prRow({ taskRepo: 6, repo: "tools", role: "added" });
+      same([next, first, opened(MAIN, 101)], `PROJ/tools has commits and no PR yet. ${NEEDS}`, two);
+    });
+
+    test("row 2: after a squash merge, the update comes first; a base that the user picked keeps its words", () => {
+      const update = { kind: "update", label: "Update from main" };
+      const text = "PR #12 of PROJ/lib merged. Update from main first. The new PR then has only the new commits.";
+      same([next, main], text, update, { bases: [mark] });
+      same([LIB, main], "The base branch is now main. Update the branch before the PR.", update, { bases: [mark] });
+    });
+
+    test("rows 3 and 4: PR 2 is open, then merged: the texts of each PR", () => {
+      const open = shown([{ ...opened(next, 15), pointer: null }, opened(MAIN, 101)]);
+      expect(open.one.status).toBe("All 2 PRs are open. Waiting for Anna Lee's review. Nothing to do.");
+      expect([open.row?.text, open.sub.status]).toEqual(["In review by Anna Lee.", "ABC-13 (2 of 2): In review by Anna Lee."]);
+      same(
+        [{ ...opened(next, 15), state: "merged" }, opened(MAIN, 101)],
+        "The PROJ/lib PR merged. PROJ/repo still points at the task branch commit.",
+        { kind: "pointer", label: "Point PROJ/repo at the merged commit" },
+      );
+    });
+
+    test("row 5: the main PR merged first, and PROJ/repo gets nothing", () => {
+      const done = { ...main, state: "merged" as const };
+      const text = `The main PR merged. ${NEEDS} PROJ/repo does not get this change by itself.`;
+      const { one, sub, row } = shown([next, done], { state: "merged", prState: "MERGED" });
+      expect<unknown>([one.status, one.primary]).toEqual([text, OPEN]);
+      expect<unknown>([sub.status, sub.primary]).toEqual([`ABC-13 (2 of 2): the ${text.slice(4)}`, OPEN]);
+      expect<unknown>([row?.text, row?.actor, row?.action]).toEqual([text, "You", OPEN]);
+    });
+
+    test("row 6: the server has the branch already: its sentence, and Try again names what it also pushes", () => {
+      const why = `Needs you: ${next.branch} of PROJ/lib already exists on the server. Look at its commits there. If nobody needs that branch, delete it on the server, then try again.`;
+      same(
+        [{ ...next, state: "failed", error: why }, main],
+        "1 of 2 PRs are open. The PR for PROJ/lib failed. “Try again” also pushes the new commits of PROJ/repo.",
+        { kind: "retry-prs", label: "Try again for PROJ/lib" },
+        {},
+        why,
+      );
+    });
+
+    test("before the base check starts the round, the page says what the app does, without a button for the PR", () => {
+      const again: TaskPrDto = { ...opened(LIB, 12), head: NEXT, state: "merged", again: true };
+      const text = `${NEEDS} The app reads main of PROJ/lib before it offers the PR.`;
+      const live = shown([again, opened(MAIN, 101)]);
+      expect([live.one.detail, live.sub.detail, live.row?.text, live.row?.actor]).toEqual([text, text, text, "The app"]);
+      // The Tasks row says "push the new commits" then.
+      const ahead = shown([again, main]);
+      expect([ahead.one.primary?.kind, ahead.one.detail, ahead.sub.detail]).toEqual(["push", text, text]);
+      const hold = { kind: "unread" as const, text: "The app could not read main of PROJ/lib. It tries again after each sync." };
+      const end = shown([again, { ...main, state: "merged" }], { state: "merged", prState: "MERGED", hold });
+      expect([end.one.status, end.one.primary, end.one.needsYou]).toEqual([`The main PR merged. ${text} ${hold.text}`, null, false]);
+      expect(end.row?.text).toBe(end.one.status);
+    });
+
+    test("a part without a main PR: the button, and the end when PR 2 is declined", () => {
+      const same0: TaskPrDto = { ...MAIN, same: true };
+      const added: TaskPrDto = { ...next, role: "added", path: null };
+      const none = { pr: null, remotePr: null, prState: null, pushed: null };
+      same([added, same0], NEEDS, OPEN, none);
+      const declined: TaskPrDto = { ...opened(added, 15), state: "declined" };
+      expect(shown([declined, same0], { ...none, state: "merged" }).one.status).toBe(
+        "Done. The PROJ/lib #12 PR merged. The PROJ/lib #15 PR was declined.",
       );
     });
   });
@@ -4395,6 +4513,13 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13)?.text).toBe(`Merged. ${UNREAD.text}`);
     // The user closed the task, and the server still has the last hold.
     expect(view(open([merged8], { state: "merged", hold: UNREAD }, { state: "done" })).status).toBe("Done. All PRs merged.");
+  });
+
+  test("AC-LG52: the row of a library links each PR that merged before its new one", () => {
+    const next = { ...LIB, branch: `${LIB.branch}-2`, earlier: [12, 15].map((n) => ({ pr: n + 1000, remotePr: n })) };
+    const text = html(multi([next, opened(MAIN, 7)], { state: "ready", parts: [part(PR_PART)] }), part(PR_PART)).replaceAll("<!-- -->", "");
+    for (const n of [12, 15]) expect(text).toMatch(new RegExp(`<a href="[^"]*/${n}[^"]*"[^>]*>PR #${n}</a> merged before\\.`));
+    expect(text).toContain(`${next.branch} → main`);
   });
 
   test("AC-PRG236: a repository whose target has the change: no push, no PR, and no failure, also for a submodule", () => {

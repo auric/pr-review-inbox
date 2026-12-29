@@ -28,11 +28,12 @@ import { failText } from "../shell/model";
 import { type PrOwnText, usePrText, useStartPrText, useTaskDiff, useUncommitted } from "./data";
 import { loadPrText, markPrTextSent, type PrTextDraft, prSlot, savePrText } from "./drafts";
 import {
-  childPushes,
+  alsoPushed,
   closed,
   listText,
   NO_REVIEW,
   noPrText,
+  noReviewText,
   partRows,
   prName,
   prRowLook,
@@ -531,13 +532,13 @@ export function OpenPrsDialog(props: {
   const opened = rows.filter((r) => r.remotePr !== null).length;
   const failures = looks.filter((l) => l.state === "failed").length;
   const failed = failures > 0;
-  const main = rows.find((r) => r.role === "main");
   const what = plural(rows.length, "PR");
-  const also = childPushes(
+  const also = alsoPushed(
     props.all,
     rows.filter((r) => r.remotePr === null),
-  ).filter((r) => r.remotePr !== null);
-  const branch = main?.branch ?? rows[0]?.branch ?? "";
+  );
+  // A later PR of a repository has its own branch name (library-again.md section 4).
+  const branches = [...new Set(rows.map((r) => r.branch))];
   const note = working
     ? "The app pushes the branches and opens the PRs. You can close this dialog. The work goes on."
     : !unsent && failed && rows.length > 1
@@ -548,12 +549,12 @@ export function OpenPrsDialog(props: {
       <DialogContent className="flex flex-col sm:max-w-[720px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
         <DialogHeader>
           <DialogTitle>
-            Push <span translate="no">{branch}</span> and open {what}?
+            Push <span translate="no">{listText(branches)}</span> and open {what}?
           </DialogTitle>
           <DialogDescription>
-            The app pushes only this branch, and only now. It never pushes to a base branch. Submodules go first, because their parent
-            points at their commit.
-            {also.length > 0 && ` The app also pushes the new commits of ${listText(also.map(prName))}.`}
+            The app pushes only {branches.length > 1 ? "these branches" : "this branch"}, and only now. It never pushes to a base branch.
+            Submodules go first, because their parent points at their commit.
+            {also.length > 0 && ` The app also pushes the new commits of ${listText(also.map(prName))}.${noReviewText(also)}`}
           </DialogDescription>
         </DialogHeader>
         {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}
@@ -583,6 +584,14 @@ export function OpenPrsDialog(props: {
                         </span>
                         {size && ` · ${size}`}
                       </span>
+                      {r.earlier?.map(
+                        (e) =>
+                          e.remotePr !== null && (
+                            <span key={e.remotePr} className="text-xs text-ink-2">
+                              PR #{e.remotePr} merged before.
+                            </span>
+                          ),
+                      )}
                       {/* add-repo.md section 5.4: the commands of the task run in the main repository only. */}
                       {r.role === "added" && <span className="text-xs text-ink-2">No checks ran in this repository.</span>}
                       {r.noReview && <span className="text-xs text-ink-2">{NO_REVIEW}</span>}

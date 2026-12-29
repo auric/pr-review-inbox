@@ -10,6 +10,9 @@
 - Build a Jira task: a large task can now change several repositories, such as a submodule. Each part has one pull request in each repository that it changes. A task that stopped with "large tasks change one repository for now" goes on with "Continue".
 - Build a Jira task: "Push" no longer sends the main repository when the server refuses new commits of a merged submodule. For a merged or declined submodule pull request, you can also tell Claude to take the change back, and then push.
 - Build a Jira task: when a part also changes another repository, the next part now waits by itself until that change merged, and then starts. The page names the change that it waits for. Before, you had to click "Wait for the merge".
+- Build a Jira task: a submodule or an added repository can change again after its pull request merged. The app opens a second pull request for the new commits, and the page names the merged one. One click also pushes the main repository.
+- Build a Jira task: the list of parts now names a pull request to open, a failed opening, and a submodule pointer to move, each with its button. Before, it said "In review".
+- Build a Jira task: "Push and open the PR" in the list of parts now also opens the dialog when another part is on the page.
 - Build a Jira task: Claude no longer reviews a repository of the task that has no change. Each changed repository still gets its own review.
 - Build a Jira task: the points of Claude's own review that nobody fixed now stay on the page while the pull request is open, in a closed fold. Before, they went away when the pull request opened.
 - Build a Jira task: when a pull request merges into the branch of the part below and not into the target branch, the page says so and gives the next click. Before, it said "Merged" or "In review", and the task could end without that change in the target branch.

@@ -235,6 +235,24 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 
 ![The dialog that pushes and opens the pull requests of a repository and its submodule, with a title and a description of Claude in each row, and the reviewers of each row](../screenshots/task-repos-prs.webp)
 
+### Another repository changes again after its pull request merged
+
+You can ask for more changes in a submodule or in an added repository after its pull request merged. The app then opens a second pull request there.
+
+| The view says | What you do |
+|---|---|
+| "PR #12 of PROJ/lib merged. PROJ/lib has new commits and needs a new PR." | Click "Push and open the PR for PROJ/lib…". When the view says so, the button also pushes the new commits of the main repository. |
+| "PR #12 of PROJ/lib merged. Update from main first. The new PR then has only the new commits." | Click "Update from main". The view shows this after a squash or a rebase merge. |
+| "… The app reads main of PROJ/lib before it offers the PR." | Nothing. The button shows after the next sync. |
+| "… already exists on the server. Look at its commits there." | Look at that branch. When nobody needs it, delete it on the server and click the button again. |
+
+- The new pull request comes from a new branch, `<branch>-2`. The next one comes from `<branch>-3`. The branch in the task folder keeps its name.
+- The row of the repository links the merged pull request: "PR #12 merged before."
+- For a submodule, click "Point <repository> at the merged commit" after the new pull request merged.
+- The next part of the task waits until the new pull request merged and the pointer moved.
+- When the main pull request merged first, the new pull request still opens. The main repository does not get the change by itself.
+- "Open the PRs when they are ready" opens only the first pull requests. The second one waits for your click.
+
 ### Only another repository changed
 
 The app pushes no branch and opens no pull request in a repository without a change.

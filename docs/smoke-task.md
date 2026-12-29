@@ -177,7 +177,8 @@ Write `<KEY7>` so that it changes one file in `<PATH>` and adds or changes one t
 8. Merge the pull request of `<SUB>` in Bitbucket with a merge commit. In the app, click "Check now". Expect "The `<SUB>` PR merged. `<MAIN>` still points at the task branch commit." with the main button "Point `<MAIN>` at the merged commit". Check Bitbucket: the task branch of `<MAIN>` has no new commit yet.
 9. Click "Point `<MAIN>` at the merged commit". Expect "Pointing `<MAIN>` at the merged commit.", then "Pushing the branch to `<MAIN>`.", then "Waiting for the review of your PR. Nothing to do." Check Bitbucket: the task branch of `<MAIN>` has the new commit "`<KEY7>`: point `<PATH>` at the merged commit", and its gitlink is the merge commit. When the view asks "Bitbucket did not name the merge commit. Point `<MAIN>` at the newest `<base>` commit of `<SUB>`?", record it, then click "Point `<MAIN>` at the newest `<base>` commit".
 10. A refused create shows "Failed: `<reason>`" on its row with its own "Try again", and the status "1 of 2 PRs are open. The PR for `<SUB>` failed." with "Try again for `<SUB>`". Real Bitbucket refuses a create only without Repository write, so `tests/e2e/task-repos.e2e.ts` covers it. Record "covered by the e2e test".
-11. Open "More actions" and click "Close the task".
+11. Write in "Tell Claude" that one more line of `<SUB>` must change, and send it. Expect "PR #<number> of `<SUB>` merged. `<SUB>` has new commits and needs a new PR." and "PR #<number> merged before." in the row of `<SUB>`. Click "Push and open the PR for `<SUB>`…" and send. Check Bitbucket: the second pull request comes from `<branch>-2` and holds only the new line. Merge it with a squash and delete its branch, then click "Check now". Click "Point `<MAIN>` at the merged commit". Expect no error.
+12. Open "More actions" and click "Close the task".
 
 ## T. A Jira task with sub-tasks (Gate UT)
 
