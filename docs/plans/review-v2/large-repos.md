@@ -196,7 +196,7 @@ The machine of add-repo.md section 4.1 stays. Only the entry changes.
 | Key | Text |
 |---|---|
 | T1 | "Waits for the PROJ/lib change of ABC-123 (1 of 3) to merge." |
-| T2 | "Waits: the PROJ/lib PR of ABC-123 (1 of 3) is declined. Reopen it." |
+| T2 | "Waits: the PROJ/lib PR of ABC-123 (1 of 3) is declined. Reopen it, or tell Claude to take its change back and push." |
 | T3 | "Waits until ABC-123 (1 of 3) points at the merged commit of PROJ/lib." |
 | T4 | Added to the existing sentence: "Merge the PROJ/lib PR of ABC-123 (1 of 3), then try again." |
 | Removed | "Needs you: large tasks change one repository for now. Make it medium, or split the task." |

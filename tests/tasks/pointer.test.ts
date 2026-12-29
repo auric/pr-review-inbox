@@ -1172,7 +1172,7 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       const refused = await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version });
       expect([refused.status, "error" in refused && refused.error]).toEqual([
         409,
-        "PROJ/app waits, because the PR of PROJ/other is declined and its new commits are not on the server. Open that PR again, then try again.",
+        "PROJ/app waits, because the PR of PROJ/other is declined and its new commits are not on the server. Open that PR again, or tell Claude to take the change of PROJ/other back. Then try again.",
       ]);
       expect(s.flow()).toEqual(flow);
       s.db.query("UPDATE task_pr SET state = 'changed', remote_pr = NULL WHERE id = $other").run({ other });

@@ -1518,6 +1518,7 @@ function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, 
       asked: moved && needsBaseOf(stepDtos(db, t.id)) !== null,
       comments: built && p.talks ? partComments(db, p, me) : null,
       build: toBuild(shown, shown.source_head),
+      above: many && all.some((x) => x.state === "planned"),
       hold: partHoldOf(db, p.id),
     };
   });
@@ -2173,6 +2174,7 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
       pins: pinWaitOf(db, t, p),
       away: away && `Its PR merged into ${away.into}, and ${t.target_branch} does not have it yet.`,
       hold: changed && repoHold(p.state, prRows(db, t, changed)),
+      unsent: p.adopted === 0 && changed?.pushed === null,
     };
   });
   return nextPart(parts, Math.min(settingsOf(t).maxOpen ?? MAX_OPEN_DEFAULT, MAX_OPEN_CAP), buildsAtOnceOf(t));

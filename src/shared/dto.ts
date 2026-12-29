@@ -2715,7 +2715,9 @@ export type PartWaitKind =
   | "sorted"
   | "comments"
   | "build"
-  | "changes";
+  | "changes"
+  // large-repos.md section 7.3: the declined PR of another repository of the part holds the parts on top.
+  | "other-declined";
 // part: the task_part ID. n: the count of open-failed, late-pr, replies, sorted, and comments, and of the rewritten branches of theirs. head: the commit of a failed build.
 // auto (spec.md section 6.38, AC-PRG38): only for open-pr. The PR grant still opens the PRs of the part by itself, so the user does nothing.
 export type PartWait = { part: number; kind: PartWaitKind; n: number | null; head: string | null; auto?: true };

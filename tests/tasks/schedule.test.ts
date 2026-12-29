@@ -168,7 +168,7 @@ describe("AC-LG7: another repository of a part below (large-repos.md table 7.3)"
   const hold = (kind: "open" | "declined" | "pointer") => ({ hold: { kind, repo: "PROJ/lib" } });
   const T = {
     open: "Waits for the PROJ/lib change of ABC-11 to merge.",
-    declined: "Waits: the PROJ/lib PR of ABC-11 is declined. Reopen it.",
+    declined: "Waits: the PROJ/lib PR of ABC-11 is declined. Reopen it, or tell Claude to take its change back and push.",
     pointer: "Waits until ABC-11 points at the merged commit of PROJ/lib.",
   };
   const at = (lower: Partial<SchedulePart>, upper: Partial<SchedulePart> = {}) => {
@@ -244,12 +244,37 @@ describe("AC-LG7: another repository of a part below (large-repos.md table 7.3)"
       ["commits that wait for the push", { head: "c" }, "open", "open"],
       ["a declined PR", { state: "declined" }, "declined", null],
       ["a merged submodule", { state: "merged" }, "pointer", null],
-      ["a merged submodule after the pointer move", { state: "merged", pointer: "merged_commit" }, null, null],
+      ["a merged submodule after the pointer move", { state: "merged", pointer: "merged_commit", same: true }, null, null],
+      [
+        "a submodule change after the pointer move, before its push",
+        { state: "merged", pointer: "merged_commit", head: "c" },
+        "open",
+        null,
+      ],
+      ["a submodule change after the pointer move, after its push", { state: "merged", pointer: "merged_commit" }, "open", null],
+      ["a declined PR whose change is taken back", { state: "declined", same: true }, null, null],
       ["a merged added repository", { state: "merged", role: "added", path: null, pointer: null }, null, null],
       ["no change", { state: "changed", remotePr: null, same: true }, null, null],
     ] as [string, Partial<Row>, string | null, string | null][])
       expect([name, kind("approved", o), kind("merged", o), kind("abandoned", o)]).toEqual([name, lives, merged, null]);
     expect(repoHold("approved", [main])).toBeNull();
+    // Until its push, the main branch on the server still points at the declined commit.
+    const back = row({ state: "declined", same: true, head: "a" });
+    expect(repoHold("approved", [back, { ...main, head: "c" }])?.kind).toBe("declined");
+    expect(repoHold("approved", [back, main])).toBeNull();
+  });
+
+  test("AC-LG17, AC-LG18: a part without a main branch on the server frees no part before it merged", () => {
+    const gone = { state: "approved", gate: true, unsent: true } as const;
+    expect(at(gone)).toEqual(["Waits for ABC-11 to merge.", null]);
+    expect(at(gone, { override: true })).toEqual(["Waits for ABC-11 to merge.", null]);
+    expect(at({ ...gone, ...hold("open") })).toEqual([T.open, "open"]);
+    expect(at({ ...gone, state: "merged" })).toEqual({ id: 2, on: null });
+    // The code below such a part comes with the merge of the part below it.
+    const three = (one: Partial<SchedulePart>) =>
+      nextPart([p(1, one), p(2, { start: "stack", after: 1, ...gone }), p(3, { start: "stack", after: 2 })], 5).waits.get(3);
+    expect(three({ state: "pr_open" })).toBe("Waits for ABC-11 to merge.");
+    for (const state of ["merged", "abandoned"] as const) expect(three({ state })).toBe("Waits for ABC-12 to merge.");
   });
 
   test("a part that starts from the base waits for no other part", () => {

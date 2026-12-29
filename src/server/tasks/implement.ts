@@ -1794,7 +1794,7 @@ export async function commitTask(i: {
     const from = (await recordedHead(i.db, i.part, trees ?? [], t)) ?? head;
     const made = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full));
     const other = await learn(t.wt, t.row, from, made);
-    const commit = made ?? (tips.get(t.row.id) as string);
+    const commit = (made && (await takenBack(i.db, i.part, t, made))) ?? made ?? (tips.get(t.row.id) as string);
     if (commit === from) continue;
     await count(t.wt, from, commit);
     const onBase = other && !made && t.row.role === "submodule" && (commit === base || ((await i.onBase?.(t, commit)) ?? false));
@@ -1868,6 +1868,25 @@ const TASK_PR_SQL = `INSERT INTO task_pr (part, task_repo, branch, base_branch, 
     base_commit = CASE WHEN task_pr.head = task_pr.base_commit THEN excluded.base_commit ELSE task_pr.base_commit END`;
 
 const MERGED_BASE_SQL = "UPDATE task_pr SET base_commit = head WHERE part = $part AND task_repo = $repo AND state = 'merged'";
+
+// large-repos.md section 7.3: made takes the new change of a repository back, whose PR ended: it has the files of the last commit without that
+// change. declined: the start commit. merged: the commit of the merge, or the merged head before the pointer move. The branch then goes back
+// to that commit, because no PR brings the later commits into the base branch. The worktree files stay as they are.
+async function takenBack(db: Database, part: number, t: RepoTree, made: string): Promise<string | null> {
+  const row = db
+    .query(
+      `SELECT iif(t.state = 'declined' OR t.pointer_state = 'merged_commit', t.base_commit, COALESCE(p.source_head, t.pushed)) AS base
+      FROM task_pr t LEFT JOIN pull_request p ON p.id = t.pr
+      WHERE t.part = $part AND t.task_repo = $repo AND t.state IN ('declined', 'merged')`,
+    )
+    .get({ part, repo: t.row.id }) as { base: string | null } | null;
+  if (!row?.base || !t.wt) return null;
+  // The clone can miss the head that somebody pushed before the merge.
+  const [a, b] = (await wtGit(t.wt, ["rev-parse", `${made}^{tree}`, `${row.base}^{tree}`]).catch(() => "")).trim().split("\n");
+  if (!a || a !== b) return null;
+  await wtGit(t.wt, ["reset", "-q", "--soft", row.base]);
+  return row.base;
+}
 
 // ---------- One Claude step ----------
 

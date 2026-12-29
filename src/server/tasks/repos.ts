@@ -627,9 +627,14 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     access: main.access,
     mark,
   });
-  // A parent commit points at the commit of each changed child. A merged child is on its base branch.
+  // A parent commit points at the commit of each changed child. A child whose PR ended with no change after it is on its base branch.
   for (const r of out) {
-    const child = out.find((c) => c.parent === r.taskRepo && c.state !== "merged" && (c.head === null || c.pushed !== c.head));
+    const child = out.find(
+      (c) =>
+        c.parent === r.taskRepo &&
+        !(c.same && (c.state === "merged" || c.state === "declined")) &&
+        (c.head === null || c.pushed !== c.head),
+    );
     if (child) r.waits = `${child.project}/${child.repo}`;
   }
   return out;

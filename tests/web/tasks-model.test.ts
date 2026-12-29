@@ -2149,6 +2149,10 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     expect(paths(rows, lib)).toEqual(["lib/deep"]);
     expect(paths(rows, MAIN)).toEqual(["lib/deep", "library", "lib"]);
     for (const state of ["merged", "declined"] as const) expect(paths([{ ...deep, state }, lib], lib)).toEqual([]);
+    // AC-LG22: the commits after the merge that the parent points at go first too.
+    const again = { ...deep, state: "merged" as const, pointer: "merged_commit" as const };
+    expect(paths([again, lib], lib)).toEqual(["lib/deep"]);
+    expect(paths([{ ...again, same: true }, lib], lib)).toEqual([]);
     expect(paths([{ ...deep, pushed: deep.head }, lib], lib)).toEqual([]);
   });
 
@@ -2626,7 +2630,7 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       const t = subTask([p13({ state: "pr_open", remotePr: 52, waiting: ["Anna"] }), waits]);
       expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 14)).toMatchObject({ text: "Waits.", actor, action: null });
       const v = subtaskView(t, waits, SUB_OPTS);
-      expect([v.primary, v.needsYou, v.more.some((a) => a.kind === "start-now")]).toEqual([null, false, false]);
+      expect([v.primary, v.needsYou, v.more.some((a) => a.kind === "start-now")]).toEqual([null, actor === "You", false]);
     }
     const text = "Needs you: ABC-14 builds on ABC-13, which also changes PROJ/lib. Let ABC-14 wait for the merge of ABC-13.";
     const t = subTask([p13({ state: "pr_open", remotePr: 52 }), p14({ start: "stack", after: 13 })], {
@@ -2634,6 +2638,21 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
     });
     const v = subtaskView(t, null, SUB_OPTS);
     expect([v.status, v.primary]).toEqual([text, { kind: "resume", label: "Continue" }]);
+  });
+
+  test("AC-LG19: a declined PR of another repository is a wait of the user while a part above did not start", () => {
+    const prs = [{ ...opened(LIB, 7), state: "declined" as const }, opened(MAIN, 52)].map((r) => ({ ...r, part: 13 }));
+    for (const state of ["pr_open", "approved"] as const) {
+      const lower = p13({ state, remotePr: 52, pushed: "a".repeat(40) });
+      const waits = p14({ start: "stack", after: 13, wait: "Waits.", waitKind: "declined" });
+      const t = subTask([lower, waits], { prs });
+      const text = "The PR of PROJ/lib was declined. Reopen it, or tell Claude to take its change back.";
+      expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13)).toMatchObject({ text, actor: "You", action: { kind: "tell" } });
+      const v = subtaskView(t, null, SUB_OPTS);
+      expect([v.status, v.primary?.kind, v.needsYou]).toEqual([`ABC-13 (1 of 2): ${text.replace("The", "the")}`, "tell", true]);
+      // Without a part that waits, nothing changes.
+      expect(subtaskView(subTask([lower], { prs }), lower, SUB_OPTS).needsYou).toBe(false);
+    }
   });
 
   test("AC-UX1: every part state has at most one primary action", () => {

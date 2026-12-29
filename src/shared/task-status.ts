@@ -91,6 +91,8 @@ export type PartFacts = Pick<
   asked: boolean;
   comments: readonly SortFacts[] | null;
   build: Pick<BuildDto, "state" | "head"> | null;
+  // Another part of the task did not start yet, so a declined PR of another repository can hold it.
+  above?: boolean;
 };
 
 type ThreadFacts = { state: CommentState; draft: Pick<ReviewItemDto, "body" | "payload"> };
@@ -150,8 +152,18 @@ export function otherState(r: Pick<TaskPrDto, "state" | "remotePr" | "head" | "p
 const GOES_ON: ReadonlySet<OtherState> = new Set<OtherState>(["late", "ahead", "open"]);
 export const otherOpen = (rows: readonly PrFacts[]): boolean => rows.some((r) => r.role !== "main" && GOES_ON.has(otherState(r)));
 
+// large-repos.md section 7.3: the parent points at commits of the submodule that its merged PR does not have, so they are in no PR.
+const again = (r: Pick<TaskPrDto, "state" | "pointer" | "same">) => r.state === "merged" && r.pointer === "merged_commit" && !r.same;
+// The other repositories with a declined PR and a change. A change that Claude took back counts until the push of the parent, because the
+// parent on the server still points at the declined commit.
+export const declinedOthers = <T extends PrFacts>(rows: readonly T[]): T[] => {
+  const main = rows.some((r) => r.role === "main" && ahead(r));
+  return rows.filter((r) => r.role !== "main" && r.state === "declined" && (!r.same || (r.role === "submodule" && main && ahead(r))));
+};
+
 // docs/plans/review-v2/large-repos.md table 7.3, rows 4 to 6: the other repository of a part that holds each part on top of it. open: its change
-// is not in the base branch there. declined, pointer: only while the part lives, because the parent of an ended part takes no commit.
+// is not in the base branch there. While the part lives, a submodule change after the merge counts too. declined, pointer: only while the
+// part lives, because the parent of an ended part takes no commit.
 export type RepoHold = { kind: Exclude<StartWait, "review">; repo: string };
 export function repoHold(state: PartState, rows: readonly (PrFacts & Pick<TaskPrDto, "project" | "repo">)[]): RepoHold | null {
   if (state === "abandoned") return null;
@@ -162,12 +174,7 @@ export function repoHold(state: PartState, rows: readonly (PrFacts & Pick<TaskPr
     others.find((r) => GOES_ON.has(otherState(r))),
   );
   if (open || state === "merged") return open;
-  return (
-    at(
-      "declined",
-      others.find((r) => r.state === "declined" && !r.same),
-    ) ?? at("pointer", pointerRow(rows))
-  );
+  return at("declined", declinedOthers(rows)[0]) ?? at("pointer", pointerRow(rows)) ?? at("open", others.find(again));
 }
 
 // The repositories with commits and no PR, after the first PR of a part opened (add-repo.md, WAR-4). no-main-pr.md rule 7: also the main one.
@@ -184,15 +191,16 @@ const unpushed = (p: Pick<PartFacts, "head" | "pushed" | "prs">) =>
   (p.prs.length > 1 && p.prs.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"));
 
 // The submodules below parents with new commits, which go to the server before the push of their parent. A merged or declined PR takes no
-// push. The server pushes these rows, and the Task view names them before the click.
-type PushRow = Pick<TaskPrDto, "role" | "path" | "state" | "head" | "pushed">;
+// push, except the commits after the merge that the parent points at. The server pushes these rows, and the Task view names them before the
+// click.
+type PushRow = Pick<TaskPrDto, "role" | "path" | "state" | "head" | "pushed" | "pointer" | "same">;
 export const childPushes = <T extends PushRow>(rows: readonly T[], parents: readonly PushRow[]): T[] =>
   rows.filter(
     (r) =>
       r.role === "submodule" &&
       r.head !== null &&
       r.head !== r.pushed &&
-      r.state !== "merged" &&
+      (r.state !== "merged" || again(r)) &&
       r.state !== "declined" &&
       !parents.includes(r) &&
       parents.some((p) => p.role === "main" || (p.path !== null && r.path?.startsWith(`${p.path}/`))),
@@ -252,6 +260,7 @@ export function partWait(p: PartFacts): PartWait | null {
   const red = [p, ...openSubPrs(p.prs)].find((x) => x.build?.state === "failed")?.build;
   if (p.kind !== "spec" && red) return wait("build", null, red.head);
   if (p.state === "changes_requested") return wait("changes");
+  if (p.above && declinedOthers(p.prs).length) return wait("other-declined");
   return null;
 }
 
@@ -288,6 +297,7 @@ const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
   comments: (n) => plural(n, "comment"),
   build: () => "the PR build failed",
   changes: () => "a reviewer asks for changes",
+  "other-declined": () => "a PR in another repository was declined",
 };
 
 // spec.md section 6.12, Inbox: the status in the meta line of a Tasks row.

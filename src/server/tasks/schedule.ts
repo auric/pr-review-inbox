@@ -12,6 +12,7 @@ import type { RepoHold } from "../../shared/task-status";
 // adopted: the PR of a colleague, which the app only tracks. done: Jira says that each sub-task of the part is done. pins: why the part cannot start on the lower part on (null: the task base),
 // because another part works on other start commits (tasks.ts pinWaitOf). away: its PR merged into the branch of another part, and the
 // target does not have the code yet (tasks.ts awayOf), as a sentence. hold: another repository of the part that holds the parts on top.
+// unsent: the part has PRs of other repositories only, so its main branch is not on the server.
 export type SchedulePart = {
   id: number;
   ord: number;
@@ -27,6 +28,7 @@ export type SchedulePart = {
   pins?: { on: number | null; text: string } | null;
   away?: string | null;
   hold?: RepoHold | null;
+  unsent?: boolean;
 };
 
 // starts: the parts to start, by ord. on: the lower part that a part builds on, null for a start from the task base. waits: the reason of
@@ -41,7 +43,7 @@ const lowerOf = (p: SchedulePart, parts: readonly SchedulePart[]) =>
 
 const HOLD_TEXT: Record<RepoHold["kind"], (repo: string, label: string) => string> = {
   open: (repo, label) => `Waits for the ${repo} change of ${label} to merge.`,
-  declined: (repo, label) => `Waits: the ${repo} PR of ${label} is declined. Reopen it.`,
+  declined: (repo, label) => `Waits: the ${repo} PR of ${label} is declined. Reopen it, or tell Claude to take its change back and push.`,
   pointer: (repo, label) => `Waits until ${label} points at the merged commit of ${repo}.`,
 };
 
@@ -58,6 +60,20 @@ function heldBelow(p: SchedulePart, parts: readonly SchedulePart[]): { wait: str
   return null;
 }
 
+// The part whose merge brings the code below p into the target: a part without a main branch on the server ends only after its own lower part.
+function firstToMerge(p: SchedulePart, parts: readonly SchedulePart[]): SchedulePart {
+  const seen = [p];
+  for (
+    let x = lowerOf(p, parts);
+    x && p.unsent && x.state !== "merged" && x.state !== "abandoned" && !seen.includes(x);
+    x = lowerOf(p, parts)
+  ) {
+    seen.push(x);
+    p = x;
+  }
+  return p;
+}
+
 // The base of a planned part when its start condition holds, else the reason it waits.
 function startOf(p: SchedulePart, parts: readonly SchedulePart[]): { on: number | null } | { wait: string; kind?: StartWait } {
   const lower = lowerOf(p, parts);
@@ -72,6 +88,7 @@ function startOf(p: SchedulePart, parts: readonly SchedulePart[]): { on: number 
   const held = heldBelow(p, parts);
   if (held) return held;
   if (lower.state === "merged") return { on: null };
+  if (HAS_PR.has(lower.state) && lower.unsent) return { wait: `Waits for ${firstToMerge(lower, parts).label} to merge.` };
   if (HAS_PR.has(lower.state) && (lower.gate || p.override)) return { on: lower.id };
   return { wait: `Waits for a review of ${lower.label}.`, ...(HAS_PR.has(lower.state) && { kind: "review" }) };
 }

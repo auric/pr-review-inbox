@@ -72,6 +72,7 @@ import {
   atWork,
   childPushes,
   commentSums,
+  declinedOthers,
   failedPrs,
   hasPost,
   latePrs,
@@ -2354,6 +2355,10 @@ const declinedText = (t: Pick<TaskDto, "prs">, p: TaskPartDto) => {
   const list = declinedRows(t, p);
   return `The ${list.length > 1 ? "PRs" : "PR"} of ${listText(list.map(prName))} ${list.length > 1 ? "were" : "was"} declined.`;
 };
+const reopenText = (t: Pick<TaskDto, "prs">, p: TaskPartDto, runner: string) => {
+  const one = declinedOthers(partRows(t, p)).length === 1;
+  return `${declinedText(t, p)} Reopen ${one ? "it" : "them"}, or tell ${runner} to take ${one ? "its change" : "their changes"} back.`;
+};
 
 // The repositories that got their first commit after the main PR opened (add-repo.md, WAR-4), and the button for their PRs.
 const lateText = (late: TaskPrDto[]) => `${listText(late.map(prName))} ${late.length === 1 ? "has" : "have"} commits and no PR yet.`;
@@ -2483,6 +2488,7 @@ const partFacts = (t: TaskDto, p: TaskPartDto, build: BuildDto | null): PartFact
   prs: partRows(t, p),
   asked: t.needsBase !== null,
   build,
+  above: t.parts.some((x) => x.state === "planned"),
 });
 
 // A part of the 409 sentence of the pointer route when the forge names no merge commit (pointer.ts noMergeText). The same button then
@@ -3115,6 +3121,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       actor: hold.kind === "uncommitted" ? "You" : "The app",
       action: null,
     };
+  if (wants === "other-declined") return { text: reopenText(t, p, R), actor: "You", action: { kind: "tell", label: `Tell ${R}` } };
   switch (p.state) {
     case "planned": {
       if (doneInTracker(t, p)) return { text: `Done in ${o.tracker}.`, actor: "No one", action: drop };
@@ -3529,7 +3536,8 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     case "planned": {
       const row = partRow(t, p, o);
       const acts = [...(row.action && row.action.kind !== "drop" ? [row.action] : []), drop];
-      return { ...base, status: `${name}: ${row.text}`, primary: null, more: [...acts, ...extra], screen: "build" };
+      const needsYou = p.waitKind === "declined" || p.waitKind === "pointer";
+      return { ...base, status: `${name}: ${row.text}`, primary: null, more: [...acts, ...extra], screen: "build", needsYou };
     }
     case "implementing": {
       // spec.md section 6.25.6: the reason of another part holds this part too.
@@ -3618,6 +3626,15 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     return {
       ...base,
       status: `${name}: ${partRow(t, p, o).text} Tell ${o.runner} what to change.`,
+      primary: { kind: "tell", label: `Tell ${o.runner}` },
+      more: [goPr, ...extra],
+      screen: "pr",
+      needsYou: true,
+    };
+  if (wants === "other-declined")
+    return {
+      ...base,
+      status: `${name}: ${lowerFirst(reopenText(t, p, o.runner))}`,
       primary: { kind: "tell", label: `Tell ${o.runner}` },
       more: [goPr, ...extra],
       screen: "pr",

@@ -566,10 +566,16 @@ const openedDetail = (c: Created, into: string) => ({
 const takesCreate = (r: PrRow) => r.remotePr === null && !!r.head && r.pushed === r.head;
 
 // Why the push of a parent stops: its commit points at a commit of r.waits that is not on the server (repos.ts prRows).
-const waitsText = (r: PrRow, rows: readonly PrRow[]) =>
-  rows.some((x) => nameOf(x) === r.waits && x.state === "declined")
-    ? `${nameOf(r)} waits, because the PR of ${r.waits} is declined and its new commits are not on the server. Open that PR again, then try again.`
-    : `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`;
+const waitsText = (r: PrRow, rows: readonly PrRow[]) => {
+  const state = rows.find((x) => nameOf(x) === r.waits)?.state;
+  if (state === "declined")
+    return `${nameOf(r)} waits, because the PR of ${r.waits} is declined and its new commits are not on the server. Open that PR again, or tell Claude to take the change of ${r.waits} back. Then try again.`;
+  if (state === "merged")
+    return `${nameOf(r)} waits, because the PR of ${r.waits} merged and its new commits are not on the server. ${backText(String(r.waits))}`;
+  return `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`;
+};
+// commitTask then puts the branch back at the merged commit.
+const backText = (repo: string) => `Tell Claude to take the new change of ${repo} back. Then push again.`;
 
 // spec.md AC-PRG46: a commit that nobody can fetch. "Run the checks again" records a commit that the rows do not hold.
 export const strayText = (parent: string, sub: string, commit: string, go: string) =>
@@ -1530,7 +1536,18 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (at === r.head) return { error: null, failed: false };
       if (at !== undefined) patchStep(db, step, { lost: undefined });
     } else patchStep(db, step, res.status === "pushed" ? { lost: undefined } : { sent: undefined, lost: undefined });
-    const error = res.status === "stale" ? await staleSentence(db, t, r, r.pushed, remote) : pushSentence(res, r.branch);
+    // The branch on the server holds commits of the task that the head left: after a squash merge, and after a taken back change.
+    // "Get their commits" gets no commits of the task.
+    const left =
+      res.status === "needs_force" && r.role !== "main" && (r.state === "merged" ? "merged" : r.same && r.remotePr !== null && "open");
+    const error =
+      res.status === "stale"
+        ? await staleSentence(db, t, r, r.pushed, remote)
+        : left === "merged"
+          ? `The PR of ${nameOf(r)} merged, and ${r.branch} on the server does not take the new commits. ${backText(nameOf(r))}`
+          : left
+            ? `The PR of ${nameOf(r)} is open again, but this part took its change back. Decline that PR, then push again.`
+            : pushSentence(res, r.branch);
     return { error, failed: res.status === "failed", ...(error && { notes: pushNotes(res, error) }) };
   }
 

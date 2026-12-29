@@ -9,7 +9,7 @@ The app builds small, medium, and large tasks.
 - Small and medium give one pull request with the code in each changed repository.
 - A small pull request lists the tasks of its card below the dialog text.
 - A medium pull request links the brief.
-- A large plan can change several repositories. Each part then has one pull request in each repository that it changes. The next part waits until those changes merged, and then starts by itself. For a submodule, first click "Point <repository> at the merged commit" in the part below.
+- A large plan can change several repositories. Each part then has one pull request in each repository that it changes. The next part waits until those changes merged, and then starts by itself. For a submodule, first click "Point <repository> at the merged commit" in the part below. When one of these pull requests was declined, open it again. Or tell Claude to take its change back, and push the part.
 
 A medium or large plan shows "Plan review" under its size, with two choices.
 
@@ -228,7 +228,7 @@ When the build changes several repositories, "Push and open 2 PRs…" opens one 
 - The app pushes nothing while the main repository points at a submodule commit that is not on the server. The message names the commit and says what to do. A commit that you made by hand in a submodule goes in with "Run the checks again" in More. For a task without a check command, see [Somebody else changed the task branch](tasks.md#somebody-else-changed-the-task-branch).
 - Each description links the other pull requests.
 - Before the send, each row shows "Not pushed" or "Pushed, no PR yet". "Push not confirmed" means that the app ended during the push, so the branch can be on the server. "PR not confirmed" means that the app ended while it opened the pull request. After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
-- When a repository changes for the first time after the main pull request opened, the button says "Push and open the PR for PROJ/lib…". The dialog then shows only that repository. Open its pull request first, then push the main repository. When a submodule with a declined pull request has new commits, the main repository waits. Open that pull request again first.
+- When a repository changes for the first time after the main pull request opened, the button says "Push and open the PR for PROJ/lib…". The dialog then shows only that repository. Open its pull request first, then push the main repository. When a submodule with a declined pull request has new commits, the main repository waits. Open that pull request again first, or tell Claude to take the change of the submodule back.
 - After the main pull request merged, the button also shows for each other repository. See [After the main pull request merged](#after-the-main-pull-request-merged).
 - A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request. After a new commit or an update, the reason starts with "The last try was before the newest change of this part:" until you try again. When a new try cannot help yet, the row has no "Try again" and says what you must do first.
 - To get the texts before you open the dialog, turn on "Write the PR texts when the build ends" in Settings, Task defaults.

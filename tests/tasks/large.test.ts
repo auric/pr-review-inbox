@@ -24,17 +24,19 @@ import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
+import { resolveTaskRepos } from "../../src/server/tasks/repos";
 import { stackParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
 import { advancePart, RESTART_TEXT, recoverTasks, rowDto, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { branchName, specResult, type TaskBlocked } from "../../src/shared/task";
+import { rowStatus } from "../../src/shared/task-status";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
-import { bareRepo } from "./repos-fixture";
+import { bareRepo, depsOf } from "./repos-fixture";
 import { cleanup as fixtureCleanup, implement, multiTask, remoteCommit, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/tasks", "tasks/loop", "tasks/pr", "tasks/subtasks", "tasks/task-pr", "tasks/schedule"])
@@ -861,21 +863,22 @@ describe("a large task with several repositories (large-repos.md)", () => {
       expect((await opener.pointer(s.db, s.task, lib, v())).status).toBe(202);
       await opener.idle(s.task);
     };
-    const built = (id: number) =>
+    const reached = (id: number, state: string) =>
       until(async () => {
         if (s.blocked()) throw new Error(s.blocked()?.text);
-        return at(id).state === "self_reviewed";
+        return at(id).state === state;
       });
+    const built = (id: number) => reached(id, "self_reviewed");
     // The kinds of the waits that make the task "Needs you" in the inbox.
     const needs = () => rowDto(s.db, s.t(), null).progress.waits.map((w) => w.kind);
-    const more = { start, git1, prAt, merge, approve, point, built, needs, opener };
+    const more = { start, git1, prAt, merge, approve, point, reached, built, needs, opener };
     return { ...s, ...more, p1, p2, p3, v, dto, at, prs, open, build, oldStop, resume, runs };
   }
 
   // The waits of part 2 for the library change of part 1 (large-repos.md section 7.4).
   const WAIT = {
     open: "Waits for the PROJ/lib change of TU-1 (1 of 2) to merge.",
-    declined: "Waits: the PROJ/lib PR of TU-1 (1 of 2) is declined. Reopen it.",
+    declined: "Waits: the PROJ/lib PR of TU-1 (1 of 2) is declined. Reopen it, or tell Claude to take its change back and push.",
     pointer: "Waits until TU-1 (1 of 2) points at the merged commit of PROJ/lib.",
     review: "Waits for a review of TU-1 (1 of 2).",
   };
@@ -1305,4 +1308,242 @@ describe("a large task with several repositories (large-repos.md)", () => {
     },
     SLOW,
   );
+
+  // several with PROJ/tools as an added repository. ok: a colleague approves its PR of a part.
+  async function withTools(seq: Parameters<typeof several>[0], count = 2) {
+    const s = await several(seq, count);
+    writeFileSync(join(s.root, "check.ts"), "process.exit(0);\n");
+    const tools = await bareRepo(s.root, "tools", { "tool.c": "int tool;\n" });
+    s.m.remotes.tools = tools.remote;
+    const forge = repoWrites(s.fake, "PROJ", "tools", { remote: tools });
+    s.db
+      .query(
+        `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, proposal, proposal_reason, created_at)
+        VALUES ($task, 'added', 'PROJ', 'tools', 0, 'edit', 'main', 'added', 'x', 1)`,
+      )
+      .run({ task: s.task });
+    await resolveTaskRepos(s.db, depsOf(s.m, s.dataDir), s.t(), s.base);
+    const prOf = (id: number) => {
+      const pr = forge.prs.get(s.dto().prs.find((r) => r.part === id && r.repo === "tools")?.remotePr as number);
+      if (!pr) throw new Error(`Part ${id} has no PR in tools.`);
+      return pr;
+    };
+    const ok = (id: number) => {
+      const pr = prOf(id);
+      pr.reviewers = [{ user: { ...pr.author.user, name: "ann", slug: "ann" }, role: "REVIEWER", approved: true, status: "APPROVED" }];
+      pr.updatedDate++;
+    };
+    const mergeTools = async (id: number) => {
+      const pr = prOf(id);
+      const source = pr.fromRef.id.replace("refs/heads/", "");
+      pr.fromRef.latestCommit = (await git(["--git-dir", tools.remote, "rev-parse", source], { env: tools.env })).trim();
+      const m = await forgeMerge(tools, { target: "main", source, squash: true });
+      forge.merge(pr.id, { activity: m.commit, parents: m.parents });
+    };
+    return { ...s, ok, mergeTools };
+  }
+  const tool = { path: "repos/PROJ/tools/tool.c", text: "int tool = 2;\n" };
+
+  for (const kind of ["stack", "merge", "sub-task"])
+    test(
+      `AC-LG17: part 1 changes only an added repository; after its merge, part 1 ends by itself and part 2 starts from the target (${kind})`,
+      async () => {
+        const s = await withTools({
+          "implement:build": [
+            { writes: [tool], ticks: ALL },
+            { writes: [app("two")], ticks: ALL },
+          ],
+        });
+        if (kind === "merge") s.db.query("UPDATE task_part SET start_mode = 'merge' WHERE id = $id").run({ id: s.p2 });
+        if (kind === "sub-task") {
+          s.db.query("UPDATE task SET size = 'small', subtasks = 1 WHERE id = $id").run({ id: s.task });
+          for (const [id, k] of [
+            [s.p1, "TU-2"],
+            [s.p2, "TU-3"],
+          ] as const)
+            s.db
+              .query("UPDATE task_part SET keys_json = $k, branch = $b WHERE id = $id")
+              .run({ id, k: JSON.stringify([k]), b: `feature/${k}-part` });
+        }
+        await s.build();
+        await s.open(s.p1);
+        const web = s.start();
+        s.ok(s.p1);
+        await web.cycle();
+        await s.mergeTools(s.p1);
+        await web.cycle();
+        // The base check of the cycle ends part 1, and the next cycle starts part 2.
+        await s.reached(s.p1, "merged");
+        await web.cycle();
+        await s.built(s.p2);
+        expect([s.at(s.p2).baseBranch, s.runs("build")]).toEqual(["main", 2]);
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-LG18: part 2 of 3 changes only an added repository; part 3 waits for part 1 and for the move of part 2, then starts from the target",
+    async () => {
+      const s = await withTools(
+        {
+          "implement:build": [
+            { writes: [app("one")], ticks: ALL },
+            { writes: [tool], ticks: ALL },
+            { writes: [app("three")], ticks: ALL },
+          ],
+        },
+        3,
+      );
+      await s.build();
+      await s.open(s.p1);
+      expect(s.loop.startNow(s.db, s.task, s.p2, s.v()).status).toBe(202);
+      await s.loop.idle(s.task);
+      await s.open(s.p2);
+      const web = s.start();
+      s.ok(s.p2);
+      await web.cycle();
+      await s.mergeTools(s.p2);
+      await web.cycle();
+      await s.loop.idle(s.task);
+      // Part 2 pushed no branch in app, so only the merge of part 1 brings the code that part 3 needs.
+      expect([s.blocked(), s.at(s.p3).state, s.at(s.p3).wait]).toEqual([null, "planned", "Waits for TU-1 (1 of 3) to merge."]);
+      await s.merge("app", s.p1, false);
+      await web.cycle();
+      await until(async () => s.needs().includes("lower"));
+      expect([s.at(s.p3).state, s.at(s.p3).wait]).toEqual(["planned", "Waits for TU-1 (2 of 3) to merge."]);
+      expect((await web.post(`/parts/${s.p2}/move`))[0]).toBe(202);
+      await web.cycle();
+      await s.reached(s.p2, "merged");
+      await web.cycle();
+      await s.built(s.p3);
+      expect(s.at(s.p3).baseBranch).toBe("main");
+      await s.open(s.p3);
+      expect(await s.git1("app", "show", `${s.at(s.p3).branch}:src/one.ts`)).toContain("works");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG19, AC-LG21: a declined library PR is a wait of the user; a change that Claude took back frees part 2 after the push",
+    async () => {
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+          { writes: [app("two")], ticks: ALL },
+        ],
+        "implement:instruct": [{ writes: [lib(4)] }, { writes: [{ path: "repo/lib/lib.c", text: "int lib;\n" }] }],
+      });
+      await s.build();
+      await s.open(s.p1);
+      let web = s.start();
+      const { pr } = s.prAt("lib", s.p1);
+      s.approve(s.p1);
+      pr.state = "DECLINED";
+      pr.updatedDate++;
+      await web.cycle();
+      expect([s.at(s.p2).wait, s.needs()]).toEqual([WAIT.declined, ["other-declined"]]);
+      expect(rowStatus(rowDto(s.db, s.t(), null))).toEqual({ text: "Needs you: a PR in another repository was declined", needsYou: true });
+      const refs = () => (s.db.query("SELECT ref FROM task_event WHERE kind = 'needs_you'").all() as { ref: string }[]).map((e) => e.ref);
+      await until(async () => refs().some((r) => r.includes(`${s.p1}:other-declined`)));
+
+      const tell = async (text: string) => {
+        expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text }).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(s.blocked()).toBeNull();
+      };
+      await tell("Change lib again.");
+      expect(await web.post(`/parts/${s.p1}/push`)).toEqual([
+        409,
+        "PROJ/app waits, because the PR of PROJ/lib is declined and its new commits are not on the server. Open that PR again, or tell Claude to take the change of PROJ/lib back. Then try again.",
+      ]);
+      await tell("Take the lib change back.");
+      expect(s.prAt("lib", s.p1).row.head).toBe(s.m.lib.base);
+      // The pushed branch of part 1 still points at the declined change.
+      await web.cycle();
+      expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.declined, ["push"]]);
+      const set = async (state: string) => {
+        pr.state = state;
+        pr.updatedDate++;
+        web = s.start();
+        await web.cycle();
+      };
+      await set("OPEN");
+      expect(await web.post(`/parts/${s.p1}/push`)).toEqual([
+        409,
+        "The PR of PROJ/lib is open again, but this part took its change back. Decline that PR, then push again.",
+      ]);
+      await set("DECLINED");
+      expect(await web.post(`/parts/${s.p1}/push`)).toEqual([202, undefined]);
+      await web.cycle();
+      await s.built(s.p2);
+      const { branch } = s.at(s.p1);
+      expect([s.at(s.p2).baseBranch, await s.git1("app", "rev-parse", `${branch}:lib`), s.needs()]).toEqual([
+        branch,
+        s.m.lib.base,
+        ["open-pr"],
+      ]);
+    },
+    SLOW,
+  );
+
+  for (const squash of [false, true])
+    test(
+      `AC-LG20, AC-LG22: Tell Claude changes the library again after its ${squash ? "squash " : ""}merge; part 2 waits, and the library goes to the server before app`,
+      async () => {
+        const s = await several({
+          "implement:build": [
+            { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+            { writes: [app("two")], ticks: ALL },
+          ],
+          "implement:instruct": [{ writes: [lib(3)] }, { writes: [lib(2)] }],
+        });
+        await s.build();
+        await s.open(s.p1);
+        const web = s.start();
+        const merged = await s.merge("lib", s.p1, squash);
+        await web.cycle();
+        await s.point(s.p1);
+        const tell = async (text: string) => {
+          expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text }).status).toBe(202);
+          await s.loop.idle(s.task);
+          expect(s.blocked()).toBeNull();
+        };
+        await tell("Change lib again.");
+        s.approve(s.p1);
+        await web.cycle();
+        await s.loop.idle(s.task);
+        const { branch } = s.at(s.p1);
+        expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.open, ["push"]]);
+        const pushed = await web.post(`/parts/${s.p1}/push`);
+        const pin = await s.git1("app", "rev-parse", `${branch}:lib`);
+        // The library server has each commit that the pushed branch of app points at.
+        expect(await s.git1("lib", "cat-file", "-t", pin)).toBe("commit");
+        if (!squash) {
+          expect([pushed, pin]).toEqual([[202, undefined], s.prAt("lib", s.p1).row.head as string]);
+          // The new library commit is in no PR yet.
+          await web.cycle();
+          await s.loop.idle(s.task);
+          expect([s.at(s.p2).state, s.at(s.p2).wait]).toEqual(["planned", WAIT.open]);
+          await s.merge("app", s.p1, false);
+          await web.cycle();
+          await s.built(s.p2);
+          expect(s.at(s.p2).baseBranch).toBe("main");
+          return;
+        }
+        // The task branch of lib does not fast-forward to a commit on the squash merge.
+        const why = `The PR of PROJ/lib merged, and ${branch} on the server does not take the new commits. Tell Claude to take the new change of PROJ/lib back. Then push again.`;
+        expect([pushed, pin]).toEqual([[409, why], merged]);
+        expect(s.dto().steps.find((x) => x.kind === "push" && x.item === "PROJ/app")?.detail.notes).toEqual([
+          "PROJ/app waits, because the PR of PROJ/lib merged and its new commits are not on the server. Tell Claude to take the new change of PROJ/lib back. Then push again.",
+        ]);
+        expect(s.needs()).toEqual(["push"]);
+        await tell("Take the new lib change back.");
+        expect(s.prAt("lib", s.p1).row.head).toBe(merged);
+        expect(await web.post(`/parts/${s.p1}/push`)).toEqual([202, undefined]);
+        await web.cycle();
+        await s.built(s.p2);
+        expect([s.at(s.p2).baseBranch, await s.git1("app", "rev-parse", `${branch}:lib`)]).toEqual([branch, merged]);
+      },
+      SLOW,
+    );
 });

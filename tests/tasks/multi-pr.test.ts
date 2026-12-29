@@ -2534,7 +2534,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
 
 describe("a submodule with a declined PR and new commits (add-repo.md section 4.3, note 1)", () => {
   const REFUSED =
-    "PROJ/app waits, because the PR of PROJ/lib is declined and its new commits are not on the server. Open that PR again, then try again.";
+    "PROJ/app waits, because the PR of PROJ/lib is declined and its new commits are not on the server. Open that PR again, or tell Claude to take the change of PROJ/lib back. Then try again.";
   const decline = (s: S, state: string) => s.db.query("UPDATE task_pr SET state = $state WHERE remote_pr IS NOT NULL").run({ state });
 
   test(

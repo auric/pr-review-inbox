@@ -1879,6 +1879,7 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 | n | comments that wait for a sort, while no sort of their PR runs | "Needs you: 3 comments" | Sort the comments |
 | o | a build of the head of an open PR of the part failed, also of a submodule PR (not for the spec part) | "Needs you: the PR build failed" | Let Claude find the cause, or Go to the build |
 | p | a reviewer asks for changes | "Needs you: a reviewer asks for changes" | Tell Claude |
+| p2 | the PR of another repository is declined, and a part of the task did not start (AC-LG19) | "Needs you: a PR in another repository was declined" | Tell Claude |
 | q | nothing of these | no part wait | Go to the PR |
 
 - Several PRs in a part (build-record.md section 15.6): rows i to n read all of its open PRs. Row k also counts a PR of an added repository whose commits are not on the server. A merged or declined PR does not count. Row l gives the sum of the comment groups, and row m the sum of the accepted replies. Row n gives the sum of the comments on the PRs that wait for a sort.
@@ -4573,8 +4574,13 @@ large-repos.md holds the options, the transition tables, and the packages. It re
 - A planned part waits by itself while a part below it has an open change in another repository. "Below" follows the starts down to a start from the base. The rule holds for sub-tasks too. The button "Wait for the merge" and its reason are gone.
 - A change is open while its commits have no PR, its PR is open, or its commits wait for the push. It holds also after the main PR of the lower part merged.
 - While the lower part lives, a declined PR of another repository holds the part. A merged submodule holds it until the lower part points at the merged commit. After the lower part merged, neither holds it.
+- "Tell Claude" can change a submodule again after its PR merged and the pointer moved. These commits are in no PR. They count as an open change while the lower part lives, also after their push. The merge of the lower part ends this wait, or Claude takes the change back.
+- Claude takes a change back when the files are again those of the last commit without it. When the PR of that repository ended, the app then moves the branch in its worktree back to that commit. So the parent never points at commits that no PR has. The upper part waits until the lower part pushed that pointer.
+- A part can have PRs of other repositories only. Its main branch is then not on the server, so no part starts on it. The upper part waits until that part merged, and then starts from the target. When the part below it is open too, the page names that one: its merge must come first. After it, the user moves the middle part to the target, and the app then ends the middle part by itself.
+- A push sends the submodules before their parent, also commits after a merged PR. When a submodule does not go out, its parent does not go out, and its row says why. The buttons "Push", "Push and move", "Try again", and "Point", and the PR grant use this one order.
+- A declined PR of another repository is a wait of the user while a part of the task did not start: "Needs you: a PR in another repository was declined". The page, the inbox, and the notification read the same wait. It comes after each other wait of the part.
 - The next part can start while the main PR of the lower part is open. It then starts on the pushed branch of the lower part.
-- The page says: "Waits for the PROJ/lib change of ABC-123 (1 of 3) to merge.", "Waits: the PROJ/lib PR of ABC-123 (1 of 3) is declined. Reopen it.", or "Waits until ABC-123 (1 of 3) points at the merged commit of PROJ/lib." The lowest part comes first.
+- The page says: "Waits for the PROJ/lib change of ABC-123 (1 of 3) to merge.", "Waits: the PROJ/lib PR of ABC-123 (1 of 3) is declined. Reopen it, or tell Claude to take its change back and push.", or "Waits until ABC-123 (1 of 3) points at the merged commit of PROJ/lib." The lowest part comes first.
 - "Start now" ends only the wait for a review. For another wait it does not show, and the route answers 409 with the wait.
 - The app stores no wait. Each sync cycle asks the scheduler again. The app start removes a stored reason of the old button.
 - An update that meets two different library branches changes nothing. Its text names the clicks: "Stop" and "Continue", the merge of the library PR, and "Point PROJ/app at the merged commit" in the part below. That click needs a task without a reason, so "Try again" alone is not enough.
@@ -4597,6 +4603,12 @@ large-repos.md holds the options, the transition tables, and the packages. It re
 14. AC-LG14. A restart of the app keeps each wait. A stored reason of the old button ends by itself at the app start, and also with one Continue. A stored old click goes on after the merges.
 15. AC-LG15. An update that meets two different library branches changes nothing and names the clicks. After these clicks, the update passes.
 16. AC-LG16. Part 1 with a library change merges, also as a squash. Part 2 updates and moves to the target, and each of its diffs holds only its own change.
+17. AC-LG17. Part 1 changes only an added repository. After its PR merged, part 1 ends as merged by itself, and part 2 starts from the target. The same holds with sub-tasks and with the start after the merge.
+18. AC-LG18. Part 2 of 3 changes only an added repository, and part 1 is open. Part 3 names part 1. After the merge of part 1 and the move of part 2, part 3 starts from the target, which has the code of part 1.
+19. AC-LG19. The PR of the library is declined. The page, the inbox, and the notification ask for the user. A task without a part that waits has no such wait.
+20. AC-LG20. After the merge and the pointer move, "Tell Claude" changes the library again. Part 2 waits, before and after the push, until part 1 merged or Claude took the change back.
+21. AC-LG21. After the decline, Claude takes the library change back. Part 1 points at its start commit again, its push passes, and part 2 starts. Before that, the refused push of part 1 names both ways out. When the PR opens again after the take back, the push says to decline it.
+22. AC-LG22. The library change after the merge goes to the server before the main repository. When the server refuses it, as after a squash merge, nothing of the main repository goes out, and the page says why. After Claude took the change back, the push passes.
 
 ## 7. UX rules check
 
