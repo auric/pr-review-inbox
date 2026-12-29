@@ -558,7 +558,6 @@ export const BLOCKED_CAUSES = [
   "commit",
   "run",
   "app",
-  "lower_repo",
   "restart",
   "time",
   "cost",
@@ -681,7 +680,6 @@ export const REASON_EXITS = {
   },
   "error/run": RUN_ENDS,
   "error/app": PLAIN,
-  "error/lower_repo": { primary: exit("Wait for the merge", "POST /tasks/:id/parts/:part/wait-merge"), other: [STOP] },
   "error/restart": KEPT,
   // spec-pr-path.md SP-4: Continue answers 409. A declined spec PR takes the drop route. An open spec PR takes no route until a decline.
   "error/plan_parts": { primary: exit("Build without a spec PR", "POST /tasks/:id/parts/:part/skip"), other: [STOP] },

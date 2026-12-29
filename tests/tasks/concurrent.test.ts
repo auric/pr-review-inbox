@@ -940,10 +940,10 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       };
       const v = () => ({ version: s.t().version });
 
-      // Wait for the merge: part 3 waits before its build, and the red checks of part 2 move up.
+      // large-repos.md AC-LG14: the start of the app ends the old reason of part 3, and the red checks of part 2 move up.
       let next = red(s.p2);
       set({ kind: "error", step: null, part: s.p3, text: "Needs you: let ABC-13 wait for the merge of ABC-11." }, [[s.p2, next]]);
-      expect(loop.waitMerge(s.db, s.task, s.p3, v()).status).toBe(200);
+      loop.recover(s.db);
       expect(reasons(s)).toEqual([next, null, null, null]);
       expect(loop.running(s.task)).toBe(false);
 

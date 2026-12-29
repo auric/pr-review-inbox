@@ -1669,6 +1669,8 @@ export const specRules = (budget: number, platform: string = process.platform, t
   `Split the work into parts. Each part becomes one pull request of at most ${budget} changed lines.`,
   "Order the parts so that each one builds, passes its tests, and works alone. Start with the thinnest path that works end to end, then widen it.",
   "Put a refactor that keeps behavior into its own prep part before the feature.",
+  // large-repos.md section 12, question 4.
+  "In a large plan, change another repository in as few parts as possible, and early.",
   "When the task changes a database schema or an API, set db or api. Then plan expand, migrate, and contract steps.",
   "When the repository uses feature flags, put new behavior behind a flag. Name the flag and the part that removes it.",
   "For each unknown that only code can answer, plan a spike part. A spike is never merged. Its result updates the plan.",

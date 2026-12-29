@@ -19,17 +19,18 @@ import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { createSyncEngine } from "../../src/server/sync/engine";
+import { repoWaits } from "../../src/server/tasks/gates";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createLoop } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { stackParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
-import { advancePart, RESTART_TEXT, recoverTasks, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, RESTART_TEXT, recoverTasks, rowDto, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { branchName, specResult, type TaskBlocked } from "../../src/shared/task";
-import { FAKE_TOKEN, FAKE_USER, forgeMerge, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
+import { FAKE_TOKEN, FAKE_USER, forgeMerge, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
@@ -745,11 +746,16 @@ describe("a large task with several repositories (large-repos.md)", () => {
   const app = (name: string, text = "works") => ({ path: `repo/src/${name}.ts`, text: `export const ${name} = "${text}";\n` });
   const lib = (n: number) => ({ path: "repo/lib/lib.c", text: `int lib = ${n};\n` });
 
-  // An approved large plan of two stacked parts in PROJ/app with the submodule PROJ/lib. The plan names no file of lib, and no part started.
-  async function several(seq: NonNullable<Parameters<typeof multiTask>[0]>["seq"]) {
+  // An approved large plan of count stacked parts in PROJ/app with the submodule PROJ/lib. The plan names no file of lib, and no part started.
+  async function several(seq: NonNullable<Parameters<typeof multiTask>[0]>["seq"], count = 2) {
     const s = await multiTask({ forge: true, built: false, seq });
-    const spec = specResult.parse({ ...SPEC, parts: ["one", "two"].map((name, i) => planPart(i + 1, name)) });
-    const plan = toPlan(spec, s.base, [false, false], []);
+    const spec = specResult.parse({ ...SPEC, parts: NAMES.slice(0, count).map((name, i) => planPart(i + 1, name)) });
+    const plan = toPlan(
+      spec,
+      s.base,
+      NAMES.slice(0, count).map(() => false),
+      [],
+    );
     const docs = { ...renderDocs(s.t().key, TITLE, "large", plan), version: 1, parsed: plan, approved: true };
     s.db
       .query("UPDATE task SET size = 'large', docs_json = $docs, settings_json = $settings WHERE id = $id")
@@ -776,7 +782,7 @@ describe("a large task with several repositories (large-repos.md)", () => {
             }) as { id: number }
         ).id,
       );
-    const [p1, p2] = ids as [number, number];
+    const [p1, p2, p3] = ids as [number, number, number];
     const v = () => ({ version: s.t().version });
     const dto = () => taskDto(s.db, s.t());
     const at = (id: number) => dto().parts.find((p) => p.id === id) as TaskDto["parts"][number];
@@ -811,7 +817,79 @@ describe("a large task with several repositories (large-repos.md)", () => {
       await s.loop.idle(s.task);
     };
     const runs = (mode: string) => s.runCalls().filter((c) => s.modeOf(c) === mode).length;
-    return { ...s, p1, p2, v, dto, at, prs, open, build, oldStop, resume, runs };
+    // The routes and the sync engine of the app, as after its start. cycle: one sync cycle.
+    const start = () => {
+      s.fake.routes[key("GET", "/rest/api/1.0/dashboard/pull-requests")] = {
+        status: 200,
+        body: { size: 0, limit: 100, start: 0, isLastPage: true, values: [] },
+      };
+      const sync = createSyncEngine({ settings: s.settings, live: s.live });
+      const web = createApp({ port: PORT, token: SESSION, live: s.live, settings: s.settings, review: s.jobs, sync });
+      cleanup.unshift(() => sync.stop());
+      const post = async (path: string, input = {}) => {
+        const body = JSON.stringify({ ...v(), ...input });
+        const r = await web.request(`${ORIGIN}/api/tasks/${s.task}${path}`, { method: "POST", headers: HEADERS, body });
+        return [r.status, ((await r.json()) as Partial<ApiError>).error] as const;
+      };
+      return { cycle: () => sync.syncNow(), post };
+    };
+    const git1 = async (repo: "app" | "lib", ...args: string[]) =>
+      (await git(["--git-dir", s.m[repo].remote, ...args], { env: s.m[repo].env })).trim();
+    // The PR of a part on the fake Bitbucket.
+    const prAt = (repo: "app" | "lib", id: number) => {
+      const row = dto().prs.find((r) => r.part === id && r.repo === repo);
+      const pr = s.m.forges[repo]?.prs.get(row?.remotePr as number);
+      if (!row || !pr) throw new Error(`Part ${id} has no PR in ${repo}.`);
+      return { row, pr };
+    };
+    const merge = async (repo: "app" | "lib", id: number, squash: boolean) => {
+      const { pr } = prAt(repo, id);
+      const source = pr.fromRef.id.replace("refs/heads/", "");
+      pr.fromRef.latestCommit = await git1(repo, "rev-parse", source);
+      const m = await forgeMerge(s.m[repo], { target: pr.toRef.id.replace("refs/heads/", ""), source, squash });
+      s.m.forges[repo]?.merge(pr.id, { activity: m.commit, parents: m.parents });
+      return m.commit;
+    };
+    const approve = (id: number) => {
+      const { pr } = prAt("app", id);
+      const user = pr.author.user;
+      pr.reviewers = [{ user: { ...user, name: "ann", slug: "ann" }, role: "REVIEWER", approved: true, status: "APPROVED" }];
+      pr.updatedDate++;
+    };
+    const point = async (id: number) => {
+      const lib = prAt("lib", id).row.id as number;
+      expect((await opener.pointer(s.db, s.task, lib, v())).status).toBe(202);
+      await opener.idle(s.task);
+    };
+    const built = (id: number) =>
+      until(async () => {
+        if (s.blocked()) throw new Error(s.blocked()?.text);
+        return at(id).state === "self_reviewed";
+      });
+    // The kinds of the waits that make the task "Needs you" in the inbox.
+    const needs = () => rowDto(s.db, s.t(), null).progress.waits.map((w) => w.kind);
+    const more = { start, git1, prAt, merge, approve, point, built, needs, opener };
+    return { ...s, ...more, p1, p2, p3, v, dto, at, prs, open, build, oldStop, resume, runs };
+  }
+
+  // The waits of part 2 for the library change of part 1 (large-repos.md section 7.4).
+  const WAIT = {
+    open: "Waits for the PROJ/lib change of TU-1 (1 of 2) to merge.",
+    declined: "Waits: the PROJ/lib PR of TU-1 (1 of 2) is declined. Reopen it.",
+    pointer: "Waits until TU-1 (1 of 2) points at the merged commit of PROJ/lib.",
+    review: "Waits for a review of TU-1 (1 of 2).",
+  };
+  // Part 1 changes app and lib, and its PRs are open. two: the files of part 2.
+  async function libBelow(two = [app("two")]) {
+    const s = await several({
+      "implement:build": [
+        { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+        { writes: two, ticks: ALL },
+      ],
+    });
+    await s.build();
+    await s.open(s.p1);
+    return s;
   }
 
   test(
@@ -842,7 +920,7 @@ describe("a large task with several repositories (large-repos.md)", () => {
   );
 
   test(
-    "AC-LG2, AC-LG6: part 1 commits a submodule change that the plan did not name; part 2 asks to wait for the merge, and the click works",
+    "AC-LG2, AC-LG13: part 1 commits a submodule change that the plan did not name; part 2 waits for its merge, and Start now answers 409",
     async () => {
       const s = await several({ "implement:build": [{ writes: [app("feature"), app("one"), lib(2)], ticks: ALL }] });
       await s.build();
@@ -858,18 +936,290 @@ describe("a large task with several repositories (large-repos.md)", () => {
       // The main branch of part 1 points at the pushed commit of the library.
       expect(await remote(s.m.app, ["rev-parse", `${branch}:lib`])).toBe(await remote(s.m.lib, ["rev-parse", branch]));
 
+      const before = s.t().version;
+      expect(s.loop.startNow(s.db, s.task, s.p2, s.v())).toMatchObject({ status: 409, error: WAIT.open });
+      expect([s.blocked(), s.t().version, s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, before, "planned", WAIT.open]);
+    },
+    SLOW,
+  );
+
+  for (const squash of [false, true])
+    test(
+      `AC-LG8, AC-LG9, AC-LG12, AC-LG16: part 2 waits for the ${squash ? "squash " : ""}merge and for the pointer, starts once by itself, and each of its diffs holds only its own change`,
+      async () => {
+        const s = await libBelow([app("two"), { path: "repo/lib/two.c", text: "int two;\n" }]);
+        const web = s.start();
+        s.approve(s.p1);
+        await web.cycle();
+        expect([s.at(s.p1).state, s.at(s.p2).wait, s.needs()]).toEqual(["approved", WAIT.open, []]);
+
+        // Only the library PR merged, so no part changed.
+        const merged = await s.merge("lib", s.p1, squash);
+        await web.cycle();
+        expect([s.at(s.p2).wait, s.needs()]).toEqual([WAIT.pointer, ["pointer"]]);
+        expect(await web.post(`/parts/${s.p2}/start`, { override: true })).toEqual([409, WAIT.pointer]);
+
+        await s.point(s.p1);
+        const [branch1, branch2] = [s.at(s.p1).branch, s.at(s.p2).branch];
+        const head1 = s.at(s.p1).head as string;
+        expect(s.at(s.p2).state).toBe("planned");
+        await Promise.all([web.cycle(), web.cycle()]);
+        await s.built(s.p2);
+        await web.cycle();
+        expect([s.runs("build"), s.at(s.p2).baseBranch]).toEqual([2, branch1]);
+        await s.open(s.p2);
+        // Part 2 started on the commit of part 1 that points at the merged library commit.
+        expect(await s.git1("app", "merge-base", branch1, branch2)).toBe(head1);
+        expect(await s.git1("app", "rev-parse", `${head1}:lib`)).toBe(merged);
+        expect((await s.git1("lib", "log", "--format=%P", `main..${branch2}`)).split("\n")).toEqual([merged]);
+        expect(await s.git1("lib", "diff", "--name-only", `main...${branch2}`)).toBe("two.c");
+        expect(s.prAt("lib", s.p2).pr.toRef.id).toBe("refs/heads/main");
+
+        // The main PR of part 1 merges, and part 2 updates and moves to the target.
+        await s.merge("app", s.p1, squash);
+        await web.cycle();
+        await until(async () => s.at(s.p2).lower !== null);
+        expect(s.at(s.p1).state).toBe("merged");
+        expect((await s.loop.update(s.db, s.task, s.p2, s.v())).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(s.blocked()).toBeNull();
+        expect((await s.opener.move(s.db, s.task, s.p2, { ...s.v(), push: true })).status).toBe(202);
+        await s.opener.idle(s.task);
+        expect(s.prAt("app", s.p2).pr.toRef.id).toBe("refs/heads/main");
+        expect((await s.git1("app", "diff", "--name-only", `main...${branch2}`)).split("\n")).toEqual(["lib", "src/two.ts"]);
+        expect(await s.git1("lib", "diff", "--name-only", `main...${branch2}`)).toBe("two.c");
+        expect(await s.git1("app", "rev-parse", `${branch2}:lib`)).toBe(await s.git1("lib", "rev-parse", branch2));
+      },
+      SLOW,
+    );
+
+  for (const squash of [false, true])
+    test(
+      `AC-LG10, AC-LG14: the main PR of part 1 merges first; part 2 waits for the ${squash ? "squash " : ""}merge of the library, also when it comes while the app is off`,
+      async () => {
+        const s = await libBelow([app("two"), { path: "repo/lib/two.c", text: "int two;\n" }]);
+        let web = s.start();
+        await s.merge("app", s.p1, squash);
+        await web.cycle();
+        recoverTasks(s.db);
+        expect([s.at(s.p1).state, s.blocked(), s.at(s.p2).wait]).toEqual(["merged", null, WAIT.open]);
+        // The app is off during the merge.
+        await s.merge("lib", s.p1, squash);
+        recoverTasks(s.db);
+        web = s.start();
+        expect(s.at(s.p2).wait).toBe(WAIT.open);
+        await web.cycle();
+        await s.built(s.p2);
+        expect([s.runs("build"), s.at(s.p2).baseBranch]).toEqual([2, "main"]);
+        await s.open(s.p2);
+        const branch = s.at(s.p2).branch;
+        expect((await s.git1("app", "diff", "--name-only", `main...${branch}`)).split("\n")).toEqual(["lib", "src/two.ts"]);
+        // The target points at the task branch commit of part 1, which holds the change of the library.
+        const [gitlink, head] = [await s.git1("app", "rev-parse", "main:lib"), await s.git1("lib", "rev-parse", branch)];
+        expect(await s.git1("lib", "rev-parse", `${head}~1`)).toBe(gitlink);
+        expect(await s.git1("lib", "diff", "--name-only", "main", await s.git1("lib", "merge-tree", "--write-tree", "main", head))).toBe(
+          "two.c",
+        );
+      },
+      SLOW,
+    );
+
+  test(
+    "AC-LG11, AC-LG15: a library change that part 1 gets later holds part 3 and stops the update of part 2; both go on after its merge",
+    async () => {
+      const s = await several(
+        {
+          "implement:build": [
+            { writes: [app("feature"), app("one")], ticks: ALL },
+            { writes: [app("two"), { path: "repo/lib/two.c", text: "int two;\n" }], ticks: ALL },
+            { writes: [app("three")], ticks: ALL },
+          ],
+          "implement:instruct": [{ writes: [lib(3)] }],
+        },
+        3,
+      );
+      await s.build();
+      await s.open(s.p1);
       expect(s.loop.startNow(s.db, s.task, s.p2, s.v()).status).toBe(202);
       await s.loop.idle(s.task);
-      const [one, two] = [1, 2].map((n) => `${s.t().key} (${n} of 2)`);
-      expect(s.blocked()).toEqual({
-        kind: "error",
-        step: null,
-        part: s.p2,
-        text: `Needs you: ${two} builds on ${one}, which also changes PROJ/lib. Let ${two} wait for the merge of ${one}.`,
-      });
-      expect(s.loop.waitMerge(s.db, s.task, s.p2, s.v()).status).toBe(200);
+      expect([s.at(s.p2).state, s.at(s.p2).start]).toEqual(["self_reviewed", "stack"]);
+      expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text: "Change lib." }).status).toBe(202);
       await s.loop.idle(s.task);
-      expect([s.blocked(), s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, "planned", `Waits for ${one} to merge.`]);
+      await s.open(s.p1);
+      expect((await s.opener.pushNow(s.db, s.task, s.p1, s.v())).status).toBe(202);
+      await s.opener.idle(s.task);
+      expect(s.at(s.p3).wait).toBe("Waits for the PROJ/lib change of TU-1 (1 of 3) to merge.");
+
+      const heads = () => s.dto().prs.map((r) => [r.repo, r.part, r.head]);
+      const before = heads();
+      const point = 'In TU-1 (1 of 3), click "Point PROJ/app at the merged commit". Then update again.';
+      const update = async (hint?: string) => {
+        expect((await s.loop.update(s.db, s.task, s.p2, s.v())).status).toBe(202);
+        await s.loop.idle(s.task);
+        if (!hint) return expect(s.blocked()).toBeNull();
+        expect(s.blocked()?.text).toContain(`does not contain. Click "Stop" in More, then "Continue". ${hint}`);
+        expect(heads()).toEqual(before);
+        // Each step that the text names.
+        expect(s.loop.stop(s.db, s.task, s.v()).status).toBe(200);
+        await s.resume();
+        expect(s.blocked()).toBeNull();
+      };
+      await update(`Merge the PROJ/lib PR of TU-1 (1 of 3). ${point}`);
+      const web = s.start();
+      const merged = await s.merge("lib", s.p1, true);
+      await web.cycle();
+      await update(point);
+      await s.point(s.p1);
+      await update();
+      const head = (repo: string) => s.dto().prs.find((r) => r.part === s.p2 && r.repo === repo)?.head as string;
+      const { wt } = await s.tree("lib");
+      if (!wt) throw new Error("lib has no worktree.");
+      expect((await git([`--git-dir=${wt.admin}`, "diff", "--name-only", merged, head("lib")], { env: wt.env })).trim()).toBe("two.c");
+      // The library change of part 2 has no PR yet.
+      expect(s.at(s.p3).wait).toBe("Waits for the PROJ/lib change of TU-1 (2 of 3) to merge.");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG14: the stored reason of the old button goes at the app start, and part 2 starts by itself; one Continue ends it too",
+    async () => {
+      const s = await libBelow();
+      const old = (cause?: string) =>
+        s.db.query("UPDATE task SET blocked_json = $b, version = version + 1 WHERE id = $id").run({
+          id: s.task,
+          b: JSON.stringify({
+            kind: "error",
+            ...(cause && { cause }),
+            step: null,
+            part: s.p2,
+            text: "Needs you: TU-1 (2 of 2) builds on TU-1 (1 of 2), which also changes PROJ/lib. Let TU-1 (2 of 2) wait for the merge of TU-1 (1 of 2).",
+          }),
+        });
+      old();
+      expect(s.loop.resume(s.db, s.task, s.v()).status).toBeLessThan(300);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, "planned", WAIT.open]);
+
+      for (const cause of [undefined, "lower_repo"]) {
+        old(cause);
+        recoverTasks(s.db);
+        await s.start().cycle();
+        expect([s.blocked(), s.at(s.p2).wait]).toEqual([null, WAIT.open]);
+      }
+      await s.merge("lib", s.p1, false);
+      const web = s.start();
+      await web.cycle();
+      recoverTasks(s.db);
+      expect([s.blocked(), s.at(s.p2).wait]).toEqual([null, WAIT.pointer]);
+      await s.point(s.p1);
+      old();
+      recoverTasks(s.db);
+      const last = s.start();
+      await last.cycle();
+      expect([s.blocked(), s.at(s.p2).wait]).toEqual([null, WAIT.review]);
+      // "Start now" beside the sync starts the part once.
+      s.approve(s.p1);
+      const [started] = await Promise.all([last.post(`/parts/${s.p2}/start`, { override: true }), last.cycle(), last.cycle()]);
+      expect([202, 409]).toContain(started[0]);
+      await s.built(s.p2);
+      await last.cycle();
+      expect(s.runs("build")).toBe(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG14: a part that waits for the merge of part 1 after the old click waits for its library change too, then starts from the target",
+    async () => {
+      const s = await libBelow();
+      s.db.query("UPDATE task_part SET start_mode = 'merge' WHERE id = $id").run({ id: s.p2 });
+      const web = s.start();
+      await web.cycle();
+      expect(s.at(s.p2).wait).toBe("Waits for TU-1 (1 of 2) to merge.");
+      // The sync asks only a building task without a reason.
+      const asks = (set: string) => {
+        s.db.query("SAVEPOINT asks").run();
+        s.db.query(`UPDATE task SET ${set}`).run();
+        const ids = repoWaits(s.db);
+        s.db.query("ROLLBACK TO asks").run();
+        s.db.query("RELEASE asks").run();
+        return ids;
+      };
+      expect(repoWaits(s.db)).toEqual([s.task]);
+      for (const set of [
+        `blocked_json = '{"kind":"error","step":null,"text":"x"}'`,
+        "state = 'stopped'",
+        "state = 'done'",
+        "state = 'ready'",
+      ])
+        expect([set, asks(set)]).toEqual([set, []]);
+      await s.merge("app", s.p1, false);
+      await web.cycle();
+      expect(s.at(s.p2).wait).toBe(WAIT.open);
+      await s.merge("lib", s.p1, false);
+      await web.cycle();
+      await s.built(s.p2);
+      expect(s.at(s.p2).baseBranch).toBe("main");
+    },
+    SLOW,
+  );
+
+  test(
+    "table 7.3: a declined library PR holds part 2 until it opens again; after the merge of part 1 it holds nothing",
+    async () => {
+      const s = await libBelow();
+      const { pr } = s.prAt("lib", s.p1);
+      let web = s.start();
+      // The sync reads a declined PR again only after some minutes, or after a start of the app.
+      const set = async (state: string) => {
+        pr.state = state;
+        pr.updatedDate++;
+        web = s.start();
+        await web.cycle();
+      };
+      await set("DECLINED");
+      expect(s.at(s.p2).wait).toBe(WAIT.declined);
+      expect(await web.post(`/parts/${s.p2}/start`, { override: true })).toEqual([409, WAIT.declined]);
+      await set("OPEN");
+      expect(s.at(s.p2).wait).toBe(WAIT.open);
+      await set("DECLINED");
+      await s.merge("app", s.p1, false);
+      await web.cycle();
+      await s.built(s.p2);
+      expect(s.at(s.p2).baseBranch).toBe("main");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG9: the update of part 1 takes the merged pointer from the target; part 2 waits for its push",
+    async () => {
+      const s = await libBelow();
+      const web = s.start();
+      const merged = await s.merge("lib", s.p1, false);
+      await web.cycle();
+      await remoteCommit(s.m.app, "main", { lib: { gitlink: merged } });
+      expect((await s.loop.update(s.db, s.task, s.p1, s.v())).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      s.approve(s.p1);
+      await web.cycle();
+      await until(async () => s.at(s.p2).wait !== null || s.at(s.p2).state !== "planned");
+      // The pushed branch of part 1 still points at the old library commit.
+      expect([s.at(s.p2).state, s.at(s.p2).wait]).toEqual([
+        "planned",
+        "Waits: TU-1 (1 of 2) builds on another commit of lib than this part needs. Merge the PR of TU-1 (1 of 2).",
+      ]);
+      expect((await s.opener.pushNow(s.db, s.task, s.p1, s.v())).status).toBe(202);
+      await s.opener.idle(s.task);
+      await web.cycle();
+      await s.built(s.p2);
+      const wt = s.at(s.p2);
+      expect(await s.git1("app", "rev-parse", `${s.at(s.p1).branch}:lib`)).toBe(merged);
+      expect([s.runs("build"), wt.baseBranch]).toEqual([2, s.at(s.p1).branch]);
+      await s.open(s.p2);
+      expect(await s.git1("app", "rev-parse", `${wt.branch}:lib`)).toBe(merged);
     },
     SLOW,
   );

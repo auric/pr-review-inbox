@@ -208,16 +208,16 @@ describe("foundList and decideAll (find-commands.md sections 2.4a and 2.5)", () 
 describe("T3: the prompts and the schemas", () => {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
-  // The values of specRules at main 90c112a1, before commandRules moved out of it.
+  // The values of specRules at main 90c112a1, before commandRules moved out of it, plus the line of large-repos.md section 12, question 4.
   test("AC-FC6: the spec rules are byte-equal on each platform", () => {
     expect(sha(specRules(400, "win32", ["- tool line"]).join("\n"))).toBe(
-      "16fb73a1b326ee5cbdb98d46ced7b16f6e49b349ee3eaf3b59dbf566d3d4024e",
+      "bcc45a9107e784cd5c2b46de89ec04b3960092cbee946a54b66a9f4fb8a1d578",
     );
     expect(sha(specRules(400, "linux", ["- tool line"]).join("\n"))).toBe(
-      "117f5d97a37b9a35bcd2d6e7eeea84bc1d13e94d65f8cd1f0c0b5a6b668b1bca",
+      "043bc1982cd9a7af7de0a214bd80d7b15fbfbf6b28a350a17b43dbb45f8162ce",
     );
     expect(sha(specRules(400, "darwin", ["- tool line"]).join("\n"))).toBe(
-      "3e95b5cf7cdcd9fe149d16a13dea6a4cd9fe77ab3468011935fb96480bd7b90c",
+      "ee41caaf589c16e882926bc91480bfb794cf3e47fd15d754dc4e256e6c4eca05",
     );
   });
 

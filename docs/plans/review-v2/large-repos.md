@@ -1,6 +1,6 @@
 # Large tasks that change several repositories
 
-Status: design of 2026-12-29, approved by the user on 2026-12-29 with the recommended answers of section 12. LG-1 and LG-2 are in work. LG-3 is on hold. Code read at 0f5d0d5f. "Unverified" marks each fact that I did not check in code.
+Status: design of 2026-12-29, approved by the user on 2026-12-29 with the recommended answers of section 12. LG-1 and LG-2 are built. LG-3 is on hold. spec.md section 6.40 holds the behavior, and it wins for T4 and for the stored old reason. Code read at 0f5d0d5f. "Unverified" marks each fact that I did not check in code.
 
 ## 1. Decision
 

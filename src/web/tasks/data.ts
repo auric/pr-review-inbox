@@ -414,7 +414,7 @@ export type TaskAction =
   | { kind: "base-check" }
   // spec.md section 6.20.12: "Ask the runner again" of the plan screen, the part routes, and "Read the tracker again".
   | { kind: "plan-again"; text: string; add?: true }
-  | { kind: "push" | "wait-merge"; part: number }
+  | { kind: "push"; part: number }
   // spec-pr-path.md SP-6: move confirms the move of the PR of code part 1 from the spec branch.
   | { kind: "drop"; part: number; move?: true }
   | { kind: "move"; part: number; push?: true }
@@ -579,8 +579,6 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks["plan-again"].$post({ param, json: { version, text: a.text, ...(a.add && { add: true as const }) } }));
     case "push":
       return read(await tasks.parts[":part"].push.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
-    case "wait-merge":
-      return read(await tasks.parts[":part"]["wait-merge"].$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "drop":
       return read(
         await tasks.parts[":part"].drop.$post({

@@ -1026,11 +1026,15 @@ const Q = {
   // spec.md section 6.20.6, Start of a part: its branch, its base branch and commit, and the lease of Continue.
   partStart: `UPDATE task_part SET branch = $branch, base_branch = $base, base_commit = $commit, pushed = $pushed, updated_at = $now
     WHERE id = $id AND state = 'planned'`,
-  // The first other repository that a part changed (spec.md section 6.16.9, task_pr).
-  otherRepo: `SELECT r.project, r.repo FROM task_pr p JOIN task_repo r ON r.id = p.task_repo WHERE p.part = $part AND r.project IS NOT NULL
-    ORDER BY p.id LIMIT 1`,
+  // large-repos.md table 7.3: the reason of the button "Wait for the merge" that the app has no more. It has no cause, and no other reason
+  // names a planned part without a cause and a step.
+  oldWait: `SELECT t.id FROM task t JOIN task_part p ON p.task = t.id AND p.id = json_extract(t.blocked_json, '$.part')
+    WHERE t.state = 'implementing' AND p.state = 'planned' AND json_extract(t.blocked_json, '$.kind') = 'error'
+    AND json_extract(t.blocked_json, '$.step') IS NULL AND COALESCE(json_extract(t.blocked_json, '$.cause'), 'lower_repo') = 'lower_repo'`,
+  // The row of another repository in the part below (table 7.3, "Update from").
+  belowRow: `SELECT x.state, x.pointer_state FROM task_part p JOIN task_pr x ON x.part = p.id AND x.task_repo = $repo
+    WHERE p.id = $part AND p.branch = $branch`,
   pinWait: "UPDATE task_part SET pin_wait = $wait WHERE id = $id",
-  waitMerge: "UPDATE task_part SET start_mode = 'merge', updated_at = $now WHERE id = $id AND state = 'planned'",
   found: "SELECT found_json FROM task_subtask WHERE task = $task AND key = $key",
   // pushed: the lease of the first push, the fetched remote head for Continue (spec.md section 6.16.4).
   insertPart: `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pushed, state, created_at, updated_at)
@@ -3828,15 +3832,6 @@ export function createLoop(opts: LoopOptions) {
     const lower = pick.on === null ? null : (all.find((p) => p.id === pick.on) ?? null);
     const names = partNames(t.key, all);
     const name = (p: PartRow) => names.get(p.id)?.text ?? t.key;
-    if (lower) {
-      // design.md Q67: a part on top of a part that also changed another repository waits for its merge.
-      const other = db.query(Q.otherRepo).get({ part: lower.id }) as { project: string; repo: string } | null;
-      if (other) {
-        const text = `Needs you: ${name(part)} builds on ${name(lower)}, which also changes ${other.project}/${other.repo}. Let ${name(part)} wait for the merge of ${name(lower)}.`;
-        reason(db, id, { kind: "error", step: null, part: part.id, text });
-        return null;
-      }
-    }
     const baseBranch = lower ? lower.branch : t.target_branch;
     // The start commit in a repository, or null after a reason of the task. The pre-flight names a lost access and a base branch that is
     // gone, with their ways out. It does not read the branch of the lower part.
@@ -5424,6 +5419,18 @@ export function createLoop(opts: LoopOptions) {
           ? point
           : `In ${sub}, merge that commit with commit ${commit.slice(0, 12)}, and point ${path} in ${base} of ${parent} at the merge. ${again}`;
       const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
+      // The part below and this part both changed the submodule. The update takes the change of the part below when its PR merged and its
+      // branch points at the merged commit.
+      const belowText = (r: UpdateRepo, kid: RepoTree) => {
+        const row = theirs ? null : db.query(Q.belowRow).get({ part: part.after_part, repo: kid.row.id, branch: r.base });
+        if (!row || r.row.role !== "main") return "";
+        const { state, pointer_state } = row as { state: string; pointer_state: string | null };
+        if (pointer_state === "merged_commit") return "";
+        const name = partNames(t.key, parts(db, id)).get(part.after_part as number)?.text ?? t.key;
+        const verb = state === "declined" ? "Reopen and merge" : "Merge";
+        const merge = state === "merged" ? "" : ` ${verb} the ${repoName(kid.row)} PR of ${name}.`;
+        return `Click ${clear}.${merge} In ${name}, click "Point ${t.project}/${t.repo} at the merged commit". ${again}`;
+      };
       const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
       if (!theirs) label = baseLabel(repos.map((r) => r.base));
@@ -5619,7 +5626,7 @@ export function createLoop(opts: LoopOptions) {
                   cache: kid.wt.cache,
                   head,
                   merged: isMerged,
-                  next: isMerged ? joinText(repoName(kid.row), head, g, parent.base, parent.name, pinned) : "",
+                  next: isMerged ? joinText(repoName(kid.row), head, g, parent.base, parent.name, pinned) : belowText(r, kid),
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
               }
@@ -6416,26 +6423,6 @@ export function createLoop(opts: LoopOptions) {
       kick(db, id);
     },
 
-    // "Wait for the merge" (spec.md section 6.20.6, design.md Q67): the part that waits before its build, because its lower part also
-    // changed another repository, starts after that merge. The reason goes, and the build goes on with the other parts.
-    waitMerge(db: Database, id: number, partId: number, input: { version: number }): TaskResult {
-      const t = load(db, id, input.version);
-      if ("status" in t) return t;
-      const b = blockedOf(t);
-      if (t.state !== "implementing" || b?.kind !== "error" || b.part !== partId)
-        return conflict(db, id, "This part does not wait for you.");
-      if (drivers.has(id)) return conflict(db, id, BUSY);
-      const error = db.transaction((): string | null => {
-        if (db.query(Q.waitMerge).run({ id: partId, now: now() }).changes !== 1) return "This part started already.";
-        setBlocked(db, { task: id, version: t.version }, null, now());
-        return null;
-      })();
-      if (error) return conflict(db, id, error);
-      if (free(db, id)) kick(db, id);
-      changed(id);
-      return { status: 200, task: dto(db, id) };
-    },
-
     // POST /api/tasks/:id/parts/:part/start (spec.md section 6.20.6, design.md B11): "Start <key> now" of a part that waits for a review
     // of its lower part. The part starts when the build slot is free. 409 when it waits for another reason, for example the limit.
     startNow(db: Database, id: number, partId: number, input: { version: number }): TaskResult {
@@ -6446,6 +6433,10 @@ export function createLoop(opts: LoopOptions) {
       const all = parts(db, id);
       const part = all.find((p) => p.id === partId);
       if (!part) return { status: 404, error: "Part not found." };
+      const cur = scheduleOf(db, t, all);
+      const kind = cur?.kinds.get(partId);
+      // The click ends no wait for another repository.
+      if (kind && kind !== "review") return conflict(db, id, cur?.waits.get(partId) as string);
       const lower = all.find((p) => p.id === part.after_part);
       if (part.state !== "planned" || part.start_mode !== "stack" || !lower || !HAS_PR.has(lower.state) || lower.state === "approved")
         return conflict(db, id, "This part does not wait for a review.");
@@ -7689,6 +7680,8 @@ export function createLoop(opts: LoopOptions) {
           }
         });
       for (const { id } of db.query(Q.armed).all() as { id: number }[]) rearm(db, id);
+      // The next sync cycle starts the part when nothing holds it.
+      for (const { id } of db.query(Q.oldWait).all() as { id: number }[]) reason(db, id, null);
     },
 
     // spec.md section 6.35: Reopen gives back the reason of the task. An armed usage reason gets its timer again.

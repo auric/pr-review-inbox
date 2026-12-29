@@ -646,7 +646,7 @@ Q59 answer: a merge replaces the force push, also for WP-B8. After a squash merg
 64. Q64 Default mode: sub-task mode when the parent has a sub-task that is not done, on the form and on the chip. Yes.
 65. Q65 No spec PR in sub-task mode. Each sub-task PR carries specs/<KEY>/plan.md, as a small task does. Yes.
 66. Q66 A part that builds on another starts after the lower PR passes the part gate, or after "Start now" with one confirm (B11). Yes.
-67. Q67 A part that builds on a part that changed another repository waits for its merge in v1. Yes.
+67. Q67 A part that builds on a part that changed another repository waits for its merge in v1. Yes. Since 2026-12-29 it waits by itself, and only for the PR of that repository and the pointer (large-repos.md).
 68. Q68 Tracked PRs (built outside the app): track only, no push, no Tell Claude, no update. "Continue on" a found branch without a PR when its name passes the push name rule. Yes.
 69. Q69 Jira status: every 5 minutes during the sync, on the view open at most once per minute, and after a PR open. Yes.
 70. Q70 Done sub-tasks: no part and no full read. A dependency on one counts as met. Yes. Changed on 2026-12-26 (user): Done does not count for a part that the app started. The part above it waits for its merge or its drop (spec.md AC-PRG159).

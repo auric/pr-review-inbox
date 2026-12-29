@@ -193,7 +193,6 @@ export type ActionKind =
   // spec.md section 6.20: the actions of a task with sub-tasks. Each one acts on the focused part.
   | "ask-again"
   | "start-now"
-  | "wait-merge"
   | "drop"
   | "push"
   | "move"
@@ -3131,7 +3130,8 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       if (lower?.away) return { text, actor: awayRow(t, lower, lower.away, o).actor, action: null };
       const lowerWho = lower?.waiting.length ? listText(lower.waiting) : "Reviewers";
       if (lower && p.start === "merge" && !FINAL.has(lower.state)) return { text, actor: lowerWho, action: null };
-      if (lower && p.start === ON_TOP && WITH_PR.has(lower.state) && !lower.gate?.pass)
+      if (p.waitKind === "declined" || p.waitKind === "pointer") return { text, actor: "You", action: null };
+      if (lower && p.waitKind === "review" && !lower.gate?.pass)
         return { text, actor: lowerWho, action: { kind: "start-now", label: lower.kind === "spec" ? START_WITHOUT : "Start now" } };
       if (codeParts(t).some((x) => x.state === "implementing")) return { text, actor: R, action: null };
       return { text, actor: p.wait ? "Reviewers" : R, action: null };
@@ -3498,16 +3498,6 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       needsYou: true,
     };
   if (b && (bp === p.id || bp === null)) {
-    // design.md Q67: a part on a part that changes another repository waits before its build.
-    if (p.state === "planned" && b.kind === "error" && b.step === null)
-      return {
-        ...base,
-        status: b.text,
-        primary: { kind: "wait-merge", label: "Wait for the merge" },
-        more: [STOP],
-        screen: "build",
-        needsYou: true,
-      };
     return withExtra(taskView(narrow, own));
   }
   // A message that waits behind the reason of another part does not run, so this part waits too (spec.md section 6.25.6).

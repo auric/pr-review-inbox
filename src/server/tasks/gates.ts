@@ -50,6 +50,10 @@ const SQL = {
   unlink: "UPDATE task_part SET pr = NULL, remote_pr = NULL WHERE id = $id",
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   states: "SELECT state FROM task_part WHERE task = $id",
+  // The building tasks with a part that can wait for another repository of a part below (large-repos.md table 7.3).
+  repoWaits: `SELECT id FROM task t WHERE state = 'implementing' AND blocked_json IS NULL
+    AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id AND p.state = 'planned')
+    AND EXISTS (SELECT 1 FROM task_pr x JOIN task_part p ON p.id = x.part WHERE p.task = t.id) ORDER BY id`,
   ended: `SELECT id, version FROM task t WHERE state = 'ready' AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id)
     AND NOT EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id AND p.state NOT IN ('merged', 'abandoned'))`,
 };
@@ -250,6 +254,9 @@ export function startable(db: Database, id: number): boolean {
   if (t?.state !== "implementing" || t.blocked_json !== null) return false;
   return (scheduleOf(db, t, db.query(SQL.parts).all({ id }) as PartRow[])?.starts.length ?? 0) > 0;
 }
+
+// large-repos.md section 10: the merge of a library PR changes no part, and the app can end between that merge and the start.
+export const repoWaits = (db: Database): number[] => (db.query(SQL.repoWaits).all() as { id: number }[]).map((t) => t.id);
 
 // spec.md section 6.20.10: a part whose lower part merged, while no base check told how it merged yet.
 export function lowerUnread(db: Database, id: number): boolean {

@@ -4,6 +4,7 @@
 // docs/plans/review-v2/spec.md section 6.20.6 (WP-ST3, AC-B78): the truth table of the pure scheduler nextPart. No I/O.
 import { describe, expect, test } from "bun:test";
 import { nextPart, type SchedulePart } from "../../src/server/tasks/schedule";
+import { repoHold } from "../../src/shared/task-status";
 
 console.log(`schedule.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/schedule", import.meta.dir)}`);
 
@@ -158,6 +159,101 @@ describe("nextPart (spec.md section 6.20.6, AC-B78)", () => {
     const parts = [p(1, { state: "pr_open" }), p(2, { start: "merge", after: 1 }), p(3)];
     expect(waits(parts, 1)).toEqual({ 2: "Waits for ABC-11 to merge.", 3: "Waits: 1 PR of this task is open, your limit." });
     expect(start(parts, 2)).toEqual({ id: 3, on: null });
+  });
+});
+
+// large-repos.md table 7.3. The scheduler has no other rule for a sub-task: its part keeps after when the lower part is dropped, and a part of
+// a large task goes to the part below.
+describe("AC-LG7: another repository of a part below (large-repos.md table 7.3)", () => {
+  const hold = (kind: "open" | "declined" | "pointer") => ({ hold: { kind, repo: "PROJ/lib" } });
+  const T = {
+    open: "Waits for the PROJ/lib change of ABC-11 to merge.",
+    declined: "Waits: the PROJ/lib PR of ABC-11 is declined. Reopen it.",
+    pointer: "Waits until ABC-11 points at the merged commit of PROJ/lib.",
+  };
+  const at = (lower: Partial<SchedulePart>, upper: Partial<SchedulePart> = {}) => {
+    const s = nextPart([p(1, lower), p(2, { start: "stack", after: 1, ...upper })], 5);
+    return s.starts.find((x) => x.id === 2) ?? [s.waits.get(2), s.kinds.get(2) ?? null];
+  };
+
+  test("rows 1 to 3 come first: merged into another part, declined, and the start after the merge", () => {
+    for (const kind of ["open", "declined", "pointer"] as const) {
+      expect(at({ state: "approved", gate: true, away: "Away.", ...hold(kind) })).toEqual(["Waits for ABC-11. Away.", null]);
+      expect(at({ state: "declined", ...hold(kind) })).toEqual(["Waits for ABC-11, which is declined.", null]);
+      expect(at({ state: "approved", gate: true, ...hold(kind) }, { start: "merge" })).toEqual(["Waits for ABC-11 to merge.", null]);
+    }
+  });
+
+  test("rows 4 to 6: the hold comes before the review, the gate, and Start now, for each lower part that lives", () => {
+    for (const kind of ["open", "declined", "pointer"] as const)
+      for (const state of ["self_reviewed", "pr_open", "changes_requested", "approved"] as const)
+        for (const override of [false, true])
+          expect([state, at({ state, gate: state === "approved", ...hold(kind) }, { override })]).toEqual([state, [T[kind], kind]]);
+  });
+
+  test("row 4 holds after the lower part merged, also with the start after the merge; row 7 starts from the base", () => {
+    for (const start of ["stack", "merge"] as const) {
+      expect(at({ state: "merged", ...hold("open") }, { start })).toEqual([T.open, "open"]);
+      expect(at({ state: "merged" }, { start })).toEqual({ id: 2, on: null });
+      expect(at({ state: "abandoned" }, { start })).toEqual({ id: 2, on: null });
+      expect(at({ adopted: true, state: "pr_open", done: true, ...hold("open") }, { start })).toEqual({ id: 2, on: null });
+    }
+  });
+
+  test("rows 8 and 9: no hold gives the start on the lower part, or the wait for a review, which Start now ends", () => {
+    expect(at({ state: "approved", gate: true })).toEqual({ id: 2, on: 1 });
+    expect(at({ state: "pr_open" }, { override: true })).toEqual({ id: 2, on: 1 });
+    expect(at({ state: "pr_open" })).toEqual(["Waits for a review of ABC-11.", "review"]);
+    expect(at({ state: "self_reviewed" })).toEqual(["Waits for a review of ABC-11.", null]);
+  });
+
+  test("the hold goes through the parts below down to a start from the base; an open change is named before the others", () => {
+    const three = (one: Partial<SchedulePart>, two: Partial<SchedulePart>) =>
+      nextPart(
+        [p(1, one), p(2, { start: "stack", after: 1, state: "approved", gate: true, ...two }), p(3, { start: "stack", after: 2 })],
+        5,
+      );
+    expect(three({ state: "pr_open", ...hold("open") }, {}).waits.get(3)).toBe(T.open);
+    expect(three({ state: "merged", ...hold("open") }, hold("pointer")).waits.get(3)).toBe(T.open);
+    expect(three({ state: "pr_open", ...hold("open") }, hold("open")).waits.get(3)).toBe(T.open);
+    expect(three({ state: "pr_open", ...hold("open") }, { start: "base" }).starts).toEqual([{ id: 3, on: 2 }]);
+    expect(three({ state: "abandoned", ...hold("open") }, {}).starts).toEqual([{ id: 3, on: 2 }]);
+  });
+
+  test("the hold of a part comes from its state and its PR rows", () => {
+    type Row = Parameters<typeof repoHold>[1][number];
+    const row = (o: Partial<Row>): Row => ({
+      id: 1,
+      taskRepo: 1,
+      path: "lib",
+      role: "submodule",
+      project: "PROJ",
+      repo: "lib",
+      state: "pr_open",
+      remotePr: 5,
+      pointer: "task_branch",
+      head: "b",
+      pushed: "b",
+      ...o,
+    });
+    const main = row({ id: 2, taskRepo: 2, path: null, role: "main", repo: "app", pointer: null });
+    const kind = (state: SchedulePart["state"], o: Partial<Row>) => repoHold(state, [row(o), main])?.kind ?? null;
+    for (const [name, o, lives, merged] of [
+      ["commits without a PR", { state: "changed", remotePr: null, pushed: null }, "open", "open"],
+      ["an open PR", {}, "open", "open"],
+      ["commits that wait for the push", { head: "c" }, "open", "open"],
+      ["a declined PR", { state: "declined" }, "declined", null],
+      ["a merged submodule", { state: "merged" }, "pointer", null],
+      ["a merged submodule after the pointer move", { state: "merged", pointer: "merged_commit" }, null, null],
+      ["a merged added repository", { state: "merged", role: "added", path: null, pointer: null }, null, null],
+      ["no change", { state: "changed", remotePr: null, same: true }, null, null],
+    ] as [string, Partial<Row>, string | null, string | null][])
+      expect([name, kind("approved", o), kind("merged", o), kind("abandoned", o)]).toEqual([name, lives, merged, null]);
+    expect(repoHold("approved", [main])).toBeNull();
+  });
+
+  test("a part that starts from the base waits for no other part", () => {
+    expect(nextPart([p(1, { state: "pr_open", ...hold("open") }), p(2)], 5).starts).toEqual([{ id: 2, on: null }]);
   });
 });
 

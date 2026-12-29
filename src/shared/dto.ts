@@ -2530,6 +2530,8 @@ export type TaskPartDto = {
   lower: { key: string; how: "merge" | "squash" | "other" } | null;
   gate: { pass: boolean; why: string } | null;
   wait: string | null;
+  // The cause of wait, when it is the review of the lower part or another repository of a part below.
+  waitKind?: StartWait;
   // The points of the own reviews of this part that "Fix all" fixes while the part waits for its PR. They stay while the PR is open.
   // Empty after the next commit of Claude's work, until its own review.
   points: TaskPointDto[];
@@ -2689,6 +2691,9 @@ export type TaskStepDto = {
 };
 
 // The wait of one part (spec.md section 6.12, the part wait table; shared/task-status.ts partWait).
+// large-repos.md table 7.3. review: "Start now" ends the wait. open, declined, pointer: another repository of a part below did not merge, its
+// PR is declined, or that part does not point at the merged commit.
+export type StartWait = "review" | "open" | "declined" | "pointer";
 export type PartWaitKind =
   | "declined"
   | "spec-declined"

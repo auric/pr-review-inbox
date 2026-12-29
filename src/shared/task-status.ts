@@ -2,10 +2,21 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The server needs it for the task notifications (src/server/tasks/notify.ts), so it is shared.
-import type { BuildDto, CommentState, PartWait, PartWaitKind, ReviewItemDto, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
+import type {
+  BuildDto,
+  CommentState,
+  PartWait,
+  PartWaitKind,
+  ReviewItemDto,
+  StartWait,
+  TaskPartDto,
+  TaskPrDto,
+  TaskRowDto,
+  TaskStepDto,
+} from "./dto";
 import { plural } from "./outcome";
 import type { ReplyPayload } from "./review";
-import { BUILT_PARTS } from "./task";
+import { BUILT_PARTS, type PartState } from "./task";
 
 // ps5-plan.md D4: what the open step row of a part does. The DTO has no stored value for it, so it follows from the step kind and item.
 // null: no build work, such as the interview, the plan, a push, or a PR.
@@ -138,6 +149,26 @@ export function otherState(r: Pick<TaskPrDto, "state" | "remotePr" | "head" | "p
 // add-repo.md section 12.2: after the main PR merged, these repositories keep the task open.
 const GOES_ON: ReadonlySet<OtherState> = new Set<OtherState>(["late", "ahead", "open"]);
 export const otherOpen = (rows: readonly PrFacts[]): boolean => rows.some((r) => r.role !== "main" && GOES_ON.has(otherState(r)));
+
+// docs/plans/review-v2/large-repos.md table 7.3, rows 4 to 6: the other repository of a part that holds each part on top of it. open: its change
+// is not in the base branch there. declined, pointer: only while the part lives, because the parent of an ended part takes no commit.
+export type RepoHold = { kind: Exclude<StartWait, "review">; repo: string };
+export function repoHold(state: PartState, rows: readonly (PrFacts & Pick<TaskPrDto, "project" | "repo">)[]): RepoHold | null {
+  if (state === "abandoned") return null;
+  const others = rows.filter((r) => r.role !== "main");
+  const at = (kind: RepoHold["kind"], r: (typeof rows)[number] | null | undefined) => (r ? { kind, repo: `${r.project}/${r.repo}` } : null);
+  const open = at(
+    "open",
+    others.find((r) => GOES_ON.has(otherState(r))),
+  );
+  if (open || state === "merged") return open;
+  return (
+    at(
+      "declined",
+      others.find((r) => r.state === "declined" && !r.same),
+    ) ?? at("pointer", pointerRow(rows))
+  );
+}
 
 // The repositories with commits and no PR, after the first PR of a part opened (add-repo.md, WAR-4). no-main-pr.md rule 7: also the main one.
 export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] =>

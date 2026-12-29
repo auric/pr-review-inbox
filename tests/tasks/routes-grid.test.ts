@@ -91,7 +91,6 @@ const ROUTES: Route[] = [
   { name: "push", method: "POST", pattern: "parts/:part/push", body: {} },
   { name: "move", method: "POST", pattern: "parts/:part/move", body: {} },
   { name: "start", method: "POST", pattern: "parts/:part/start", body: { override: true } },
-  { name: "wait-merge", method: "POST", pattern: "parts/:part/wait-merge", body: {} },
   { name: "drop", method: "POST", pattern: "parts/:part/drop", body: {} },
   { name: "hold", method: "POST", pattern: "parts/:part/hold", body: {} },
   { name: "skip", method: "POST", pattern: "parts/:part/skip", body: {} },
@@ -466,7 +465,7 @@ describe("route grid (part-session.md section 9.7)", () => {
     // ps5-plan.md section 5, PS5-S2 (AC-B382): Hold replaced Pause, the option leave replaced Dismiss, and the option setup replaced
     // the setup route.
     const ids = seed(s, "building");
-    for (const path of ["pause", "dismiss", `parts/${ids.part}/setup`])
+    for (const path of ["pause", "dismiss", `parts/${ids.part}/setup`, `parts/${ids.part}/wait-merge`])
       expect([path, (await send("POST", `/api/tasks/${s.task}/${path}`, { version: s.t().version })).status]).toEqual([path, 404]);
   }, 120_000);
 

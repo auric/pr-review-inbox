@@ -158,8 +158,10 @@ Use a large Jira task for `<MAIN>` of part N whose first part needs a change in 
 
 1. Build it as in steps 1 to 6 of part LS. Expect the approval to pass. When part 1 is ready, expect "Push and open 2 PRs…". Click it, and expect `<SUB>` in the first row.
 2. Check Bitbucket: `<SUB>` has one PR into its base branch, and `<MAIN>` has the PR of part 1.
-3. Click "Start now" on part 2. Expect a sentence that names `<SUB>`, and the button "Wait for the merge". Click it. Expect part 2 to wait for the merge of part 1.
-4. Open "More actions" and click "Close the task".
+3. Open part 2. Expect "Waits for the `<SUB>` change of … to merge.", and no "Start now".
+4. Merge the PR of `<SUB>` in Bitbucket. After the next sync, expect "Waits until … points at the merged commit of `<SUB>`." on part 2.
+5. In part 1, click "Point `<MAIN>` at the merged commit". Approve the PR of part 1 in Bitbucket. Expect part 2 to start by itself after the next sync.
+6. Open "More actions" and click "Close the task".
 
 ## N. Several repositories: a repository and its submodule
 

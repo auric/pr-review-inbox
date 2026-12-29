@@ -453,8 +453,6 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     switch (kind) {
       case "start-now":
         return setConfirm({ ...startNowConfirm(t, p), run: () => send({ kind: "start", part: p.id }) });
-      case "wait-merge":
-        return send({ kind: "wait-merge", part: p.id });
       case "drop": {
         if (p.kind === "spec") {
           // spec-pr-path.md SP-6: each try, also after a failed move, goes through this confirm.
@@ -627,10 +625,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
 
   // row: the row of the build that has the button. Its refusal shows there.
   const run = (kind: ActionKind, target = part, pr?: number, red?: RedBuild, row?: string) => {
-    if (
-      target &&
-      (kind === "tell" || (subs && ["start-now", "wait-merge", "drop", "push", "move", "push-move", "tracker-move"].includes(kind)))
-    )
+    if (target && (kind === "tell" || (subs && ["start-now", "drop", "push", "move", "push-move", "tracker-move"].includes(kind))))
       return partAction(kind, target);
     // The actions that send at once, such as Continue, its options, Hold, and Push (model.ts sendOf).
     // A red check reason has its own "Run the checks again", which sends no part (task-commands.md section 3.5).
@@ -649,7 +644,6 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "tracker-read":
         return source && send({ kind: "tracker-read", source });
       case "start-now":
-      case "wait-merge":
       case "drop":
       case "move":
       case "push-move":

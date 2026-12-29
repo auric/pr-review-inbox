@@ -1310,7 +1310,6 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
         status: 409,
         error: "Only a part that waits for its build or a declined PR can be dropped.",
       });
-      expect(await post(`/parts/${s.pC}/wait-merge`, { version: v() })).toEqual({ status: 409, error: "This part does not wait for you." });
       expect(await post(`/parts/${s.pB}/push`, { version: v() - 1 })).toMatchObject({
         status: 409,
         error: "The task changed on another page. Check it again.",

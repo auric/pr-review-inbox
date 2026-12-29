@@ -115,7 +115,7 @@ import {
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
-import { otherOpen, type PartFacts, partWaits, sortRuns } from "../../shared/task-status";
+import { otherOpen, type PartFacts, partWaits, repoHold, sortRuns } from "../../shared/task-status";
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
@@ -762,6 +762,8 @@ const Q = {
   storeContext: `INSERT INTO task_context (pr, key, source, json, fetched_at) VALUES ($pr, $key, 'jira', $json, $at)
     ON CONFLICT (pr, key) DO UPDATE SET source = excluded.source, json = excluded.json, fetched_at = excluded.fetched_at`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
+  // The parts that changed another repository.
+  multi: "SELECT * FROM task_part p WHERE task = $id AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id)",
   partPr: `SELECT p.reviewers_json, ${DESCRIPTION_COLUMNS} FROM pull_request p WHERE p.id = $id`,
   // jenkins-logs.md section 4: the looks at the red builds of a part, and the newest fix of the finding of one look.
   looks: "SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'question' ORDER BY id DESC",
@@ -2150,9 +2152,12 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
       .map((r) => r.key),
   );
   const names = partNames(t.key, rows);
+  // Only for the parts that changed another repository, because prRows reads many rows.
+  const multi = rows.some((p) => p.state === "planned") ? (db.query(Q.multi).all({ id: t.id }) as PartRow[]) : [];
   const parts = rows.map((p) => {
     const keys = keysOf(p);
     const away = awayOf(db, p.id);
+    const changed = multi.find((x) => x.id === p.id);
     return {
       id: p.id,
       ord: p.ord,
@@ -2167,6 +2172,7 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
       done: keys.length > 0 && keys.every((k) => done.has(k)),
       pins: pinWaitOf(db, t, p),
       away: away && `Its PR merged into ${away.into}, and ${t.target_branch} does not have it yet.`,
+      hold: changed && repoHold(p.state, prRows(db, t, changed)),
     };
   });
   return nextPart(parts, Math.min(settingsOf(t).maxOpen ?? MAX_OPEN_DEFAULT, MAX_OPEN_CAP), buildsAtOnceOf(t));
@@ -2489,6 +2495,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       lower: lower && how ? { key: lower.name, how } : null,
       gate: gateOf(db, t, p, approvals),
       wait: schedule?.waits.get(p.id) ?? null,
+      ...(schedule?.kinds.has(p.id) && { waitKind: schedule.kinds.get(p.id) }),
       points: openPoints(db, p.id).map(({ payload: _, ...x }) => x),
       blocked: parseBlocked(p.blocked_json),
       // The routes set three: instructRun from the loop, comments with the user slug, and grantHold from the PR grant.

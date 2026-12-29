@@ -452,7 +452,7 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
   );
 
   test(
-    "AC-B83: a part on top of a part that changed another repository blocks before its build; Wait for the merge makes it wait",
+    "AC-B83, AC-LG7: a part on top of a part that changed another repository waits by itself until that change merged",
     async () => {
       const s = await setup({ maxOpen: 3 });
       // Part 1 is approved and also changed PROJ/lib. Part 2 is dropped.
@@ -470,29 +470,18 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       ).id;
       s.db
         .query(
-          `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state)
-          VALUES ($part, $repo, $branch, 'main', $base, $base, $base, 'pr_open')`,
+          `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, remote_pr)
+          VALUES ($part, $repo, $branch, 'main', $base, $head, $head, 'pr_open', 7)`,
         )
-        .run({ part: s.p1, repo: lib, branch: s.p1Name, base: s.base });
+        .run({ part: s.p1, repo: lib, branch: s.p1Name, base: s.base, head: "a".repeat(40) });
       await s.build();
-      expect(s.blocked()).toEqual({
-        kind: "error",
-        step: null,
-        part: s.p3,
-        text: "Needs you: ABC-13 builds on ABC-11, which also changes PROJ/lib. Let ABC-13 wait for the merge of ABC-11.",
-      });
-      expect(s.part(s.p3).state).toBe("planned");
+      const wait = () => s.dto().parts.find((p) => p.id === s.p3)?.wait;
+      const text = "Waits for the PROJ/lib change of ABC-11 to merge.";
+      expect([s.blocked(), wait(), s.part(s.p3).state]).toEqual([null, text, "planned"]);
+      expect(s.loop.startNow(s.db, s.task, s.p3, { version: s.t().version })).toMatchObject({ status: 409, error: text });
       expect(s.calls()).toEqual([]);
-
-      const other = s.loop.waitMerge(s.db, s.task, s.p1, { version: s.t().version });
-      expect(other.status).toBe(409);
-      const r = s.loop.waitMerge(s.db, s.task, s.p3, { version: s.t().version });
-      expect(r.status).toBe(200);
-      await s.loop.idle(s.task);
-      expect(s.blocked()).toBeNull();
-      expect(s.part(s.p3).start_mode).toBe("merge");
-      expect(s.dto().parts.find((p) => p.id === s.p3)?.wait).toBe("Waits for ABC-11 to merge.");
-      expect(s.loop.waitMerge(s.db, s.task, s.p3, { version: s.t().version }).status).toBe(409);
+      s.db.query("UPDATE task_pr SET state = 'merged'").run();
+      expect(wait()).toBeNull();
 
       // The step strip counts the code parts that merged or were dropped, of all code parts (subtaskTally). A sub-task done in Jira
       // whose part did not end does not count, so the strip and the part labels "(k of 3)" share one base.

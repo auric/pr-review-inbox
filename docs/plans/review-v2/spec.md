@@ -1567,6 +1567,7 @@ Spec agent:
 | "Split the work into parts. Each part becomes one pull request of at most <budget> changed lines." | Line budget (B7). |
 | "Order the parts so that each one builds, passes its tests, and works alone. Start with the thinnest path that works end to end, then widen it." | Walking skeleton, vertical parts. |
 | "Put a refactor that keeps behavior into its own prep part before the feature." | Refactor first. |
+| "In a large plan, change another repository in as few parts as possible, and early." | Each part above waits for that merge (section 6.40). |
 | "When the task changes a database schema or an API, plan expand, migrate, and contract steps, and set db or api." | Safe rollouts. App size rule. |
 | "When the repository uses feature flags, put new behavior behind a flag. Name the flag and the part that removes it." | Flags. |
 | "For each unknown that only code can answer, plan a spike part. A spike is never merged. Its result updates the plan." | Spikes. |
@@ -2623,7 +2624,7 @@ Start of a part:
 
 - Branch: `branchName(prefix, <first key>, {kind: "small", title: <sub-task summary>})`. A split part uses `{kind: "part", n, title}`. Then "Continue on <branch>" or the first free suffix (freeBranch and takeRemoteBranch).
 - Base branch (the PR target) and base commit: for base or merge, the newest head of the task base (fetch). For stack on an app part, the lower branch and its pushed head. For stack on an adopted part, the app fetches the lower branch and takes its head.
-- Stack across repositories (design.md Q67): the lower part has task_pr rows when it changed another repository. Then a stacked part blocks before its build: "Needs you: ABC-13 builds on ABC-12, which also changes PROJ/lib. Let ABC-13 wait for the merge of ABC-12." The primary "Wait for the merge" sets start to merge. Base and merge parts keep the several-repository flow of section 6.16.
+- Stack across repositories (design.md Q67): the lower part has task_pr rows when it changed another repository. Then a part on top waits by itself until that change merged and the lower part points at the merged commit (section 6.40.1). It has no button. Base and merge parts keep the several-repository flow of section 6.16.
 - Plan file: `specs/<KEY>/plan.md`, from the spec_dir template with the part's first key. A split part k of 2 or more uses `specs/<KEY>/part-<k>/`. It holds only that part: renderDocs(key, summary, "small", the plan narrowed to the part and its map entries). Separate files keep parallel branches free of add/add conflicts.
 - Commit messages and the PR title use the part key: "ABC-12 T2.1: …", "ABC-12: Add the event generator", a split part "ABC-13 (part 2 of 2): …", combined parts "ABC-15, ABC-16: …".
 - The PR text adds "Parent: ABC-10" and one line per sub-task PR: "ABC-11: #41 (in review) · ABC-12: this PR · ABC-13: next, builds on this PR". A lower part adds "Please keep this branch until ABC-13 moves to the new target." (section 6.9).
@@ -2752,7 +2753,7 @@ A PR that merged into the branch below (merged-below.md, approved on 2026-12-26;
 
 - New src/server/tasks/gates.ts: `partGate(db, part, approvals)` reads pull_request.reviewers_json (the APPROVED count, any NEEDS_WORK), properties.openTaskCount when the sync stores it (else no task rule), and the pr_build row of the head (failed 0 and inProgress 0; no build counts as green). It returns {pass, why}.
 - `syncParts(db, prIds)` runs after each sync cycle for the task parts linked to the changed PRs, and for each part whose PR merged into the branch of another part, because an app stop can lose the change. It sends MISSED (section 6.20.10), MERGED, DECLINED, CHANGES_REQUESTED, GATE_PASSED, and GATE_FAILED through advancePart, then LAST_PR_OPEN through advance. Each cycle also sends ALL_MERGED to each ready task whose parts all merged or were dropped, and the guard decides (add-repo.md section 12.4). It returns the IDs of the changed tasks.
-- The sync engine gets one callback `onTaskPrs(fn)`, called after the cycle commits, with the changed PR IDs (the pattern of settings.onTasksChanged). createTaskRoutes registers it: the gates, then `loop.kick(id)` for a task in implementing with a startable part, then the Jira status read for due tasks.
+- The sync engine gets one callback `onTaskPrs(fn)`, called after the cycle commits, with the changed PR IDs (the pattern of settings.onTasksChanged). createTaskRoutes registers it: the gates, then `loop.kick(id)` for a task in implementing with a startable part. Each cycle also asks the tasks without a reason that have a planned part and changed another repository, because the merge of its PR changes no part (section 6.40.1). Then the Jira status read for due tasks.
 - The Jira status read runs during the sync, at most every JIRA_STATUS_AGE_MS per open sub-task task. A PR that the app opens makes the read of its task due in the sync cycle after it. A task in done or failed gets no read.
 - The loop never pushes or posts. A kick only starts Claude steps of the plan that the user approved.
 
@@ -2835,7 +2836,7 @@ The update and instruct routes take the part in the path or the body, as today. 
 9. AC-B80. A merged with a merge commit gives one PUT and no git merge (argv spy).
 10. AC-B81. A squash-merged gives the three merges (argv spy), and `git diff develop...B` lists only B's files. An edited squash fails the tree check and takes the fallback with a resolve step. B not pushed takes `rebase --onto`.
 11. AC-B82. No push argv after the first push has a force flag or a `+` refspec. "Push and move" with a failed PUT keeps the push and offers "Try again".
-12. AC-B83. A part on a part that changed another repository blocks with "Wait for the merge".
+12. AC-B83. A part on a part that changed another repository waits by itself until that change merged (section 6.40.1).
 13. AC-B84. The part gate counts approvals, NEEDS_WORK, and openTaskCount. A failed, running, or not read build does not hold the next part. The kick callback fires only for a task with a startable part.
 14. AC-B85. The sync reads the Jira status once per JIRA_STATUS_AGE_MS per open sub-task task (fake clock), and never for a closed task. The view read runs at most once per JIRA_VIEW_AGE_MS. A failed read keeps the stored status.
 15. AC-B86. "Move in Jira" lists the transitions, and only the confirm sends one POST with X-Atlassian-Token: no-check. A 400 gives "Jira refused the move (HTTP 400). Move ABC-12 in Jira." The fake Jira runs as Server and as Cloud, and both pass.
@@ -3581,7 +3582,7 @@ Part waits (section 6.12, partWait) give needs_you events too. The key of a part
 2. AC-B148. One answer submit with both answers clears both reasons. Each part runs its step exactly once more. answers.md holds both answers.
 3. AC-B149. Part 3 proposes a plan change while part 1 asks. After the answer, the plan change is the first reason, no driver runs, and the call count does not change. Accept commits the change on the part 3 branch, and every part builds.
 4. AC-B150. A waiting denied path saves its patch, and its part worktree is at its last commit. A waiting allow request keeps the changes of its part. Each one becomes the first reason in turn.
-5. AC-B151. Resume on a first red or denied reason with another reason waiting answers 200, moves the waiting reason up, and starts no driver. Wait for the merge, Change the limit, an allow choice, and Reject start no driver either.
+5. AC-B151. Resume on a first red or denied reason with another reason waiting answers 200, moves the waiting reason up, and starts no driver. Change the limit, an allow choice, and Reject start no driver either.
 6. AC-B152. Stop clears task.blocked_json and every part row. Resume builds every part again, each with the work that the Continue rule keeps. A restart keeps every reason.
 7. AC-B153. Tell Claude and Run setup again on a waiting part answer 409 with their sentences. With two red setups, Run setup again on the first part answers 202, moves the second reason up, and runs nothing. A second Run setup again on the other part builds every part.
 8. AC-B154. A budget, preflight, or wait-for-merge reason of another part leaves its row empty (tests/tasks/tasks.test.ts).
@@ -4569,7 +4570,14 @@ large-repos.md holds the options, the transition tables, and the packages. It re
 - A run of a large part can ask for a repository (section 6.24). A run of the spec part cannot.
 - The app sets the reason size/large_repos no more. A stored one reads as size with no cause, and the page shows "Continue".
 - The stored reason names no part. Continue takes the part whose newest Claude step left work with no commit.
-- A part on top of a part that also changes another repository still needs the click "Wait for the merge" (section 6.20.6).
+- A planned part waits by itself while a part below it has an open change in another repository. "Below" follows the starts down to a start from the base. The rule holds for sub-tasks too. The button "Wait for the merge" and its reason are gone.
+- A change is open while its commits have no PR, its PR is open, or its commits wait for the push. It holds also after the main PR of the lower part merged.
+- While the lower part lives, a declined PR of another repository holds the part. A merged submodule holds it until the lower part points at the merged commit. After the lower part merged, neither holds it.
+- The next part can start while the main PR of the lower part is open. It then starts on the pushed branch of the lower part.
+- The page says: "Waits for the PROJ/lib change of ABC-123 (1 of 3) to merge.", "Waits: the PROJ/lib PR of ABC-123 (1 of 3) is declined. Reopen it.", or "Waits until ABC-123 (1 of 3) points at the merged commit of PROJ/lib." The lowest part comes first.
+- "Start now" ends only the wait for a review. For another wait it does not show, and the route answers 409 with the wait.
+- The app stores no wait. Each sync cycle asks the scheduler again. The app start removes a stored reason of the old button.
+- An update that meets two different library branches changes nothing. Its text names the clicks: "Stop" and "Continue", the merge of the library PR, and "Point PROJ/app at the merged commit" in the part below. That click needs a task without a reason, so "Try again" alone is not enough.
 
 #### 6.40.2 Acceptance criteria
 
@@ -4578,7 +4586,17 @@ large-repos.md holds the options, the transition tables, and the packages. It re
 3. AC-LG3. A task with the stored old reason shows Continue. One click commits the kept work of a part in its build.
 4. AC-LG4. The same holds for a part with an open PR, in the task states implementing and ready.
 5. AC-LG5. A run of a large part can ask for a repository. Add takes it into the part. A spec part still cannot ask.
-6. AC-LG6. Part 2 on such a part 1 shows "Wait for the merge", and the click works in a large task.
+6. AC-LG6. Replaced by AC-LG8 and AC-LG13.
+7. AC-LG7. The scheduler has a test for each row of large-repos.md table 7.3.
+8. AC-LG8. Part 2 waits for the library PR of part 1, then for the pointer. After the pointer push it starts on part 1, with no click on part 2.
+9. AC-LG9. Both parts change the library. The library PR of part 2 holds only the commits of part 2, also after a squash merge. After an update that took the merged pointer, part 2 waits for the push of part 1.
+10. AC-LG10. The main PR of part 1 merges first. Part 2 waits until the library PR of part 1 merged, then starts from the target.
+11. AC-LG11. Part 1 gets a library change after part 2 started. Part 3 waits for it.
+12. AC-LG12. The merge of a library PR starts the waiting part in the same sync cycle, also when no main PR changed. Two cycles start it once.
+13. AC-LG13. "Start now" does not show for a wait for another repository, and the route answers 409 with the text of the wait.
+14. AC-LG14. A restart of the app keeps each wait. A stored reason of the old button ends by itself at the app start, and also with one Continue. A stored old click goes on after the merges.
+15. AC-LG15. An update that meets two different library branches changes nothing and names the clicks. After these clicks, the update passes.
+16. AC-LG16. Part 1 with a library change merges, also as a squash. Part 2 updates and moves to the target, and each of its diffs holds only its own change.
 
 ## 7. UX rules check
 

@@ -79,7 +79,7 @@ import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
 import { decideFound, type FinderDeps, startFind } from "./find-commands";
 import { partFolders } from "./folders";
-import { endsDue, lowerUnread, startable, syncParts } from "./gates";
+import { endsDue, lowerUnread, repoWaits, startable, syncParts } from "./gates";
 import { createGrant } from "./grant";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
@@ -303,6 +303,7 @@ export function createTaskRoutes(opts: {
       checkLower(db, id);
       loop.partsMoved(db, id);
     }
+    for (const id of repoWaits(db)) if (!moved.includes(id)) kick(db, id);
     for (const id of endsDue(db))
       void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check of an ended part failed: ${noUrl((e as Error).message)}`));
     void loop.noteUnsent(db).catch((e) => log(`The check for commits without a push failed: ${noUrl((e as Error).message)}`));
@@ -705,20 +706,13 @@ export function createTaskRoutes(opts: {
           return answer(c, r);
         },
       )
-      // spec.md section 6.20.6: "Start <key> now" and "Wait for the merge". section 6.20.7: "Drop this sub-task".
+      // spec.md section 6.20.6: "Start <key> now". section 6.20.7: "Drop this sub-task".
       .post("/tasks/:id/parts/:part/start", partParam, body(taskStartInput, "Give the task version and override true."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id, part } = c.req.valid("param");
         await loop.settle(id);
         return answer(c, loop.startNow(db, id, part, c.req.valid("json")));
-      })
-      .post("/tasks/:id/parts/:part/wait-merge", partParam, body(taskVersionInput, "Give the task version."), async (c) => {
-        const db = openDb();
-        if (!db) return c.json(unconfigured, 409);
-        const { id, part } = c.req.valid("param");
-        await loop.settle(id);
-        return answer(c, loop.waitMerge(db, id, part, c.req.valid("json")));
       })
       // spec-pr-path.md SP-6: move true also moves the PR of code part 1 from the spec branch to the target, only on this click.
       .post(

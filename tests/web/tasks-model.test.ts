@@ -2395,7 +2395,11 @@ const p14 = (o: Partial<TaskPartDto> = {}) =>
 
 describe("sub-task rows: one sentence and one actor (spec.md section 6.20.13)", () => {
   test("the rows follow the tracker order, name the part k of n, and give the actor and the row action", () => {
-    const t = subTask([p12(), p13({ state: "implementing" }), p14({ start: "stack", after: 12, wait: "Waits for a review of ABC-12." })]);
+    const t = subTask([
+      p12(),
+      p13({ state: "implementing" }),
+      p14({ start: "stack", after: 12, wait: "Waits for a review of ABC-12.", waitKind: "review" }),
+    ]);
     const rows = subtaskRows(t, SUB_OPTS);
     expect(rows.map((r) => [r.label, r.text, r.actor, r.action?.kind ?? null])).toEqual([
       ["ABC-11", "Done in Tracker.", "No one", null],
@@ -2587,7 +2591,7 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
     ]);
     const tracked = subtaskView(subTask([p12(), pushed]), p12(), SUB_OPTS);
     expect([tracked.status, tracked.primary?.kind]).toEqual(["ABC-12 (1 of 2): In review outside the app: PR #41.", "go-pr"]);
-    const waits = p14({ start: "stack", after: 12, wait: "Waits for a review of ABC-12." });
+    const waits = p14({ start: "stack", after: 12, wait: "Waits for a review of ABC-12.", waitKind: "review" });
     const planned = subtaskView(subTask([p12(), waits]), waits, SUB_OPTS);
     expect([planned.status, planned.primary, planned.more.map((a) => a.kind)]).toEqual([
       "ABC-14 (2 of 2): Waits for a review of ABC-12.",
@@ -2612,12 +2616,24 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
     expect(subtaskView(t, null, SUB_OPTS).status).toBe("Claude builds ABC-14 (3 of 3).");
   });
 
-  test("a part on a part that changes another repository waits: Wait for the merge", () => {
+  test("AC-LG13, AC-LG14: a wait for another repository shows no Start now; the stored old reason shows Continue", () => {
+    for (const [waitKind, actor] of [
+      ["open", "Reviewers"],
+      ["declined", "You"],
+      ["pointer", "You"],
+    ] as const) {
+      const waits = p14({ start: "stack", after: 13, wait: "Waits.", waitKind });
+      const t = subTask([p13({ state: "pr_open", remotePr: 52, waiting: ["Anna"] }), waits]);
+      expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 14)).toMatchObject({ text: "Waits.", actor, action: null });
+      const v = subtaskView(t, waits, SUB_OPTS);
+      expect([v.primary, v.needsYou, v.more.some((a) => a.kind === "start-now")]).toEqual([null, false, false]);
+    }
     const text = "Needs you: ABC-14 builds on ABC-13, which also changes PROJ/lib. Let ABC-14 wait for the merge of ABC-13.";
-    const waits = p14({ start: "stack", after: 13 });
-    const t = subTask([p13({ state: "pr_open", remotePr: 52 }), waits], { blocked: { kind: "error", step: null, text, part: 14 } });
+    const t = subTask([p13({ state: "pr_open", remotePr: 52 }), p14({ start: "stack", after: 13 })], {
+      blocked: { kind: "error", step: null, text, part: 14 },
+    });
     const v = subtaskView(t, null, SUB_OPTS);
-    expect([v.status, v.primary]).toEqual([text, { kind: "wait-merge", label: "Wait for the merge" }]);
+    expect([v.status, v.primary]).toEqual([text, { kind: "resume", label: "Continue" }]);
   });
 
   test("AC-UX1: every part state has at most one primary action", () => {
@@ -3551,7 +3567,6 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     "POST /tasks/:id/allow": ["allow"],
     "POST /tasks/:id/repo-ask": ["add-repo"],
     "POST /tasks/:id/commands/:step": ["commands"],
-    "POST /tasks/:id/parts/:part/wait-merge": ["wait-merge"],
     "POST /tasks/:id/parts/:part/skip": ["skip"],
     "POST /tasks/:id/stop": ["stop"],
   };
@@ -3563,10 +3578,6 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     if (kind === "usage")
       return view(building({ blocked: { kind, step: 4, text: "x", resumeAt: NOW + MIN, armed: cause === "armed" }, steps: [s4] }));
     const b = { kind, ...(cause && { cause }), step: 4, text: `Needs you: ${key}.` } as TaskBlocked;
-    if (key === "error/lower_repo") {
-      const p = p13({ state: "planned", head: null });
-      return subtaskView(subTask([p12(), p], { blocked: { ...b, step: null, part: 13 } }), p, SUB_OPTS);
-    }
     // spec-pr-path.md SP-4: the reason of a spec part of a medium plan for a spec PR.
     if (key === "error/plan_parts") {
       const p = part({ id: 30, ord: 0, kind: "spec", branch: "task/ABC-10-spec", state: "self_reviewed", head: "b".repeat(40) });
@@ -5523,7 +5534,10 @@ describe("self-approved large plans (self-approved-plans.md sections 3.1 and 5.1
   });
 
   test("AC-SA13: one row per part with the part label, Drop this part, and no tracker action", () => {
-    const t = stack([s1({ state: "pr_open", remotePr: 41, waiting: ["Anna"] }), s2({ wait: "Waits for a review of ABC-10 (1 of 2)." })]);
+    const t = stack([
+      s1({ state: "pr_open", remotePr: 41, waiting: ["Anna"] }),
+      s2({ wait: "Waits for a review of ABC-10 (1 of 2).", waitKind: "review" }),
+    ]);
     const rows = subtaskRows(t, SUB_OPTS);
     expect(rows.map((r) => [r.key, r.label, r.summary, r.text, r.actor, r.action?.label ?? null])).toEqual([
       ["ABC-10 (1 of 2)", "ABC-10 (1 of 2)", "Part one", "In review by Anna.", "Anna", "Go to the PR"],
@@ -5595,7 +5609,7 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     });
   const open = (o: Partial<TaskPartDto> = {}) =>
     spec({ state: "pr_open", remotePr: 40, prState: "OPEN", head: "b".repeat(40), pushed: "b".repeat(40), waiting: ["Anna Lee"], ...o });
-  const waits = code({ wait: "Waits for a review of ABC-10 (plan)." });
+  const waits = code({ wait: "Waits for a review of ABC-10 (plan).", waitKind: "review" });
   const focus = (t: TaskDto) => subtaskView(t, null, SUB_OPTS);
   const labels = (v: TaskView) => [v.primary?.label ?? null, ...v.more.map((a) => a.label)];
 
