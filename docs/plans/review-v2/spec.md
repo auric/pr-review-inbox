@@ -4613,6 +4613,8 @@ large-repos.md holds the options, the transition tables, and the packages. It re
 24. AC-LG24. After the merge and the pointer move, a commit by hand points the submodule at a commit of another branch on its server. The push skips the submodule, and the main repository goes out. Part 2 waits until part 1 merged.
 25. AC-LG25. The commit step can end after the library went back to its start commit, before the main commit or before the rows. "Run the checks again", an update, and the next change then go on from there. No step reports a commit by hand.
 26. AC-LG26. With the PR grant, part 2 waits for the library change as without it. The user still moves the pointer. Part 2 then builds and opens its PR by itself.
+27. AC-LG27. The commit of AC-LG23 joins the server branch only when each commit that the part no longer has is a commit of the app. Commits of the base branch, of a colleague, or by hand stop the push, and "Get their commits" names the merge that brings them back.
+28. AC-LG28. The library change is taken back, and its PR is declined or open. An update that moves the pointer also moves the row of the library. "Undo the update" then brings back the row, the folder, and the pointer.
 
 ## 7. UX rules check
 

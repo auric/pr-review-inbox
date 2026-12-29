@@ -1801,4 +1801,103 @@ describe("a large task with several repositories (large-repos.md)", () => {
     },
     SLOW,
   );
+
+  test(
+    "AC-LG27: the user merged the library base by hand, and then reset the library to its start commit: no commit of the app drops the merged files",
+    async () => {
+      const s = await declinedLib([{ writes: [lib(5)] }]);
+      const dir = join(partDir(s.dataDir, s.db, s.task, 1), "repo");
+      const { env } = gitSetup(longPath(s.dataDir));
+      const by = (at: string, ...args: string[]) =>
+        git(["-C", at, "-c", "user.name=Ada", "-c", "user.email=a@example.invalid", ...args], { env });
+      const inLib = (...args: string[]) => by(join(dir, "lib"), ...args);
+      const checks = async () => {
+        await by(dir, "commit", "-qam", "Point lib by hand");
+        expect(s.loop.resume(s.db, s.task, { ...s.v(), option: "checks", part: s.p1 }).status).toBe(202);
+        await s.loop.idle(s.task);
+        expect(s.blocked()).toBeNull();
+      };
+      await s.set("OPEN");
+      const theirs = await remoteCommit(s.m.lib, "main", { "ada.c": "int ada;\n" });
+      await inLib("fetch", "-q", s.m.lib.remote, "main");
+      await inLib("merge", "-q", "--no-edit", theirs);
+      await checks();
+      expect(await s.push()).toEqual(OK);
+      const pushed = s.libHead();
+      await s.set("DECLINED");
+      await s.tell("Take the lib change back.");
+      await inLib("reset", "-q", "--hard", s.m.lib.base);
+      await checks();
+      await s.set("OPEN");
+      await s.tell("Change lib in another way.");
+      expect(await s.push()).toEqual([409, `${s.branch} on the server has commits that this part does not have. Get them first.`]);
+      // The way out that the page names.
+      await s.loop.checkBases(s.db, s.task);
+      expect((await s.loop.update(s.db, s.task, s.p1, s.v(), "branch")).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()?.text).toContain(`run git merge ${pushed.slice(0, 12)} in that folder, solve the conflicts, and commit.`);
+      await inLib("merge", "-q", "--no-edit", pushed).catch(() => null);
+      writeFileSync(join(dir, "lib", "lib.c"), lib(5).text);
+      await inLib("commit", "-qam", "Merge by hand");
+      expect((await s.loop.stop(s.db, s.task, s.v())).status).toBe(200);
+      expect(s.loop.resume(s.db, s.task, s.v()).status).toBe(200);
+      await s.loop.idle(s.task);
+      await checks();
+      expect(await s.push()).toEqual(OK);
+      expect(await s.shown()).toEqual([["lib.c"], "int lib = 5;", s.libHead()]);
+      expect(await s.git1("lib", "show", `${s.branch}:ada.c`)).toBe("int ada;");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG27: a merge of the base that the app made in an update does not stop the join",
+    async () => {
+      const s = await declinedLib([{ writes: [lib(5)] }]);
+      await s.set("OPEN");
+      await remoteCommit(s.m.lib, "main", { "ada.c": "int ada;\n" });
+      await s.loop.checkBases(s.db, s.task);
+      await s.update();
+      expect(await s.push()).toEqual(OK);
+      await s.set("DECLINED");
+      await s.tell("Take the lib change back.");
+      expect(s.row().same).toBe(true);
+      await s.tell("Change lib in another way.");
+      await s.set("OPEN");
+      expect(await s.push()).toEqual(OK);
+      expect(await s.shown()).toEqual([["lib.c"], "int lib = 5;", s.libHead()]);
+      expect(await s.git1("lib", "show", `${s.branch}:ada.c`)).toBe("int ada;");
+    },
+    SLOW,
+  );
+
+  for (const state of ["DECLINED", "OPEN"])
+    test(
+      `AC-LG28: the library change is taken back, its PR is ${state}, and an update moves the pointer: Undo brings back the row, the folder, and the pointer`,
+      async () => {
+        const s = await declinedLib([]);
+        await s.tell("Take the lib change back.");
+        expect(await s.push()).toEqual(OK);
+        await s.set(state);
+        const gitlink = await remoteCommit(s.m.lib, "main", { "base.c": "int base;\n" });
+        await remoteCommit(s.m.app, "main", { lib: { gitlink } });
+        const dir = join(partDir(s.dataDir, s.db, s.task, 1), "repo");
+        const { env } = gitSetup(longPath(s.dataDir));
+        const at = async () => [
+          s.libHead(),
+          (await git(["-C", join(dir, "lib"), "rev-parse", "HEAD"], { env })).trim(),
+          (await git(["-C", dir, "rev-parse", "HEAD:lib"], { env })).trim(),
+          s.row().same,
+        ];
+        const { base } = s.m.lib;
+        expect(await at()).toEqual([base, base, base, true]);
+        await s.loop.checkBases(s.db, s.task);
+        await s.update();
+        expect(await at()).toEqual([gitlink, gitlink, gitlink, true]);
+        const undo = await s.loop.undoUpdate(s.db, s.task, s.p1, s.v());
+        expect(undo).toMatchObject({ status: 200 });
+        expect(await at()).toEqual([base, base, base, true]);
+      },
+      SLOW,
+    );
 });

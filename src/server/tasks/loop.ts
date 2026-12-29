@@ -120,6 +120,7 @@ import { partFolders } from "./folders";
 import { endDue, followOthers, markedRows, rowsOf, startable } from "./gates";
 import { keptLine, movedReason } from "./gitstate";
 import {
+  addOwnCommit,
   appFileSet,
   bashLine,
   CARD_TICK,
@@ -1050,9 +1051,10 @@ const Q = {
   partPr: "SELECT pr FROM task_part WHERE id = $id",
   // The merged submodules. pin: the parent still points at the task branch commit.
   mergedSubs: "SELECT task_repo, head IS NOT base_commit AS pin FROM task_pr WHERE part = $part AND state = 'merged'",
-  // The update took the pointer of the base (tasks/pr.ts moved, subHead, and pointed). onBase: the base branch on the server holds it.
+  // The update took the pointer of the base (tasks/pr.ts moved, subHead, and pointed). onBase: the base branch on the server holds it. A
+  // row at its start commit has no change, so it moves too.
   pinMoved: `UPDATE task_pr SET head = $commit, base_commit = $commit, error = NULL, pointer_state = iif($onBase, 'merged_commit', pointer_state)
-    WHERE part = $part AND task_repo = $repo`,
+    WHERE part = $part AND task_repo = $repo AND (state = 'merged' OR head = base_commit)`,
   // Before the write of head and base: an undo of that move gives the button back.
   pinBack: `UPDATE task_pr SET pointer_state = 'task_branch'
     WHERE part = $part AND task_repo = $repo AND state = 'merged' AND head IS base_commit AND $head IS NOT $base`,
@@ -5745,6 +5747,8 @@ export function createLoop(opts: LoopOptions) {
           if (r.row.role === "main") db.query(Q.partHead).run({ id: part.id, head, now: now() });
           else if (!base) db.query(Q.prBase).run({ part: part.id, repo: r.row.id, base: r.baseCommit, head });
           if (p && theirs) setPushed(db, part.id, r.row, p.newBaseHead);
+          // afterTakenBack (implement.ts) reads it.
+          else if (p?.mode === "merge" && head !== pre?.find((h) => h.taskRepo === r.row.id)?.head) addOwnCommit(db, part.id, head);
         }
         // AC-PRG110: the guard G16 of the PR grant reads this row.
         const got = theirs ? repos.filter((r) => plan.has(r.row.id)).map((r) => repoLabel(r.row)) : [];
@@ -5752,8 +5756,7 @@ export function createLoop(opts: LoopOptions) {
         for (const f of followed) {
           db.query(Q.repoPin).run({ id: f.row.id, pinned: f.commit, base: f.commit });
           // undoTarget compares this row with the head after the update.
-          if (merged.some((m) => m.task_repo === f.row.id))
-            db.query(Q.pinMoved).run({ part: part.id, repo: f.row.id, commit: f.commit, onBase: 0 });
+          db.query(Q.pinMoved).run({ part: part.id, repo: f.row.id, commit: f.commit, onBase: 0 });
         }
         for (const m of pinMoves) {
           db.query(Q.repoPin).run({ id: m.repo, pinned: m.commit, base: m.commit });

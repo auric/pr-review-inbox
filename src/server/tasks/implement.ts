@@ -1640,7 +1640,10 @@ const OWN_COMMIT = {
     WHERE id = (SELECT MAX(id) FROM task_step WHERE part = $part AND state NOT IN ('waiting', 'running'))`,
   has: `SELECT 1 FROM task_step s, json_each(s.detail_json, '$.ownCommits') c WHERE s.part = $part AND c.value = $commit
     AND s.id >= COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit'), 0)`,
+  // Also the commits that have their row.
+  all: "SELECT c.value AS c FROM task_step s, json_each(s.detail_json, '$.ownCommits') c WHERE s.part = $part",
 };
+export const addOwnCommit = (db: Database, part: number, commit: string) => db.query(OWN_COMMIT.add).run({ part, commit });
 export const ownCommit = (db: Database, part: number, commit: string) => db.query(OWN_COMMIT.has).get({ part, commit }) !== null;
 export const repoLabel = (row: Pick<TaskRepoRow, "project" | "repo" | "path">) =>
   row.project && row.repo ? `${row.project}/${row.repo}` : (row.path ?? "");
@@ -1785,7 +1788,7 @@ export async function commitTask(i: {
     tips.set(row.id, tip);
     const known = tip === from || ownCommit(i.db, i.part, tip);
     if (!known) foreign.push(repoLabel(row));
-    else if (made) i.db.query(OWN_COMMIT.add).run({ part: i.part, commit: made });
+    else if (made) addOwnCommit(i.db, i.part, made);
     return !known;
   };
   for (const t of trees ? deepestFirst(trees) : []) {
@@ -1893,13 +1896,14 @@ async function takenBack(db: Database, part: number, t: RepoTree, made: string):
 // Two commits with the same files. The app names the new one first: a cut before the row of the commit then leaves a HEAD that the next
 // commitTask records as its own.
 async function moveTo(db: Database, part: number, wt: Worktree, commit: string): Promise<string> {
-  db.query(OWN_COMMIT.add).run({ part, commit });
+  addOwnCommit(db, part, commit);
   await wtGit(wt, ["reset", "-q", "--soft", commit]);
   return commit;
 }
 
 // AC-LG23: the first commit after takenBack does not hold the commits that the task branch has on the server, and the app never force-pushes.
-// So a commit with the files of head joins both. tip: HEAD before the commit of the app, else head.
+// So a commit with the files of head joins both. For git, the join takes back every commit that head does not have. So each one must be a
+// commit of the app, never one of the base branch or of a colleague. tip: HEAD before the commit of the app, else head.
 async function afterTakenBack(
   db: Database,
   part: number,
@@ -1916,7 +1920,9 @@ async function afterTakenBack(
     .get({ part, repo: t.row.id }) as { base: string; head: string; pushed: string } | null;
   if (!row || !t.wt || head === row.base || (tip !== row.base && row.head !== row.base)) return head;
   // Empty also when git pruned the pushed commit.
-  if (!(await wtGit(t.wt, ["rev-list", "--max-count=1", row.pushed, `^${head}`]).catch(() => "")).trim()) return head;
+  const lost = (await wtGit(t.wt, ["rev-list", row.pushed, `^${head}`]).catch(() => "")).split("\n").filter(Boolean);
+  const own = new Set((db.query(OWN_COMMIT.all).all({ part }) as { c: string }[]).map((x) => x.c));
+  if (!lost.length || !lost.every((c) => own.has(c))) return head;
   const message = `Keep the earlier commits of ${t.wt.branch}`;
   const args = ["commit-tree", `${head}^{tree}`, "-p", head, "-p", row.pushed, "-m", message];
   return moveTo(db, part, t.wt, (await wtGit(t.wt, args, { extra: idsOf(who) })).trim());
