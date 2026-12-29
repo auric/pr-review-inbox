@@ -283,10 +283,16 @@ describe("store", () => {
     const held = new Promise<void>((r) => {
       release = r;
     });
+    let opened = () => {};
+    const open = new Promise<void>((r) => {
+      opened = r;
+    });
     const first = store(dataDir, "db-x/1/ABC-1/2-b.log", async (write) => {
       await write(Buffer.from("x"));
+      opened();
       await held;
     });
+    await open;
     await expect(store(dataDir, "db-x/1/ABC-1/2-b.log", async () => {})).rejects.toMatchObject({ code: "EEXIST" });
     release();
     await first;
