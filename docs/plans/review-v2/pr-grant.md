@@ -334,7 +334,7 @@ They run in this order, because G1 and G2 share `pr.ts`.
 | A click for one repository while the branch of another one is taken | Give the pre-flight all rows |
 
 **Other risks**
-- If the app opens the PR while you edit its text in the dialog, your edit is lost (`pr.ts:600`).
+- If the app opens the PR while you edit its text in the dialog, the PR gets the text of Claude (`pr.ts:600`). The task page then shows your text with copy buttons until you discard it (AC-PRG290).
 - Small review points leave the "Fix these too" list when the PR opens (`tasks.ts:1114`).
 - The checks of the main repository can pass without a build of a changed submodule. The app cannot see that, and G10 counts the submodule as covered.
 

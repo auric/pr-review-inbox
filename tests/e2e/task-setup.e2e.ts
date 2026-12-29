@@ -253,6 +253,25 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   const limit = dialog.getByLabel("Time limit (min) of deps");
   await expect(limit).toBeFocused();
   await expect(limit).toHaveValue("0.1");
+  // The reason goes away while the dialog is open, as after a click in another tab. When a reason comes back, only a click opens the dialog.
+  const read = /\/api\/tasks\/\d+$/;
+  const poke = async (note: string) => {
+    const [t] = (await api(page, "GET", "/api/tasks")).json as { id: number }[];
+    const { version } = (await api(page, "GET", `/api/tasks/${t?.id}`)).json as { version: number };
+    expect((await api(page, "PUT", `/api/tasks/${t?.id}/note`, { version, note })).status).toBe(200);
+  };
+  await page.route(read, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), blocked: null } });
+  });
+  await poke("One.");
+  await expect(dialog).toHaveCount(0);
+  await page.unroute(read);
+  await poke("Two.");
+  await expect(primary(page)).toHaveText("Change the time limit");
+  await expect(dialog).toHaveCount(0);
+  await primary(page).click();
+  await expect(limit).toBeFocused();
   await limit.fill("999");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Fix the marked command first.");

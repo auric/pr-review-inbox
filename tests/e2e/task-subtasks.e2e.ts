@@ -523,4 +523,63 @@ test("two ready parts: each shows its own review points, and Fix all runs in the
   expect(partOf(after, "ABC-14").head).not.toBe(partOf(before, "ABC-14").head);
   expect(after.steps.filter((s) => s.kind === "fix").map((s) => s.part)).toEqual([partOf(after, "ABC-14").id]);
   await expect(points).toHaveCount(0);
+
+  // AC-PRG292: the PR of the part on the screen opens without its dialog, as with the PR grant. The page goes on to the other part, and
+  // its dialog waits for a click. First a page whose parts have two repositories each, then the real server.
+  type Row = { part: number; taskRepo: number; repo: string; role: string; remotePr: number | null; state: string };
+  type Full = {
+    version: number;
+    progress: { waits: { kind: string }[] };
+    prs: Row[];
+    parts: { id: number; keys: string[]; state: string; remotePr: number | null }[];
+  };
+  const full = async () => (await api(page, "GET", `/api/tasks/${id}`)).json as Full;
+  const dialog = page.getByRole("dialog");
+  const pressed = page.locator("[data-subtask]", { has: page.locator('[aria-pressed="true"]') });
+  const shownKey = async () => (await pressed.getAttribute("data-subtask")) as string;
+  let opened: number | null = null;
+  // A busy part does not get the page, so both parts wait for their PR first.
+  const waits = async () => (await full()).progress.waits.filter((w) => w.kind === "open-pr").length;
+  await expect.poll(waits, { timeout: 60_000 }).toBe(2);
+  // Each answer to a click or to an automatic request can hold the task.
+  const tasks = /\/api\/tasks\/\d+(\/.*)?$/;
+  await page.route(tasks, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (route.request().method() === "GET" && !/\/\d+$/.test(pathname)) return route.continue();
+    const res = await route.fetch();
+    const t = (await res.json()) as Full;
+    if (!t.parts) return route.fulfill({ response: res });
+    for (const p of t.parts) if (p.id === opened) Object.assign(p, { state: "pr_open", remotePr: 41, prState: "OPEN" });
+    t.prs = t.prs.flatMap((r) => {
+      const main = r.part === opened ? { ...r, remotePr: 41, state: "open" } : r;
+      return [{ ...main, taskRepo: r.taskRepo + 1000, repo: "lib", role: "submodule" }, main];
+    });
+    await route.fulfill({ response: res, json: t });
+  });
+  await page.reload();
+  await expect(primary(page)).toHaveText("Push and open 2 PRs…");
+  const first = await shownKey();
+  await primary(page).click();
+  await expect(dialog).toContainText("and open 2 PRs?");
+  await expect.poll(waits, { timeout: 60_000 }).toBe(2);
+  opened = (await full()).parts.find((p) => p.keys.includes(first))?.id as number;
+  expect((await api(page, "PUT", `/api/tasks/${id}/note`, { version: (await full()).version, note: "A change." })).status).toBe(200);
+  await expect(pressed).not.toHaveAttribute("data-subtask", first);
+  await expect(primary(page)).toHaveText("Push and open 2 PRs…");
+  await expect(dialog).toHaveCount(0);
+  await page.unroute(tasks);
+
+  await page.reload();
+  await expect(primary(page)).toHaveText("Push and open the PR…");
+  const next = await shownKey();
+  await primary(page).click();
+  await expect(dialog).toContainText("and open a PR into");
+  const part = (await full()).parts.find((p) => p.keys.includes(next))?.id;
+  // The version can move while the app reads the base.
+  const send = async () =>
+    (await api(page, "POST", `/api/tasks/${id}/parts/${part}/pr`, { version: (await full()).version, reviewers: [] })).status;
+  await expect.poll(send, { timeout: 60_000 }).toBe(200);
+  await expect(pressed).not.toHaveAttribute("data-subtask", next);
+  await expect(primary(page)).toHaveText("Push and open the PR…");
+  await expect(dialog).toHaveCount(0);
 });

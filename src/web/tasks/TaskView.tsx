@@ -53,6 +53,7 @@ import {
   useTaskAction,
   useTaskRun,
 } from "./data";
+import { docSlot, loadEdit } from "./drafts";
 import { Folders } from "./Folders";
 import { JiraMoveDialog } from "./JiraMoveDialog";
 import { LogTab, stepId } from "./LogTab";
@@ -136,7 +137,7 @@ import {
   withoutMain,
   withoutSpecConfirm,
 } from "./model";
-import { OpenPrDialog, OpenPrsDialog, type PrRowInput, UncommittedNote } from "./OpenPrDialog";
+import { KeptPrText, OpenPrDialog, OpenPrsDialog, type PrRowInput, UncommittedNote } from "./OpenPrDialog";
 import { GrantFolder, GrantPoints, LeftPoints, OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts, showProblem } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
@@ -312,8 +313,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           ? "questions"
           : "log";
   const shown = tabs.includes(tab) ? tab : "log";
-  const [editing, setEditing] = useState<TaskDoc | null>(null);
-  const [prOpen, setPrOpen] = useState(false);
+  const [editing, setEditing] = useState<TaskDoc | null>(
+    () => docList(t).find((d) => loadEdit(t.id, docSlot(d), t.docs?.[d] ?? "")) ?? null,
+  );
+  // The part that the user opened the PR dialog for. The part on the screen can change without a click.
+  const [prFor, setPrFor] = useState<number | null>(null);
+  const prOpen = prFor !== null && prFor === part?.id;
+  const setPrOpen = (open: boolean) => setPrFor(open && part ? part.id : null);
   const [prError, setPrError] = useState<string | null>(null);
   const [limitOpen, setLimitOpen] = useState(false);
   // The commands dialog: late is "Change the time limit", all is "Commands of this task", and line is the same one from FindLine.
@@ -909,9 +915,19 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   );
   const allOpen = several && prList.every((r) => r.remotePr !== null);
   useEffect(() => {
-    if (allOpen) setPrOpen(false);
+    if (allOpen) setPrFor(null);
   }, [allOpen]);
   const openPrAction = [view.primary, ...view.more].some((a) => a?.kind === "open-pr");
+  // spec.md AC-PRG292: a dialog whose part or action is gone closes, so it does not come back without a click. The action is also gone
+  // while the server works on the click of this dialog. The dialog then stays for the error of that click.
+  const prStays = prOpen && (several || openPrAction || act.isPending || (t.working && prError !== null));
+  const prGone = prFor !== null && !prStays;
+  useEffect(() => {
+    if (prGone) setPrFor(null);
+  }, [prGone]);
+  useEffect(() => {
+    if (!late) setTimeOpen((o) => (o === "late" ? null : o));
+  }, [late]);
 
   // After Stop, the request is gone and its add still ends on the server. The new main button takes the focus, so it is on.
   const busy = act.isPending || stepAct.pending || (repoAct.pending && t.repoAsk !== null) || posting;
@@ -1281,6 +1297,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             </a>
             <div className="w-full">
               <TaskNote
+                task={t.id}
                 note={t.note}
                 runner={runner}
                 editable={noteEditable(t)}
@@ -1323,6 +1340,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           }
         />
       )}
+
+      <KeptPrText t={t} forge={meta.forge.name} busy={busy} />
 
       {box !== "none" && (
         <TellClaude
@@ -1416,7 +1435,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               busy={busy}
               error={editing ? errorText : null}
               onEdit={setEditing}
-              onSave={(doc, text) => send({ kind: "docs", doc, text }, () => setEditing(null))}
+              onSave={(doc, text, done) =>
+                send({ kind: "docs", doc, text }, () => {
+                  done();
+                  setEditing(null);
+                })
+              }
             />
           )}
           {shown === "plan" && <PlanParts t={t} runner={runner} onPr={onPr} />}

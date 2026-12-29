@@ -15,6 +15,8 @@
 - Build a Jira task: "Skip this part" now also shows for a part whose branch is on the server and that has no pull request.
 - Build a Jira task: "Skip this part" now also shows for a built part on top of a part whose pull request was declined. Before, "Drop this part" asked for that skip, and the page did not offer it.
 - Build a Jira task: after "Update from <base>" or "Move <part> to <target>", the page no longer shows the old reason why a pull request did not open.
+- Your typed text stays when you switch the tab, the task, or the view, or reload the page. This now also applies to an edit of a plan file, the text of a pull request that is not open yet, the "Build a task" form, the task note, the change of a decision, and the ticks in "Judge comments".
+- Build a Jira task: when a pull request opens while its dialog is open, the dialog closes and does not come back by itself, for example for the next part. "Change the time limit" also opens only after a click.
 - Build a Jira task: when one pull request of a part is open and another one failed, the reason of the failed one now says when it is older than the newest change of the part.
 - Build a Jira task: when a task branch already exists on the server, the message names its repository in a task with several repositories.
 - Build a Jira task: after you pick another base branch, the page offers "Update from <base>" first. Before, it could offer a push that the app then refused.

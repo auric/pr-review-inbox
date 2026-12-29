@@ -42,7 +42,7 @@ import {
   verdictsText,
 } from "../../src/web/fix/judge";
 import { conversation, fixState, selection } from "../../src/web/fix/model";
-import { livePicks, loadPicks, type Pick, savePicks } from "../../src/web/fix/picks";
+import { livePicks, loadPicks, loadTicks, type Pick, savePicks, saveTicks, type Tick, withTicks } from "../../src/web/fix/picks";
 import { buildThreads } from "../../src/web/pr/threads";
 import { runningText } from "../../src/web/review/model";
 
@@ -452,6 +452,43 @@ describe("the stored choices", () => {
       [99, { choice: "fix", at: 99 }],
     ]);
     expect([...livePicks(picks, now)]).toEqual([[10, "reply"]]);
+  });
+
+  test("the ticks of the first screen come back per pull request; broken entries are ignored", () => {
+    const was = g.sessionStorage;
+    const s = store();
+    Object.defineProperty(g, "sessionStorage", { value: s, configurable: true });
+    try {
+      const ticks = new Map<string, Tick>([
+        ["10", { on: false, seen: "10//" }],
+        ["f3", { on: true, seen: "" }],
+      ]);
+      saveTicks(7, ticks);
+      expect(loadTicks(7)).toEqual(ticks);
+      expect(loadTicks(8).size).toBe(0);
+      s.setItem("rl:judge-ticks:7", '[["10",{"on":1,"seen":"1"}],[11,{"on":true,"seen":"1"}],["12",{"on":true,"seen":"12"}],3]');
+      expect([...loadTicks(7).keys()]).toEqual(["12"]);
+    } finally {
+      Object.defineProperty(g, "sessionStorage", { value: was, configurable: true });
+    }
+  });
+
+  test("a tick of a gone or fixed row does not come back, and a new state of the row gives the default tick again", () => {
+    const on = { on: true, seen: "5//" };
+    const ticks = new Map<string, Tick>([
+      ["1", { on: false, seen: "5//" }],
+      ["2", on],
+      ["3", on],
+      ["4", on],
+      ["5", { on: false, seen: "5//" }],
+    ]);
+    const rows = [
+      { key: "1", fixed: false, seen: "5//" },
+      { key: "2", fixed: false, seen: "5//" },
+      { key: "3", fixed: true, seen: "5//" },
+      { key: "5", fixed: false, seen: "6//" },
+    ];
+    expect([...withTicks(["1", "5"], ticks, rows)].sort()).toEqual(["2", "5"]);
   });
 });
 

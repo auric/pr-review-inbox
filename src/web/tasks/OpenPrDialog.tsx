@@ -23,10 +23,13 @@ import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
 import { pushNeedsYou } from "../../shared/task";
 import { takesPr } from "../../shared/task-status";
 import { dialogKeys } from "../fix/CloneDialog";
+import { CopyButton } from "../lib/CopyButton";
 import { failText } from "../shell/model";
 import { type PrOwnText, usePrText, useStartPrText, useTaskDiff, useUncommitted } from "./data";
+import { loadPrText, markPrTextSent, type PrTextDraft, prSlot, savePrText } from "./drafts";
 import {
   childPushes,
+  closed,
   listText,
   NO_REVIEW,
   noPrText,
@@ -55,9 +58,18 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean, row?: TaskPrDt
   useEffect(() => {
     if (open && waits && head) mutate(false);
   }, [open, waits, head, mutate]);
-  // The edits belong to one head. A new commit drops them, so the new text of the run shows.
-  const [kept, setEdits] = useState<{ head?: string | null; title?: string; description?: string }>({});
-  const edits = kept.head === head ? kept : {};
+  // The browser keeps the edits. After a new commit they stay in the fields, and the dialog says so (older text of the user).
+  const slot = prSlot(part.id, row?.taskRepo);
+  const [edits, setEdits] = useState<Partial<PrTextDraft>>(() => loadPrText(t.id, slot) ?? {});
+  const drop = () => {
+    savePrText(t.id, slot, null);
+    setEdits({});
+  };
+  const write = (change: Pick<PrTextDraft, "title" | "description">) => {
+    const next = { ...edits, head: edits.head === undefined ? head : edits.head, sent: false, ...change };
+    savePrText(t.id, slot, next);
+    setEdits(next);
+  };
   const d = q.data?.head === head ? q.data : undefined;
   const proposal = d?.proposal ?? null;
   // The last text of the runner at this head. It stays in the fields while "Write the text again" runs or after that run fails.
@@ -80,13 +92,15 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean, row?: TaskPrDt
     older: done !== null && (proposal?.state !== "done" || (start.isPending && start.variables === true)),
     title,
     description,
-    edited: done !== null && (edits.title !== undefined || edits.description !== undefined),
+    edited: edits.head !== undefined,
+    // The user typed before the newest commit of the change.
+    behind: edits.head !== undefined && edits.head !== head,
     text,
-    setTitle: (v: string) => setEdits((e) => ({ ...(e.head === head && e), head, title: v })),
-    setDescription: (v: string) => setEdits((e) => ({ ...(e.head === head && e), head, description: v })),
-    takeRun: () => setEdits({}),
+    setTitle: (title: string) => write({ title }),
+    setDescription: (description: string) => write({ description }),
+    drop,
     again: () => {
-      setEdits({});
+      drop();
       mutate(true);
     },
   };
@@ -166,6 +180,11 @@ function PrTextFields({
           </FieldDescription>
         )}
       </Field>
+      {draft.behind && (
+        <p role="status" data-pr-text-behind className="m-0 text-xs text-warn">
+          This change has new commits since you typed your text. The fields keep your text.
+        </p>
+      )}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <p
           data-pr-text={proposal?.state ?? (draft.starting ? "running" : failed ? "failed" : "none")}
@@ -184,9 +203,9 @@ function PrTextFields({
             Write the text again{of}
           </Button>
         )}
-        {draft.edited && !disabled && (
-          <Button type="button" variant="outline" size="sm" onClick={draft.takeRun}>
-            Use the text of {runner}
+        {draft.edited && (draft.fromRunner || draft.behind) && !disabled && (
+          <Button type="button" variant="outline" size="sm" onClick={draft.drop}>
+            {draft.fromRunner ? `Use the text of ${runner}` : "Use the plan text"}
             {of}
           </Button>
         )}
@@ -277,11 +296,23 @@ export function OpenPrDialog(props: {
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => props.onOpenChange(false)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!stuck) draft.drop();
+              props.onOpenChange(false);
+            }}
+          >
             {stuck ? "Close" : "Cancel"}
           </Button>
           {!stuck && (
-            <Button disabled={props.busy} onClick={() => props.onConfirm(reviewers, draft.text)}>
+            <Button
+              disabled={props.busy}
+              onClick={() => {
+                markPrTextSent(t.id, prSlot(part.id));
+                props.onConfirm(reviewers, draft.text);
+              }}
+            >
               {props.busy ? "Pushing…" : props.error ? "Try again" : "Push and open PR"}
             </Button>
           )}
@@ -355,6 +386,69 @@ function ReviewerChips(props: {
   );
 }
 
+// spec.md AC-PRG290: a PR can open while the user types its text, for example by the PR grant. The stored text then shows here until the
+// user drops it, because the PR has another one. busy: an action of the page waits for the server.
+export function KeptPrText({ t, forge, busy }: { t: TaskDto; forge: string; busy: boolean }) {
+  const [, redraw] = useState(0);
+  const kept = t.parts
+    .filter((p) => !closed(p))
+    .flatMap((p) => [
+      { slot: prSlot(p.id), name: "The PR", pr: p.remotePr, failed: !busy },
+      ...partRows(t, p).map((r) => ({
+        slot: prSlot(p.id, r.taskRepo),
+        name: prName(r),
+        pr: r.remotePr,
+        failed: !busy && r.error !== null,
+      })),
+    ])
+    .flatMap((s) => {
+      const text = loadPrText(t.id, s.slot);
+      return text ? [{ ...s, text }] : [];
+    });
+  // "Push and open" sent the text: an open PR has it, and after a failed push it waits in the dialog again.
+  useEffect(() => {
+    for (const { slot, pr, failed, text } of kept)
+      if (text.sent && (pr !== null || failed)) savePrText(t.id, slot, pr === null ? { ...text, sent: false } : null);
+  });
+  return kept.map(
+    ({ slot, name, pr, text }) =>
+      pr !== null &&
+      !text.sent && (
+        <section
+          key={slot}
+          data-kept-pr-text
+          aria-label={`Your text for ${name} #${pr}`}
+          className="grid max-w-[72ch] gap-2 rounded-md border bg-card px-3 py-2.5 text-sm"
+        >
+          <p role="status" className="m-0 [overflow-wrap:anywhere]">
+            {name} #{pr} is open, and the app still holds a text that you typed for it. The PR can have another text. To use yours, copy it
+            and edit the PR in {forge}.
+          </p>
+          {text.title !== undefined && <p className="m-0 font-medium [overflow-wrap:anywhere]">{text.title}</p>}
+          {text.description !== undefined && (
+            <pre className="m-0 max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {text.description}
+            </pre>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {text.title !== undefined && <CopyButton text={text.title}>Copy the title</CopyButton>}
+            {text.description !== undefined && <CopyButton text={text.description}>Copy the description</CopyButton>}
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                savePrText(t.id, slot, null);
+                redraw((n) => n + 1);
+              }}
+            >
+              Discard
+            </Button>
+          </div>
+        </section>
+      ),
+  );
+}
+
 // The state of a row: an icon and the words, so the state never shows by color alone.
 const LOOK_ICON = { waiting: CircleDashed, running: LoaderCircle, open: CircleCheck, failed: CircleAlert } as const;
 
@@ -422,6 +516,11 @@ export function OpenPrsDialog(props: {
   const texts = useRef<Record<number, PrOwnText | undefined>>({});
   const reviewersOf = (r: TaskPrDto) => props.picks[r.taskRepo] ?? r.reviewers;
   const inputOf = (r: TaskPrDto): PrRowInput => ({ taskRepo: r.taskRepo, reviewers: reviewersOf(r), ...texts.current[r.taskRepo] });
+  const slotOf = (r: TaskPrDto) => prSlot(props.part.id, r.taskRepo);
+  const send = (list: TaskPrDto[]) => {
+    for (const r of list) markPrTextSent(t.id, slotOf(r));
+    props.onSend(list.map(inputOf));
+  };
   // The submodule pins of each row come from the part diff (pr.ts movedSubs).
   const diff = useTaskDiff(t.id, props.part.id, props.part.head, props.open);
   const pinsOf = (r: TaskPrDto) => diff.data && (diff.data.subs ?? []).filter((x) => x.parent === r.taskRepo);
@@ -522,7 +621,7 @@ export function OpenPrsDialog(props: {
                           size="sm"
                           aria-label={`Try again for ${name}`}
                           disabled={props.busy}
-                          onClick={() => props.onSend([inputOf(r)])}
+                          onClick={() => send([r])}
                         >
                           Try again
                         </Button>
@@ -552,10 +651,16 @@ export function OpenPrsDialog(props: {
         <DialogFooter>
           {unsent ? (
             <>
-              <Button variant="outline" onClick={() => props.onOpenChange(false)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  for (const r of rows) savePrText(t.id, slotOf(r), null);
+                  props.onOpenChange(false);
+                }}
+              >
                 Cancel
               </Button>
-              <Button disabled={props.busy} onClick={() => props.onSend(rows.map(inputOf))}>
+              <Button disabled={props.busy} onClick={() => send(rows)}>
                 {props.busy ? "Pushing…" : `Push and open ${what}`}
               </Button>
             </>

@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { TaskDto, TaskQuestionDto } from "../../shared/dto";
 import { ASK_NOTE_MAX } from "../../shared/task";
 import { postAsk } from "./data";
+import { loadAnswer, saveAnswer } from "./drafts";
 
 type Change = { option?: number; text?: string };
 
@@ -29,11 +30,16 @@ const answerLine = (a: TaskQuestionDto) => {
 
 export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
   const qc = useQueryClient();
-  const [changing, setChanging] = useState<number | null>(null);
-  const [all, setAll] = useState(false);
+  // A stored change opens its form again. Without a click, the form takes no focus.
+  const kept = () => t.assumptions.findIndex((a) => a.state === "assumed" && loadAnswer(t.id, a.id));
+  const [changing, setChanging] = useState<number | null>(() => t.assumptions[kept()]?.id ?? null);
+  const [all, setAll] = useState(() => kept() >= DECISIONS_FOLDED);
   const act = useMutation({
     mutationFn: (v: { ask: number; input: Change }) => postAsk(qc, t, v.ask, { action: "change", ...v.input }),
-    onSuccess: () => setChanging(null),
+    onSuccess: (_, v) => {
+      saveAnswer(t.id, v.ask, null);
+      setChanging(null);
+    },
     onError: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
   });
   if (!t.assumptions.length) return null;
@@ -99,11 +105,15 @@ export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
               </div>
               {changing === a.id && a.state === "assumed" && (
                 <ChangeForm
+                  task={t.id}
                   a={a}
                   runner={runner}
                   pending={act.isPending}
                   onSend={(c) => act.mutate({ ask: a.id, input: c })}
-                  onCancel={() => setChanging(null)}
+                  onCancel={() => {
+                    saveAnswer(t.id, a.id, null);
+                    setChanging(null);
+                  }}
                 />
               )}
             </li>
@@ -125,12 +135,27 @@ export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
 }
 
 // One option other than the one the runner took, or a note. A single other option starts picked.
-function ChangeForm(props: { a: TaskQuestionDto; runner: string; pending: boolean; onSend: (c: Change) => void; onCancel: () => void }) {
+function ChangeForm(props: {
+  task: number;
+  a: TaskQuestionDto;
+  runner: string;
+  pending: boolean;
+  onSend: (c: Change) => void;
+  onCancel: () => void;
+}) {
   const { a, runner } = props;
   const others = a.options.flatMap((o, i) => (i === a.recommended ? [] : [{ ...o, i }]));
-  const [option, setOption] = useState<number | null>(others.length === 1 ? (others[0]?.i ?? null) : null);
-  const [text, setText] = useState("");
+  const first = others.length === 1 ? (others[0]?.i ?? null) : null;
+  const [{ choice: option, text }, setDraft] = useState(() => {
+    const d = loadAnswer(props.task, a.id);
+    return { choice: others.some((o) => o.i === d?.choice) ? (d?.choice ?? null) : first, text: d?.text ?? "" };
+  });
   const [missing, setMissing] = useState(false);
+  const write = (next: { choice: number | null; text: string }) => {
+    saveAnswer(props.task, a.id, next.text || next.choice !== first ? next : null);
+    setDraft(next);
+    setMissing(false);
+  };
   const send = () => {
     const note = text.trim();
     if (option === null && !note) return setMissing(true);
@@ -149,10 +174,7 @@ function ChangeForm(props: { a: TaskQuestionDto; runner: string; pending: boolea
             name={`ta-${a.id}`}
             checked={option === o.i}
             className="m-0 mt-[3px] size-4 accent-foreground"
-            onChange={() => {
-              setOption(o.i);
-              setMissing(false);
-            }}
+            onChange={() => write({ choice: o.i, text })}
           />
           <span className="text-sm font-medium">{o.label}</span>
           {o.detail && <span className="col-start-2 text-xs text-muted-foreground">{o.detail}</span>}
@@ -168,10 +190,7 @@ function ChangeForm(props: { a: TaskQuestionDto; runner: string; pending: boolea
           maxLength={ASK_NOTE_MAX}
           value={text}
           className="min-h-14"
-          onChange={(e) => {
-            setText(e.target.value);
-            setMissing(false);
-          }}
+          onChange={(e) => write({ choice: option, text: e.target.value })}
         />
       </div>
       {missing && (

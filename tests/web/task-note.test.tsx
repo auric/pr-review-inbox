@@ -13,7 +13,7 @@ for (const m of ["web/tasks/model", "web/tasks/TaskNote", "shared/dto"])
   console.log(`task-note.test.tsx imported from ${Bun.resolveSync(`../../src/${m}`, import.meta.dir)}`);
 
 const html = (note: string | null, editable = true) =>
-  renderToStaticMarkup(<TaskNote note={note} runner="Claude" editable={editable} onSave={async () => {}} />);
+  renderToStaticMarkup(<TaskNote task={1} note={note} runner="Claude" editable={editable} onSave={async () => {}} />);
 
 describe("the note of a task in the web", () => {
   test("the Build form input takes a note up to TASK_NOTE_MAX_BYTES UTF-8 bytes after the trim, and the help names the use", () => {

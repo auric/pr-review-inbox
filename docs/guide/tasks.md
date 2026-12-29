@@ -28,6 +28,8 @@ When Jira is not set up, the form says so above the first field. "Set up Jira" o
 | Workflow | "App steps" (the default): Claude makes each change itself. "Lead and agents": Claude gives the build, fix, and message work to agents of the app. |
 | Note for Claude | Rules that the Jira task does not hold, such as "Read the ponytail skill first." |
 
+The form keeps your key, repository, profile, workflow, and note after a view switch or a reload. The start of the task and Cancel drop them.
+
 About "Lead and agents":
 
 - These agents write files and run commands.
@@ -39,7 +41,7 @@ About the note:
 - Claude reads the note in every step of the task, after the project instructions.
 - Draft replies, Ask, and the talk about a finding also read it on the main PR of a part.
 - The note never lifts the limits of a step.
-- "Task setup" in the Task view shows the note with "Edit the note". The closed line says "has a note". An edit applies from the next step that starts.
+- "Task setup" in the Task view shows the note with "Edit the note". The closed line says "has a note". Your browser keeps an unsaved edit after a reload. An edit applies from the next step that starts.
 
 ### What every step gets
 
@@ -140,11 +142,11 @@ See [Time limits](tasks-reference.md#commands-that-the-app-runs) for the default
 
 The plan screen also lists the [commands Claude may run](tasks-reference.md#commands-claude-may-run) that the plan proposes.
 
-Edit changes a plan file before the approval. "Ask Claude again" beside "Approve the plan" takes your text, and Claude writes the plan again. Then approve the plan.
+Edit changes a plan file before the approval. Your browser keeps an unsaved edit until you click Save or Cancel, also after a page reload. When the file changed since you began, the form shows the newer text, and you pick one of the two. "Ask Claude again" beside "Approve the plan" takes your text, and Claude writes the plan again. Then approve the plan.
 
 "Read the plan" beside "Approve the plan" opens the Spec tab. When the approval cannot go on, the reason shows under the button and at the field, and the focus goes to that field.
 
-The screen keeps your edits, ticks, and typed values while you look at another task or pull request. A new plan of Claude, a page reload, and the approval start it again. A command pattern that you untick does not come back ticked while the plan stays the same.
+For the choices of the approval, the screen keeps your edits, ticks, and typed values while you look at another task or pull request. A new plan of Claude, a page reload, and the approval start it again. A command pattern that you untick does not come back ticked while the plan stays the same.
 
 ### The plan check
 
@@ -269,7 +271,7 @@ Claude decides a small detail itself when the code, the plan, or your answers se
 
 - Each row shows Claude's reason and the other way.
 - Nothing waits for your answer. Only a pull request that the app [opens by itself](#let-the-app-open-the-pull-requests) then waits for your click.
-- To disagree, click Change. It opens the other options and a note, and sends your choice to Claude as a Tell Claude message.
+- To disagree, click Change. It opens the other options and a note, and sends your choice to Claude as a Tell Claude message. Your browser keeps an unsent change after a reload. Cancel drops it.
 - Change works while Claude builds the task and when the task is ready.
 - Claude also lists each answer of an earlier task of the same key that it uses.
 
@@ -358,7 +360,9 @@ When the change is ready, click "Push and open the PR…". The dialog shows the 
 - It runs on a sanitized snapshot with read-only tools.
 - While it writes, the fields hold the plan text.
 - The title keeps the key, such as "ABC-12:", as fixed text. The key text follows the [PR title format](tasks-reference.md#pr-title-format) of the repository.
-- Edit the title and the description as you like.
+- Edit the title and the description as you like. Your browser keeps your text when you close the dialog with Esc, open another task, or reload the page. Cancel drops it.
+- When the change gets new commits, the fields keep your text and the dialog says so. "Use the text of Claude" shows the new text.
+- When the pull request opens before you send your text, for example because the app [opens it by itself](#let-the-app-open-the-pull-requests), the task shows your text. Copy it, and edit the pull request on your server.
 - "Push and open PR" works at any time and sends the text that the fields show.
 - When a repository has changes that are not committed, for example after a stopped run, a line names it. These changes stay out of the pull request. The line also shows at "Push to <branch>". Files that your setup or check commands made do not count.
 - Below your text, the app adds the plan link or the task list, and the related pull requests.

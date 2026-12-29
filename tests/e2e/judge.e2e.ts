@@ -749,6 +749,32 @@ test("the bottom bar takes only the edits of Fix rows; the choice stays after a 
   expect(await writes()).toEqual([]);
 });
 
+test("the ticks of the first screen stay after a PR switch and a reload; Cancel gives the defaults back", async ({ page }) => {
+  await connect(page);
+  const list = pick(page, "Reviewer comments");
+  const ticked = list.and(page.locator(":checked"));
+  const opens = async (n: number) => {
+    await page.locator("#fix-btn").click();
+    await expect(list).toHaveCount(2);
+    await expect(ticked).toHaveCount(n);
+  };
+  await opens(2);
+  const loop = sheet(page).getByRole("list", { name: "Reviewer comments" }).getByRole("listitem").filter({ hasText: "Take the lock once" });
+  await loop.getByRole("checkbox").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeHidden();
+  await page.locator("[data-row]").filter({ hasNotText: TITLE }).first().click();
+  await expect(page.locator("section[aria-label='Details'] h1")).not.toHaveText(TITLE);
+  await page.locator("[data-row]", { hasText: TITLE }).first().click();
+  await expect(page.locator(`#t-${LOCK}`)).toBeVisible();
+  await opens(1);
+  await page.reload();
+  await opens(1);
+  await expect(loop.getByRole("checkbox")).not.toBeChecked();
+  await sheet(page).getByRole("button", { name: "Cancel" }).click();
+  await opens(2);
+});
+
 // docs/plans/review-v2/verdict-talk.md section 6, VT3.
 const NEW_VERDICT = {
   answer: "You are right. A reader between two entries sees half of a batch.",

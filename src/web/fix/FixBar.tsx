@@ -72,7 +72,7 @@ import {
   selection,
   threadFixWhy,
 } from "./model";
-import { livePicks, loadPicks, newestOf, type Pick as StoredPick, savePicks } from "./picks";
+import { livePicks, loadPicks, loadTicks, newestOf, type Pick as StoredPick, savePicks, saveTicks, type Tick, withTicks } from "./picks";
 import type { TellActs } from "./Tell";
 import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter } from "./Verdicts";
 
@@ -273,6 +273,12 @@ export function useFix(
   const verdicts = useMemo(() => new Map(judged.rows.map((r) => [r.thread, r])), [judged.rows]);
   // The open sheet: its screen, the cardKey of each ticked row of screen 1, and the count of opens. null: closed.
   const [sheet, setSheet] = useState<{ view: "pick" | "verdicts"; ticks: ReadonlySet<string>; n: number } | null>(null);
+  // The ticks of screen 1 that the user changed. A run start and Cancel drop them.
+  const [tickPicks, setTickPicks] = useState<ReadonlyMap<string, Tick>>(() => loadTicks(pr.id));
+  useEffect(() => saveTicks(pr.id, tickPicks), [pr.id, tickPicks]);
+  // started: the rows of a run that started. A start from screen 1 sends its ticks, so all of them go.
+  const dropTicks = (started?: string[]) =>
+    setTickPicks((m) => (started && sheet?.view !== "pick" ? new Map([...m].filter(([k]) => !started.includes(k))) : new Map()));
   // The element that had the focus before the sheet opened.
   const opener = useRef<HTMLElement | null>(null);
   const focusBack = useFocusBack(sheet !== null);
@@ -321,6 +327,19 @@ export function useFix(
   }, [shownView]);
 
   const tick = (kind: FixTarget["kind"], id: number) => cardKey({ kind, id });
+  const newestAt = (thread: number) => {
+    const t = threads.current.find((x) => x.id === thread);
+    return t ? newestOf(t) : 0;
+  };
+  // seen: a newer message of another person, a new verdict, or a new fix outcome changes it.
+  const tickRows = () => [
+    ...targets.rows.map((r) => ({
+      key: tick("thread", r.thread),
+      fixed: r.fixed !== null,
+      seen: `${newestAt(r.thread)}/${r.judgement ?? ""}/${r.outcome?.label ?? ""}`,
+    })),
+    ...targets.findings.map((r) => ({ key: tick("finding", r.finding), fixed: r.fixed !== null, seen: r.outcome?.label ?? "" })),
+  ];
   const sheetTicks = sheet?.ticks ?? NO_TICKS;
   const tickedOf = (own: boolean) =>
     targets.rows.flatMap((r) => (!!r.badge === own && sheetTicks.has(tick("thread", r.thread)) ? [r.thread] : []));
@@ -390,7 +409,8 @@ export function useFix(
         ...targets.findings.flatMap((r) => (r.tick ? [tick("finding", r.finding)] : [])),
       ];
       const first = judged.need.slice(0, MAX_REPLY_THREADS).map((t) => tick("thread", t));
-      return showSheet([...first, ...rest], key, first.length || rest.length || !judged.rows.length ? "pick" : "verdicts");
+      const all = withTicks([...first, ...rest], tickPicks, tickRows());
+      return showSheet(all, key, first.length || rest.length || all.size || !judged.rows.length ? "pick" : "verdicts");
     }
     const t = threads.current.find((x) => x.id === thread);
     const why = threadFixWhy(t);
@@ -427,6 +447,7 @@ export function useFix(
         {
           onSuccess: (r) => {
             if ("conflict" in r) return o.slotTaken(r.conflict);
+            dropTicks();
             closeSheet();
             savePicked(r.run.id, items);
             announce(`Asked ${session.title ?? "your session"} about ${plural(items.length, "item")}.`);
@@ -447,6 +468,7 @@ export function useFix(
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
           setStarted(r.run);
+          dropTicks(threads.map((t) => tick("thread", t)));
           // The new verdicts bring their own default choices.
           unpick(threads);
           setSheet((s) => s && { ...s, view: "verdicts" });
@@ -478,6 +500,7 @@ export function useFix(
           // bring their own default choices.
           if (tell) unpick(ts);
           else pick(ts, "fix");
+          dropTicks([...ts.map((t) => tick("thread", t)), ...fs.map((f) => tick("finding", f))]);
           closeSheet();
           o.show(ts);
           o.showFindings(fs);
@@ -765,7 +788,8 @@ export function useFix(
     fixing: runningRun !== null,
     applying: target !== null,
   });
-  const toPick = (ids: number[]) => setSheet((p) => p && { ...p, view: "pick", ticks: new Set(ids.map((t) => tick("thread", t))) });
+  const toPick = (ticks: Iterable<string>) => setSheet((p) => p && { ...p, view: "pick", ticks: new Set(ticks) });
+  const threadTicks = (ids: number[]) => ids.map((t) => tick("thread", t));
   const ended = flow === "stopped" || flow === "failed";
   const rejudge = ended && chain ? chain.chain.threads.filter((t) => judgeAgain.has(t)) : [];
   const reworks = rework && `Reworking ${plural(rework.threads.length + rework.findings.length, "fix", "fixes")}…`;
@@ -775,7 +799,7 @@ export function useFix(
     run: chain?.running || ended ? (chain?.run ?? null) : flow === "fixing" ? runningRun : null,
     tools: o.meta.tools,
     onLog: o.onLog,
-    onAgain: rejudge.length ? () => toPick(rejudge) : null,
+    onAgain: rejudge.length ? () => toPick(threadTicks(rejudge)) : null,
   };
   const part = "inline-flex flex-wrap items-center gap-x-3 gap-y-2";
   // The Verdicts screen has its own strip, so the bar part shows only without that screen.
@@ -961,7 +985,9 @@ export function useFix(
     if (shown.apply.length) return applyChosen();
     if (shown.accept.length) void acceptChosen();
   };
-  const toggle = (key: string, on: boolean) =>
+  const toggle = (key: string, on: boolean) => {
+    const row = tickRows().find((r) => r.key === key);
+    if (row) setTickPicks((m) => new Map(m).set(key, { on, seen: row.seen }));
     setSheet((p) => {
       if (!p) return p;
       const out = new Set(p.ticks);
@@ -969,6 +995,7 @@ export function useFix(
       else out.delete(key);
       return { ...p, ticks: out };
     });
+  };
 
   const dialog = author && (
     <>
@@ -1013,7 +1040,10 @@ export function useFix(
               starts={starts}
               verdicts={judged.rows.length}
               onVerdicts={() => setSheet((p) => p && { ...p, view: "verdicts" })}
-              onClose={closeSheet}
+              onClose={() => {
+                dropTicks();
+                closeSheet();
+              }}
               onConsult={() => {
                 closeSheet();
                 o.onConsult();
@@ -1037,7 +1067,7 @@ export function useFix(
                     variant="ghost"
                     size="sm"
                     className="text-ink-2"
-                    onClick={() => toPick(judged.need.slice(0, MAX_REPLY_THREADS))}
+                    onClick={() => toPick(withTicks(threadTicks(judged.need.slice(0, MAX_REPLY_THREADS)), tickPicks, tickRows()))}
                   >
                     Judge more comments
                   </Button>

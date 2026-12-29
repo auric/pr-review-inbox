@@ -9,7 +9,21 @@ import type { RepoTaskSettingsDto } from "../../src/shared/dto";
 import type { ShellMode } from "../../src/shared/task";
 import { stopNote, storedUrl } from "../../src/web/settings/connection";
 import { commandsSummary, parseRules, ruleRows } from "../../src/web/settings/repoRules";
-import { loadAnswer, loadTaskDraft, saveAnswer, saveTaskDraft } from "../../src/web/tasks/drafts";
+import {
+  EMPTY_FORM,
+  loadAnswer,
+  loadEdit,
+  loadForm,
+  loadPrText,
+  loadTaskDraft,
+  markPrTextSent,
+  prSlot,
+  saveAnswer,
+  saveEdit,
+  saveForm,
+  savePrText,
+  saveTaskDraft,
+} from "../../src/web/tasks/drafts";
 import { TellClaude } from "../../src/web/tasks/TellClaude";
 
 describe("stopNote", () => {
@@ -123,6 +137,42 @@ describe("task drafts", () => {
     expect(loadAnswer(7, 14)).toBeNull();
     saveAnswer(7, 12, null);
     expect(loadAnswer(7, 12)).toBeNull();
+  });
+
+  test("an edit keeps the text that it began on, stays in its task, and is gone when the server has the same text", () => {
+    const m = memory();
+    saveEdit(7, "doc:card", { base: "Old.", text: "Mine." });
+    expect(loadEdit(7, "doc:card", "Newer.")).toEqual({ base: "Old.", text: "Mine." });
+    expect(loadEdit(7, "doc:card", "Mine.")).toBeNull();
+    expect(loadEdit(8, "doc:card", "Old.")).toBeNull();
+    m.set("rl:task:7:note", JSON.stringify({ text: "x" }));
+    expect(loadEdit(7, "note", "")).toBeNull();
+    saveEdit(7, "doc:card", null);
+    expect(m.has("rl:task:7:doc:card")).toBe(false);
+  });
+
+  test("a PR text stays per part and repository, keeps only typed fields, and gets the sent mark", () => {
+    const m = memory();
+    savePrText(7, prSlot(3), { head: "a1", title: "" });
+    expect(loadPrText(7, prSlot(3))).toEqual({ head: "a1", title: "" });
+    expect(loadPrText(7, prSlot(3, 9))).toBeNull();
+    markPrTextSent(7, prSlot(3));
+    expect(loadPrText(7, prSlot(3))).toEqual({ head: "a1", title: "", sent: true });
+    markPrTextSent(7, prSlot(4));
+    expect(m.size).toBe(1);
+    savePrText(7, prSlot(4), { head: null });
+    expect(loadPrText(7, prSlot(4))).toBeNull();
+  });
+
+  test("the Build form keeps its fields, and an empty form keeps nothing", () => {
+    const m = memory();
+    expect(loadForm()).toBeNull();
+    saveForm({ ...EMPTY_FORM, key: "PROJ-1", note: "Read the guide." });
+    expect(loadForm()).toEqual({ ...EMPTY_FORM, key: "PROJ-1", note: "Read the guide." });
+    m.set("rl:task:0:form", '{"key":3,"repo":"PROJ/app"}');
+    expect(loadForm()).toEqual({ ...EMPTY_FORM, repo: "PROJ/app" });
+    saveForm(EMPTY_FORM);
+    expect(m.size).toBe(0);
   });
 
   test("blocked or absent storage keeps nothing and throws nothing", () => {

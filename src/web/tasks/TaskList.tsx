@@ -23,6 +23,7 @@ import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
 import { readIssue, useRepoSearch, useTaskProfile, useTaskRepos } from "./data";
+import { EMPTY_FORM, type FormDraft, loadForm, saveForm } from "./drafts";
 import {
   fileChoices,
   firstPicks,
@@ -177,12 +178,19 @@ function NewTask(props: {
   onCreate: (input: TaskCreateInput) => Promise<void>;
   onTracker: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  // The browser keeps the typed fields (drafts.ts). A form that a stored draft opens takes no focus.
+  const [stored] = useState(loadForm);
+  const [open, setOpen] = useState(stored !== null);
+  const [clicked, setClicked] = useState(false);
+  const [{ key, repo, note, workflow, profile: picked }, setForm] = useState(stored ?? EMPTY_FORM);
+  const write = (change: Partial<FormDraft>) => {
+    const next = { key, repo, note, workflow, profile: picked, ...change };
+    saveForm(next);
+    setForm(next);
+  };
   const meta = useMeta().data;
   const listed = useTaskRepos(open);
   const search = useRepoSearch(listed.data?.complete === false);
-  const [key, setKey] = useState("");
-  const [repo, setRepo] = useState("");
   // The picked key stays a choice after a server search ends. A project key and a slug hold no slash.
   const at = repo.indexOf("/");
   const all = repoChoices(
@@ -193,11 +201,6 @@ function NewTask(props: {
     ],
     [...(listed.data?.repos ?? []), ...search.repos],
   );
-  // The user's pick for the chosen repository. null: the preselection of the server.
-  const [picked, setPicked] = useState<{ repo: string; profile: string } | null>(null);
-  // writing-subagents.md R8: the select starts at App steps. The preselect comes with AW3.
-  const [workflow, setWorkflow] = useState("");
-  const [note, setNote] = useState("");
   const noteOver = taskNoteOver(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,10 +221,19 @@ function NewTask(props: {
   // spec.md section 6.2: an Explain profile gives no code, so the picker leaves it out.
   const choices = props.profiles.filter((p) => !p.explain);
   const pre = useTaskProfile(open ? (chosen ?? null) : null).data?.profile;
-  const profile = (picked?.repo === chosen?.key ? picked?.profile : null) ?? pre ?? taskProfileId(props.profiles, null);
+  // picked: the profile that the user picked for the chosen repository. Empty: the preselection of the server.
+  const profile = choices.find((p) => p.id === picked)?.id ?? pre ?? taskProfileId(props.profiles, null);
   if (!open)
     return (
-      <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setOpen(true)}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="justify-self-start"
+        onClick={() => {
+          setClicked(true);
+          setOpen(true);
+        }}
+      >
         <Plus aria-hidden data-icon="inline-start" />
         Build a {props.tracker} task
       </Button>
@@ -268,8 +280,8 @@ function NewTask(props: {
     setOpen(false);
     setIssue(null);
     setError(null);
-    setWorkflow("");
-    setNote("");
+    saveForm(null);
+    setForm(EMPTY_FORM);
   };
   return (
     <form
@@ -314,8 +326,9 @@ function NewTask(props: {
               }),
             }),
           });
-          setKey("");
           close();
+          // The next task often has the same repository. The browser stores nothing of it.
+          setForm({ ...EMPTY_FORM, repo, profile: picked });
         } catch (err) {
           setError((err as Error).message);
         } finally {
@@ -331,7 +344,7 @@ function NewTask(props: {
         </label>
         <Input
           id="new-task-key"
-          autoFocus
+          autoFocus={clicked}
           required
           name="key"
           placeholder="ABC-12…"
@@ -339,7 +352,7 @@ function NewTask(props: {
           spellCheck={false}
           value={key}
           className="h-8"
-          onChange={(e) => setKey(e.target.value)}
+          onChange={(e) => write({ key: e.target.value })}
         />
       </div>
       <div className="grid gap-1 text-sm">
@@ -353,7 +366,8 @@ function NewTask(props: {
           note={listNote}
           onText={search.setText}
           empty={search.searching ? "" : undefined}
-          onPick={setRepo}
+          // The profile preselection follows the repository.
+          onPick={(r) => write({ repo: r, ...(r !== repo && { profile: "" }) })}
         />
       </div>
       <div className="grid gap-1 text-sm">
@@ -366,9 +380,9 @@ function NewTask(props: {
           aria-describedby="new-task-profile-help"
           className="h-8 rounded-md border border-input bg-pane px-2 text-sm"
           value={profile}
-          // The profile preselection follows the repository, so it waits for the pick.
+          // The preselection waits for the repository.
           disabled={!chosen}
-          onChange={(e) => chosen && setPicked({ repo: chosen.key, profile: e.target.value })}
+          onChange={(e) => write({ profile: e.target.value })}
         >
           {choices.map((p) => (
             <option key={p.id} value={p.id}>
@@ -390,7 +404,7 @@ function NewTask(props: {
           aria-describedby="new-task-workflow-help"
           className="h-8 rounded-md border border-input bg-pane px-2 text-sm"
           value={workflow}
-          onChange={(e) => setWorkflow(e.target.value)}
+          onChange={(e) => write({ workflow: e.target.value })}
         >
           {WORKFLOW_CHOICES.map((w) => (
             <option key={w.id} value={w.id}>
@@ -415,7 +429,7 @@ function NewTask(props: {
           aria-invalid={!!noteOver || undefined}
           aria-describedby="new-task-note-help"
           className="field-sizing-fixed resize-y bg-pane text-sm leading-normal"
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => write({ note: e.target.value })}
         />
         <FieldDescription id="new-task-note-help" className="text-xs">
           {noteHelp(props.runner, props.tracker)} You can change the note on the task screen later.
