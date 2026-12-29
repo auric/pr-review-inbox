@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
-import { endsDue, syncParts } from "../../src/server/tasks/gates";
+import { endsDue, roundsDue, syncParts } from "../../src/server/tasks/gates";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createPrOpener, type GrantedOpen, withRelated } from "../../src/server/tasks/pr";
 import { baseGoneText, existsText } from "../../src/server/tasks/preflight";
@@ -1857,7 +1857,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
     // A sync cycle of the routes: the base check that it asks for, and the next cycle.
     const cycle = async () => {
       syncParts(s.db, []);
-      if (endsDue(s.db).length) await s.loop.checkBases(s.db, s.task);
+      if (endsDue(s.db).length || roundsDue(s.db).length) await s.loop.checkBases(s.db, s.task);
       syncParts(s.db, []);
     };
     return { s, op, now, click, heads, states, waits, cycle };
@@ -2138,12 +2138,14 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await hand("commit", "-qam", "By hand");
       endPr(s.db, "lib", "merged");
       await cycle();
-      const text = `The PR of PROJ/lib merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. To go on without them, run git reset --keep ${head.slice(0, 12)} in ${wt.repo}, then click "Run the checks again" in More.`;
+      const text = `PROJ/lib has commits in the folder ${wt.repo} that the task does not have. Click "Run the checks again" in More.`;
       expect([states(), waits(), now().parts[0]?.hold]).toEqual([["pr_open", "ready"], ["uncommitted"], { kind: "uncommitted", text }]);
       await checks();
       expect(rowOf(now(), "lib").head).not.toBe(head);
       await cycle();
-      expect([states(), now().parts[0]?.hold?.text]).toEqual([["pr_open", "ready"], text]);
+      // library-again.md section 3: the recorded commit starts a round. main does not have the merged commit yet, so the update comes first.
+      expect(rowOf(now(), "lib")).toMatchObject({ state: "changed", branch: `${BRANCH}-2`, remotePr: null });
+      expect([states(), waits(), now().parts[0]?.hold]).toEqual([["pr_open", "ready"], ["base"], undefined]);
       await hand("reset", "-q", "--keep", head);
       await checks();
       await cycle();
@@ -2273,8 +2275,8 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await remoteCommit(s.lib, "main", { "lib.c": "int lib = 10;\n" }, "A newer edit");
       endPr(s.db, "lib", "merged");
       await cycle();
-      expect([states(), waits()]).toEqual([["pr_open", "ready"], ["uncommitted"]]);
-      expect(now().parts[0]?.hold?.text).toStartWith("The PR of PROJ/lib merged without the newest commits in its folder");
+      // library-again.md section 4: the commit starts a round, and the squash needs the update first.
+      expect([states(), waits(), rowOf(now(), "lib").state]).toEqual([["pr_open", "ready"], ["base"], "changed"]);
     },
     SLOW,
   );
@@ -2314,12 +2316,13 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await s.commitMore({ lib: { "lib.c": "int lib = 9;\n" } });
       endPr(s.db, "lib", "merged");
       await cycle();
-      expect(now().parts[0]?.hold?.text).toStartWith("The PR of PROJ/lib merged without the newest commits in its folder");
-      // Another commit of the target alone changes nothing.
+      expect([states(), rowOf(now(), "lib").state]).toEqual([["pr_open", "ready"], "changed"]);
+      // Another commit of the target alone changes nothing. The base check of an open page finds the squash.
       await remoteCommit(s.lib, "main", { "other.c": "int other = 1;\n" });
-      await cycle();
-      expect(states()).toEqual(["pr_open", "ready"]);
+      await s.loop.checkBases(s.db, s.task);
+      expect([states(), rowOf(now(), "lib").state]).toEqual([["pr_open", "ready"], "changed"]);
       await remoteCommit(s.lib, "main", { "lib.c": "int lib = 9;\n" }, "The squash of the late commits");
+      await s.loop.checkBases(s.db, s.task);
       await cycle();
       expect([states(), now().parts[0]?.hold]).toEqual([["merged", "done"], undefined]);
     },

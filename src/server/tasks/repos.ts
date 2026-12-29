@@ -431,6 +431,8 @@ type TaskPrRow = {
   error: string | null;
   pointer_state: TaskPrDto["pointer"];
   source_head: string | null;
+  earlier_json: string | null;
+  other_head: string | null;
 };
 const PART_PR: Record<string, TaskPrDto["state"]> = { merged: "merged", declined: "declined", abandoned: "declined" };
 
@@ -442,6 +444,8 @@ export type PrRow = Omit<TaskPrDto, "reviewers" | "build"> & {
   depth: number;
   access: RepoAccess;
   mark: LandedMark | null;
+  // library-again.md section 4: the PR merged, and the head is a commit of a branch of somebody else, so it starts no round.
+  elsewhere?: true;
 };
 // no-main-pr.md rule 9: the marked rows that the base check compares again. The merge of a part ends the mark of its main repository, and a
 // merged part keeps its task open until the check confirmed the marks of the others.
@@ -523,6 +527,22 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     const mark = step && landedOf(step);
     return !mark || mark.end === "over" ? null : { ...mark, step: step.id, base };
   };
+  // library-again.md section 3: a merged row has new commits. A pushed head is in the merged PR, unless that PR ended at an earlier push of the app. A source commit that no
+  // push sent is of somebody else, and it holds the pushed head. A done task does not open again. A declined part without a main PR takes no
+  // new PR.
+  const fresh = (p: TaskPrRow, item: string) =>
+    p.state === "merged" &&
+    part.state !== "abandoned" &&
+    !(part.state === "declined" && part.pr === null) &&
+    p.head !== null &&
+    p.head !== p.base_commit &&
+    p.head !== p.source_head &&
+    (p.head !== p.pushed ||
+      (p.source_head !== null &&
+        steps.some(
+          (s) => s.kind === "push" && s.item === item && (JSON.parse(s.detail_json) as { sent?: string }).sent === p.source_head,
+        ))) &&
+    db.query("SELECT 1 FROM task WHERE id = $id AND state NOT IN ('done', 'failed')").get({ id: t.id }) !== null;
   const holds = (mark: LandedMark | null, to: string) => mark !== null && (mark.to === to || mark.end === "final");
   const prs = db
     .query("SELECT t.*, p.source_head FROM task_pr t LEFT JOIN pull_request p ON p.id = t.pr WHERE t.part = $part")
@@ -534,6 +554,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     const mark = markOf([`${r.project}/${r.repo}`], p, p.base_commit);
     const landed = holds(mark, p.base_branch);
     const old = p.state === "failed" && settled([`${r.project}/${r.repo}`], r.id);
+    const earlier = JSON.parse(p.earlier_json ?? "[]") as NonNullable<TaskPrDto["earlier"]>;
     out.push({
       id: p.id,
       part: part.id,
@@ -560,6 +581,8 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
         same: true as const,
       }),
       ...(landed && { landed: true as const }),
+      ...(fresh(p, `${r.project}/${r.repo}`) && (p.head === p.other_head ? { elsewhere: true as const } : { again: true as const })),
+      ...(earlier.length && { earlier: earlier.map(({ pr, remotePr }) => ({ pr, remotePr })) }),
       ...otherHead(p.state, [`${r.project}/${r.repo}`], p.pushed, p.source_head),
       ...movedBack(p.state, [`${r.project}/${r.repo}`], p.pushed === p.head),
       parent: r.parent,
@@ -705,13 +728,18 @@ const sentPush = (db: Database, part: number, r: { project: string | null; repo:
     )
     .get({ part, name: `${r.project}/${r.repo}`, main });
 
-// AC-PRG133: the branches of a task that such a push can have made in one repository.
+// AC-PRG133: the branches of a task that such a push can have made in one repository. A later round of a repository has its own name
+// (library-again.md section 5).
 export const sentBranches = (db: Database, task: number, r: { project: string; repo: string }, main: boolean): string[] =>
   (
-    db.query("SELECT id, branch FROM task_part WHERE task = $task AND state NOT IN ('merged', 'abandoned')").all({ task }) as {
-      id: number;
-      branch: string;
-    }[]
+    db
+      .query(
+        `SELECT p.id, COALESCE(x.branch, p.branch) AS branch FROM task_part p
+        LEFT JOIN task_repo q ON q.task = p.task AND q.project = $project AND q.repo = $repo AND NOT $main
+        LEFT JOIN task_pr x ON x.part = p.id AND x.task_repo = q.id
+        WHERE p.task = $task AND p.state NOT IN ('merged', 'abandoned')`,
+      )
+      .all({ task, project: r.project, repo: r.repo, main }) as { id: number; branch: string }[]
   )
     .filter((p) => sentPush(db, p.id, r, main))
     .map((p) => p.branch);

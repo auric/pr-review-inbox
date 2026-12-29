@@ -1645,6 +1645,9 @@ export function createPrOpener(deps: OpenPrDeps) {
     // Claude or a Stop can start during the checks. No await comes between this and start().
     const again = ready(db, id, (taskRow(db, id) as TaskRow).version);
     if ("status" in again) return again;
+    // library-again.md section 4: the sync can start the next round of the repository during the checks.
+    if ((db.query(Q.pointerRow).get({ id: taskPr, task: id }) as { state: string }).state !== "merged")
+      return conflict(db, id, "This repository has new commits for another PR. The pointer moves after that PR merged.");
     start(id, r);
     return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }

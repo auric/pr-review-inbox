@@ -1431,22 +1431,10 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
         await refresh();
         const pr = s.prOf(id) as NonNullable<ReturnType<S["prOf"]>>;
         const at = { target: pr.toRef.displayId, source: pr.fromRef.displayId };
-        const m = squash === "rebase" ? await rebaseMerge(s, at) : await forgeMerge(s.r, { ...at, squash });
+        const m = await forgeMerge(s.r, { ...at, squash });
         s.w.merge(pr.id, { activity: m.commit, parents: m.parents });
       },
     };
-  }
-  // The rebase merge of Bitbucket: a copy of each commit of the source on top of the target. The last copy is the merge commit.
-  async function rebaseMerge(s: S, o: { target: string; source: string }) {
-    let tip = await s.remoteHead(o.target);
-    let parent = tip;
-    for (const c of (await s.r.g(["rev-list", "--reverse", `${tip}..refs/heads/${o.source}`])).split("\n")) {
-      const tree = (await s.r.g(["merge-tree", "--write-tree", `--merge-base=${c}^`, tip, c])).split("\n")[0] as string;
-      parent = tip;
-      tip = await s.r.g(["commit-tree", tree, "-p", parent, "-m", "Rebased"]);
-    }
-    await s.r.g(["update-ref", `refs/heads/${o.target}`, tip]);
-    return { commit: tip, parents: [parent] };
   }
   const states = (s: S) => [s.pA, s.pB, s.pC].map((id) => s.part(id).state);
   const dto = (s: S, id: number) => taskDto(s.db, s.t()).parts.find((p) => p.id === id);

@@ -80,14 +80,14 @@ export async function pointerTarget(
 }
 
 // true: a branch or a tag on the server of the submodule holds the commit. The fetch prunes, so a deleted branch does not count.
-// not: this branch does not count.
+// not: these branches do not count.
 export async function onServer(
   dataDir: string,
   task: number,
   sub: { id: number; project: string; repo: string },
   remote: BranchRemote,
   commit: string,
-  not?: string,
+  not: readonly string[] = [],
 ): Promise<boolean> {
   const ns = `refs/rl/task/${task}/server/${sub.id}`;
   const specs = ["heads", "tags"].map((x) => `+refs/${x}/*:${ns}/${x}/*`);
@@ -97,7 +97,7 @@ export async function onServer(
   const refs = await git([`--git-dir=${cache}`, "for-each-ref", "--format=%(refname)", `--contains=${commit}`, ns], { env }).catch(
     () => "",
   );
-  return refs.split("\n").some((r) => r && r !== `${ns}/heads/${not}`);
+  return refs.split("\n").some((r) => r && !not.some((b) => r === `${ns}/heads/${b}`));
 }
 
 // spec.md AC-PRG70: the pointer of the parent never goes back. It runs after pointerTarget, which gave target. A pointer that holds target
@@ -128,7 +128,7 @@ export async function notBehind(
   const holds = (commit: string) => ok(["merge-base", "--is-ancestor", target, commit]);
   if ((await ok(["cat-file", "-e", `${at}^{commit}`])) && !(await holds(at))) return { commit: target };
   // The fetch also brings a pointer by hand that the cache does not have.
-  const elsewhere = await onServer(dataDir, task, sub, remote, at, branch);
+  const elsewhere = await onServer(dataDir, task, sub, remote, at, [branch]);
   if (!(await holds(at))) return { commit: target };
   if (elsewhere) return { commit: at, kept: true };
   const name = `${sub.project}/${sub.repo}`;

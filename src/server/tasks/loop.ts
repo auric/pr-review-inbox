@@ -109,7 +109,7 @@ import { contextThreads } from "../review/pr-context";
 import { quoteIn } from "../review/quote";
 import { TIME_LIMIT_TEXT } from "../review/stream";
 import { repoPath } from "../review/validate";
-import { type BranchRemote, type ContextFile, cachePath, locked, longPath, noUrl } from "../review/workspace";
+import { type BranchRemote, type ContextFile, cachePath, fetchInto, locked, longPath, noUrl } from "../review/workspace";
 import { branchPrefixesOf, type Settings } from "../settings";
 import { askRow, changeOf, insertAssumed, moveAsk } from "./asks";
 import { buildShell, manifest, partRepoLines } from "./capabilities";
@@ -117,7 +117,7 @@ import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, error
 import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { partFolders } from "./folders";
-import { endDue, followOthers, markedRows, rowsOf, startable } from "./gates";
+import { endDue, followOthers, markedRows, type RoundRow, roundRows, rowsOf, startable } from "./gates";
 import { keptLine, movedReason } from "./gitstate";
 import {
   addOwnCommit,
@@ -195,6 +195,7 @@ import {
   planChanges as userChanges,
   verdictOf,
 } from "./plan-changes";
+import { onServer } from "./pointer";
 import { moveSpecPr } from "./pr";
 import { startPrTexts } from "./pr-text";
 import { ENDED_PR, goneReason, type PreflightDeps, pickRefusal, preflight } from "./preflight";
@@ -203,6 +204,7 @@ import { buildRecord } from "./record";
 import { type Addition, checkAdd, decideRepoAsk, NO_REPO_ASK, REPO_ASK_ENDED, rowsRefuse } from "./repo-ask";
 import {
   ADDED_ROOT,
+  baseCommitOf,
   editRows,
   fullPath,
   inTask,
@@ -1109,6 +1111,28 @@ const Q = {
     WHERE p.id = $part AND r.base_changed = 1`,
   baseTaken: "DELETE FROM task_base_change WHERE part = $part AND task_repo = $repo",
   baseBack: "INSERT OR IGNORE INTO task_base_change (part, task_repo) VALUES ($part, $repo)",
+  // library-again.md section 5: the rounds of a repository. sent: a push of the app sent the source commit of the PR.
+  roundPr: `SELECT x.base_commit, x.pushed, x.base_branch, x.remote_pr, p.source_head, p.target_branch, EXISTS (SELECT 1 FROM task_step s
+      WHERE s.part = x.part AND s.kind = 'push' AND s.item = $name AND s.detail_json ->> '$.sent' = p.source_head) AS sent
+    FROM task_pr x LEFT JOIN pull_request p ON p.id = x.pr WHERE x.id = $id`,
+  roundBusy: "SELECT 1 FROM task_step WHERE part = $part AND state = 'running'",
+  // The new name counts the merged PRs, this one too.
+  roundStart: `UPDATE task_pr SET state = 'changed', base_branch = $target, base_commit = $base, pr = NULL, remote_pr = NULL, pushed = NULL,
+      pointer_state = NULL, error = NULL, branch = $branch || '-' || (json_array_length(COALESCE(earlier_json, '[]')) + 2),
+      earlier_json = json_insert(COALESCE(earlier_json, '[]'), '$[#]',
+        json_object('pr', pr, 'remotePr', remote_pr, 'branch', branch, 'pushed', pushed, 'pointer', pointer_state))
+    WHERE id = $id AND state = 'merged' AND head = $head`,
+  roundOther: "UPDATE task_pr SET other_head = head WHERE id = $id AND state = 'merged' AND head = $head",
+  // The branches of the task. A part on top can hold the commits of the part below.
+  roundNames: `SELECT branch FROM task_part WHERE task = $task UNION SELECT x.branch FROM task_pr x JOIN task_part p ON p.id = x.part
+    WHERE p.task = $task UNION SELECT e.value ->> '$.branch' FROM task_part p JOIN task_pr x ON x.part = p.id, json_each(x.earlier_json) e
+    WHERE p.task = $task`,
+  roundNone: "UPDATE task_pr SET base_commit = head WHERE id = $id AND state = 'merged' AND head = $head",
+  roundBack: `UPDATE task_pr SET state = 'merged', error = NULL, base_commit = head, pr = earlier_json ->> '$[#-1].pr',
+      remote_pr = earlier_json ->> '$[#-1].remotePr', branch = earlier_json ->> '$[#-1].branch', pushed = earlier_json ->> '$[#-1].pushed',
+      pointer_state = earlier_json ->> '$[#-1].pointer',
+      earlier_json = iif(json_array_length(earlier_json) = 1, NULL, json_remove(earlier_json, '$[#-1]'))
+    WHERE id = $id AND earlier_json IS NOT NULL AND pushed IS NULL AND remote_pr IS NULL AND head = $head`,
   // add-repo.md WAR-6: the open changes of the parts below in the added repositories. This part does not have them.
   belowAdded: `WITH RECURSIVE below (id) AS (SELECT after_part FROM task_part WHERE id = $part AND start_mode = 'stack'
       UNION SELECT p.after_part FROM task_part p JOIN below b ON p.id = b.id WHERE p.start_mode = 'stack')
@@ -1223,7 +1247,8 @@ const Q = {
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
   open: "SELECT id, kind, item, state FROM task_step WHERE part = $part AND state IN ('waiting', 'running') ORDER BY id",
   // ps4-plan.md section 2.3: unpushed is task_part.pushed NULL with no pushed task_pr row of the part.
-  pushedPr: "SELECT 1 FROM task_pr WHERE part = $part AND pushed IS NOT NULL LIMIT 1",
+  // A merged PR of an earlier round had a push.
+  pushedPr: "SELECT 1 FROM task_pr WHERE part = $part AND (pushed IS NOT NULL OR earlier_json IS NOT NULL) LIMIT 1",
   gotCommits: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'update' AND state = 'ok'
     AND json_extract(detail_json, '$.updateFrom') = 'branch'`,
   // AC-PRG118: a push of the part got no answer, in any of its repositories.
@@ -1234,7 +1259,7 @@ const Q = {
     AND step IN (SELECT id FROM task_step WHERE part = $part)`,
   restartPart: "UPDATE task_part SET head = NULL, lines = NULL, files = NULL, updated_at = $now WHERE id = $id",
   dropStep: "DELETE FROM task_step WHERE id = $id",
-  dropPrs: "DELETE FROM task_pr WHERE part = $part AND pushed IS NULL AND pr IS NULL AND remote_pr IS NULL",
+  dropPrs: "DELETE FROM task_pr WHERE part = $part AND pushed IS NULL AND pr IS NULL AND remote_pr IS NULL AND earlier_json IS NULL",
   // ps4-plan.md section 1 item 8: the previous Claude run of a part, for the arm of a new usage reason.
   prevRun: `SELECT r.error_kind FROM task_step s JOIN review_run r ON r.id = s.run WHERE s.part = $part AND s.id < $step
     AND s.kind <> 'question' ORDER BY s.id DESC LIMIT 1`,
@@ -4714,7 +4739,7 @@ export function createLoop(opts: LoopOptions) {
       .then(async () => {
         if (closing || stopping.has(id)) return;
         ending.add(id);
-        ended = await endParts(db, id);
+        ended = await endParts(db, id, await nextRounds(db, id));
         await refreshBases(db, id);
       })
       .catch((e) => log(`Task ${id}: the driver end failed: ${noUrl((e as Error).message)}`))
@@ -4922,6 +4947,10 @@ export function createLoop(opts: LoopOptions) {
         moved.add(part.id);
       }
     })();
+    await recount(db, id, moved);
+  }
+  // The changed lines of the parts whose base commit moved.
+  async function recount(db: Database, id: number, moved: ReadonlySet<number>) {
     for (const part of parts(db, id))
       if (moved.has(part.id))
         await context(db, taskRow(db, id) as TaskRow, part, "update", true)
@@ -4994,10 +5023,104 @@ export function createLoop(opts: LoopOptions) {
     text: `The app could not read ${branch} of ${repo}. It tries again after each sync. If you have no access any more, close the task.`,
   });
 
+  // library-again.md section 4: where the new commits of a merged row start. picked: its merged commits are not in the base branch (a squash or a
+  // rebase merge), so the next update of the part takes them out. null: the base branch has everything. "other": a branch or a tag that is not of the task has the head, so
+  // somebody else brings the commits to the base branch. It throws when the app cannot read the server.
+  async function roundOf(db: Database, id: number, r: RoundRow) {
+    const pr = db.query(Q.roundPr).get({ id: r.id, name: repoName(r) }) as {
+      base_commit: string;
+      pushed: string | null;
+      base_branch: string;
+      remote_pr: number | null;
+      source_head: string | null;
+      target_branch: string | null;
+      sent: number;
+    };
+    // The user can have picked another base branch after the merge.
+    const target = taskRepos(db, taskRow(db, id) as TaskRow).find((x) => x.id === r.taskRepo)?.base_branch ?? pr.base_branch;
+    const remote = await review.taskRemote(r.project, r.repo);
+    const at = await fetchBase(
+      dataDir,
+      id,
+      { row: { id: r.taskRepo }, project: r.project, repo: r.repo, base: target } as UpdateRepo,
+      remote,
+    );
+    const cache = cachePath(longPath(dataDir), { project: r.project, repo: r.repo, id });
+    const has = async (c: string | null) => c !== null && (await mergeBase(dataDir, cache, c, c)) === c;
+    const landed = (base: string, head: string, to: string) =>
+      landedIn(dataDir, cache, base, head, to, startsOf(db, r.part, r.taskRepo), true).catch((e) => {
+        log(`Task ${id}: cannot compare ${r.branch} of ${repoName(r)} with ${target}: ${noUrl((e as Error).message)}`);
+        return "no" as const;
+      });
+    const head = r.head as string;
+    let base = await mergeBase(dataDir, cache, head, at);
+    if (!base) throw new Error(`${r.branch} has no common commit with ${target}`);
+    let picked = false;
+    // A PR that somebody moved to another target brought nothing into this base branch.
+    if (pr.target_branch === null || pr.target_branch === pr.base_branch) {
+      // The clone can miss a source commit of somebody else after a squash merge.
+      if (pr.source_head !== null && pr.remote_pr !== null && !(await has(pr.source_head)))
+        await fetchInto(dataDir, r.project, r.repo, remote, [
+          `+refs/pull-requests/${pr.remote_pr}/from:refs/rl/task/${id}/merged/${r.taskRepo}-${pr.remote_pr}`,
+        ]).catch((e) => log(`Task ${id}: cannot fetch PR #${pr.remote_pr} of ${repoName(r)}: ${noUrl((e as Error).message)}`));
+      // The server refuses a push of the app after the commits of somebody else, so the last push is in the PR too. After its own source
+      // commit, the app can have pushed commits that are in no PR.
+      const tips: string[] = [];
+      for (const c of [pr.source_head, pr.sent ? null : pr.pushed]) if (await has(c)) tips.push(c as string);
+      const merged = tips.length ? await mergeBase(dataDir, cache, head, ...tips) : null;
+      if (merged && (await mergeBase(dataDir, cache, merged, at)) !== merged && (await landed(pr.base_commit, merged, base)) !== "yes") {
+        base = merged;
+        picked = true;
+      }
+    }
+    if (base === head || (await landed(base, head, at)) === "yes") return null;
+    const own = (db.query(Q.roundNames).all({ task: id }) as { branch: string }[]).map((x) => x.branch);
+    const sub = { id: r.taskRepo, project: r.project, repo: r.repo };
+    return (await onServer(longPath(dataDir), id, sub, remote, head, own)) ? "other" : { base, picked, target };
+  }
+
+  // library-again.md sections 4 and 5: a merged repository with new commits starts a new round, without a PR and with its own branch name. A
+  // round that sent nothing goes back to its merged PR when it has no commit any more, or when the base branch has them. Only rows and
+  // fetched refs change, never a branch. Each write takes a row only as it was read, so a round starts once. Returns the unread parts.
+  async function nextRounds(db: Database, id: number): Promise<Map<number, PartHold>> {
+    const unread = new Map<number, PartHold>();
+    if (drivers.has(id) && !ending.has(id)) return unread;
+    const moved = new Set<number>();
+    for (const r of roundRows(db, id)) {
+      const at = { id: r.id, head: r.head };
+      let next: Awaited<ReturnType<typeof roundOf>> = null;
+      try {
+        if (r.again || r.elsewhere) next = await roundOf(db, id, r);
+        else if (!r.same) {
+          const base = baseCommitOf(db, taskRow(db, id) as TaskRow, r);
+          if (!(await heldBy(db, id, r, base, r.head as string, true))) continue;
+        }
+      } catch (e) {
+        log(`Task ${id}: cannot read ${r.baseBranch} of ${repoName(r)}: ${noUrl((e as Error).message)}`);
+        if (r.again) unread.set(r.part, unreadHold(r.baseBranch, repoName(r)));
+        continue;
+      }
+      db.transaction(() => {
+        // A pointer move or a push of the part works on the row.
+        if ((drivers.has(id) && !ending.has(id)) || db.query(Q.roundBusy).get({ part: r.part })) return;
+        if (next === "other") return void db.query(Q.roundOther).run(at);
+        const { branch } = parts(db, id).find((p) => p.id === r.part) as PartRow;
+        const done = next
+          ? db.query(Q.roundStart).run({ ...at, base: next.base, target: next.target, branch })
+          : db.query(r.state === "merged" ? Q.roundNone : Q.roundBack).run(at);
+        if (!done.changes) return;
+        db.query(next?.picked ? Q.baseBack : Q.baseTaken).run({ part: r.part, repo: r.taskRepo });
+        moved.add(r.part);
+      })();
+    }
+    await recount(db, id, moved);
+    return unread;
+  }
+
   // no-main-pr.md section 6: each base check compares the marked rows with their targets again, then ends each part without a main PR that
   // nothing holds. Each write is one transaction, so an app stop leaves the part open, and the next sync cycle asks again (gates.ts
-  // endsDue). true: a part ended.
-  async function endParts(db: Database, id: number): Promise<boolean> {
+  // endsDue). unread: from nextRounds. true: a part ended.
+  async function endParts(db: Database, id: number, unread: ReadonlyMap<number, PartHold>): Promise<boolean> {
     if (drivers.has(id) && !ending.has(id)) return false;
     let moved = false;
     for (const { id: partId } of parts(db, id)) {
@@ -5024,7 +5147,8 @@ export function createLoop(opts: LoopOptions) {
           if (followOthers(db, id, partId, now(), true)) moved = true;
           if (cur().state === "merged") for (const r of markedRows(db, id, partId)) patch(r, { end: "final" });
         })();
-      setPartHold(db, partId, due || part.state === "merged" ? hold : null);
+      const other = part.remote_pr === null || part.state === "merged" ? unread.get(partId) : undefined;
+      setPartHold(db, partId, other ?? (due || part.state === "merged" ? hold : null));
     }
     return moved;
   }
@@ -5086,7 +5210,8 @@ export function createLoop(opts: LoopOptions) {
         // AC-PRG248: a PR by hand can have brought the commits to the target. AC-PRG249: a conflict does not prove it.
         if (await heldBy(db, id, r, r.pushed, await headOf(x.wt as Worktree), true).catch(() => null))
           foreign = foreign.filter((y) => y !== x);
-        else late.push(x);
+        // A built part sends its own commits in a new round (nextRounds), after the app recorded them.
+        else if (!built || r.elsewhere) late.push(x);
       }
       const out = late.map(
         (x) =>
@@ -5099,10 +5224,11 @@ export function createLoop(opts: LoopOptions) {
         out.push(
           `${has(names)} changes in the folder ${folder} that no commit holds. ${built ? `Undo them, or commit them and ${go}.` : "Undo them, or close the task."}`,
         );
-      const kept = foreign.filter((x) => !late.includes(x)).map((x) => repoLabel(x.row));
+      const kept = foreign.filter((x) => !late.includes(x));
+      const where = kept.map((x) => (x.wt as Worktree).repo).join(" and ");
       if (kept.length)
         out.push(
-          `${has(kept)} commits in the folder ${folder} that the task does not have. ${built ? `${upper(go)}.` : "Take them out of the branch, or close the task."}`,
+          `${has(kept.map((x) => repoLabel(x.row)))} commits in the folder${kept.length === 1 ? "" : "s"} ${where} that the task does not have. ${built ? `${upper(go)}.` : "Take them out of the branch, or close the task."}`,
         );
       return out.length ? { kind: "uncommitted", text: out.join(" ") } : null;
     } catch (e) {
@@ -5161,7 +5287,8 @@ export function createLoop(opts: LoopOptions) {
   const check = (db: Database, id: number) => {
     let ended = false;
     const p = baseBack(db, id)
-      .then(() => endParts(db, id))
+      .then(() => nextRounds(db, id))
+      .then((unread) => endParts(db, id, unread))
       .then((x) => {
         ended = x;
         return refreshBases(db, id);

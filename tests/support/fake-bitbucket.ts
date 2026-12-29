@@ -406,16 +406,28 @@ export function reviewWrites(fake: FakeBitbucket, path: string, pr: { state: str
 }
 
 // The merge of a PR in a bare remote, as Bitbucket writes it (docs/plans/review-v2/spec.md section 6.20.10; Gate G19 confirms the squash
-// shape). squash: one commit with one parent, the target head, and the tree of the 3-way merge of target and source. Else a merge commit
-// with the target and the source heads as parents. edit: more files in the commit, as a merger who edits the squash. The target branch
+// shape). squash: one commit with one parent, the target head, and the tree of the 3-way merge of target and source. "rebase": a copy of each
+// commit of the source on top of the target, and the last copy is the merge commit. Else a merge commit with the target and the source
+// heads as parents. edit: more files in the commit, as a merger who edits the squash. The target branch
 // moves to the commit. Pass the result to merge() of repoWrites for the MERGED activity.
 export async function forgeMerge(
   r: { remote: string; env: Record<string, string> },
-  o: { target: string; source: string; squash: boolean; edit?: Record<string, string> },
+  o: { target: string; source: string; squash: boolean | "rebase"; edit?: Record<string, string> },
 ): Promise<{ commit: string; parents: string[] }> {
   const g = async (args: string[], stdin?: string) => (await git(["--git-dir", r.remote, ...args], { env: r.env, stdin })).trim();
   const target = await g(["rev-parse", `refs/heads/${o.target}`]);
   const source = await g(["rev-parse", `refs/heads/${o.source}`]);
+  if (o.squash === "rebase") {
+    let tip = target;
+    let parent = target;
+    for (const c of (await g(["rev-list", "--reverse", `${target}..${source}`])).split("\n")) {
+      const tree = (await g(["merge-tree", "--write-tree", `--merge-base=${c}^`, tip, c])).split("\n")[0] as string;
+      parent = tip;
+      tip = await g(["commit-tree", tree, "-p", parent, "-m", "Rebased"]);
+    }
+    await g(["update-ref", `refs/heads/${o.target}`, tip]);
+    return { commit: tip, parents: [parent] };
+  }
   let tree = (await g(["merge-tree", "--write-tree", target, source])).split("\n")[0] as string;
   if (o.edit) {
     await g(["read-tree", tree]);

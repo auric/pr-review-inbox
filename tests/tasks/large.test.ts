@@ -37,7 +37,7 @@ import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
 import { bareRepo, depsOf } from "./repos-fixture";
-import { cleanup as fixtureCleanup, implement, multiTask, remoteCommit, WHO, write } from "./update-fixture";
+import { cleanup as fixtureCleanup, implement, multiTask, openNextPr, remoteCommit, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/tasks", "tasks/loop", "tasks/pr", "tasks/subtasks", "tasks/task-pr", "tasks/schedule"])
   console.log(`large.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -1490,7 +1490,7 @@ describe("a large task with several repositories (large-repos.md)", () => {
 
   for (const squash of [false, true])
     test(
-      `AC-LG20, AC-LG22: Tell Claude changes the library again after its ${squash ? "squash " : ""}merge; part 2 waits, and the library goes to the server before app`,
+      `AC-LG20, AC-LG22: Tell Claude changes the library again after its ${squash ? "squash " : ""}merge; part 2 waits, and app goes to the server only without that change`,
       async () => {
         const s = await several({
           "implement:build": [
@@ -1515,32 +1515,22 @@ describe("a large task with several repositories (large-repos.md)", () => {
         await web.cycle();
         await s.loop.idle(s.task);
         const { branch } = s.at(s.p1);
-        expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.open, ["push"]]);
-        const pushed = await web.post(`/parts/${s.p1}/push`);
-        const pin = await s.git1("app", "rev-parse", `${branch}:lib`);
-        // The library server has each commit that the pushed branch of app points at.
-        expect(await s.git1("lib", "cat-file", "-t", pin)).toBe("commit");
-        if (!squash) {
-          expect([pushed, pin]).toEqual([[202, undefined], s.prAt("lib", s.p1).row.head as string]);
-          // The new library commit is in no PR yet.
-          await web.cycle();
-          await s.loop.idle(s.task);
-          expect([s.at(s.p2).state, s.at(s.p2).wait]).toEqual(["planned", WAIT.open]);
-          await s.merge("app", s.p1, false);
-          await web.cycle();
-          await s.built(s.p2);
-          expect(s.at(s.p2).baseBranch).toBe("main");
-          return;
-        }
-        // The task branch of lib does not fast-forward to a commit on the squash merge.
-        const why = `The PR of PROJ/lib merged, and ${branch} on the server does not take the new commits. Tell Claude to take the new change of PROJ/lib back. Then push again.`;
-        expect([pushed, pin]).toEqual([[409, why], merged]);
-        expect(s.dto().steps.find((x) => x.kind === "push" && x.item === "PROJ/app")?.detail.notes).toEqual([
-          "PROJ/app waits, because the PR of PROJ/lib merged and its new commits are not on the server. Tell Claude to take the new change of PROJ/lib back. Then push again.",
-        ]);
-        expect(s.needs()).toEqual(["push"]);
+        // library-again.md section 3: the change starts a new round, and its commits start at the merged commit.
+        const row = () => s.db.query("SELECT * FROM task_pr WHERE part = $part").get({ part: s.p1 }) as { state: string; branch: string };
+        expect(row()).toMatchObject({ state: "changed", branch: `${branch}-2`, base_commit: merged, remote_pr: null });
+        expect([s.at(s.p2).state, s.at(s.p2).wait, s.needs()]).toEqual(["planned", WAIT.open, ["late-pr"]]);
+        // The page can push the round only with package LA2 of library-again.md. Until then the server refuses, and nothing goes out.
+        const pushes = () => s.dto().steps.filter((x) => x.kind === "push").length;
+        const sent = pushes();
+        expect((await web.post(`/parts/${s.p1}/push`))[0]).toBe(409);
+        expect(pushes()).toBe(sent);
+        // The server of app does not point at a library commit that is in no PR.
+        expect(await s.git1("app", "rev-parse", `${branch}:lib`)).toBe(merged);
+        expect(await s.git1("lib", "for-each-ref", "--format=%(refname:short)", "refs/heads")).not.toContain(`${branch}-2`);
+        // A round without a commit goes back to its merged PR.
         await tell("Take the new lib change back.");
-        expect(s.prAt("lib", s.p1).row.head).toBe(merged);
+        expect(s.prAt("lib", s.p1).row).toMatchObject({ state: "merged", remotePr: 101, head: merged, same: true });
+        expect(row()).toMatchObject({ branch, earlier_json: null });
         expect(await web.post(`/parts/${s.p1}/push`)).toEqual([202, undefined]);
         await web.cycle();
         await s.built(s.p2);
@@ -1900,4 +1890,56 @@ describe("a large task with several repositories (large-repos.md)", () => {
       },
       SLOW,
     );
+
+  test(
+    "AC-LG42, AC-LG43: part 2 waits for PR 2 of the library, also a declined one, then for the pointer; then it starts by itself",
+    async () => {
+      const s = await several({
+        "implement:build": [
+          { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+          { writes: [app("two")], ticks: ALL },
+        ],
+        "implement:instruct": [{ writes: [lib(3)] }],
+      });
+      await s.build();
+      await s.open(s.p1);
+      s.approve(s.p1);
+      let web = s.start();
+      await s.merge("lib", s.p1, false);
+      await web.cycle();
+      await s.point(s.p1);
+      expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text: "Change lib again." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      const waits = async (text: string) => {
+        await web.cycle();
+        await s.loop.idle(s.task);
+        expect([s.blocked(), s.at(s.p2).state, s.at(s.p2).wait]).toEqual([null, "planned", text]);
+      };
+      await waits(WAIT.open);
+      const forge = s.m.forges.lib;
+      if (!forge) throw new Error("No lib.");
+      await openNextPr(s, s.p1, s.m.lib, forge);
+      await waits(WAIT.open);
+      const { pr } = s.prAt("lib", s.p1);
+      const set = (state: string) => {
+        pr.state = state;
+        pr.updatedDate++;
+        web = s.start();
+      };
+      set("DECLINED");
+      await waits(WAIT.declined);
+      // The main PR is open, so the part does not end.
+      expect(s.at(s.p1).state).toBe("approved");
+      set("OPEN");
+      await waits(WAIT.open);
+      const merged = await s.merge("lib", s.p1, true);
+      await waits(WAIT.pointer);
+      await s.point(s.p1);
+      await web.cycle();
+      await s.built(s.p2);
+      const { branch, head } = s.at(s.p1);
+      expect([s.at(s.p2).baseBranch, await s.git1("app", "rev-parse", `${head}:lib`)]).toEqual([branch, merged]);
+    },
+    SLOW,
+  );
 });

@@ -247,11 +247,20 @@ describe("AC-LG7: another repository of a part below (large-repos.md table 7.3)"
       ["a merged submodule after the pointer move", { state: "merged", pointer: "merged_commit", same: true }, null, null],
       [
         "a submodule change after the pointer move, before its push",
-        { state: "merged", pointer: "merged_commit", head: "c" },
+        { state: "merged", pointer: "merged_commit", head: "c", again: true },
         "open",
-        null,
+        "open",
       ],
-      ["a submodule change after the pointer move, after its push", { state: "merged", pointer: "merged_commit" }, "open", null],
+      [
+        "a submodule change after the pointer move, after its push",
+        { state: "merged", pointer: "merged_commit", again: true },
+        "open",
+        "open",
+      ],
+      // AC-LG24: a commit of somebody else. It starts no round, so only a living part holds.
+      ["a pointer by hand at a commit of another branch", { state: "merged", pointer: "merged_commit", head: "c" }, "open", null],
+      ["a change after the merge, before the pointer move", { state: "merged", head: "c", again: true }, "open", "open"],
+      ["a merged added repository with a new change", { state: "merged", role: "added", path: null, again: true }, "open", "open"],
       ["a declined PR whose change is taken back", { state: "declined", same: true }, null, null],
       ["a merged added repository", { state: "merged", role: "added", path: null, pointer: null }, null, null],
       ["no change", { state: "changed", remotePr: null, same: true }, null, null],

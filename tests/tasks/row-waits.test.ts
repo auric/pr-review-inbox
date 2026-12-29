@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listPrs } from "../../src/server/inbox/queries";
 import { openDb } from "../../src/server/storage/db";
+import { roundRows, roundsDue } from "../../src/server/tasks/gates";
 import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
 import { partComments } from "../../src/server/tasks/task-pr";
 import { rowDto, rowDtos, setBaseMoves, setLowerHow, setPartHold, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
@@ -261,6 +262,16 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
     expect(h.look()).toEqual(["Waiting for review", false, "go-pr"]);
   });
 
+  // library-again.md section 4: the base check and the sync cycle read a server only for these rows.
+  test("a task with one repository has no row for a round, also with commits after its merge", () => {
+    const h = setup("ready", "one", [open({ unpushed: true }, { state: "merged" })]);
+    expect([roundRows(h.db, h.id), roundsDue(h.db)]).toEqual([[], []]);
+    // The same facts of a library start a round.
+    h.lib({});
+    h.db.query("UPDATE task_pr SET state = 'merged', pushed = head, head = 'new'").run();
+    expect([roundRows(h.db, h.id).length, roundsDue(h.db)]).toEqual([1, [h.id]]);
+  });
+
   test("e, f: a PR of a submodule that did not open, then its merge", () => {
     const h = setup("ready", "one", [open({ comments: 1 })]);
     const part = h.ids[0] as number;
@@ -279,7 +290,7 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
     add(lib, "failed", null);
     // The main repository has its row beside the submodule rows (repos.ts prRows).
     expect(h.look()).toEqual(["Needs you: a PR did not open", true, "retry-prs"]);
-    h.db.query("UPDATE task_pr SET state = 'merged', remote_pr = 9 WHERE part = $part").run({ part });
+    h.db.query("UPDATE task_pr SET state = 'merged', remote_pr = 9, pushed = head WHERE part = $part").run({ part });
     expect(h.look()).toEqual(["Needs you: point at the merged submodule", true, "pointer"]);
   });
 });
@@ -619,6 +630,7 @@ describe("a late repository without a PR", () => {
       head: NEW,
       pushed: null,
       same: false,
+      again: undefined,
     } as const;
     const cases: [Partial<Record<keyof typeof row, unknown>>, ReturnType<typeof otherState>, boolean][] = [
       [{ head: null }, "none", false],
@@ -630,6 +642,8 @@ describe("a late repository without a PR", () => {
       [{ state: "failed", remotePr: 9, pushed: HEAD }, "ahead", true],
       [{ state: "pr_open", remotePr: 9, pushed: NEW }, "open", true],
       [{ state: "merged", remotePr: 9, pushed: HEAD }, "merged", false],
+      // library-again.md section 3: until the next base check starts the round.
+      [{ state: "merged", remotePr: 9, pushed: HEAD, again: true }, "again", true],
       [{ state: "declined", remotePr: 9, pushed: HEAD }, "declined", false],
     ];
     for (const [o, want, on] of cases) {

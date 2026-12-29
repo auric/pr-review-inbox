@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 77;
+const LATEST = 78;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2544,6 +2544,27 @@ test("080_task_part_start.sql: a picked base stays a mark of each started part, 
     expect(db.query("SELECT id FROM task_repo WHERE base_changed = 1").values()).toEqual([[3]]);
     db.exec("DELETE FROM task_part WHERE id = 2; DELETE FROM task_repo WHERE id = 3");
     expect(db.query("SELECT part, task_repo FROM task_base_change").values()).toEqual([[1, 1]]);
+  } finally {
+    db.close();
+  }
+});
+
+test("081_task_pr_earlier.sql: a row of an older version has no earlier PR and keeps its values", () => {
+  const db = openDb(join(dir, "earlier.sqlite"));
+  try {
+    db.exec(`ALTER TABLE task_pr DROP COLUMN earlier_json;
+      ALTER TABLE task_pr DROP COLUMN other_head;
+      INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+      VALUES (1, 'P', 'r', 'K-1', 'T', 'implementing', 'main', 's/', 1, 1);
+      INSERT INTO task_part (id, task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+      VALUES (1, 1, 1, 'single', 'A', 'a', 'main', 'pr_open', 1, 1);
+      INSERT INTO task_repo (id, task, role, project, repo, depth, access, created_at) VALUES (1, 1, 'added', 'P', 'x', 0, 'edit', 1);
+      INSERT INTO task_pr (id, part, task_repo, branch, base_branch, base_commit, head, pushed, remote_pr, state)
+      VALUES (1, 1, 1, 'a', 'main', 'b0', 'n', 'p', 101, 'merged')`);
+    db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/081_task_pr_earlier.sql"), "utf8"));
+    expect(db.query("SELECT branch, base_commit, head, pushed, remote_pr, state, earlier_json, other_head FROM task_pr").values()).toEqual([
+      ["a", "b0", "n", "p", 101, "merged", null, null],
+    ]);
   } finally {
     db.close();
   }

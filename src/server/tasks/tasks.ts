@@ -2032,7 +2032,11 @@ export function wayOff(db: Database, t: TaskRow, part: number): string | null {
   if (top) return wayOff(db, t, top.id);
   if (rows.some((p) => awayOf(db, p.id)?.lower === on.id)) return null;
   // no-main-pr.md section 6: a part without a main PR whose other PR merged has no PR to decline.
-  if (on.pr === null && db.query("SELECT 1 FROM task_pr WHERE part = $part AND state = 'merged'").get({ part })) return null;
+  if (
+    on.pr === null &&
+    db.query("SELECT 1 FROM task_pr WHERE part = $part AND (state = 'merged' OR earlier_json IS NOT NULL)").get({ part })
+  )
+    return null;
   if (HAS_PR.has(on.state)) return `decline the PR of ${name} on Bitbucket and drop ${name}`;
   return on.state === "declined" ? `drop ${name}` : `skip ${name}`;
 }

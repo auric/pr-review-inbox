@@ -2150,9 +2150,9 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     expect(paths(rows, MAIN)).toEqual(["lib/deep", "library", "lib"]);
     for (const state of ["merged", "declined"] as const) expect(paths([{ ...deep, state }, lib], lib)).toEqual([]);
     // AC-LG22: the commits after the merge that the parent points at go first too.
-    const again = { ...deep, state: "merged" as const, pointer: "merged_commit" as const };
+    const again = { ...deep, state: "merged" as const, pointer: "merged_commit" as const, again: true as const };
     expect(paths([again, lib], lib)).toEqual(["lib/deep"]);
-    expect(paths([{ ...again, same: true }, lib], lib)).toEqual([]);
+    expect(paths([{ ...again, again: undefined }, lib], lib)).toEqual([]);
     expect(paths([{ ...deep, pushed: deep.head }, lib], lib)).toEqual([]);
   });
 

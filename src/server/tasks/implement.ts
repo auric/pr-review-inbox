@@ -1862,9 +1862,9 @@ export async function commitTask(i: {
 
 type RepoId = Pick<TaskRepoRow, "id" | "project" | "repo" | "path">;
 const MAIN_REPO = "SELECT 0 AS id, project, repo, NULL AS path FROM task WHERE id = $id";
-// A row that the server knows: a push or a PR.
+// A row that the server knows: a push, a PR, or a merged PR of an earlier round.
 const SENT_PR = `SELECT 1 FROM task_pr WHERE part = $part AND task_repo = $repo
-  AND (pushed IS NOT NULL OR pr IS NOT NULL OR remote_pr IS NOT NULL)`;
+  AND (pushed IS NOT NULL OR pr IS NOT NULL OR remote_pr IS NOT NULL OR earlier_json IS NOT NULL)`;
 
 // spec.md section 6.16.9: task_pr holds a changed repository other than the main one. The head moves with each commit. A row without
 // commits of the part takes the new start commit: an update moved the submodule with its parent.
@@ -1873,17 +1873,19 @@ const TASK_PR_SQL = `INSERT INTO task_pr (part, task_repo, branch, base_branch, 
   ON CONFLICT (part, task_repo) DO UPDATE SET head = excluded.head,
     base_commit = CASE WHEN task_pr.head = task_pr.base_commit THEN excluded.base_commit ELSE task_pr.base_commit END`;
 
-const MERGED_BASE_SQL = "UPDATE task_pr SET base_commit = head WHERE part = $part AND task_repo = $repo AND state = 'merged'";
+// A round of library-again.md that sent nothing. The row goes back to its merged PR when the head is the base commit (loop.ts nextRounds).
+const UNSENT_ROUND = "(earlier_json IS NOT NULL AND pushed IS NULL AND remote_pr IS NULL)";
+const MERGED_BASE_SQL = `UPDATE task_pr SET base_commit = head WHERE part = $part AND task_repo = $repo AND (state = 'merged' OR ${UNSENT_ROUND})`;
 
 // large-repos.md section 7.3: made takes the new change of a repository back, whose PR ended: it has the files of the last commit without that
-// change. declined: the start commit. merged: the commit of the merge, or the merged head before the pointer move. The branch then goes back
+// change. declined, and a round that sent nothing: the start commit. merged: the commit of the merge, or the merged head before the pointer move. The branch then goes back
 // to that commit, because no PR brings the later commits into the base branch. The worktree files stay as they are.
 async function takenBack(db: Database, part: number, t: RepoTree, made: string): Promise<string | null> {
   const row = db
     .query(
-      `SELECT iif(t.state = 'declined' OR t.pointer_state = 'merged_commit', t.base_commit, COALESCE(p.source_head, t.pushed)) AS base
+      `SELECT iif(t.state = 'merged' AND t.pointer_state IS NOT 'merged_commit', COALESCE(p.source_head, t.pushed), t.base_commit) AS base
       FROM task_pr t LEFT JOIN pull_request p ON p.id = t.pr
-      WHERE t.part = $part AND t.task_repo = $repo AND t.state IN ('declined', 'merged')`,
+      WHERE t.part = $part AND t.task_repo = $repo AND (t.state IN ('declined', 'merged') OR ${UNSENT_ROUND})`,
     )
     .get({ part, repo: t.row.id }) as { base: string | null } | null;
   if (!row?.base || !t.wt) return null;

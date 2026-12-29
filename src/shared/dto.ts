@@ -2654,6 +2654,10 @@ export type TaskPrDto = {
   same?: true;
   // no-main-pr.md rule 1: same is true, because the target has the change already. The head is not the base commit.
   landed?: true;
+  // library-again.md section 3: the PR merged, and the row has new commits that are in no PR. The next base check starts a new round.
+  again?: true;
+  // library-again.md section 5: the merged PRs of this repository and part before the PR of the row, the oldest first. Absent: none.
+  earlier?: { pr: number | null; remotePr: number | null }[];
   reviewers: string[];
   build: BuildDto | null;
 };

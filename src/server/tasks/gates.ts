@@ -39,7 +39,12 @@ const SQL = {
   // The parts of open tasks that have no main PR, while another repository has one (no-main-pr.md).
   others: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.pr IS NULL
     AND p.state IN ('self_reviewed', 'pr_open', 'changes_requested', 'approved', 'declined')
-    AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND x.pr IS NOT NULL) ORDER BY p.task, p.ord`,
+    AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND (x.pr IS NOT NULL OR x.earlier_json IS NOT NULL)) ORDER BY p.task, p.ord`,
+  // The parts that can start a round of a repository, or that have one without a push (library-again.md section 4). $task null: every task.
+  rounds: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state IN ('implementing', 'ready') AND p.adopted = 0
+    AND ($task IS NULL OR t.id = $task) AND p.state IN ('self_reviewed', 'pr_open', 'changes_requested', 'approved', 'merged')
+    AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id
+      AND (x.state = 'merged' OR (x.earlier_json IS NOT NULL AND x.pushed IS NULL AND x.remote_pr IS NULL))) ORDER BY p.task, p.ord`,
   // The merged parts of open tasks with a mark (StepDetail.landed).
   marked: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.state = 'merged'
     AND EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.kind = 'push' AND json_extract(s.detail_json, '$.landed') IS NOT NULL)`,
@@ -147,7 +152,8 @@ function held(db: Database, t: TaskRow, part: PartRow, rows: readonly PrRow[]): 
 function othersEvent(db: Database, t: TaskRow, part: PartRow, checked: boolean): PartEvent["type"] | null {
   const rows = prRows(db, t, part);
   if (part.pr !== null || !rows.some((r) => r.role === "main" && r.same)) return null;
-  const states = rows.flatMap((r) => (r.role !== "main" && r.pr !== null ? [r.state] : []));
+  // The PR of an earlier round merged.
+  const states = rows.flatMap((r) => (r.role === "main" ? [] : [...(r.earlier ? ["merged"] : []), ...(r.pr !== null ? [r.state] : [])]));
   // A stopped task takes no LAST_PR_OPEN, so the part waits for the sync after Continue.
   if (part.state === "self_reviewed") return states.length && t.state !== "stopped" ? "PR_OPENED" : null;
   const open = followed(rows);
@@ -212,6 +218,19 @@ export function endsDue(db: Database): number[] {
   // The base check reads no other task state.
   return [...out].filter((id) => ["implementing", "ready"].includes((taskRow(db, id) as TaskRow).state));
 }
+
+// library-again.md section 4: the merged rows with new commits (again, elsewhere), and the rounds that sent nothing. task null: of every task.
+export type RoundRow = PrRow & { id: number; task: number };
+export const roundRows = (db: Database, task: number | null): RoundRow[] =>
+  (db.query(SQL.rounds).all({ task }) as { id: number; task: number }[]).flatMap((p) =>
+    rowsOf(db, p.task, p.id).flatMap((r) =>
+      r.again || r.elsewhere || (r.earlier && r.remotePr === null && r.pushed === null) ? [{ ...r, id: r.id as number, task: p.task }] : [],
+    ),
+  );
+// The tasks whose base check starts a round, or gives a merged row back. Each sync cycle asks for it, so an app stop loses no round.
+export const roundsDue = (db: Database): number[] => [
+  ...new Set(roundRows(db, null).flatMap((r) => (r.again || (r.same && !r.landed) ? [r.task] : []))),
+];
 
 // spec.md section 6.20.11: after a sync cycle, the part events of the parts that follow the changed PRs, then LAST_PR_OPEN of their tasks.
 // add-repo.md section 12.4: then ALL_MERGED of each ready task whose parts all ended, also without a changed PR, because an app stop can

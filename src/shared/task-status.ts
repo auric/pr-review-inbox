@@ -74,7 +74,7 @@ export function phaseRow<T extends Pick<TaskStepDto, "kind" | "state" | "part">>
 
 type PrFacts = Pick<
   TaskPrDto,
-  "id" | "taskRepo" | "path" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same" | "landed"
+  "id" | "taskRepo" | "path" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed" | "same" | "landed" | "again" | "earlier"
 >;
 // The facts of one part. The Task view takes them from TaskPartDto, and the server from its rows (tasks.ts partWaits).
 export type PartFacts = Pick<
@@ -135,25 +135,24 @@ export const failedPrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
   rows.length > 1 ? rows.filter((r) => r.state === "failed" && r.remotePr === null && !noChange(r)) : [];
 export const pointerRow = <T extends PrFacts>(rows: readonly T[]): T | null =>
   rows.length > 1 && !rows.some((r) => r.role === "main" && noChange(r) && !r.landed)
-    ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
+    ? (rows.find((r) => r.id !== null && r.role === "submodule" && otherState(r) === "merged" && r.pointer === "task_branch") ?? null)
     : null;
 
 export const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
 
 // add-repo.md section 12.4: another repository of a part, from its stored row. late: commits and no PR. ahead: the PR is open, and commits
-// are not on the server.
-export type OtherState = "none" | "late" | "ahead" | "open" | "merged" | "declined";
-export function otherState(r: Pick<TaskPrDto, "state" | "remotePr" | "head" | "pushed" | "same">): OtherState {
+// are not on the server. library-again.md section 3, again: the PR merged, and new commits are in no PR. It lasts until the next base check.
+export type OtherState = "none" | "late" | "ahead" | "open" | "again" | "merged" | "declined";
+export function otherState(r: Pick<TaskPrDto, "state" | "remotePr" | "head" | "pushed" | "same" | "again">): OtherState {
+  if (r.again) return "again";
   if (r.state === "merged" || r.state === "declined") return r.state;
   if (r.remotePr === null) return r.head !== null && !r.same ? "late" : "none";
   return ahead(r) ? "ahead" : "open";
 }
 // add-repo.md section 12.2: after the main PR merged, these repositories keep the task open.
-const GOES_ON: ReadonlySet<OtherState> = new Set<OtherState>(["late", "ahead", "open"]);
+const GOES_ON: ReadonlySet<OtherState> = new Set<OtherState>(["late", "ahead", "open", "again"]);
 export const otherOpen = (rows: readonly PrFacts[]): boolean => rows.some((r) => r.role !== "main" && GOES_ON.has(otherState(r)));
 
-// large-repos.md section 7.3: the parent points at commits of the submodule that its merged PR does not have, so they are in no PR.
-const again = (r: Pick<TaskPrDto, "state" | "pointer" | "same">) => r.state === "merged" && r.pointer === "merged_commit" && !r.same;
 // The other repositories with a declined PR and a change. A change that Claude took back counts until the push of the parent, because the
 // parent on the server still points at the declined commit.
 export const declinedOthers = <T extends PrFacts>(rows: readonly T[]): T[] => {
@@ -162,8 +161,7 @@ export const declinedOthers = <T extends PrFacts>(rows: readonly T[]): T[] => {
 };
 
 // docs/plans/review-v2/large-repos.md table 7.3, rows 4 to 6: the other repository of a part that holds each part on top of it. open: its change
-// is not in the base branch there. While the part lives, a submodule change after the merge counts too. declined, pointer: only while the
-// part lives, because the parent of an ended part takes no commit.
+// is not in the base branch there. declined, pointer: only while the part lives, because the parent of an ended part takes no commit.
 export type RepoHold = { kind: Exclude<StartWait, "review">; repo: string };
 export function repoHold(state: PartState, rows: readonly (PrFacts & Pick<TaskPrDto, "project" | "repo">)[]): RepoHold | null {
   if (state === "abandoned") return null;
@@ -174,12 +172,15 @@ export function repoHold(state: PartState, rows: readonly (PrFacts & Pick<TaskPr
     others.find((r) => GOES_ON.has(otherState(r))),
   );
   if (open || state === "merged") return open;
-  return at("declined", declinedOthers(rows)[0]) ?? at("pointer", pointerRow(rows)) ?? at("open", others.find(again));
+  // The parent points at a commit of a branch of somebody else, which starts no round (library-again.md section 4).
+  const stray = others.find((r) => r.state === "merged" && r.pointer === "merged_commit" && !r.same);
+  return at("declined", declinedOthers(rows)[0]) ?? at("pointer", pointerRow(rows)) ?? at("open", stray);
 }
 
 // The repositories with commits and no PR, after the first PR of a part opened (add-repo.md, WAR-4). no-main-pr.md rule 7: also the main one.
+// That first PR can be a merged one from before the current round (TaskPrDto.earlier).
 export const latePrs = <T extends PrFacts>(rows: readonly T[]): T[] =>
-  rows.some((r) => r.remotePr !== null) ? rows.filter((r) => otherState(r) === "late") : [];
+  rows.some((r) => r.remotePr !== null || r.earlier) ? rows.filter((r) => otherState(r) === "late") : [];
 // The part can open a PR for this row. A merged part takes nothing for its main repository.
 export const takesPr = (part: Pick<TaskPartDto, "state">, r: Pick<TaskPrDto, "role">) =>
   BUILT_PARTS.has(part.state) || (part.state === "merged" && r.role !== "main");
@@ -193,14 +194,14 @@ const unpushed = (p: Pick<PartFacts, "head" | "pushed" | "prs">) =>
 // The submodules below parents with new commits, which go to the server before the push of their parent. A merged or declined PR takes no
 // push, except the commits after the merge that the parent points at. The server pushes these rows, and the Task view names them before the
 // click.
-type PushRow = Pick<TaskPrDto, "role" | "path" | "state" | "head" | "pushed" | "pointer" | "same">;
+type PushRow = Pick<TaskPrDto, "role" | "path" | "state" | "head" | "pushed" | "pointer" | "again">;
 export const childPushes = <T extends PushRow>(rows: readonly T[], parents: readonly PushRow[]): T[] =>
   rows.filter(
     (r) =>
       r.role === "submodule" &&
       r.head !== null &&
       r.head !== r.pushed &&
-      (r.state !== "merged" || again(r)) &&
+      (r.state !== "merged" || (r.again && r.pointer === "merged_commit")) &&
       r.state !== "declined" &&
       !parents.includes(r) &&
       parents.some((p) => p.role === "main" || (p.path !== null && r.path?.startsWith(`${p.path}/`))),
