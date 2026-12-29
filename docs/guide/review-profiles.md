@@ -121,6 +121,7 @@ With a model in "Advisor", a stronger model gives Claude advice at hard points i
 - When both runs raise the same point, the app shows it once and hides the other copy.
 - "Details" on the run line shows "Thorough review: 2 runs at once" and the number of hidden copies.
 - It uses about twice the Claude usage.
+- It turns off "What else?" and "Extra pass over changed tests".
 - These runs run once: a re-review after new commits, the own review of a Build task, Explain, and every other run kind.
 
 ### Extra pass over changed tests
@@ -131,7 +132,7 @@ With a model in "Advisor", a stronger model gives Claude advice at hard points i
 - It runs in the first full review of a PR only. A re-review after new commits and the own review of a Build task do not run it.
 - It raises the usage and the time of such a review. In our measurement of 29 PRs, the usage rose by 29% on average, and the pass ran in 20 of them.
 - In that measurement, the reviews showed 11 of 33 known bugs without the pass and 16 with it. Most of these PRs had a known bug in a test, so expect a smaller gain on an average PR.
-- "Thorough review" and "What else?" turn it off. With one of them on, the extra pass does not run, also when its box is ticked.
+- "Thorough review" and "What else?" each turn it off. With one of them on, the extra pass does not run, also when its box is ticked. A line under the box then names each switch that blocks it, for example "Does not run while What else? is on." Turn off each named switch to run the pass.
 - "Details" on the run line shows how many candidates the test pass found, or why it did not run.
 - To turn it off, clear the box in each profile. Your own older profiles keep their setting.
 
@@ -143,7 +144,7 @@ All its switches are off by default. The measured switches come first. The full 
 
 | Switch | Effect |
 |---|---|
-| What else? | Asks Claude once more in the same session for defects that it did not report: PR claims, spec contradictions, stated goals, and weak tests. "Thorough review" turns it off. |
+| What else? | Asks Claude once more in the same session for defects that it did not report: PR claims, spec contradictions, stated goals, and weak tests. "Thorough review" turns it off, and a line under the box then says so. It turns off "Extra pass over changed tests". |
 | Companion edits and criteria | Checks the edits that must come with the change, and the acceptance criteria of the task. |
 | Spec checks | Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals. |
 | Blind-spot checks | Makes a risk that the code proves a finding. Also names defects in changed tests, such as a hang, a skipped cleanup, or an assertion that cannot fail. Also names wrong or contradictory statements in changed documents. Most of these findings are minor. The gain is not measured, and it can cost more usage. |

@@ -50,6 +50,7 @@ import {
   ADVANCED_FIELDS,
   addSkills,
   advancedSummary,
+  blockedText,
   type Change,
   COPY_WORDS,
   change,
@@ -856,10 +857,11 @@ function Group(props: { i: number; id?: string; title: string; help?: ReactNode;
 
 // settings-redesign.md 3.6: a row of the SWITCHES table. The row shows the verdict chip. The full help is in a tooltip and in the
 // accessible description.
-function SwitchToggle({ s, p }: { s: Switch; p: RowProps }) {
+export function SwitchToggle({ s, p }: { s: Switch; p: Pick<RowProps, "d" | "i" | "onChange"> }) {
   const [v, label, help] = s;
   const { d, i, onChange } = p;
   const id = profileId(i, v);
+  const blocked = blockedText(v, d.variants);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
       <Hint label={help}>
@@ -867,7 +869,7 @@ function SwitchToggle({ s, p }: { s: Switch; p: RowProps }) {
           <input
             type="checkbox"
             id={id}
-            aria-describedby={`${id}-help`}
+            aria-describedby={blocked ? `${id}-blocked ${id}-help` : `${id}-help`}
             className="size-4 shrink-0 accent-primary"
             checked={d.variants.includes(v)}
             onChange={(e) => onChange({ act: "edit", i, patch: { variants: withVariant(d.variants, v, e.target.checked) } })}
@@ -885,6 +887,11 @@ function SwitchToggle({ s, p }: { s: Switch; p: RowProps }) {
       <span id={`${id}-help`} className="sr-only">
         {help}
       </span>
+      {blocked && (
+        <p id={`${id}-blocked`} className="m-0 basis-full pl-6 text-xs text-muted-foreground">
+          {blocked}
+        </p>
+      )}
     </div>
   );
 }

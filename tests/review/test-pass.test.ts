@@ -182,14 +182,24 @@ describe("variant test-pass (test-pass.md)", () => {
 
   // Row "Re-review, Explain, or twice or what-else is on".
   test(
-    "Explain, a re-review, twice, and what-else get no test pass and no summary field",
+    "Explain, a re-review, twice, and what-else get no test pass, and the summary names the switch that blocks it",
     async () => {
       const h = await setup();
       h.reviews({ fixture: h.stream(RESULT([F(3, "ONE")])) });
       expect((await h.run("xp")).run.kind).toBe("explain");
-      for (const id of ["twice", "more"]) expect((await h.run(id)).run.summary?.testPass).toBeUndefined();
+      for (const [id, off, name] of [
+        ["twice", "twice", "Thorough review"],
+        ["more", "what-else", "What else?"],
+      ] as const) {
+        const { summary } = (await h.run(id)).run;
+        expect(summary?.testPass).toBeUndefined();
+        expect(summary?.testPassOff).toEqual([off]);
+        expect(testPassText(summary)).toBe(`No test pass ran. It does not run while ${name} is on.`);
+      }
       expect(h.kinds()).not.toContain("tests");
-      expect((await h.run("on")).run.summary?.testPass?.found).toBe(1);
+      const on = (await h.run("on")).run.summary;
+      expect(on?.testPass?.found).toBe(1);
+      expect(on?.testPassOff).toBeUndefined();
       expect(h.kinds().filter((k) => k === "tests")).toHaveLength(1);
       expect(h.review.saveBrief(h.db, h.pr, { note: "", profile: "on" })).not.toBeNull();
       await h.push();
@@ -199,6 +209,7 @@ describe("variant test-pass (test-pass.md)", () => {
       expect(re.run.since).not.toBeNull();
       expect(re.run.status).not.toBe("failed");
       expect(re.run.summary?.testPass).toBeUndefined();
+      expect(re.run.summary?.testPassOff).toBeUndefined();
       expect(h.kinds().filter((k) => k === "tests")).toHaveLength(1);
     },
     SLOW,

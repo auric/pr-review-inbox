@@ -264,6 +264,11 @@ export const VARIANTS = [
   "what-else",
 ] as const;
 export type Variant = (typeof VARIANTS)[number];
+// The switches that turn another switch off. src/server/review/catalog.ts and the profile editor both read this table.
+export const BLOCKED_BY: Partial<Record<Variant, readonly Variant[]>> = { "what-else": ["twice"], "test-pass": ["twice", "what-else"] };
+// The switches of list that turn v off. Empty: v is off in list, or nothing blocks it.
+export const blockersOf = (v: Variant, list: readonly Variant[]): Variant[] =>
+  list.includes(v) ? (BLOCKED_BY[v] ?? []).filter((b) => list.includes(b)) : [];
 export const VOLUMES = ["quiet", "balanced", "thorough"] as const;
 export type Volume = (typeof VOLUMES)[number];
 export const VERIFIER_MODES = ["on", "off"] as const;
@@ -776,6 +781,9 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // the candidates of the test pass before the check. Absent: lines < min, so no test pass ran. failed: why it gave no findings.
   // costUsd: absent when it gave no usage.
   testPass?: { lines: number; min: number; found?: number; failed?: string; costUsd?: number };
+  // A full review with the variant "test-pass" on, but turned off by these variants (BLOCKED_BY). Absent: nothing blocked it, the run
+  // is no full review, or it is from before 2026-12-29.
+  testPassOff?: Variant[];
   // A stored run of the removed variant "twice-small". lines: the changed lines of the diff. ran: arm 2 started, or tried to start,
   // because lines <= max. Absent: any other run.
   twiceSmall?: { lines: number; max: number; ran: boolean };

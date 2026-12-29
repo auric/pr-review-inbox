@@ -44,7 +44,7 @@ import {
 } from "../../shared/review";
 import { eventPhase, type RunEvent } from "../../shared/run-log";
 import type { Turn } from "../../shared/turn";
-import { EXPERIMENTAL, OPT_INS } from "../settings/profiles";
+import { EXPERIMENTAL, notWhile, OPT_INS } from "../settings/profiles";
 import { matches } from "../shell/model";
 import { sizeText } from "./tasks";
 
@@ -863,6 +863,7 @@ export const whatElseText = (s: RunSummary | null | undefined) =>
 
 // docs/plans/review-v2/test-pass.md section 4: the run setup line of a run of the variant "test-pass". null: the variant is off.
 export function testPassText(s: RunSummary | null | undefined): string | null {
+  if (s?.testPassOff) return `No test pass ran. It does ${notWhile(s.testPassOff)}`;
   const t = s?.testPass;
   if (!t) return null;
   if (t.failed !== undefined) return `The test pass failed (${t.failed}). The findings of the review stay.`;

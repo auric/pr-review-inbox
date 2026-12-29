@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
+  blockersOf,
   DEFAULT_REVIEWER,
   DEFAULT_VERIFIER,
   MODULE_IDS,
@@ -740,6 +741,7 @@ export function contextBlock(c: ReviewContext): string[] {
 type FinderProfile = Pick<Profile, "verifier" | "volume"> & Partial<Pick<Profile, "variants">>;
 const checked = (p: FinderProfile) => p.verifier.mode === "on";
 const has = (p: Partial<Pick<Profile, "variants">>, v: Variant) => p.variants?.includes(v) === true;
+const unblocked = (p: Partial<Pick<Profile, "variants">>, v: Variant) => has(p, v) && !blockersOf(v, p.variants ?? []).length;
 
 // The place of a finding. The verify phase also gets them for a defect that answers a finder question.
 const PLACE_RULES = [
@@ -832,7 +834,7 @@ const doNotFlag = (p: FinderProfile) => [
 export const twice = (p: Partial<Pick<Profile, "variants">>) => has(p, "twice");
 // docs/plans/review-v2/what-else.md: one more user turn in the live finder process of a full review with one pass. twice wins.
 // The caller checks the run kind: a re-review, Explain, and every other run kind keep one turn.
-export const whatElse = (p: Partial<Pick<Profile, "variants">>) => has(p, "what-else") && !has(p, "twice");
+export const whatElse = (p: Partial<Pick<Profile, "variants">>) => unblocked(p, "what-else");
 // what-else.md: the second user message. It names no PR text, because stdin never holds PR text (BRIEF 3.5).
 export const WHAT_ELSE_PROMPT = [
   "Look again at the change for defects that you did not report. Check each item:",
@@ -844,7 +846,7 @@ export const WHAT_ELSE_PROMPT = [
 ].join("\n");
 // docs/plans/review-v2/test-pass.md section 4: one more finder run for the changed tests of a full review. twice and what-else win.
 // The caller checks the run kind: a re-review, Explain, and every other run kind get no test pass.
-export const testPass = (p: Partial<Pick<Profile, "variants">>) => has(p, "test-pass") && !has(p, "twice") && !has(p, "what-else");
+export const testPass = (p: Partial<Pick<Profile, "variants">>) => unblocked(p, "test-pass");
 // test-pass.md section 5: a review with fewer changed test lines gets no test pass.
 export const TEST_PASS_MIN_LINES = 200;
 export const testLines = (files: DiffFile[]) => changedLineCount(files.filter((f) => fileKind(f.path ?? f.oldPath ?? "") === "test"));

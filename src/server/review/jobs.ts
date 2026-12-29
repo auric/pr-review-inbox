@@ -17,6 +17,7 @@ import {
   alwaysSkillError,
   type BriefDto,
   type BriefInput,
+  blockersOf,
   changedSetup,
   type DescribeDto,
   type DescribeUpdateInput,
@@ -1848,12 +1849,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const unread = unreadAlways(o, skills.alwaysCopied);
       // A re-review reads only rangeBase..HEAD, but changed holds the whole change, so it gets no count.
       const unseen = finder && !carry ? unreadFiles(o.events, changed) : [];
+      const testPassOff = finder && !carry ? blockersOf("test-pass", profile.variants) : [];
       return (e: Ending): Ending => {
         e.result?.summary.coverage.notChecked.push(...texts.lines, ...unread, ...left, ...modules);
         if (unseen.length && e.result) {
           e.result.summary.unreadFiles = unseen.length;
           e.result.summary.unreadPaths = unseen.slice(0, MAX_UNREAD_PATHS);
         }
+        if (testPassOff.length && e.result) e.result.summary.testPassOff = testPassOff;
         if (!unmarked) return e;
         e.result?.summary.coverage.notChecked.push(unmarked);
         return { ...e, raw: `${unmarked}\n\n${e.raw}` };

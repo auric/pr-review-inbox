@@ -639,6 +639,8 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     expect(label).toBe("What else?");
     expect(help).not.toContain("Second look");
     expect(help).toContain("Thorough review turns it off.");
+    expect(help).toContain("It turns off Extra pass over changed tests.");
+    expect(SWITCHES.find(([v]) => v === "twice")?.[2]).toContain("It turns off What else? and Extra pass over changed tests.");
     expect(help).not.toContain("Three focused passes");
     // measurement.md B6: the help ends with the recorded verdict (src/shared/verdicts.json), which names its usage.
     expect(help).toContain(verdictText("what-else"));
