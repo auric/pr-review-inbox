@@ -3,7 +3,7 @@
 
 // Runs git with an argument array and an isolated config (plan v3 section 2, "Git isolation").
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { log } from "../log";
 
 const TIMEOUT_MS = 10 * 60_000;
@@ -92,6 +92,42 @@ export class GitError extends Error {
   }
 }
 
+// On Windows, <Git>\cmd\git.exe and <Git>\bin\git.exe only start <Git>\<system>\bin\git.exe, which costs one more process for each call.
+// The folders that such a launcher puts first in PATH, or null when the git of PATH is no such launcher. A relative entry of PATH is out,
+// because a repository can control the folder that it names.
+const launchers = new Map<string, string[] | null>();
+export function launcherDirs(path: string): string[] | null {
+  const known = launchers.get(path);
+  if (known !== undefined) return known;
+  const found = Bun.which("git", { PATH: path.split(delimiter).filter(isAbsolute).join(delimiter) });
+  const root = found && /[\\/](?:cmd|bin)[\\/]git\.exe$/i.test(found) ? dirname(dirname(found)) : null;
+  // The systems that Git for Windows has builds for. A ucrt64 install can hold a launcher in mingw64\bin, so mingw64 is last.
+  const bin = root && ["ucrt64", "clangarm64", "mingw64"].map((s) => join(root, s, "bin")).find((d) => existsSync(join(d, "git.exe")));
+  const dirs = root && bin ? [bin, join(root, "usr", "bin")] : null;
+  launchers.set(path, dirs);
+  return dirs;
+}
+
+// The home folder that the launcher and git use when HOME is not set (git-wrapper.c setup_environment, compat/mingw.c).
+function windowsHome(): string | undefined {
+  const { HOMEDRIVE = "", HOMEPATH, USERPROFILE, SystemRoot = "" } = process.env;
+  const home = HOMEPATH ? HOMEDRIVE + HOMEPATH : "";
+  const usable =
+    home && home.toLowerCase() !== join(SystemRoot, "system32").toLowerCase() && statSync(home, { throwIfNoEntry: false })?.isDirectory();
+  return usable ? home : USERPROFILE;
+}
+
+// Starts the real git with the environment that the launcher gives it (Git for Windows, git-wrapper.c setup_environment), so git finds the
+// same ssh, sh, and credential helper. Without MSYSTEM, git itself puts <HOME>\bin before its own folders.
+function skipLauncher(env: Record<string, string>) {
+  const key = Object.keys(env).find((k) => /^PATH$/i.test(k));
+  const dirs = key && launcherDirs(env[key] as string);
+  if (!dirs) return;
+  const home = process.env.HOME ?? windowsHome();
+  env[key] = [...dirs, ...(home ? [join(home, "bin")] : []), env[key]].join(delimiter);
+  env.MSYSTEM = basename(dirname(dirs[0] as string)).toUpperCase();
+}
+
 function baseEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -99,6 +135,7 @@ function baseEnv(): Record<string, string> {
     if (v === undefined || /^GIT_/i.test(k) || /^SSH_ASKPASS$/i.test(k) || RUNTIME_ENV.test(k)) continue;
     env[k] = v;
   }
+  if (process.platform === "win32") skipLauncher(env);
   return env;
 }
 
@@ -137,6 +174,9 @@ export function gitEnv(emptyGlobal: string, config: [string, string][] = []): Re
 
 const carriesToken = (env: Record<string, string>) =>
   Object.entries(env).some(([k, v]) => /^GIT_CONFIG_KEY_\d+$/.test(k) && TOKEN_KEY.test(v));
+
+// The git command in args. An option with its value in the next argument, such as "--git-dir <dir>", gives that value.
+const commandOf = (args: string[]) => args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? "";
 
 // The value of --git-dir in args, or undefined.
 function gitDirOf(args: string[]): string | undefined {
@@ -202,6 +242,13 @@ const pathKey = (p: string) => {
 };
 // The cache of a git folder: <cache> for <cache>/worktrees/<name>.
 const cacheKey = (dir: string) => pathKey(dir).replace(/\/worktrees\/[^/]+$/, "");
+
+// Commands that change no ref, no entry of <cache>/worktrees, and none of CACHE_FILES, so a change beside one of them is not of the app.
+// status and diff can write the index, which the watch does not record. --output writes a file. A command that is not here gets a record.
+const READS = new Set(
+  "cat-file diff diff-files diff-index diff-tree for-each-ref log ls-files ls-tree merge-base rev-list rev-parse show status".split(" "),
+);
+const readsOnly = (args: string[]) => READS.has(commandOf(args)) && !args.some((a) => a.startsWith("--output"));
 
 // Call it inside exclusive(), so no app git call runs between the start of the watch and the snapshot.
 export function watchCache(cache: string, env: Record<string, string>) {
@@ -295,7 +342,7 @@ export async function git(
   let env = opts.env;
   const dir = gitDirOf(args);
   if (carriesToken(env)) {
-    const cmd = args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? "";
+    const cmd = commandOf(args);
     const why = await foreignConfig(cmd, dir, env);
     if (why) throw new GitError(`The app did not run git ${cmd}: ${why}.`);
     // With no --git-dir, git would read the config of a repository around the cwd.
@@ -310,7 +357,7 @@ export async function git(
   }
   g.calls++;
   try {
-    const ws = [...watches].filter((w) => w.key === key);
+    const ws = readsOnly(args) ? [] : [...watches].filter((w) => w.key === key);
     const w0 = ws[0];
     if (!w0) return await spawnGit(args, { ...opts, env });
     const before = await cacheState(w0.cache, w0.env).catch(() => null);
@@ -337,7 +384,7 @@ async function spawnGit(
   args: string[],
   opts: { env: Record<string, string>; cwd?: string; stdin?: string; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<string> {
-  const cmd = args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? "";
+  const cmd = commandOf(args);
   const stopped = () =>
     new GitError(`git ${cmd} stopped: ${opts.signal?.aborted ? "the run was cancelled" : "the time limit ran out"}.`, true);
   // Bun.spawn throws an AbortError for a signal that is aborted already.

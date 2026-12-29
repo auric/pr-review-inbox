@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { checkGit, diskDiff, diskSnapOf, keptLine, restoreHooks, snapGit, stopGit } from "../../src/server/tasks/gitstate";
-import { clearHooks, gitLinkOk, hooksDir, openWorktree } from "../../src/server/tasks/worktree";
+import { clearHooks, gitLinkOk, headOf, hooksDir, openWorktree, status } from "../../src/server/tasks/worktree";
 import { taskCache, taskRemote } from "./fixture";
 
 for (const m of ["tasks/gitstate", "review/git"])
@@ -104,6 +104,80 @@ describe("fix F: who changed a ref during the step", () => {
       expect(s.at("refs/heads/feature/K-1-part-2")).toBe(s.base);
       expect(await checkGit(second)).toEqual([]);
       expect(s.at("refs/heads/feature/K-1-part-2")).toBe(s.base);
+    },
+    SLOW,
+  );
+
+  test(
+    "a ref, a config key, and a worktree entry that Claude changes while the app only reads are changes of Claude",
+    async () => {
+      const s = await setup();
+      const real = Bun.spawn;
+      const other = "refs/heads/feature/K-1-part-2";
+      // Claude acts between the first look of the app at the cache and the end of its read.
+      const beside = async (cmd: string, act: () => void, call: () => Promise<unknown>) => {
+        let acted = 0;
+        const spy = (...a: Parameters<typeof Bun.spawn>) => {
+          if ((a[0] as unknown as string[]).includes(cmd)) {
+            acted++;
+            act();
+          }
+          return real(...a);
+        };
+        Bun.spawn = spy as typeof Bun.spawn;
+        try {
+          await call();
+        } finally {
+          Bun.spawn = real;
+        }
+        expect(acted).toBe(1);
+      };
+
+      const ref = await snapGit([s.a]);
+      await beside(
+        "status",
+        () => s.claude(["update-ref", other, s.planted]),
+        () => status(s.a),
+      );
+      expect(await checkGit(ref)).toEqual([other]);
+      expect(s.at(other)).toBe(s.base);
+
+      const config = await snapGit([s.a]);
+      await beside(
+        "rev-parse",
+        () => s.claude(["config", "core.hooksPath", "planted-hooks"]),
+        () => headOf(s.a),
+      );
+      expect(await checkGit(config)).toEqual(["repo.git/config"]);
+
+      const entry = await snapGit([s.a]);
+      await beside(
+        "log",
+        () => mkdirSync(join(s.cache, "worktrees", "planted")),
+        () => s.app(["log", "-1", s.base]),
+      );
+      expect(await checkGit(entry)).toEqual(["repo.git/worktrees/planted (new)"]);
+      expect(existsSync(join(s.cache, "worktrees", "planted"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "a write of the app beside its own reads, and a read command that writes a file with --output, are changes of the app",
+    async () => {
+      const s = await setup();
+      const snap = await snapGit([s.a]);
+      const exclude = join(s.cache, "info", "exclude");
+      await Promise.all([
+        status(s.a),
+        s.app(["update-ref", "refs/heads/feature/K-1-part-2", s.planted]),
+        headOf(s.b),
+        s.app(["for-each-ref"]),
+      ]);
+      await s.app(["diff", `--output=${exclude}`, s.base, s.planted]);
+      expect(existsSync(exclude)).toBe(true);
+      expect(await checkGit(snap)).toEqual([]);
+      expect(s.at("refs/heads/feature/K-1-part-2")).toBe(s.planted);
     },
     SLOW,
   );

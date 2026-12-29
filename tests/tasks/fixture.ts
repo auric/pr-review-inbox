@@ -4,8 +4,8 @@
 // A temp bare remote with the files that the sparse patterns of a task worktree hide, and the cache of the app made from it with the
 // task run code (prepareTaskWorkspace). WP-B3 tests only. No test reaches a forge.
 import type { Database } from "bun:sqlite";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { git, gitEnv } from "../../src/server/review/git";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 
@@ -54,6 +54,32 @@ export const IDENTITY = {
   GIT_COMMITTER_EMAIL: "fixture@example.invalid",
 };
 
+// The bytes of each bare remote that make() built, by key. A null is a folder. Only the memory of one process
+// holds them, and nothing changes them after make(). So each test gets its own remote on the disk, also in parallel workers.
+type Made = { tree: [string, Buffer | null][]; index: Buffer; base: string };
+const remotes = new Map<string, Made>();
+
+// Runs make() for the first remote of key. Each next one is a copy of its files and its index as they were after make(). Returns the base.
+export async function copyOrMake(key: string, remote: string, index: string, make: () => Promise<string>): Promise<string> {
+  const m = remotes.get(key);
+  if (!m) {
+    const base = await make();
+    const tree = (readdirSync(remote, { recursive: true }) as string[]).map((p): [string, Buffer | null] => {
+      const f = join(remote, p);
+      return [p, statSync(f).isDirectory() ? null : readFileSync(f)];
+    });
+    remotes.set(key, { tree, index: readFileSync(index), base });
+    return base;
+  }
+  for (const [p, bytes] of m.tree) {
+    const f = join(remote, p);
+    mkdirSync(bytes ? dirname(f) : f, { recursive: true });
+    if (bytes) writeFileSync(f, bytes);
+  }
+  writeFileSync(index, m.index);
+  return m.base;
+}
+
 // A bare remote with one commit on main that holds HIDDEN and SHOWN.
 export async function taskRemote(root: string) {
   const empty = join(root, "empty.gitconfig");
@@ -61,19 +87,22 @@ export async function taskRemote(root: string) {
   const remote = join(root, "remote.git");
   const env = { ...gitEnv(empty), ...IDENTITY, GIT_INDEX_FILE: join(root, "fixture.index") };
   const g = async (args: string[], stdin?: string) => (await git(["--git-dir", remote, ...args], { env, stdin })).trim();
-  await git(["init", "-q", "--bare", "--template=", remote], { env });
-  await g(["symbolic-ref", "HEAD", "refs/heads/main"]);
-  const files = [...HIDDEN, ...SHOWN];
-  const blobs = files.map((p, i) => {
-    const f = join(root, `blob-${i}`);
-    writeFileSync(f, p === ".gitignore" ? "ignored/\n*.log\n" : `${p}\n`);
-    return f;
+  const base = await copyOrMake("taskRemote", remote, env.GIT_INDEX_FILE, async () => {
+    await git(["init", "-q", "--bare", "--template=", remote], { env });
+    await g(["symbolic-ref", "HEAD", "refs/heads/main"]);
+    const files = [...HIDDEN, ...SHOWN];
+    const blobs = files.map((p, i) => {
+      const f = join(root, `blob-${i}`);
+      writeFileSync(f, p === ".gitignore" ? "ignored/\n*.log\n" : `${p}\n`);
+      return f;
+    });
+    const shas = (await g(["hash-object", "-w", "--no-filters", "--stdin-paths"], `${blobs.join("\n")}\n`)).split("\n");
+    await g(["read-tree", "--empty"]);
+    await g(["update-index", "--index-info"], `${files.map((p, i) => `100644 ${shas[i]}\t${p}`).join("\n")}\n`);
+    const first = await g(["commit-tree", await g(["write-tree"]), "-m", "base"]);
+    await g(["update-ref", "refs/heads/main", first]);
+    return first;
   });
-  const shas = (await g(["hash-object", "-w", "--no-filters", "--stdin-paths"], `${blobs.join("\n")}\n`)).split("\n");
-  await g(["read-tree", "--empty"]);
-  await g(["update-index", "--index-info"], `${files.map((p, i) => `100644 ${shas[i]}\t${p}`).join("\n")}\n`);
-  const base = await g(["commit-tree", await g(["write-tree"]), "-m", "base"]);
-  await g(["update-ref", "refs/heads/main", base]);
   return { remote, base, env, g };
 }
 

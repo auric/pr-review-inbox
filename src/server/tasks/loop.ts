@@ -677,21 +677,10 @@ export function resumeProblem(
 }
 
 // The changed paths of every worktree, from the main repository root, with the status and a hash of the content of each. A fix step
-// often edits a file that the implement step changed: its path stays in git status, so only the content shows the change. tracked: the
-// paths that git tracks only.
+// often edits a file that the implement step changed: its path stays in git status, so only the content shows the change.
 type Seen = Map<string, { xy: string; h: string }>;
-async function seen(trees: readonly RepoTree[], tracked = false): Promise<Seen> {
-  const out: Seen = new Map();
-  for (const t of trees) {
-    if (!t.wt) continue;
-    for (const e of await status(t.wt)) {
-      if (tracked && e.xy === "??") continue;
-      const h = contentHash(join(t.wt.repo, ...e.path.split("/")));
-      out.set(t.full ? `${t.full}/${e.path}` : e.path, { xy: e.xy, h });
-    }
-  }
-  return out;
-}
+const seenOf = (list: readonly Change[]): Seen => new Map(list.map((e) => [e.path, { xy: e.xy, h: contentHash(e.file) }]));
+const seen = async (trees: readonly RepoTree[]) => seenOf(await changes(trees));
 
 // true: a and b hold the same changes, apart from the paths of skip.
 function sameSeen(a: Seen, b: Seen, skip: ReadonlySet<string>) {
@@ -1286,13 +1275,21 @@ function reviewsAfterWork(db: Database, part: number, after = workCommit(db, par
   return after ? (db.query(Q.reviewsAfter).all({ part, after }) as { run: number }[]).map((r) => r.run) : null;
 }
 
-// The changed paths of every worktree, from the main repository root. untracked: the untracked paths only.
-async function dirty(trees: readonly RepoTree[], untracked = false): Promise<string[]> {
-  const out: string[] = [];
+// One git status of each worktree. path: from the main repository root. file: on the disk.
+type Change = { xy: string; path: string; file: string };
+async function changes(trees: readonly RepoTree[]): Promise<Change[]> {
+  const out: Change[] = [];
   for (const t of trees)
-    if (t.wt) for (const e of await status(t.wt)) if (!untracked || e.xy === "??") out.push(t.full ? `${t.full}/${e.path}` : e.path);
+    if (t.wt)
+      for (const e of await status(t.wt))
+        out.push({ xy: e.xy, path: t.full ? `${t.full}/${e.path}` : e.path, file: join(t.wt.repo, ...e.path.split("/")) });
   return out;
 }
+const pathsOf = (list: readonly Change[]) => list.map((e) => e.path);
+const newOf = (list: readonly Change[]) => pathsOf(list.filter((e) => e.xy === "??"));
+
+// The changed paths of every worktree, from the main repository root.
+const dirty = async (trees: readonly RepoTree[]) => pathsOf(await changes(trees));
 
 // The repositories of a part that the task changes.
 const editTrees = (trees: readonly RepoTree[]) =>
@@ -2348,12 +2345,13 @@ export function createLoop(opts: LoopOptions) {
       // spec.md AC-PRG51: the commits that the commands see.
       const heads = new Map<number, string>();
       for (const t of editTrees(c.trees)) heads.set(t.row.id, await headOf(t.wt));
-      const head = (await clean(c)) ? await headOf(c.wt) : null;
-      const before = new Set(await dirty(c.trees));
+      // One git status before the commands and one after them.
+      const start = await changes(c.trees);
+      const head = cleanOf(c, start) ? await headOf(c.wt) : null;
+      const before = new Set(pathsOf(start));
       const own = appFiles(c);
-      const newFiles = before.size ? (await dirty(c.trees, true)).filter((p) => !own.has(p)) : [];
-      const was = await seen(c.trees);
-      const rewritten = rewrittenFiles(c, was);
+      const newFiles = newOf(start).filter((p) => !own.has(p));
+      const rewritten = rewrittenFiles(c, seenOf(start));
       const r = await checkStep({
         db: c.db,
         dataDir,
@@ -2370,8 +2368,9 @@ export function createLoop(opts: LoopOptions) {
         now,
         onChange: () => changed(c.id),
       });
-      const made = r.status === "ran" ? madeOf(before, await seen(c.trees, true)) : [];
-      const madeNew = r.status === "ran" && item !== "setup" ? (await dirty(c.trees, true)).filter((p) => !before.has(p)) : [];
+      const end = r.status === "ran" ? await changes(c.trees) : [];
+      const made = madeOf(before, seenOf(end.filter((e) => e.xy !== "??")));
+      const madeNew = item !== "setup" ? newOf(end).filter((p) => !before.has(p)) : [];
       if (r.status === "ran")
         patchStep(c.db, r.step, {
           head,
@@ -2381,7 +2380,7 @@ export function createLoop(opts: LoopOptions) {
           newFiles,
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
-      if (r.status === "ran") await markMade(c, rewritten);
+      if (r.status === "ran") markMade(c, rewritten, seenOf(end));
       changed(c.id);
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
@@ -2419,20 +2418,17 @@ export function createLoop(opts: LoopOptions) {
     return { patch: c.patch, work: c.work, moved: [] as string[], aside, notes: [...copyNotes(c), ...own, ...made.moved] };
   }
   // The end of the commands. changed: rewrittenFiles from before them.
-  async function markMade(c: Ctx, changed: readonly string[]) {
+  function markMade(c: Ctx, changed: readonly string[], now: Seen) {
     const own = appFiles(c);
-    const at = new Map([...(await seen(c.trees))].flatMap(([p, v]) => (own.has(p) ? [[p, v.h] as const] : [])));
+    const at = new Map([...now].flatMap(([p, v]) => (own.has(p) ? [[p, v.h] as const] : [])));
     writeMadeMark(c.wt, { at: Object.fromEntries(at), changed: changed.filter((p) => at.has(p)) });
   }
 
   // No worktree of the part has a change but the command-made set and, as new files, the app files.
-  async function clean(c: Ctx) {
+  function cleanOf(c: Ctx, list: readonly Change[]) {
     const own = appFiles(c);
     const made = madeSet(c.db, c.part.id, c.wt);
-    for (const t of c.trees)
-      for (const e of t.wt ? await status(t.wt) : [])
-        if (!(e.xy === "??" ? own : made).has(t.full ? `${t.full}/${e.path}` : e.path)) return false;
-    return true;
+    return list.every((e) => (e.xy === "??" ? own : made).has(e.path));
   }
 
   const checksHash = (c: Ctx, kinds: readonly CommandKind[]) => setupHash(taskCommands(c.db, c.id).filter((x) => kinds.includes(x.kind)));
@@ -3064,7 +3060,7 @@ export function createLoop(opts: LoopOptions) {
   // files. The new row records the current values, so the fact ends.
   async function baseAgain(c: Ctx): Promise<boolean> {
     const r = baseRow(c);
-    return !!r?.changed && r.detail.head !== null && r.detail.head === (await headOf(c.wt)) && (await clean(c));
+    return !!r?.changed && r.detail.head !== null && r.detail.head === (await headOf(c.wt)) && cleanOf(c, await changes(c.trees));
   }
 
   // task-builder-v2.md section 6.3 (app facts only): a check that did not start is a fault of this computer. spec.md section 6.7: a check
@@ -4048,7 +4044,7 @@ export function createLoop(opts: LoopOptions) {
       writeSetupMark(c.wt, { hash, files: after.filter(kept), changed: tracked, complete: fresh || after.every(kept) });
       green = true;
       // Only the setup mark names the new files of setup.
-      await markMade(c, readMadeMark(c.wt).changed);
+      markMade(c, readMadeMark(c.wt).changed, await seen(c.trees));
     } finally {
       if (!green) writeSetupMark(c.wt, { hash: "", files: await files().catch(() => [...old]) });
     }
@@ -4199,8 +4195,9 @@ export function createLoop(opts: LoopOptions) {
         // An app stop after the write leaves exactly this text.
         const mine = disk?.equals(Buffer.from(r.text)) === true;
         const made = madeSet(c.db, c.part.id, c.wt);
-        const paths = await dirty(c.trees);
-        const fresh = new Set(await dirty(c.trees, true));
+        const list = await changes(c.trees);
+        const paths = pathsOf(list);
+        const fresh = new Set(newOf(list));
         // A new file that a Claude step wrote. A new file of a shell command or of the setup never goes into a commit, so it holds nothing up.
         const written = new Set(
           workOf(c.db, c.part.id).all.flatMap((w) => w.detail.written.flatMap((f) => mainPath(c.wt, f)?.toLowerCase() ?? [])),

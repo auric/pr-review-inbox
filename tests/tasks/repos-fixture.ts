@@ -11,7 +11,7 @@ import { git, gitEnv } from "../../src/server/review/git";
 import { cachePath, fetchInto, gitSetup } from "../../src/server/review/workspace";
 import type { RepoDeps } from "../../src/server/tasks/repos";
 import { FAKE_TOKEN, type FakeBitbucket, repoWrites } from "../support/fake-bitbucket";
-import { IDENTITY } from "./fixture";
+import { copyOrMake, IDENTITY } from "./fixture";
 
 // A reserved name (RFC 2606): no request may go there.
 export const OTHER_URL = "https://git.example.invalid/ext/vendor.git";
@@ -22,8 +22,6 @@ export async function bareRepo(root: string, name: string, files: Record<string,
   const remote = join(root, `${name}.git`);
   const env = { ...gitEnv(empty), ...IDENTITY, GIT_INDEX_FILE: join(root, `${name}.index`) };
   const g = async (args: string[], stdin?: string) => (await git(["--git-dir", remote, ...args], { env, stdin })).trim();
-  await git(["init", "-q", "--bare", "--template=", remote], { env });
-  await g(["symbolic-ref", "HEAD", "refs/heads/main"]);
   const commit = async (f: Record<string, string>, l: Record<string, string>, parent?: string) => {
     const paths = Object.keys(f);
     const blobs = paths.map((p, i) => {
@@ -37,8 +35,13 @@ export async function bareRepo(root: string, name: string, files: Record<string,
     await g(["update-index", "--index-info"], `${entries.join("\n")}\n`);
     return g(["commit-tree", await g(["write-tree"]), ...(parent ? ["-p", parent] : []), "-m", "base"]);
   };
-  const base = await commit(files, links);
-  await g(["update-ref", "refs/heads/main", base]);
+  const base = await copyOrMake(JSON.stringify([files, links]), remote, env.GIT_INDEX_FILE, async () => {
+    await git(["init", "-q", "--bare", "--template=", remote], { env });
+    await g(["symbolic-ref", "HEAD", "refs/heads/main"]);
+    const first = await commit(files, links);
+    await g(["update-ref", "refs/heads/main", first]);
+    return first;
+  });
   return { remote, base, env, g, commit };
 }
 
