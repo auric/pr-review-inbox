@@ -417,6 +417,9 @@ function otherGoesOn(db: Database, task: number): boolean {
   return (db.query(SQL.mergedParts).all({ task }) as { id: number }[]).some((p) => (awayOf(db, p.id)?.state ?? "waits") !== "waits");
 }
 
+// The guard nothingLeft of ALL_MERGED.
+export const nothingLeft = (db: Database, task: number) => !openChecklist(db, task) && !otherGoesOn(db, task);
+
 // _facts: the task machine reads no fact of the caller (spec-pr-path.md section 3.2). The callers keep the argument of advancePart.
 export function advance(db: Database, ref: TaskRef, event: TaskEvent, _facts: Facts = {}, now = Date.now()): Advanced<TaskState> {
   return db.transaction((): Advanced<TaskState> => {
@@ -2763,6 +2766,8 @@ export type TaskServiceOptions = {
   settings: Settings;
   live: Live;
   now?: () => number;
+  // true: the base check of the loop ends the task (TaskLoop.endsLater).
+  endsLater?: (db: Database, id: number) => boolean;
 };
 
 export function createTaskService(opts: TaskServiceOptions) {
@@ -4593,7 +4598,7 @@ export function createTaskService(opts: TaskServiceOptions) {
       const a = advanceExternal(db, { task: id, version: input.version, item }, { type: event }, "user", now());
       if (a.status !== 200 || event === "REOPEN" || t.state !== "ready") return a;
       const states = (db.query(Q.parts).all({ id }) as PartRow[]).map((p) => p.state);
-      if (states.length && states.every((s) => s === "merged" || s === "abandoned"))
+      if (states.length && states.every((s) => s === "merged" || s === "abandoned") && !opts.endsLater?.(db, id))
         advance(db, { task: id, version: a.version }, { type: "ALL_MERGED" }, {}, now());
       return a;
     })();

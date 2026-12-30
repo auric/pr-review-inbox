@@ -6,7 +6,7 @@
 // starts the real CLI or reaches a forge or Jira. Each push and PR write runs only on a route call, which stands for the user's click.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeConfig } from "../../src/server/config";
@@ -590,8 +590,8 @@ describe("Skip and Drop of the spec part (spec-pr-path.md section 4.4)", () => {
       expect(s.commandRuns()).toBeGreaterThan(0);
       expect(s.w.writes).toEqual([]);
 
-      // spec.md section 6.18.2, Ended part: a message asked a question, and the merge ends the task before the answer. No form is left, so
-      // the sync itself notes the changes in the folder.
+      // spec.md section 6.18.2, Ended part: a message asked a question, and the part merges before the answer. No form is left, so the sync
+      // itself notes the changes in the folder. AC-LG62: they keep the task open.
       const pr = partOf((await s.post(`/parts/${one.id}/pr`, { reviewers: [] })).body, 1);
       const row = insertStep(s.db, { task: s.task, part: one.id, kind: "instruct", item: "I1", state: "ok" });
       const b = { kind: "question", step: row, text: "Needs you: Claude asks: Which name?" };
@@ -599,8 +599,11 @@ describe("Skip and Drop of the spec part (spec-pr-path.md section 4.4)", () => {
       writeFileSync(join(partOf(await s.get(), 1).folders?.[0]?.path as string, "left.txt"), "Left.\n");
       await s.sync1(pr.pr as number, pr.pushed as string, { state: "MERGED" });
       const end = await s.settle();
-      expect([end.state, end.steps.find((x) => x.id === row)?.detail.notes]).toEqual(["done", [LEFT_CHANGES]]);
+      expect([end.state, end.steps.find((x) => x.id === row)?.detail.notes]).toEqual(["ready", [LEFT_CHANGES]]);
       expect(shownView(end, null, { runner: "Claude", tracker: "Jira", forge: "Bitbucket", now: 1 }).view.detail).toBe(LEFT_CHANGES);
+      rmSync(join(partOf(end, 1).folders?.[0]?.path as string, "left.txt"));
+      expect((await s.post("/base-check")).status).toBe(200);
+      expect((await s.get()).state).toBe("done");
     },
     SLOW,
   );

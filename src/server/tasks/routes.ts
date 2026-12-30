@@ -4,6 +4,7 @@
 // The task API of docs/plans/review-v2/spec.md sections 6.11 and 6.20.12: create, list, read, answers, docs, plan, size, the build
 // actions, the PR, the push, and the move of a part, close, and the repository task settings. Every input passes its zod schema. Every mutation checks task.version and gives 409
 // with the current task on a mismatch.
+import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { type Context, Hono } from "hono";
 import { validator } from "hono/validator";
@@ -83,7 +84,7 @@ import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
 import { decideFound, type FinderDeps, startFind } from "./find-commands";
 import { partFolders, taskCopies } from "./folders";
-import { endsDue, lowerUnread, repoWaits, roundsDue, startable, syncParts } from "./gates";
+import { endsDue, endsNow, lowerUnread, repoWaits, roundsDue, startable, syncParts } from "./gates";
 import { createGrant } from "./grant";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
@@ -200,7 +201,12 @@ export function createTaskRoutes(opts: {
 }) {
   const opener = opts.openFolder ?? openFolder;
   const { review } = opts;
-  const tasks = createTaskService({ review, settings: opts.settings, live: opts.live });
+  const tasks = createTaskService({
+    review,
+    settings: opts.settings,
+    live: opts.live,
+    endsLater: (db, id) => loop.endsLater(db, id),
+  });
   const loop = createLoop({
     review,
     settings: opts.settings,
@@ -299,7 +305,7 @@ export function createTaskRoutes(opts: {
   opts.sync?.onTaskPrs?.(async (prs) => {
     const db = openDb();
     if (!db) return;
-    const moved = syncParts(db, prs);
+    const moved = syncParts(db, prs, Date.now(), (id) => loop.endsLater(db, id));
     if (moved.length) opts.live.broadcast("changed", { tasks: moved });
     // After MISSED the part has no PR, so linkedTasks does not find its task.
     if (noteTaskWaits(db, new Set([...linkedTasks(db, prs), ...moved]), Date.now(), { me: slug(), on: loop.running }))
@@ -315,6 +321,13 @@ export function createTaskRoutes(opts: {
     void loop.noteUnsent(db).catch((e) => log(`The check for commits without a push failed: ${noUrl((e as Error).message)}`));
     for (const id of await tasks.syncStatuses(db)) kick(db, id);
   });
+
+  // AC-LG62: the base check looks into the folders and ends a task with nothing left, so the answer shows the end.
+  const ended = async (db: Database, id: number, r: TaskResult): Promise<TaskResult> => {
+    if (endsNow(db, id).length) await loop.checkBases(db, id);
+    const t = taskRow(db, id);
+    return t ? { status: 200, task: taskDto(db, t) } : r;
+  };
 
   const textAnswer = (c: Context, r: PrTextResult) =>
     "text" in r
@@ -534,7 +547,7 @@ export function createTaskRoutes(opts: {
       })
       // spec.md section 6.35: the sync skips a done task, so a part PR that merged or declined while the task was closed moves its part
       // now. Nothing goes to the forge or the tracker.
-      .post("/tasks/:id/reopen", idParam, body(taskVersionInput, "Give the task version."), (c) => {
+      .post("/tasks/:id/reopen", idParam, body(taskVersionInput, "Give the task version."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id } = c.req.valid("param");
@@ -543,14 +556,15 @@ export function createTaskRoutes(opts: {
         const moved = syncParts(
           db,
           r.task.parts.flatMap((p) => (p.pr === null ? [] : [p.pr])),
+          Date.now(),
+          (x) => loop.endsLater(db, x),
         );
         loop.reopened(id);
         for (const m of moved) {
           checkLower(db, m);
           loop.partsMoved(db, m);
         }
-        const t = taskRow(db, id);
-        return answer(c, t ? { status: 200, task: taskDto(db, t) } : r);
+        return answer(c, await ended(db, id, r));
       })
       // docs/plans/task-builder-v2.md section 11.3 (TB-5a): Change of one assumption of Claude. A change sends Tell Claude, so it takes
       // the rules of POST /instructions.
@@ -587,12 +601,18 @@ export function createTaskRoutes(opts: {
         return answer(c, loop.undoPlanChange(db, id, ask, c.req.valid("json")));
       })
       // docs/plans/task-builder-v2.md section 11.4: done, waive, or reopen one checklist step.
-      .post("/tasks/:id/external/:item", itemParam, body(taskExternalInput, "Give the task version and done, waive, or reopen."), (c) => {
-        const db = openDb();
-        if (!db) return c.json(unconfigured, 409);
-        const { id, item } = c.req.valid("param");
-        return answer(c, tasks.external(db, id, item, c.req.valid("json")));
-      })
+      .post(
+        "/tasks/:id/external/:item",
+        itemParam,
+        body(taskExternalInput, "Give the task version and done, waive, or reopen."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, item } = c.req.valid("param");
+          const r = tasks.external(db, id, item, c.req.valid("json"));
+          return answer(c, r.status === 200 ? await ended(db, id, r) : r);
+        },
+      )
       .post("/tasks/:id/limit", idParam, body(taskLimitInput, "Give the task version and a line limit."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);

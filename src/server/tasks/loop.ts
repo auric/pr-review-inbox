@@ -119,7 +119,7 @@ import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, error
 import { CI_LINK_OLD, readCiLog } from "./ci-log";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { partFolders } from "./folders";
-import { endDue, followOthers, markedRows, type RoundRow, roundRows, rowsOf, startable } from "./gates";
+import { endDue, endsNow, followOthers, markedRows, type RoundRow, roundRows, rowsOf, startable } from "./gates";
 import { keptLine, movedReason } from "./gitstate";
 import {
   addOwnCommit,
@@ -1037,6 +1037,8 @@ const Q = {
   // The row of another repository in the part below (table 7.3, "Update from").
   belowRow: `SELECT x.state, x.pointer_state FROM task_part p JOIN task_pr x ON x.part = p.id AND x.task_repo = $repo
     WHERE p.id = $part AND p.branch = $branch`,
+  // The open or declined PR of the part below, whose commit the target took with the main PR of that part.
+  belowPr: "SELECT state FROM task_pr WHERE part = $part AND task_repo = $repo AND head = $head AND state IN ('pr_open', 'declined')",
   pinWait: "UPDATE task_part SET pin_wait = $wait WHERE id = $id",
   found: "SELECT found_json FROM task_subtask WHERE task = $task AND key = $key",
   // pushed: the lease of the first push, the fetched remote head for Continue (spec.md section 6.16.4).
@@ -1270,6 +1272,7 @@ const Q = {
   unhold: `UPDATE task_part SET blocked_json = NULL, updated_at = $now WHERE id = $id AND task = $task
     AND json_extract(blocked_json, '$.kind') = 'held'`,
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
+  running: "SELECT 1 FROM task_step WHERE task = $task AND state = 'running'",
   open: "SELECT id, kind, item, state FROM task_step WHERE part = $part AND state IN ('waiting', 'running') ORDER BY id",
   // ps4-plan.md section 2.3: unpushed is task_part.pushed NULL with no pushed task_pr row of the part.
   // A merged PR of an earlier round had a push.
@@ -5178,6 +5181,7 @@ export function createLoop(opts: LoopOptions) {
   async function endParts(db: Database, id: number, unread: ReadonlyMap<number, PartHold>): Promise<boolean> {
     if (drivers.has(id) && !ending.has(id)) return false;
     let moved = false;
+    const left = new Set<number>();
     for (const { id: partId } of parts(db, id)) {
       const t = taskRow(db, id) as TaskRow;
       const cur = () => parts(db, id).find((p) => p.id === partId) as PartRow;
@@ -5197,6 +5201,8 @@ export function createLoop(opts: LoopOptions) {
         }
       const due = endDue(db, id, partId);
       if (due && !hold) hold = (await foreignWork(db, id, part)) ?? (await leftWork(db, id, part));
+      if (!hold && part.state === "merged" && endsNow(db, id).length) hold = await leftChanges(db, id, part);
+      if (hold) left.add(partId);
       if (!hold)
         db.transaction(() => {
           if (followOthers(db, id, partId, now(), true)) moved = true;
@@ -5205,8 +5211,26 @@ export function createLoop(opts: LoopOptions) {
       const other = part.remote_pr === null || part.state === "merged" ? unread.get(partId) : undefined;
       setPartHold(db, partId, other ?? (due || part.state === "merged" ? hold : null));
     }
+    // AC-LG62. No await from here on, so no new work starts before the end. A running step without a driver is a push or a read-only run.
+    if (!left.size && (!drivers.has(id) || ending.has(id)) && !opts.opening?.(id) && !db.query(Q.running).get({ task: id }))
+      for (const t of endsNow(db, id)) advance(db, { task: id, version: t.version }, { type: "ALL_MERGED" }, {}, now());
     return moved;
   }
+
+  // AC-LG62: the changes in the folder of a merged part that no commit holds. A folder that the app cannot read keeps no task open.
+  async function leftChanges(db: Database, id: number, part: PartRow): Promise<PartHold | null> {
+    const folder = join(partDir(dataDir, db, id, part.ord), "repo");
+    if (!existsSync(folder)) return null;
+    try {
+      const names = await uncommittedIn(await context(db, taskRow(db, id) as TaskRow, part, "build", true));
+      return names.length ? { kind: "uncommitted", text: `${changesIn(names, folder)} Undo them, or finish the task.` } : null;
+    } catch (e) {
+      log(`Task ${id}: could not read the folder of part ${part.ord}: ${noUrl((e as Error).message)}`);
+      return null;
+    }
+  }
+  const changesIn = (names: string[], folder: string) =>
+    `${names.join(" and ")} ${names.length === 1 ? "has" : "have"} changes in the folder ${folder} that no commit holds.`;
 
   // AC-PRG241: the commits on the task branches of the server that an ending part does not have, from a new read. "Get their commits" takes
   // only a built part.
@@ -5276,9 +5300,7 @@ export function createLoop(opts: LoopOptions) {
         out.push(`${where} ${keep}${built ? `, then ${go}` : ""}. To go on without them, run ${at} update-ref -d ${ref}.`);
       const names = await uncommittedIn(c);
       if (names.length)
-        out.push(
-          `${has(names)} changes in the folder ${folder} that no commit holds. ${built ? `Undo them, or commit them and ${go}.` : "Undo them, or finish the task."}`,
-        );
+        out.push(`${changesIn(names, folder)} ${built ? `Undo them, or commit them and ${go}.` : "Undo them, or finish the task."}`);
       const kept = foreign.filter((x) => !late.includes(x));
       const where = kept.map((x) => (x.wt as Worktree).repo).join(" and ");
       // Only the commits by hand hold the part, and a command of the task is there to run. So one click records them and ends the hold.
@@ -5625,15 +5647,29 @@ export function createLoop(opts: LoopOptions) {
       const remoteOf = (project: string, repo: string) => review.taskRemote(project, repo);
       // The part below and this part both changed the submodule. The update takes the change of the part below when its PR merged and its
       // branch points at the merged commit.
-      const belowText = (r: UpdateRepo, kid: RepoTree) => {
-        const row = theirs ? null : db.query(Q.belowRow).get({ part: part.after_part, repo: kid.row.id, branch: r.base });
-        if (!row || r.row.role !== "main") return "";
+      const belowText = (r: UpdateRepo, kid: RepoTree, commit: string) => {
+        const at = { part: part.after_part, repo: kid.row.id };
+        if (theirs || r.row.role !== "main") return "";
+        const name = partNames(t.key, parts(db, id)).get(part.after_part as number)?.text ?? t.key;
+        const pr = db.query(Q.belowPr).get({ ...at, head: commit }) as { state: string } | null;
+        const row = db.query(Q.belowRow).get({ ...at, branch: r.base });
+        // AC-LG64: after the merge, the submodule has the change of commit from its base branch.
+        if (!row && pr)
+          return `Click ${clear}. ${pr.state === "declined" ? "Reopen and merge" : "Merge"} the ${repoName(kid.row)} PR of ${name}. ${again}`;
+        if (!row) return "";
         const { state, pointer_state } = row as { state: string; pointer_state: string | null };
         if (pointer_state === "merged_commit") return "";
-        const name = partNames(t.key, parts(db, id)).get(part.after_part as number)?.text ?? t.key;
         const verb = state === "declined" ? "Reopen and merge" : "Merge";
         const merge = state === "merged" ? "" : ` ${verb} the ${repoName(kid.row)} PR of ${name}.`;
         return `Click ${clear}.${merge} In ${name}, click "Point ${t.project}/${t.repo} at the merged commit". ${again}`;
+      };
+      // AC-LG65: a colleague points the parent at a commit of the base branch of the submodule. An update brings that commit into the
+      // submodule, and the next "Get their commits" then takes the pointer.
+      const baseText = async (kid: RepoTree, commit: string) => {
+        if (!theirs || !(await headOnBase(id, kid, commit))) return "";
+        const moved = dto(db, id).bases.filter((b) => b.newCommits > 0 || b.conflicted || b.changed);
+        const from = baseLabel([kid.row.base_branch as string, ...moved.map((b) => b.branch)]);
+        return `Click ${clear}, then "Update from ${from}", then "Get their commits".`;
       };
       const pinMoves: { repo: number; commit: string; onBase: boolean }[] = [];
       const changedIds = new Set([...repos.filter((r) => r.row.role !== "main").map((r) => r.row.id), ...pins.map((p) => p.task_repo)]);
@@ -5816,7 +5852,8 @@ export function createLoop(opts: LoopOptions) {
               if (++n > RESOLVE_STOPS) throw new UpdateAbort(`more than ${RESOLVE_STOPS} conflict stops in ${repoName(r)}`);
               const links = new Map<string, string>();
               for (const g of stop.gitlinks) {
-                if (!(await gitlinkAt(wt, at.newBaseHead, g))) throw removed(r, g);
+                const theirPin = await gitlinkAt(wt, at.newBaseHead, g);
+                if (!theirPin) throw removed(r, g);
                 const kid = ctx.trees.find((x) => x.row.parent === tree.row.id && x.row.path === g);
                 if (!kid?.wt)
                   throw new UpdateAbort(`The update changes ${tree.full ? `${tree.full}/${g}` : g}, which the task cannot edit`);
@@ -5830,7 +5867,9 @@ export function createLoop(opts: LoopOptions) {
                   cache: kid.wt.cache,
                   head,
                   merged: isMerged,
-                  next: isMerged ? joinText(repoName(kid.row), head, g, parent.base, parent.name, pinned) : belowText(r, kid),
+                  next: isMerged
+                    ? joinText(repoName(kid.row), head, g, parent.base, parent.name, pinned)
+                    : belowText(r, kid, theirPin) || ((await holds(kid.wt, theirPin, head)) ? "" : await baseText(kid, theirPin)),
                 };
                 links.set(g, await pointerFor(dataDir, parent, sub));
               }
@@ -5869,7 +5908,10 @@ export function createLoop(opts: LoopOptions) {
           const now = await gitlinkAt(wt, "HEAD", path);
           if (!now || now === (await gitlinkAt(wt, at, path)) || (await holds(kid.wt as Worktree, now))) continue;
           const name = repoName(kid.row);
-          const go = (await fetchSub(dataDir, id, ctx.trees, kid, now, remoteOf))
+          const known = await fetchSub(dataDir, id, ctx.trees, kid, now, remoteOf);
+          const viaBase = known && (await baseText(kid, now));
+          if (viaBase) throw new UpdateAbort(pointerText(repoName(r), label, path, name, viaBase));
+          const go = known
             ? `In the folder ${kid.wt?.repo}, merge commit ${now.slice(0, 12)}, then try again`
             : `No branch of ${name} on the server has commit ${now.slice(0, 12)}. Ask its author to push it, then try again`;
           throw new UpdateAbort(pointerText(repoName(r), label, path, name, go));
@@ -6531,6 +6573,10 @@ export function createLoop(opts: LoopOptions) {
     goOnReason(db, t, b, true);
   }
 
+  // AC-LG62: with a folder of a merged part, the next base check sends ALL_MERGED.
+  const foldersLeft = (db: Database, id: number) =>
+    parts(db, id).some((p) => p.state === "merged" && existsSync(join(partDir(dataDir, db, id, p.ord), "repo")));
+
   // part-session.md section 9.3.2 (ps4-plan.md section 2.3): after an ABANDON, LAST_PR_OPEN when no part waits for its PR, then
   // ALL_MERGED when each part merged or was dropped. In stopped neither event fires, so RESUME runs this check again (gap 18). Call it in
   // the transaction of the event. Returns the new version.
@@ -6541,7 +6587,8 @@ export function createLoop(opts: LoopOptions) {
       const a = advance(db, { task: id, version }, { type: "LAST_PR_OPEN" }, {}, now());
       if (a.status === 200) version = a.version;
     }
-    if (taskRow(db, id)?.state === "ready" && rest.every((p) => p.state === "merged" || p.state === "abandoned")) {
+    const ended = taskRow(db, id)?.state === "ready" && rest.every((p) => p.state === "merged" || p.state === "abandoned");
+    if (ended && !foldersLeft(db, id)) {
       const a = advance(db, { task: id, version }, { type: "ALL_MERGED" }, {}, now());
       if (a.status === 200) version = a.version;
     }
@@ -8033,6 +8080,8 @@ export function createLoop(opts: LoopOptions) {
     idle(id: number): Promise<void> {
       return drivers.get(id) ?? Promise.resolve();
     },
+    // AC-LG62: true while something works on the task, or while a merged part has a folder. endParts then ends the task.
+    endsLater: (db: Database, id: number) => drivers.has(id) || !!opts.opening?.(id) || foldersLeft(db, id),
     // true while a driver works on the task.
     running: (id: number) => drivers.has(id),
     // ps4-plan.md WP-7: TaskPartDto.instructRun, by the rules of instruct() before its write. live: the live gate is on, so the send goes

@@ -393,6 +393,15 @@ describe("the wait of the part (shared/task-status.ts partWait)", () => {
     expect(wait({ ...OPEN, adopted: true })).toBeNull();
     expect(wait(OPEN, [row1(), row2({ state: "failed", remotePr: null })])).toBe("open-failed");
   });
+  test("AC-LG63: the click for the next PR of a library also pushes the main repository, so the commits of its branch come first", () => {
+    const earlier = [{ branch: B, remotePr: 9 }] as unknown as NonNullable<TaskPrDto["earlier"]>;
+    const late = row2({ state: "changed", remotePr: null, pr: null, pushed: null, head: "e".repeat(40), earlier });
+    const main = row1({ head: "d".repeat(40) });
+    expect(wait(AHEAD, [main, late])).toBe("theirs");
+    expect(wait({ ...AHEAD, bases: [] }, [main, late])).toBe("late-pr");
+    // The click pushes nothing of a main repository without new commits.
+    expect(wait(OPEN, [row1({ head: A }), late])).toBe("late-pr");
+  });
 });
 
 describe("the list of the commits", () => {

@@ -17,6 +17,7 @@ import {
   blockedOf,
   lowerHowOf,
   lowerOf,
+  nothingLeft,
   type PartRow,
   partHoldOf,
   partOf,
@@ -59,7 +60,8 @@ const SQL = {
   repoWaits: `SELECT id FROM task t WHERE state = 'implementing' AND blocked_json IS NULL
     AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id AND p.state = 'planned')
     AND EXISTS (SELECT 1 FROM task_pr x JOIN task_part p ON p.id = x.part WHERE p.task = t.id) ORDER BY id`,
-  ended: `SELECT id, version FROM task t WHERE state = 'ready' AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id)
+  // $task null: every task.
+  ended: `SELECT id, version FROM task t WHERE state = 'ready' AND ($task IS NULL OR id = $task) AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id)
     AND NOT EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id AND p.state NOT IN ('merged', 'abandoned'))`,
 };
 
@@ -208,13 +210,19 @@ export const rowsOf = (db: Database, id: number, partId: number) => prRows(db, t
 export const markedRows = (db: Database, id: number, partId: number): MarkedRow[] =>
   unsettled(partRow(db, id, partId).state, rowsOf(db, id, partId));
 
+// The ready tasks that ALL_MERGED ends now. task null: of every task.
+export const endsNow = (db: Database, task: number | null) =>
+  (db.query(SQL.ended).all({ task }) as { id: number; version: number }[]).filter((t) => nothingLeft(db, t.id));
+
 // no-main-pr.md section 6: the open tasks whose next step is the base check: a part waits for its end, or its last check kept it open, or a
-// merged part has a mark without a confirmation. Each sync cycle asks for that check, so an app stop holds no part for good.
+// merged part has a mark without a confirmation, or the task ends when its folders hold no change (AC-LG62). Each sync cycle asks for that
+// check, so an app stop holds no part for good.
 export function endsDue(db: Database): number[] {
   const out = new Set<number>();
   for (const p of db.query(SQL.others).all() as { id: number; task: number }[])
     if (partHoldOf(db, p.id) || endDue(db, p.task, p.id)) out.add(p.task);
   for (const p of db.query(SQL.marked).all() as { id: number; task: number }[]) if (markedRows(db, p.task, p.id).length) out.add(p.task);
+  for (const t of endsNow(db, null)) out.add(t.id);
   // The base check reads no other task state.
   return [...out].filter((id) => ["implementing", "ready"].includes((taskRow(db, id) as TaskRow).state));
 }
@@ -234,8 +242,14 @@ export const roundsDue = (db: Database): number[] => [
 
 // spec.md section 6.20.11: after a sync cycle, the part events of the parts that follow the changed PRs, then LAST_PR_OPEN of their tasks.
 // add-repo.md section 12.4: then ALL_MERGED of each ready task whose parts all ended, also without a changed PR, because an app stop can
-// lose the change. Returns the IDs of the changed tasks.
-export function syncParts(db: Database, prIds: readonly number[], now = Date.now()): number[] {
+// lose the change. later (AC-LG62): the base check ends this task, after the work on it ended and after a look into its folders. Returns the
+// IDs of the changed tasks.
+export function syncParts(
+  db: Database,
+  prIds: readonly number[],
+  now = Date.now(),
+  later: (id: number) => boolean = () => false,
+): number[] {
   const rows = db.query(SQL.linked).all({ prs: JSON.stringify(prIds) }) as LinkedPart[];
   const changed = new Set<number>();
   for (const r of rows)
@@ -262,8 +276,8 @@ export function syncParts(db: Database, prIds: readonly number[], now = Date.now
   for (const id of changed) db.transaction(() => lastOpen(db, id, now))();
   for (const p of db.query(SQL.others).all() as { id: number; task: number }[])
     if (followOthers(db, p.task, p.id, now)) changed.add(p.task);
-  for (const t of db.query(SQL.ended).all() as { id: number; version: number }[])
-    if (advance(db, { task: t.id, version: t.version }, { type: "ALL_MERGED" }, {}, now).status === 200) changed.add(t.id);
+  for (const t of endsNow(db, null))
+    if (!later(t.id) && advance(db, { task: t.id, version: t.version }, { type: "ALL_MERGED" }, {}, now).status === 200) changed.add(t.id);
   return [...changed];
 }
 

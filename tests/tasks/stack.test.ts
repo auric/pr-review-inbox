@@ -37,7 +37,7 @@ import { echoSpec } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
 import { commitHand } from "./get-commits-fixture";
-import { implement, remoteCommit, WHO, write } from "./update-fixture";
+import { implement, remoteCommit, until, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/pr", "tasks/loop", "tasks/update", "tasks/push", "tasks/tasks", "tasks/subtasks", "tasks/plan"])
   console.log(`stack.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -1509,6 +1509,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       s.db.query("UPDATE task_part SET state = 'abandoned' WHERE id = $id").run({ id: s.pC });
       await y.merge(s.pB, true);
       await y.cycle();
+      await until(() => s.t().state === "done");
       expect([states(s), s.t().state]).toEqual([["merged", "merged", "abandoned"], "done"]);
     },
     SLOW,
@@ -1770,6 +1771,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       expect(s.t().state).toBe("ready");
       await y.merge(s.pC, true);
       await y.cycle();
+      await until(() => s.t().state === "done");
       expect([states(s), s.t().state]).toEqual([["merged", "merged", "merged"], "done"]);
     },
     SLOW,
@@ -1784,6 +1786,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       expect((await moveB(s)).status).toBe(202);
       expect(s.t().state).toBe("ready");
       await y.cycle();
+      await until(() => s.t().state === "done");
       expect(s.t().state).toBe("done");
 
       const { s: s2 } = await missed();
@@ -1949,6 +1952,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       const head = await newCommit(s, s.pB, 2, B, { "src/late-fix.txt": "fix\n" });
       await y.merge(s.pA, false);
       await y.cycle();
+      await until(() => s.t().state === "done");
       expect([states(s), s.t().state]).toEqual([["merged", "merged", "abandoned"], "done"]);
       await s.loop.noteUnsent(s.db);
       await s.loop.noteUnsent(s.db);
@@ -1990,6 +1994,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       expect((await moveB(s)).status).toBe(202);
       expect(states(s)[1]).toBe("merged");
       await y.cycle();
+      await until(() => s.t().state === "done");
       expect(s.t().state).toBe("done");
     },
     SLOW,
@@ -2094,6 +2099,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       expect(states(s)).toEqual(["merged", "self_reviewed", "abandoned"]);
       expect((await moveB(s)).status).toBe(202);
       await y.cycle();
+      await until(() => s.t().state === "done");
       expect([states(s), s.t().state]).toEqual([["merged", "merged", "abandoned"], "done"]);
     },
     SLOW,

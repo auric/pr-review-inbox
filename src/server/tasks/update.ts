@@ -857,7 +857,9 @@ export const pointerText = (parent: string, base: string, path: string, sub: str
 
 // spec.md section 6.18.3, Pointer: a gitlink conflict resolves to the new submodule head when the gitlink of the parent's new base head
 // is an ancestor of it (`git merge-base --is-ancestor` in the submodule cache). merged: the submodule PR merged, so the gitlink of the base
-// wins when it holds the submodule head. Else the update aborts with the pointer sentence.
+// wins when it holds the submodule head. AC-LG64: after a squash the head has the change of that gitlink and not its commit, so it is enough
+// that a merge of the gitlink into the head changes no file. A change that the head does not have, also of somebody else, fails that check.
+// Else the update aborts with the pointer sentence. A stop that names its clicks (next) stays.
 export async function pointerFor(
   dataDir: string,
   parent: { wt: Worktree; name: string; base: string; newBaseHead: string },
@@ -866,6 +868,7 @@ export async function pointerFor(
   const at = await gitlinkAt(parent.wt, parent.newBaseHead, sub.path);
   if (at && (await isAncestor(dataDir, sub.cache, at, sub.head))) return sub.head;
   if (at && sub.merged && (await isAncestor(dataDir, sub.cache, sub.head, at))) return at;
+  if (at && !sub.merged && !sub.next && (await addsNothing(dataDir, sub.cache, sub.head, at).catch(() => false))) return sub.head;
   throw new UpdateAbort(pointerText(parent.name, parent.base, sub.path, sub.name, sub.next));
 }
 

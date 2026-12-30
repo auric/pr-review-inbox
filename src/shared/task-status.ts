@@ -236,7 +236,8 @@ export function partWait(p: PartFacts): PartWait | null {
   const late = latePrs(p.prs);
   if (p.state === "merged") {
     if (late.length) return wait("late-pr", late.length);
-    return p.prs.some((r) => r.role !== "main" && otherState(r) === "ahead") ? wait("push") : null;
+    if (p.prs.some((r) => r.role !== "main" && otherState(r) === "ahead")) return wait("push");
+    return p.hold?.kind === "uncommitted" ? wait("uncommitted") : null;
   }
   // merged-below.md: a tracked part whose PR merged without reaching the target is declined too, and its PR is not.
   if (p.state === "declined" && p.prState === "MERGED") return p.adopted ? wait("lower") : null;
@@ -248,8 +249,12 @@ export function partWait(p: PartFacts): PartWait | null {
   if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
   if (p.adopted || p.prState === "MERGED") return null;
   const their = new Set(p.bases.filter((b) => b.theirs || b.rewrote).map((b) => b.taskRepo));
-  // A click on some rows pushes them and the changed submodules below them (childPushes).
-  const refused = (rows: readonly PrFacts[]) => [...rows, ...childPushes(p.prs, rows)].some((r) => their.has(r.taskRepo));
+  // A click on some rows pushes them, the main repository after the next PR of a library (mainPush), and the changed submodules below them.
+  const refused = (rows: readonly PrFacts[]) => {
+    const main = mainPush(p.prs, rows);
+    const all = main ? [...rows, main] : rows;
+    return [...all, ...childPushes(p.prs, all)].some((r) => their.has(r.taskRepo));
+  };
   if (p.lower) return their.size && unpushed(p) ? theirs() : wait("lower");
   // AC-PRG165: the server refuses each push of the part before this update.
   if (p.bases.some((b) => b.changed)) return wait("base");

@@ -266,7 +266,7 @@ Claude never plans a step that it cannot do in its sandbox. Examples are a merge
 - After the approval, the Task view shows them in a checklist.
 - A build run can find that an open task needs you or the app. Then the app marks the task `[-]` in the plan file and adds it to the checklist. The part goes on without it.
 - Click Done or Waive on each step, or Reopen to undo.
-- The task ends when its PRs merged and each step is done or waived.
+- The task ends when its PRs merged and each step is done or waived. While Claude, a check, or an update still works, the task stays open. It also stays open while the folder of the task has changes that no commit holds. The page names the folder. Undo the changes, or finish the task.
 
 ### Decisions Claude made
 
@@ -580,6 +580,7 @@ Click "Get their commits". When your task has something to push, this is the mai
 - When somebody rewrote the branch, the server no longer has some commits of your task. The app changes nothing and says how many are gone. Ask your colleague first. Then choose in the folder which commits stay, and click "Run the checks again" in More.
 - When you amend or reset commits that are on the server, the task folder loses them. The app then names the folder and the `git merge` command that brings them back. It never replaces them on the server.
 - When you already merged the commits in the folder, click "Get their commits" too. The task then takes your merge.
+- When a colleague moved a submodule to a newer commit of its base branch, the app can stop and name two clicks: "Update from main", then "Get their commits".
 - When a colleague removed a submodule that your task changed, the app stops and changes nothing. Decide together which one stays.
 - After the main pull request merged, the app cannot merge commits into the pull request of another repository. The message names the folder. Merge the branch there and push it with git. Then click "Push to <branch>" again.
 - After such a stop, "Try again" gets the commits again. "Leave it" in More goes on without them. While the task still builds, click "Stop" in More, then "Continue".

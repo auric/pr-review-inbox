@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { gitSetup } from "../../src/server/review/workspace";
-import { landedIn } from "../../src/server/tasks/update";
+import { landedIn, pointerFor } from "../../src/server/tasks/update";
+import type { Worktree } from "../../src/server/tasks/worktree";
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-landed-")));
 const cache = join(root, "repo.git");
@@ -189,4 +190,34 @@ test("AC-PRG239: the merge of a commit of a colleague is no update", async () =>
   // Somebody reverts the commit of the colleague, then the other one.
   expect(await landed(base, tip, await commit(MINE, target))).toBe("undone");
   expect(await landed(base, tip, await commit({ ...PLAIN, d: "d\n" }, target))).toBe("undone");
+}, 60_000);
+
+test("AC-LG64: the pointer of the parent goes to the library head only when that head has every change of the commit in the base", async () => {
+  // The parent repository points lib at commit at. head: the library branch of part 2, after its update from the library base.
+  const point = async (at: string, head: string) => {
+    const tree = await run(["mktree", "--missing"], `160000 commit ${at}\tlib\n`);
+    const newBaseHead = await run(["commit-tree", tree, "-m", "c"]);
+    const wt = { admin: cache, repo: root, cache, env } as unknown as Worktree;
+    const sub = { path: "lib", name: "PROJ/lib", cache, head, merged: false, next: "" };
+    return pointerFor(root, { wt, name: "PROJ/app", base: "main", newBaseHead }, sub).catch((e: Error) => e.message);
+  };
+  const apart = "The new main of PROJ/app points lib at a commit that the PROJ/lib task branch does not contain.";
+  const at = await commit({ a: text("mine", "end") }, base);
+  const two = await commit({ a: text("top", "end"), two: "2\n" }, base);
+  for (const squash of [true, false])
+    for (const foreign of [true, false]) {
+      const last = foreign ? "other" : "end";
+      const before = await commit({ a: text("top", last) }, base);
+      const main = await commit({ a: text("mine", last) }, before, ...(squash ? [] : [at]));
+      const head = await commit({ a: text("mine", last), two: "2\n" }, two, main);
+      expect([squash, foreign, await point(at, head)]).toEqual([squash, foreign, head]);
+      // Before the update, and with the commit of a colleague that no update brought: main of the library, or another branch.
+      expect(await point(at, two)).toBe(apart);
+      expect(await point(await commit({ a: text("mine", last), ada: "a\n" }, main), head)).toBe(apart);
+      expect(await point(await commit({ a: text("mine", "ada") }, at), head)).toBe(apart);
+    }
+  // Somebody took the squashed change out of the library base, and the parent still has it.
+  const squash = await commit({ a: text("mine", "end") }, base);
+  const undone = await commit({ a: text("top", "end") }, squash);
+  expect(await point(at, await commit({ a: text("top", "end"), two: "2\n" }, two, undone))).toBe(apart);
 }, 60_000);

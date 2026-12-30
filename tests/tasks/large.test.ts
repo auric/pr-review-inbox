@@ -1084,6 +1084,84 @@ describe("a large task with several repositories (large-repos.md)", () => {
     SLOW,
   );
 
+  // tests/tasks/landed.test.ts has the grid of merge kinds and commits of colleagues.
+  for (const [squash, foreign] of [
+    [true, true],
+    [false, false],
+  ] as const)
+    test(
+      `AC-LG64: main has app of part 1 before the ${squash ? "squash " : ""}merge of the next library PR${foreign ? ", and commits of a colleague" : ""}: the stop names its clicks, and then part 2 moves to main`,
+      async () => {
+        const s = await several({
+          "implement:build": [
+            { writes: [app("feature"), app("one"), lib(2)], ticks: ALL },
+            { writes: [app("two"), { path: "repo/lib/two.c", text: "int two;\n" }], ticks: ALL },
+          ],
+          "implement:instruct": [{ writes: [lib(3)] }],
+        });
+        await s.build();
+        await s.open(s.p1);
+        s.approve(s.p1);
+        const web = s.start();
+        await s.merge("lib", s.p1, squash);
+        await web.cycle();
+        await s.point(s.p1);
+        await web.cycle();
+        await s.built(s.p2);
+        await s.open(s.p2);
+        expect(s.loop.instruct(s.db, s.task, { ...s.v(), part: s.p1, text: "Change lib again." }).status).toBe(202);
+        await s.loop.idle(s.task);
+        await until(async () => {
+          await web.cycle();
+          return s.dto().prs.some((r) => r.part === s.p1 && r.repo === "lib" && r.state === "changed");
+        });
+        await s.open(s.p1);
+        await s.merge("app", s.p1, squash);
+        await web.cycle();
+        await until(async () => s.at(s.p1).state === "merged");
+
+        const heads = () =>
+          s
+            .dto()
+            .prs.filter((r) => r.part === s.p2)
+            .map((r) => r.head);
+        const before = heads();
+        const update = async () => {
+          await s.loop.idle(s.task);
+          await s.loop.checkBases(s.db, s.task);
+          expect(await s.loop.update(s.db, s.task, s.p2, s.v())).toMatchObject({ status: 202 });
+          await s.loop.idle(s.task);
+          return s.blocked()?.text;
+        };
+        const clear = async () => {
+          expect(heads()).toEqual(before);
+          expect(s.loop.resume(s.db, s.task, { ...s.v(), option: "leave" }).status).toBe(200);
+          expect(s.blocked()).toBeNull();
+        };
+        expect(await update()).toEndWith(
+          `points lib at a commit that the PROJ/lib task branch does not contain. Click "Leave it" in More. Merge the PROJ/lib PR of TU-1 (1 of 2). Then update again. The branch is as it was.`,
+        );
+        await clear();
+        if (foreign) await remoteCommit(s.m.lib, "main", { "ada.c": "int ada;\n" }, "By a colleague");
+        await s.merge("lib", s.p1, squash);
+        await web.cycle();
+        expect(await update()).toBeUndefined();
+        expect((await s.opener.move(s.db, s.task, s.p2, { ...s.v(), push: true })).status).toBe(202);
+        await s.opener.idle(s.task);
+        const branch = s.at(s.p2).branch;
+        const pin = await s.git1("app", "rev-parse", `${branch}:lib`);
+        expect([s.at(s.p2).baseBranch, pin]).toEqual(["main", await s.git1("lib", "rev-parse", branch)]);
+        expect((await s.git1("lib", "ls-tree", "--name-only", pin)).split("\n")).toEqual([
+          ".gitmodules",
+          ...(foreign ? ["ada.c"] : []),
+          ...["deep", "lib.c", "two.c"],
+        ]);
+        expect(await s.git1("lib", "show", `${pin}:lib.c`)).toBe("int lib = 3;");
+        expect(await s.git1("lib", "diff", "--name-only", `main...${branch}`)).toBe("two.c");
+      },
+      SLOW,
+    );
+
   test(
     "AC-LG14: the stored reason of the old button goes at the app start, and part 2 starts by itself; one Continue ends it too",
     async () => {

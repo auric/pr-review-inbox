@@ -4,8 +4,8 @@
 // docs/plans/review-v2/library-again.md, packages LA1 and LA2: a new round of a library after its PR merged, and its pushes. Temp bare remotes,
 // the fake Bitbucket, the fake CLI, and the real sync engine and routes. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
 import { cachePath } from "../../src/server/review/workspace";
@@ -16,9 +16,10 @@ import { createPrOpener } from "../../src/server/tasks/pr";
 import { buildRecord } from "../../src/server/tasks/record";
 import { sentBranches } from "../../src/server/tasks/repos";
 import { liveTaskPart, taskSorts } from "../../src/server/tasks/task-pr";
-import { rowDto, taskDto } from "../../src/server/tasks/tasks";
+import { recoverTasks, rowDto, taskDto } from "../../src/server/tasks/tasks";
 import type { Worktree } from "../../src/server/tasks/worktree";
 import { otherState, repoHold } from "../../src/shared/task-status";
+import { shownView } from "../../src/web/tasks/model";
 import { forgeMerge, key } from "../support/fake-bitbucket";
 import { setGrant, wire } from "./grant-fixture";
 import { addedTask, BRANCH, cleanup, implement, multiTask, remoteCommit, SLOW } from "./update-fixture";
@@ -94,18 +95,33 @@ async function opened(place: Place, seq?: NonNullable<Parameters<typeof multiTas
     body: { size: 0, limit: 100, start: 0, isLastPage: true, values: [] },
   };
   // The routes and the sync engine of one app run. cycle: one sync cycle, with the base check that it starts.
+  let web: ReturnType<typeof createApp>;
   const start = () => {
     const sync = createSyncEngine({ settings: s.settings, live: s.live });
-    createApp({ port: 7317, token: "session", live: s.live, settings: s.settings, review: s.jobs, sync });
+    web = createApp({ port: 7317, token: "session", live: s.live, settings: s.settings, review: s.jobs, sync });
     stops.push(() => sync.stop());
     return () => sync.syncNow();
   };
   const cycle = start();
+  // A click on the page of that app run. Its driver is not the one of s.loop.
+  const post = async (path: string, input = {}) => {
+    const at = "http://127.0.0.1:7317";
+    const headers = { host: "127.0.0.1:7317", origin: at, "x-rl-session": "session", "content-type": "application/json" };
+    const body = JSON.stringify({ version: s.t().version, ...input });
+    return (await web.request(`${at}/api/tasks/${task}${path}`, { method: "POST", headers, body })).status;
+  };
   const until = async (f: () => boolean, what: string) => {
     for (const end = Date.now() + 60_000; !f(); await Bun.sleep(25))
       if (Date.now() > end) throw new Error(`Timed out: ${what}. ${JSON.stringify([row(), s.part(), s.t().state, s.blocked()])}`);
   };
   // library-again.md: the round starts in the cycle, not by another click.
+  // One sync cycle after the other, until f holds.
+  const cycleUntil = async (f: () => boolean, what: string, go = cycle) => {
+    for (const end = Date.now() + 60_000; !f(); await Bun.sleep(25)) {
+      if (Date.now() > end) throw new Error(`Timed out: ${what}.`);
+      await go();
+    }
+  };
   const round = async (go = cycle) => {
     await go();
     await until(() => row().state === "changed", "no round");
@@ -200,7 +216,7 @@ async function opened(place: Place, seq?: NonNullable<Parameters<typeof multiTas
       checked,
       update,
     },
-    ...{ round2, needs, click, at },
+    ...{ round2, needs, click, at, post, cycleUntil },
   };
 }
 type S = Awaited<ReturnType<typeof opened>>;
@@ -1244,6 +1260,45 @@ describe("the pushes of a round (library-again.md section 4)", () => {
     SLOW,
   );
 
+  for (const files of [[], ["src/ada.ts"]])
+    test(
+      `AC-LG63, AC-LG65: a colleague points app at a newer commit of main of the library${files.length ? " and changes a file" : ""}: Get their commits comes before the click, and its stop names the two clicks that work`,
+      async () => {
+        const s = await late("submodule", true);
+        const newer = await remoteCommit(s.bare.lib, "main", { "z.c": "int z;\n" }, "By a colleague");
+        const texts = Object.fromEntries(files.map((f) => [f, "export const ada = 1;\n"]));
+        await remoteCommit(s.bare.app, BRANCH, { lib: { gitlink: newer }, ...texts }, "Take the new library");
+        await s.loop.checkBases(s.db, s.task);
+        const main = () => shownView(s.dto(), null, { runner: "Claude", forge: "Bitbucket", tracker: "Jira", now: 1 }).view;
+        expect([s.needs(), main().primary?.label]).toEqual([["theirs"], "Get their commits"]);
+        const run = async (from?: "branch") => {
+          expect(await s.loop.update(s.db, s.task, s.part().id, { version: s.t().version }, from)).toMatchObject({ status: 202 });
+          await s.loop.idle(s.task);
+          return s.blocked()?.text;
+        };
+        const clicks = 'Click "Leave it" in More, then "Update from main", then "Get their commits".';
+        expect(await run("branch")).toEndWith(
+          `points lib at a commit that the PROJ/lib task branch does not contain. ${clicks} The branch is as it was.`,
+        );
+        expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "leave" }).status).toBe(200);
+        await s.loop.checkBases(s.db, s.task);
+        expect(main().more.map((x) => x.label)).toContain("Update from main");
+        expect([await run(), await run("branch")]).toEqual([undefined, undefined]);
+        await s.loop.checkBases(s.db, s.task);
+        expect([s.needs(), main().primary?.kind]).toEqual([["late-pr"], "open-pr"]);
+        await s.round2();
+        // The library of the pushed app has the commit of the colleague and the new change.
+        const lib = await s.at("lib", NEXT);
+        expect((await git(["--git-dir", s.bare.app.remote, "rev-parse", `${BRANCH}:lib`], { env: s.bare.app.env })).trim()).toBe(
+          lib as string,
+        );
+        expect((await shown(s, NEXT)).diff).toEqual(CHANGE("int lib = 2;", "int lib = 3;"));
+        const names = await git(["--git-dir", s.bare.lib.remote, "ls-tree", "--name-only", NEXT], { env: s.bare.lib.env });
+        expect(names.split("\n")).toContain("z.c");
+      },
+      SLOW,
+    );
+
   test(
     "AC-LG41: the main PR merged first, also only on the server: app gets no push, PR 2 opens, and its merge ends the task",
     async () => {
@@ -1260,6 +1315,67 @@ describe("the pushes of a round (library-again.md section 4)", () => {
       await s.cycle();
       await s.until(() => s.t().state === "done", "the task does not end");
       expect(pushes).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG62: the last open PR merges while Claude changes the library: the task stays open, its next PR opens, and the merge ends the task",
+    async () => {
+      const s = await opened("submodule", { "implement:instruct": [{ writes: [{ path: "repo/lib/lib.c", text: THREE }] }] });
+      await s.merge(false);
+      await s.cycle();
+      await s.until(() => s.row().state === "merged", "no merge");
+      await s.point();
+      const running = () => s.steps().some((x) => x.state === "running" || x.state === "waiting");
+      expect(await s.post("/instructions", { part: s.part().id, text: "Change lib." })).toBe(202);
+      s.appForge.merge(101, { activity: (await s.at("app", BRANCH)) as string });
+      await s.cycle();
+      await s.until(() => s.part().state === "merged", "the main PR does not end");
+      expect(s.t().state).toBe("ready");
+      await s.until(() => s.row().state === "changed" && !running(), "no round");
+      expect([s.t().state, s.needs(), s.row().branch]).toEqual(["ready", ["late-pr"], NEXT]);
+      await s.round2();
+      await s.merge(true);
+      await s.cycleUntil(() => s.t().state === "done", "the task does not end");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-LG62: work without a commit in the folder of a merged part keeps the task open, also after the last checklist row; without it, the task ends by itself",
+    async () => {
+      const s = await opened("submodule");
+      await s.merge(false);
+      await s.cycle();
+      await s.until(() => s.row().state === "merged", "no merge");
+      await s.point();
+      const file = join((await s.libWt()).repo, "lib.c");
+      const old = readFileSync(file, "utf8");
+      writeFileSync(file, THREE);
+      const item = s.db
+        .query("INSERT INTO task_external (task, ord, kind, title, created_at) VALUES ($t, 1, 'other', 'Tell the team.', 1) RETURNING id")
+        .get({ t: s.task }) as { id: number };
+      s.appForge.merge(101, { activity: s.part().pushed as string });
+      await s.cycle();
+      await s.until(() => s.part().state === "merged", "the main PR does not end");
+      expect(await s.post(`/external/${item.id}`, { action: "done" })).toBe(200);
+      const hold = () => s.dto().parts[0]?.hold?.text;
+      await s.cycleUntil(() => hold() !== undefined, "no reason");
+      const { view } = shownView(s.dto(), null, { runner: "Claude", forge: "Bitbucket", tracker: "Jira", now: 1 });
+      expect([s.t().state, s.needs()]).toEqual(["ready", ["uncommitted"]]);
+      expect(view.status).toEndWith(
+        `has changes in the folder ${dirname(dirname(file))} that no commit holds. Undo them, or finish the task.`,
+      );
+      writeFileSync(file, old);
+      // An app stop loses no end: the open step of before belongs to no driver.
+      insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+      await s.cycle();
+      await s.loop.checkBases(s.db, s.task);
+      expect(s.t().state).toBe("ready");
+      recoverTasks(s.db);
+      const next = s.start();
+      await s.cycleUntil(() => s.t().state === "done", "the task does not end", next);
     },
     SLOW,
   );
