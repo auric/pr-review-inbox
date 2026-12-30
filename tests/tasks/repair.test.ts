@@ -103,6 +103,9 @@ async function cutRepair(s: Awaited<ReturnType<typeof setup>>) {
   return { wt, step, store };
 }
 
+// The checks made files that git ignores, so Skip moves the folder (AC-PRG148).
+const MOVED = /^The app moved the folder part-1 to .+ because git ignores files in it\.$/;
+
 describe("Let Claude find a fix (fix-setup-checks.md part C1)", () => {
   test(
     "red/setup, then a repair run with no Edit or Write, then setup again before the baseline; the baseline still runs, and the first build run gets the full rules",
@@ -482,7 +485,7 @@ describe("Let Claude find a fix (fix-setup-checks.md part C1)", () => {
       s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
       const b = add();
       expect(await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).toMatchObject({ status: 200 });
-      expect([rowOf(b).state, detail(rowOf(b)).notes]).toEqual(["cancelled", [REPAIR_STOPPED]]);
+      expect([rowOf(b).state, detail(rowOf(b)).notes]).toEqual(["cancelled", [REPAIR_STOPPED, expect.stringMatching(MOVED)]]);
       await s.loop.idle(s.task);
     },
     SLOW,
@@ -861,7 +864,7 @@ describe("command changes of a repair run (fix-setup-checks.md part C2)", () => 
       s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
       const b = add();
       expect(await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).toMatchObject({ status: 200 });
-      expect([decisions(rowOf(b)), detail(rowOf(b)).notes]).toEqual([["discarded"], [PROPOSALS_DROPPED]]);
+      expect([decisions(rowOf(b)), detail(rowOf(b)).notes]).toEqual([["discarded"], [PROPOSALS_DROPPED, expect.stringMatching(MOVED)]]);
       await s.loop.idle(s.task);
       expect(commands(s)).toEqual([old]);
     },
