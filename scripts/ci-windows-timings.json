@@ -115,7 +115,6 @@
     "tests/review/validate.test.ts": 1000,
     "tests/review/verify-scope.test.ts": 1,
     "tests/review/verify.test.ts": 183000,
-    "tests/review/what-else.test.ts": 47000,
     "tests/review/workspace.test.ts": 50000,
     "tests/storage/db.test.ts": 30000,
     "tests/tasks/added.test.ts": 39000,

@@ -636,17 +636,17 @@ describe("eval:ab arguments", () => {
     });
     // Prompt 2.9 ships "preexisting" and "risk-check" as defaults, so their names are retired. The variants that failed their gates
     // were removed on 2026-11-27 and 2026-11-28. The Experimental switches of experimental-switches.md ES1 to ES3 went on 2026-12-11,
-    // and those of section 10 on 2026-12-25.
+    // those of section 10 on 2026-12-25, and what-else on 2026-12-30.
     for (const retired of [
       ...["signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check"],
       ...["broad", "verify2", "security2", "security2-verify", "refute-issue", "runs3"],
       ...["callers", "classes", "parts", "minor-fold", "codegraph"],
       ...["second-look", "lenses3", "verify-scope"],
-      ...["architecture", "handoff", "line-history", "twice-small", "verify-first"],
+      ...["architecture", "handoff", "line-history", "twice-small", "verify-first", "what-else"],
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of blind-spots, build-record, judge-proof, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, test-pass, twice, what-else.",
+          "--variants must be a comma list of blind-spots, build-record, judge-proof, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, test-pass, twice.",
         ),
       });
   });

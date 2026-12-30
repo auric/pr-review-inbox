@@ -117,8 +117,8 @@ export type EvalItem = {
   cause?: { path: string; side: Side; line: number; lineEnd: number | null; anchorText: string };
   // docs/plans/review-v2/minor-fold.md section 6.2: a polish point (variant "minor-fold"). Absent: false.
   polish?: boolean;
-  // focused-passes.md WP-L2: the finder pass, from 1: the arm of "twice", the turn of "what-else", or 2 for the test pass ("test-pass"). A stored run of the removed variant
-  // "twice-small" has the arms of "twice", and one of "lenses3" has passes 1 to 3. Absent: a one-pass run.
+  // focused-passes.md WP-L2: the finder pass, from 1: the arm of "twice", or 2 for the test pass ("test-pass"). A stored run of a removed variant:
+  // "twice-small" has the arms of "twice", "what-else" has turns 1 and 2, and "lenses3" has passes 1 to 3. Absent: a one-pass run.
   pass?: number;
 };
 

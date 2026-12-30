@@ -34,8 +34,10 @@ import {
   SEVERITY,
   SHOWN_CHECKS,
   secondLookText,
+  testPassText,
   uncheckedWhy,
   VOLUME_LINE,
+  whatElseText,
 } from "../../src/web/review/model";
 import { problems, toDrafts, toProfiles } from "../../src/web/settings/profiles";
 
@@ -318,6 +320,19 @@ describe("ledger and refuted line", () => {
     expect(secondLookText(summary())).toBeNull();
   });
 
+  test("a stored run of the removed variant what-else still shows its Details lines (experimental-switches.md section 11)", () => {
+    expect(whatElseText(summary({ whatElse: { found: 2, costUsd: 0.01 } }))).toBe(
+      "The second turn found 2 more candidates before the check.",
+    );
+    expect(whatElseText(summary({ whatElse: { found: 0, failed: "not sent" } }))).toBe(
+      "The second turn failed (not sent). The findings of the first turn stay.",
+    );
+    expect(whatElseText(summary())).toBeNull();
+    expect(testPassText(summary({ testPassOff: ["twice", "what-else"] }))).toBe(
+      "No test pass ran. It does not run while Thorough review or What else? is on.",
+    );
+  });
+
   test("the run result leaves out the refuted points; a complete v2 run without findings names the checked areas", () => {
     expect(countText(SET, false, "review", true)).toBe("5 findings");
     expect(countText([SET[5] as ReviewItemDto], false, "review", true)).toBe("No problems found in the checked areas");
@@ -550,7 +565,7 @@ describe("the profile list and the run setup of the review brief (docs/plans/set
     expect(profileSetupText(profile("p", { variants: ["blind-spots", "lists2", "spec-focus", "stack", "twice"] }), null)).toBe(
       `${base} Stacked PRs, Thorough review. 2 experimental switches.`,
     );
-    expect(profileSetupText(profile("p", { variants: ["what-else"] }), null)).toBe(`${base} 1 experimental switch.`);
+    expect(profileSetupText(profile("p", { variants: ["spec-focus"] }), null)).toBe(`${base} 1 experimental switch.`);
     expect(profileSetupText(profile("p", { variants: ["submodules"] }), null)).toBe(`${base} Submodule changes.`);
     // A hidden variant has no editor control. An explain run ignores the variants.
     expect(profileSetupText(profile("p", { variants: ["lists2", "request-scope", "test-pass"] }), null)).toBe(base);

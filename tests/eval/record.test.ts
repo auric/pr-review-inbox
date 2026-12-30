@@ -242,7 +242,7 @@ describe("entryOf and write (measurement.md B4)", () => {
     expect(Object.keys(twice)).toEqual(["lists2", "twice"]);
     expect(again).toContain(ledgerBlock(twice));
     expect(again).toContain("- twice: not-measured (2026-12-02). Only a two-case pilot without labels ran.");
-    expect(again).toContain("- what-else: no entry.");
+    expect(again).toContain("- test-pass: no entry.");
     const count = (t: string) => t.split("(eval:measure record)").length;
     expect(count(readFileSync(p.results, "utf8"))).toBe(count(before) + 3);
   });
@@ -265,9 +265,9 @@ describe("eval:measure record, stored files and not-measured", () => {
     const [c, v] = [join(RES, "stored", "c.json"), join(RES, "stored", "v.json")];
     save(c, control);
     save(v, costly);
-    const wrong = await quiet(() => main(["what-else", c, v], p, DATE));
+    const wrong = await quiet(() => main(["test-pass", c, v], p, DATE));
     expect(wrong.code).toBe(2);
-    expect(wrong.out).toContain("must add only what-else");
+    expect(wrong.out).toContain("must add only test-pass");
     const ok = await quiet(() => main(["lists2", c, v], p, DATE));
     expect(ok.code).toBe(0);
     expect(ok.out).toContain("Recorded lists2: fail-cost.");
@@ -432,8 +432,8 @@ describe("eval:measure record, a wave folder", () => {
           ? [
               {
                 part: "arm2",
-                name: "spec-focus+what-else@all",
-                variants: ["spec-focus", "what-else"],
+                name: "spec-focus+test-pass@all",
+                variants: ["spec-focus", "test-pass"],
                 class: "arms" as const,
                 cases: "x",
                 count: CASES.length,
@@ -489,7 +489,7 @@ describe("eval:measure record, a wave folder", () => {
     const p = copies();
     const r = await quiet(() => main([makeWave({ pair: true })], p, DATE));
     expect(r.code).toBe(0);
-    expect(r.out).toContain("Arm spec-focus+what-else@all has more than one variant; not recorded.");
+    expect(r.out).toContain("Arm spec-focus+test-pass@all has more than one variant; not recorded.");
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
     expect(Object.keys(v)).toEqual(["lists2"]);
   });

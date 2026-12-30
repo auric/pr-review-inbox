@@ -74,7 +74,7 @@ The variant is `test-pass`, on by default since 2026-12-28. It runs after the fi
 
 | Case | Result |
 |---|---|
-| Re-review, Explain, or `twice`, `twice-small`, or `what-else` is on | No test pass. With `twice` or `what-else`, the summary field `testPassOff` names them for "Details" |
+| Re-review, Explain, or `twice` is on | No test pass. With `twice`, the summary field `testPassOff` names it for "Details". A stored run can also name `what-else`, removed on 2026-12-30 |
 | Finder failed or was cancelled | No test pass |
 | Too few changed test lines | No test pass. The summary records the count and the limit |
 | Test pass ends | Its findings join the one check as pass 2. The app drops everything else |

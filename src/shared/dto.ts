@@ -238,7 +238,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules": docs/plans/review-v2/submodule-prs.md WP-SM2. "twice":
 // docs/plans/review-v2/thorough-review.md WP-T1a.
 // "lists2": docs/plans/review-v2/language-checks.md WP-LC2, hidden. "spec-focus": the miss analysis of 2026-11-28
-// (docs/plans/review-v2/review-ledger.md). "show-unsure": docs/eval/results.md, section "2026-11-29 next variants". "what-else": docs/plans/review-v2/what-else.md.
+// (docs/plans/review-v2/review-ledger.md). "show-unsure": docs/eval/results.md, section "2026-11-29 next variants".
 // "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md section 8.
 // "request-scope": docs/plans/review-v2/tests-and-docs.md section 3, a hidden verify-only variant.
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
@@ -248,8 +248,8 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope", "git-history", "style55", "recheck", "recheck-plain", "architecture", "handoff", "line-history", "twice-small",
-// "verify-first") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and "risk-check" as
-// defaults.
+// "verify-first", "what-else") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
+// "risk-check" as defaults.
 export const VARIANTS = [
   "blind-spots",
   "build-record",
@@ -263,11 +263,10 @@ export const VARIANTS = [
   "submodules",
   "test-pass",
   "twice",
-  "what-else",
 ] as const;
 export type Variant = (typeof VARIANTS)[number];
 // The switches that turn another switch off. src/server/review/catalog.ts and the profile editor both read this table.
-export const BLOCKED_BY: Partial<Record<Variant, readonly Variant[]>> = { "what-else": ["twice"], "test-pass": ["twice", "what-else"] };
+export const BLOCKED_BY: Partial<Record<Variant, readonly Variant[]>> = { "test-pass": ["twice"] };
 // The switches of list that turn v off. Empty: v is off in list, or nothing blocks it.
 export const blockersOf = (v: Variant, list: readonly Variant[]): Variant[] =>
   list.includes(v) ? (BLOCKED_BY[v] ?? []).filter((b) => list.includes(b)) : [];
@@ -775,17 +774,17 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // review-practice-2026-11-27.md R2: a stored run of the removed variant "second-look". found: the candidates of the second run before
   // the check. failed: why the second run gave no findings. costUsd: the cost of the second run with its salvage. Absent: no second run.
   secondLook?: { found: number; failed?: string; costUsd?: number };
-  // docs/plans/review-v2/what-else.md: a run of the variant "what-else". found: the candidates of the second turn before the check.
-  // failed: why the second turn gave no findings. "not sent": the first turn gave no result with structured_output. Absent: the
-  // variant is off, twice wins, or the run is no full review. costUsd: the cost of the second turn; absent when it gave no usage.
+  // docs/plans/review-v2/what-else.md: a stored run of the removed variant "what-else". found: the candidates of the second turn before
+  // the check. failed: why the second turn gave no findings. "not sent": the first turn gave no result with structured_output. costUsd:
+  // the cost of the second turn; absent when it gave no usage. Absent: no second turn.
   whatElse?: { found: number; failed?: string; costUsd?: number };
   // docs/plans/review-v2/test-pass.md section 4: a run of the variant "test-pass". lines: the changed test lines. min: the limit. found:
   // the candidates of the test pass before the check. Absent: lines < min, so no test pass ran. failed: why it gave no findings.
   // costUsd: absent when it gave no usage.
   testPass?: { lines: number; min: number; found?: number; failed?: string; costUsd?: number };
   // A full review with the variant "test-pass" on, but turned off by these variants (BLOCKED_BY). Absent: nothing blocked it, the run
-  // is no full review, or it is from before 2026-12-29.
-  testPassOff?: Variant[];
+  // is no full review, or it is from before 2026-12-29. A stored run can name the removed variant "what-else".
+  testPassOff?: (Variant | "what-else")[];
   // A stored run of the removed variant "twice-small". lines: the changed lines of the diff. ran: arm 2 started, or tried to start,
   // because lines <= max. Absent: any other run.
   twiceSmall?: { lines: number; max: number; ran: boolean };

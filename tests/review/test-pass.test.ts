@@ -17,15 +17,20 @@ import {
   testLines,
   testPass,
   testPassAgent,
+  VERIFY_GROUP,
 } from "../../src/server/review/catalog";
+import type { RunOutcome } from "../../src/server/review/claude";
+import { candidatesFile } from "../../src/server/review/context-files";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
+import { type Found, mergeFound } from "../../src/server/review/judge";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ProfileInput, RunDetail, RunDto } from "../../src/shared/dto";
-import { type FindingPayload, REVIEW_PROMPT_VERSION, testPassJsonSchema } from "../../src/shared/review";
-import { testPassText } from "../../src/web/review/model";
+import type { ProfileInput, RunDetail, RunDto, Variant } from "../../src/shared/dto";
+import { type AnchoredFinding, type FindingPayload, REVIEW_PROMPT_VERSION, testPassJsonSchema } from "../../src/shared/review";
+import type { RunEvent } from "../../src/shared/run-log";
+import { testPassText, whatElseText } from "../../src/web/review/model";
 import { EXPERIMENTAL, OPT_INS } from "../../src/web/settings/profiles";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
@@ -87,7 +92,8 @@ async function setup(lines = TEST_PASS_MIN_LINES) {
     { ...general, id: "off", variants: [] },
     { ...general, id: "on", variants: ["test-pass"] },
     { ...general, id: "twice", variants: ["test-pass", "twice"] },
-    { ...general, id: "more", variants: ["test-pass", "what-else"] },
+    // A stored profile with the removed variant what-else (experimental-switches.md section 11).
+    { ...general, id: "more", variants: ["test-pass", "what-else"] as Variant[] },
     { ...explain, id: "xp", variants: ["test-pass"] },
   ];
   const dir = join(root, "data");
@@ -147,13 +153,12 @@ async function setup(lines = TEST_PASS_MIN_LINES) {
 }
 
 describe("variant test-pass (test-pass.md)", () => {
-  test("the shipped Review has it, twice and what-else win over it, and it is no opt-in or Experimental switch", () => {
+  test("the shipped Review has it, twice wins over it, and it is no opt-in or Experimental switch", () => {
     expect(testPass({ variants: ["test-pass"] })).toBe(true);
     expect(testPass({ variants: [] })).toBe(false);
     expect(testPass({ variants: ["test-pass", "twice"] })).toBe(false);
-    expect(testPass({ variants: ["test-pass", "what-else"] })).toBe(false);
     expect(SHIPPED_PROFILES.map(testPass)).toEqual([true, false]);
-    for (const v of ["twice", "what-else"] as const) expect(testPass({ variants: [...general.variants, v] })).toBe(false);
+    expect(testPass({ variants: [...general.variants, "twice"] })).toBe(false);
     expect([...EXPERIMENTAL, ...OPT_INS].map(([v]) => v as string)).not.toContain("test-pass");
   });
 
@@ -180,22 +185,17 @@ describe("variant test-pass (test-pass.md)", () => {
     expect(testLines(parseDiff(diff))).toBe(5);
   });
 
-  // Row "Re-review, Explain, or twice or what-else is on".
+  // Row "Re-review, Explain, or twice is on".
   test(
-    "Explain, a re-review, twice, and what-else get no test pass, and the summary names the switch that blocks it",
+    "Explain, a re-review, and twice get no test pass, and the summary names the switch that blocks it",
     async () => {
       const h = await setup();
       h.reviews({ fixture: h.stream(RESULT([F(3, "ONE")])) });
       expect((await h.run("xp")).run.kind).toBe("explain");
-      for (const [id, off, name] of [
-        ["twice", "twice", "Thorough review"],
-        ["more", "what-else", "What else?"],
-      ] as const) {
-        const { summary } = (await h.run(id)).run;
-        expect(summary?.testPass).toBeUndefined();
-        expect(summary?.testPassOff).toEqual([off]);
-        expect(testPassText(summary)).toBe(`No test pass ran. It does not run while ${name} is on.`);
-      }
+      const { summary } = (await h.run("twice")).run;
+      expect(summary?.testPass).toBeUndefined();
+      expect(summary?.testPassOff).toEqual(["twice"]);
+      expect(testPassText(summary)).toBe("No test pass ran. It does not run while Thorough review is on.");
       expect(h.kinds()).not.toContain("tests");
       const on = (await h.run("on")).run.summary;
       expect(on?.testPass?.found).toBe(1);
@@ -211,6 +211,48 @@ describe("variant test-pass (test-pass.md)", () => {
       expect(re.run.summary?.testPass).toBeUndefined();
       expect(re.run.summary?.testPassOff).toBeUndefined();
       expect(h.kinds().filter((k) => k === "tests")).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  test(
+    "a stored profile with the removed what-else gets the test pass, and an old run of what-else still opens",
+    async () => {
+      const h = await setup();
+      h.reviews({ fixture: h.stream(RESULT([F(3, "FIRST")])) }, { fixture: h.stream(RESULT([F(5, "TESTS")])) });
+      const d = await h.run("more");
+      expect(d.run.status).toBe("completed");
+      expect(h.kinds()).toEqual(["find", "tests", "verify"]);
+      expect(h.calls().some((c) => c.argv.includes("--input-format"))).toBe(false);
+      expect(d.run.summary?.testPass?.found).toBe(1);
+      expect(d.run.summary?.testPassOff).toBeUndefined();
+      expect(h.version(d.run.id)).toBe(`${REVIEW_PROMPT_VERSION}+test-pass`);
+      // The summary and the prompt version that a run of what-else stored.
+      const { testPass: _, ...rest } = d.run.summary as NonNullable<typeof d.run.summary>;
+      const summary = { ...rest, whatElse: { found: 1, costUsd: 0.1 }, testPassOff: ["what-else"] };
+      h.db
+        .query("UPDATE review_run SET summary_json = $s, prompt_version = $v WHERE id = $id")
+        .run({ s: JSON.stringify(summary), v: `${REVIEW_PROMPT_VERSION}+test-pass+what-else`, id: d.run.id });
+      const old = h.review.run(h.db, d.run.id) as RunDetail;
+      expect(old.run.summary as unknown).toEqual(summary);
+      expect(h.shown(old)).toEqual(h.shown(d));
+      expect(whatElseText(old.run.summary)).toBe("The second turn found 1 more candidate before the check.");
+      expect(testPassText(old.run.summary)).toBe("No test pass ran. It does not run while What else? is on.");
+    },
+    SLOW,
+  );
+
+  test(
+    "above 12 candidates in the union of both runs, the check gets the group line",
+    async () => {
+      const h = await setup();
+      const some = (tag: string, n: number) => Array.from({ length: n }, (_, i) => F(i + 1, `${tag}${i + 1}`));
+      h.reviews({ fixture: h.stream(RESULT(some("A", 7))) }, { fixture: h.stream(RESULT(some("B", 6))) });
+      await h.run("on");
+      expect(h.kinds()).toEqual(["find", "tests", "verify"]);
+      const v = h.call("verify");
+      expect(v.context["candidates.md"]?.match(/^## Candidate \d+$/gm)).toHaveLength(13);
+      expect((v.agents["rl-main"]?.prompt ?? "").split("\n")).toContain(VERIFY_GROUP);
     },
     SLOW,
   );
@@ -414,4 +456,93 @@ describe("variant test-pass (test-pass.md)", () => {
     },
     SLOW,
   );
+});
+
+// focused-passes.md section 4.4: mergeFound joins the findings of the finder and of the test pass.
+const anchor = (line: number) => ({
+  path: "src/a.ts",
+  line,
+  lineEnd: line,
+  state: "exact" as const,
+  excerpt: [{ n: line, kind: "add" as const, text: `const x${line} = ${line};` }],
+});
+const finding = (line: number, o: Partial<AnchoredFinding> = {}): AnchoredFinding =>
+  ({
+    path: "src/a.ts",
+    side: "new",
+    line,
+    lineEnd: null,
+    anchorText: `const x${line} = ${line};`,
+    severity: "major",
+    category: "Correctness",
+    body: `Body ${line}.`,
+    evidence: `src/a.ts:${line}`,
+    evidenceStatus: "code",
+    confidence: "high",
+    agent: null,
+    title: `Title ${line}`,
+    trigger: `Trigger ${line}.`,
+    cause: null,
+    rule: "",
+    module: "core",
+    anchor: anchor(line),
+    ...o,
+  }) as AnchoredFinding;
+// A Found of one pass. raw names the pass.
+const found = (k: number, findings: AnchoredFinding[], o: Partial<Found> = {}): Found => ({
+  raw: `RAW-${k}`,
+  outcome: { status: "completed", events: [] } as unknown as RunOutcome,
+  summary: {
+    summary: `Summary ${k}.`,
+    risks: [`Risk ${k}.`, "Shared risk."],
+    coverage: { read: ["src/a.ts", `src/${k}.ts`], skipped: [`Skip ${k}.`], unavailable: [], notChecked: ["Shared note."] },
+    dropped: [],
+  },
+  candidates: findings.map((f, i) => ({ n: i + 1, finding: f, group: null, from: null })),
+  questions: [{ text: `Q${k}?`, why: "W." }],
+  replies: [],
+  gaps: [`Gap ${k}.`],
+  ...o,
+});
+
+describe("mergeFound (focused-passes.md section 4.4)", () => {
+  test("the union in pass order: renumbered, with pass, overlap groups over both passes, and the merge rules of each field", () => {
+    const reply = { status: "new", payload: { thread: 1 } } as unknown as Found["replies"][number];
+    const later = { status: "new", payload: { thread: 2 } } as unknown as Found["replies"][number];
+    const events = [{ id: "e1" }, { id: "e2" }] as RunEvent[];
+    const gap = "The test pass failed: schema. Its findings are missing.";
+    const m = mergeFound(
+      [
+        { k: 1, found: found(1, [finding(1), finding(5)], { replies: [reply] }) },
+        { k: 2, found: found(2, [finding(1), finding(9)], { replies: [later] }) },
+      ],
+      2,
+      { gaps: [gap], events },
+    );
+    expect(m.candidates.map((c) => [c.n, c.finding.anchor.line, c.finding.pass, c.group, c.from])).toEqual([
+      [1, 1, 1, 1, null],
+      [2, 5, 1, null, null],
+      [3, 1, 2, 1, null],
+      [4, 9, 2, null, null],
+    ]);
+    expect(m.questions.map((q) => q.text)).toEqual(["Q1?", "Q2?"]);
+    expect(m.replies).toEqual([reply]);
+    expect(m.summary.summary).toBe("Summary 1.");
+    expect(m.summary.risks).toEqual(["Risk 1.", "Shared risk.", "Risk 2."]);
+    expect(m.summary.coverage).toEqual({
+      read: ["src/a.ts", "src/1.ts", "src/2.ts"],
+      skipped: ["Skip 1.", "Skip 2.", gap],
+      unavailable: [],
+      notChecked: ["Shared note."],
+    });
+    expect(m.gaps).toEqual(["Gap 1.", "Gap 2.", gap]);
+    expect(m.raw).toBe("# Pass 1 of 2\n\nRAW-1\n# Pass 2 of 2\n\nRAW-2");
+    expect(m.outcome.events).toBe(events);
+    expect(m.checked).toBeUndefined();
+  });
+
+  test("candidates.md does not show the pass", () => {
+    const a = candidatesFile([{ n: 1, finding: finding(1), group: null, from: null }]).file.text;
+    expect(candidatesFile([{ n: 1, finding: finding(1, { pass: 2 }), group: null, from: null }]).file.text).toBe(a);
+  });
 });

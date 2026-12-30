@@ -336,16 +336,16 @@ describe("arms and classes (measurement.md B1)", () => {
     expect(classOf([])).toBe("arms");
     expect(parseArm("lists2@all", 1)).toMatchObject({ name: "lists2@all", variants: ["lists2"], subset: { kind: "all" } });
     expect(classOf(["lists2"])).toBe("arms");
-    expect(() => classOf(["what-else", "lists2"])).toThrow("Refused: the variants what-else, lists2 have different classes");
-    expect(() => parseArm("what-else+obligations@all", 1)).toThrow("different classes (addon, replay)");
+    expect(() => classOf(["test-pass", "lists2"])).toThrow("Refused: the variants test-pass, lists2 have different classes");
+    expect(() => parseArm("test-pass+obligations@all", 1)).toThrow("different classes (addon, replay)");
   });
 
   test("the arm parser: variants, subsets, folders, and refusals", () => {
-    expect(parseArm("what-else@out:C:/x/p10.json", 1)).toEqual({
+    expect(parseArm("test-pass@out:C:/x/p10.json", 1)).toEqual({
       part: "arm1",
-      dir: "arm1-what-else",
-      name: "what-else@out",
-      variants: ["what-else"],
+      dir: "arm1-test-pass",
+      name: "test-pass@out",
+      variants: ["test-pass"],
       subset: { kind: "out", file: resolve("C:/x/p10.json") },
       cls: "addon",
     });
@@ -354,13 +354,13 @@ describe("arms and classes (measurement.md B1)", () => {
       subset: { kind: "large" },
       cls: "arms",
     });
-    for (const bad of ["what-else", "what-else@", "what-else@in", "what-else@all:x", "nope@all", "what-else+what-else@all"])
+    for (const bad of ["test-pass", "test-pass@", "test-pass@in", "test-pass@all:x", "nope@all", "test-pass+test-pass@all"])
       expect(() => parseArm(bad, 1)).toThrow("Refused:");
   });
 
   test("stored files: the class of the variants that the variant profile has and the control lacks; --class arms overrides", () => {
     const plain = synth(ids, [], 1);
-    expect(storedClass(plain, synth(ids, ["what-else"], 1))).toBe("addon");
+    expect(storedClass(plain, synth(ids, ["test-pass"], 1))).toBe("addon");
     expect(storedClass(plain, plain)).toBe("arms");
     expect(storedClass(synth(ids, ["lists2"], 1), synth(ids, ["lists2", "verify-scope"], 1))).toBe("replay");
     expect(storedClass(plain, { ...plain, unsureShown: true })).toBe("rescore");
@@ -688,7 +688,7 @@ describe("eval:measure verdict (offline)", () => {
     // Each case is its own PR group, so the verdict has MIN_GROUPS groups.
     const list = [...ids, ...EXTRA.slice(0, MIN_GROUPS - ids.length)];
     writeFileSync(control, JSON.stringify(withRuns(synth(list, [], 1), 1)));
-    writeFileSync(variant, JSON.stringify(withRuns(synth(list, ["what-else"], 1), 2)));
+    writeFileSync(variant, JSON.stringify(withRuns(synth(list, ["test-pass"], 1), 2)));
     const derived = await capture(() => main(["verdict", control, variant]));
     expect(derived.code).toBe(0);
     expect(derived.text).toContain(`Class addon. Control: 1 repeat, ${MIN_GROUPS} runs.`);
@@ -718,18 +718,18 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     const deps: Deps = { run: fail, label: fail, check: fail, checkout: fail, changed: fail, verdict: DEPS.verdict };
     const host = caseFile("dry-host", [nat.host]);
     const { code, text } = await capture(() =>
-      main(["--arms", `what-else@out:${host},obligations@all,show-unsure@in:${host}`, "--blocks", "2", "--results", results], deps),
+      main(["--arms", `test-pass@out:${host},obligations@all,show-unsure@in:${host}`, "--blocks", "2", "--results", results], deps),
     );
     expect(code).toBe(2);
     expect(existsSync(results)).toBe(false);
     expect(text).toContain("eval:measure plan: 2 blocks, model not given (--real needs it), effort medium.");
     expect(text).toContain("Control: the shipped profile without a variant, 2 cases.");
-    expect(text).toContain("Arm 1 what-else@out: class addon, goal gain, 1 case.");
+    expect(text).toContain("Arm 1 test-pass@out: class addon, goal gain, 1 case.");
     expect(text).toContain("Arm 3 show-unsure@in: class rescore, goal gain, 1 case, no run (eval:rescore --show-unsure of the control).");
-    expect(text).toContain("Block 1: control, arm 2 obligations@all, arm 3 show-unsure@in, arm 1 what-else@out.");
-    expect(text).toContain("Block 2: arm 1 what-else@out, control, arm 2 obligations@all, arm 3 show-unsure@in.");
+    expect(text).toContain("Block 1: control, arm 2 obligations@all, arm 3 show-unsure@in, arm 1 test-pass@out.");
+    expect(text).toContain("Block 2: arm 1 test-pass@out, control, arm 2 obligations@all, arm 3 show-unsure@in.");
     expect(text).toContain(
-      "Runs per block: 5 (control 2, arm 1 what-else@out 1, arm 2 obligations@all 2, arm 3 show-unsure@in 0). Total runs: 10 at most.",
+      "Runs per block: 5 (control 2, arm 1 test-pass@out 1, arm 2 obligations@all 2, arm 3 show-unsure@in 0). Total runs: 10 at most.",
     );
     expect(text).toContain("arm3-show-unsure/rescore.json");
     noCaseId(text);
@@ -742,7 +742,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const host = caseFile("wave-host", [nat.host]);
       // The steps print case IDs: the output guard replaces each one.
       const { deps, calls } = standIns({ leak: true });
-      const arms = `lists2@all,obligations@all,show-unsure@all,what-else@in:${host}`;
+      const arms = `lists2@all,obligations@all,show-unsure@all,test-pass@in:${host}`;
       const { code, text } = await capture(() => main(argv(results, arms), deps));
       expect(code).toBe(0);
       const controlFile = fileIn(join(results, "control"));
@@ -751,8 +751,8 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         "control#1",
         "arm2-obligations#1",
         "arm1-lists2#1",
-        "arm4-what-else#1",
-        "arm4-what-else#2",
+        "arm4-test-pass#1",
+        "arm4-test-pass#2",
         "arm1-lists2#2",
         "control#2",
         "arm2-obligations#2",
@@ -761,15 +761,15 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       expect(r.filter((c) => c.part === "arm2-obligations").map((c) => c.replay)).toEqual([controlFile, controlFile]);
       expect(r.filter((c) => c.part !== "arm2-obligations").every((c) => c.replay === null)).toBe(true);
       expect(r.find((c) => c.part === "control")?.variants).toEqual([]);
-      expect(r.find((c) => c.part === "arm4-what-else")?.cases).toBe(1);
+      expect(r.find((c) => c.part === "arm4-test-pass")?.cases).toBe(1);
       const labels = calls.filter((c) => c.kind === "label").map((c) => c.part);
       expect(labels).toEqual([
         "control",
         "arm2-obligations",
         "arm3-show-unsure",
         "arm1-lists2",
-        "arm4-what-else",
-        "arm4-what-else",
+        "arm4-test-pass",
+        "arm4-test-pass",
         "arm1-lists2",
         "control",
         "arm2-obligations",
@@ -802,7 +802,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         ["lists2@all", "arms", 2],
         ["obligations@all", "replay", 2],
         ["show-unsure@all", "rescore", 2],
-        ["what-else@in", "addon", 1],
+        ["test-pass@in", "addon", 1],
       ]);
       expect(plan.arms[3]?.cases).toBe(casesHash([nat.host]));
       expect(plan.rule).toEqual({ gain: 0.03, margin: 0.04, cost: 1.4, judgeFp: { replay: 0.05, full: 0.07 } });
@@ -812,7 +812,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         expect(t).not.toContain(TMP);
       }
       expect(text).toContain("[block 1/2] control: run, running(1)");
-      expect(text).toContain("[block 2/2] arm 4 what-else@in: verdict not-measured, final(not-measured, block 2)");
+      expect(text).toContain("[block 2/2] arm 4 test-pass@in: verdict not-measured, final(not-measured, block 2)");
       expect(text).toContain("The wave is complete.");
       expect(text).toContain("Run of <case>, <case>.");
       expect(text).toContain("Label of <case>, <case>.");

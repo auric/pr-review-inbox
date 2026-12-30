@@ -338,14 +338,14 @@ export const SWITCHES: readonly Switch[] = (
     [
       "twice",
       "Thorough review",
-      "Runs the first full review of a PR twice at once and merges the findings. About twice the usage. A re-review after new commits and the own review of a Build task run once. It turns off What else? and Extra pass over changed tests.",
+      "Runs the first full review of a PR twice at once and merges the findings. About twice the usage. A re-review after new commits and the own review of a Build task run once. It turns off Extra pass over changed tests.",
       "more-usage",
       false,
     ],
     [
       "test-pass",
       "Extra pass over changed tests",
-      "One extra run reads only the changed tests. It runs in the first full review of a PR, from 200 changed test lines. It raises the usage of such a review. It is on by default. Thorough review and What else? turn it off.",
+      "One extra run reads only the changed tests. It runs in the first full review of a PR, from 200 changed test lines. It raises the usage of such a review. It is on by default. Thorough review turns it off.",
       "more-usage",
       false,
     ],
@@ -355,13 +355,6 @@ export const SWITCHES: readonly Switch[] = (
       'At Balanced, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it. It is on by default, because a hidden finding can be a real bug and the switch adds no usage.',
       "check",
       true,
-    ],
-    [
-      "what-else",
-      "What else?",
-      "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Thorough review turns it off. It turns off Extra pass over changed tests.",
-      "experimental",
-      false,
     ],
     ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria.", "experimental", false],
     [
@@ -381,9 +374,9 @@ export const SWITCHES: readonly Switch[] = (
   ] as const satisfies readonly Switch[]
 ).map(withVerdict);
 
-// by: the switches that turn a switch off. "or", because each one alone turns it off.
-export const notWhile = (by: readonly Variant[]) =>
-  `not run while ${by.map((b) => SWITCHES.find(([v]) => v === b)?.[1] ?? b).join(" or ")} is on.`;
+// by: the switches that turn a switch off. "or", because each one alone turns it off. A stored run can name the removed switch what-else.
+export const notWhile = (by: readonly (Variant | "what-else")[]) =>
+  `not run while ${by.map((b) => (b === "what-else" ? "What else?" : (SWITCHES.find(([v]) => v === b)?.[1] ?? b))).join(" or ")} is on.`;
 // The line at a switch that is on but does nothing. null: the switch is off, or nothing blocks it.
 export function blockedText(v: Variant, list: readonly Variant[]): string | null {
   const by = blockersOf(v, list);
@@ -589,7 +582,6 @@ export type Part =
   | "experimental"
   | "advanced"
   | "obligations"
-  | "what-else"
   | "spec-focus"
   | "show-unsure"
   | "blind-spots"

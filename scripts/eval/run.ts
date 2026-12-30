@@ -1100,7 +1100,6 @@ async function runCase(
             obligations: { listed: ob.listed, met: ob.met, deferred: ob.deferred, covered: ob.covered, found: ob.found, open: ob.open },
           }),
           ...(r.summary?.runs !== undefined && { runs: r.summary.runs }),
-          ...(r.summary?.whatElse !== undefined && { whatElse: r.summary.whatElse }),
           ...(r.summary?.testPass !== undefined && { testPass: r.summary.testPass }),
           ...(r.summary?.unreadFiles !== undefined && { unreadFiles: r.summary.unreadFiles }),
           ...runFacts(d.events),

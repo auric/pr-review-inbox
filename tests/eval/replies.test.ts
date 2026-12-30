@@ -296,7 +296,7 @@ describe("reply eval", () => {
     expect(verdict(on(), control)).toBe("INCOMPLETE: A must run without the variant build-record, and B with it.");
     expect(verdict(control, { ...on(), commit: "def" })).toBe("INCOMPLETE: the arms ran at different commits.");
     expect(verdict(control, on({ drop: 1 }))).toBe("INCOMPLETE: 1 run of B did not complete.");
-    expect(verdict(control, arm(["build-record", "what-else"]))).toBe("INCOMPLETE: the arms differ in more than the variant build-record.");
+    expect(verdict(control, arm(["build-record", "test-pass"]))).toBe("INCOMPLETE: the arms differ in more than the variant build-record.");
     const alias = { model: "opus" };
     expect(verdict(arm([], alias), on(alias))).toBe("INCOMPLETE: each arm must name a full model ID, such as claude-opus-5-6.");
     const small = { ids: "task-py-top-customers", repeat: 1 };
@@ -344,7 +344,7 @@ describe("reply eval", () => {
     expect(verdict(control, arm(["judge-proof"], { agree: 2 }))).toBe("FAIL");
     expect(verdict(arm(["judge-proof"]), control)).toBe("INCOMPLETE: A must run without the variant judge-proof, and B with it.");
     expect(verdict(control, arm(["judge-proof"], { drop: 1 }))).toBe("INCOMPLETE: 1 run of B did not complete.");
-    expect(verdict(control, arm(["judge-proof", "what-else"]))).toBe("INCOMPLETE: the arms differ in more than the variant judge-proof.");
+    expect(verdict(control, arm(["judge-proof", "test-pass"]))).toBe("INCOMPLETE: the arms differ in more than the variant judge-proof.");
     // A 1 x 1 smoke pair does not give a verdict.
     const one = { ids: "cpp-job-retry", repeat: 1 };
     expect(verdict(arm([], one), arm(["judge-proof"], one))).toBe(

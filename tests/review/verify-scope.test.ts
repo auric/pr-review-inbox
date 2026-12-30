@@ -82,7 +82,7 @@ describe("variant spec-focus (miss analysis 2026-11-28)", () => {
   test("rl-main and rl-reviewer get the lines last among the variant lines, before the do-not-flag list", () => {
     for (const p of reviews)
       for (const c of CONTEXTS)
-        for (const extra of [[], ["what-else"]] as Variant[][])
+        for (const extra of [[], ["twice"]] as Variant[][])
           for (const build of [(x: Shipped) => mainAgent(x, c), (x: Shipped) => reviewerAgent(x, c)]) {
             const base = lines(build(withV(p, ...extra)).prompt);
             const got = lines(build(withV(p, ...extra, "spec-focus")).prompt);

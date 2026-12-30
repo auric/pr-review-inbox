@@ -233,37 +233,5 @@
     "source": null,
     "reason": "Only a two-case pilot without labels ran.",
     "probe": "Free check on 41 cases: two merged runs found 30 of 48 known problems against 22 and 25; upper bound."
-  },
-  "what-else": {
-    "state": "inconclusive",
-    "class": "addon",
-    "d": {
-      "value": 0.020833,
-      "low": 0,
-      "high": 0.065217
-    },
-    "c": {
-      "value": 1.162323,
-      "low": 1.110996,
-      "high": 1.220647
-    },
-    "j": {
-      "value": -0.048387,
-      "low": -0.148148,
-      "high": 0.055556
-    },
-    "costKind": "add-on",
-    "cases": 31,
-    "repeats": 2,
-    "design": true,
-    "recorded": "2026-12-18",
-    "source": "stored",
-    "reason": null,
-    "files": {
-      "control": "wave1/main/control/2026-12-03T17-51-48-647Z-308602701beb.json",
-      "variant": "wave1/main/arm4-what-else/2026-12-04T00-14-52-892Z-308602701beb.json,what-else/holdout-r2/2026-12-04T15-02-51-608Z-351f133445f6.json",
-      "design": "what-else/2026-11-29T07-10-57-315Z-8f76a171ce7f.json"
-    },
-    "scope": "6f906d244ed44052"
   }
 }

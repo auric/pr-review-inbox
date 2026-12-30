@@ -853,7 +853,7 @@ export const secondLookText = (s: RunSummary | null | undefined) =>
       : `The second run found ${plural(s.secondLook.found, "more candidate")} before the check.`
     : null;
 
-// docs/plans/review-v2/what-else.md: the run setup line of a run of the variant "what-else". null: no second turn.
+// docs/plans/review-v2/what-else.md: the run setup line of a stored run of the removed variant "what-else". null: no second turn.
 export const whatElseText = (s: RunSummary | null | undefined) =>
   s?.whatElse
     ? s.whatElse.failed !== undefined

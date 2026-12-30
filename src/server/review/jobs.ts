@@ -164,8 +164,6 @@ import {
   verifierAgent,
   verifierEffort,
   verifyAgent,
-  WHAT_ELSE_PROMPT,
-  whatElse,
   withDelegation,
   withExplorer,
   withInstructions,
@@ -258,7 +256,6 @@ import {
   type Ending,
   type Found,
   failure,
-  followUpUsage,
   type Gitlinks,
   issuesText,
   judge,
@@ -1798,16 +1795,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const findStart = now();
     const own: Arm = { ws, runner: j.runner, mcpServers, used, gaps };
     // One finder process. reviewer: the rl-reviewer agent before its languages, skills, and MCP lines. tag: the event tag of a pass.
-    // a: the arm of a run of the variant "twice". followUp: the second user message of the variant "what-else" (claude.ts RunSpec
-    // followUp).
-    const findRun = (main: AgentSpec, reviewer: AgentSpec, prompt: string, tag = (e: RunEvent) => e, a = own, followUp?: string) =>
+    // a: the arm of a run of the variant "twice".
+    const findRun = (main: AgentSpec, reviewer: AgentSpec, prompt: string, tag = (e: RunEvent) => e, a = own) =>
       a.runner.run(
         {
           cwd: a.ws.work,
           appDir: a.ws.app,
           ...spec,
           prompt,
-          ...(followUp !== undefined && { followUp }),
           main: withDelegation(
             withMcp(withSkills(withLanguages(main, langs, lists), folders, always), a.used, finder || explain),
             delegate,
@@ -1888,13 +1883,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         risks: true,
         obligations: v.obligations,
       });
-    // docs/plans/review-v2/what-else.md: the second turn of the one finder process. It is live input, so the live gate of claude.ts
-    // SESSION_GATES also turns it off.
-    const more = finder && !carry && whatElse(profile) && gates.live;
-    if (finder && !carry && profile.variants.includes("what-else") && !more)
-      log(`Review run ${j.id}: the variant what-else is off, because twice is on, or the live gate is off.`);
     if (finder && !carry && profile.variants.includes("test-pass") && !testPass(profile))
-      log(`Review run ${j.id}: the variant test-pass is off, because twice or what-else is on.`);
+      log(`Review run ${j.id}: the variant test-pass is off, because twice is on.`);
     if (b || lost !== null) {
       // thorough-review.md section 3, rows A3 to A11: arm k runs the one-run tail of a full review in its own folder with its own runner.
       // D4: its event IDs start with pass<k>:, and arm 2 numbers its events from ARM_SEQ.
@@ -1975,7 +1965,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (lost !== null) m.result?.summary.coverage.notChecked.push(`Run 2 of 2 did not start: ${lost}`);
       return m.outcome ? notedBy(m.outcome)(m) : m;
     }
-    const o = await findRun(spec.main, reviewerAgent(profile, context), spec.prompt, undefined, own, more ? WHAT_ELSE_PROMPT : undefined);
+    const o = await findRun(spec.main, reviewerAgent(profile, context), spec.prompt);
     let find: RunPhase = { name: "find", startedAt: findStart, endedAt: now(), usage: usageOf(o) };
     // The runner ignores a cancel that comes after the process ended.
     if (j.cancelled) return cancelled(o);
@@ -2033,47 +2023,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!("candidates" in judged)) return noted(judged);
     const found = s ? salvaged(judged, o, line) : judged;
     if (s) find = { ...find, endedAt: s.endedAt, usage: addUsage(find.usage, usageOf(s.o)) };
-    if (more && o.followUp) {
-      // what-else.md: the judge of the second turn gets no re-review items and no asked threads, so only the first turn makes reply
-      // drafts. A failed second turn gets no salvage run. Its findings are missing, and the first findings stay.
-      const usage2 = followUpUsage(o);
-      find = { ...find, usage: addUsage(find.usage, usage2) };
-      // The follow-up asks for defects only. The same session can repeat the answered list and the questions of the first turn, and an
-      // answer with a finding number of the first turn would drop as a coverage gap. So the second turn gives only its findings.
-      const r2 = o.followUp.result;
-      const out2 = r2?.structured_output;
-      const findingsOnly =
-        r2 && out2 && typeof out2 === "object" ? { ...r2, structured_output: { ...out2, answered: [], questions: [] } } : r2;
-      const judged2 = await judge(
-        { ...o, ...o.followUp, result: findingsOnly },
-        ws,
-        profile,
-        servers,
-        gaps,
-        null,
-        [],
-        instructions.sources,
-        false,
-        subs?.gitlinks,
-      );
-      const second = "candidates" in judged2 ? judged2 : null;
-      const failed = "candidates" in judged2 ? null : (judged2.kind ?? judged2.status);
-      if (failed) log(`Review run ${j.id}: the what-else turn failed: ${failed}. The first findings stay.`);
-      const merged = mergeFound([{ k: 1, found }, ...(second ? [{ k: 2, found: second }] : [])], 2, {
-        gaps: failed ? [`The what-else turn failed: ${failed}. Its findings are missing.`] : [],
-        events: o.events,
-      });
-      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
-      if ("status" in v) return v;
-      const e = noted(settled(merged, find, v));
-      if (e.result)
-        e.result.summary.whatElse = {
-          ...(second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" }),
-          ...(usage2 && { costUsd: usage2.costUsd }),
-        };
-      return e;
-    }
-    if (more) log(`Review run ${j.id}: no what-else turn, because the first turn gave no result with structured output.`);
     const tests = finder && !carry && testPass(profile) ? { lines: testLines(changed), min: TEST_PASS_MIN_LINES } : null;
     if (tests && tests.lines >= tests.min) {
       const first = s?.o ?? o;
@@ -2103,7 +2052,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
     const e = noted(settled(found, find, v));
-    if (more && e.result) e.result.summary.whatElse = { found: 0, failed: "not sent" };
     if (tests && e.result) e.result.summary.testPass = tests;
     return e;
   }

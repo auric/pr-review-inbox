@@ -988,13 +988,11 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   await expect(field(page, "Extra pass over changed tests", 1)).toBeChecked();
   await expect(twice).toContainText("Proven gain. Usage 1.29 times.");
   await expect(field(page, "Thorough review", 1)).toHaveAccessibleDescription(
-    /the own review of a Build task run once\. It turns off What else\? and Extra pass over changed tests\. Not measured\./,
+    /the own review of a Build task run once\. It turns off Extra pass over changed tests\. Not measured\./,
   );
   // The tooltip of the switch row shows the full help on hover.
   await field(page, "Thorough review", 1).hover();
-  await expect(page.locator("[data-slot='tooltip-content']")).toContainText(
-    "It turns off What else? and Extra pass over changed tests. Not measured.",
-  );
+  await expect(page.locator("[data-slot='tooltip-content']")).toContainText("It turns off Extra pass over changed tests. Not measured.");
   await page.mouse.move(0, 0);
   await summary.focus();
   await page.keyboard.press("Enter");
@@ -1047,7 +1045,7 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect(fold).toContainText("No switch here has a proven gain. Each chip shows the measured result.");
   await expect(fold).toContainText("Gain not proven yet.");
   expect(await fold.locator('input[type="checkbox"]').evaluateAll((els) => els.map((e) => e.id))).toEqual(
-    ["what-else", "obligations", "spec-focus", "blind-spots"].map((v) => `profile-0-${v}`),
+    ["obligations", "spec-focus", "blind-spots"].map((v) => `profile-0-${v}`),
   );
   const spec = field(page, "Spec checks", 1);
   await expect(spec).not.toBeChecked();

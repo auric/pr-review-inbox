@@ -912,7 +912,7 @@ describe("review v3 prompt switches", () => {
   const rereviewInput = { ...full, since: "c".repeat(40), rangeBase: "d".repeat(40), earlier: [1, 2] };
   const withVariants = (...variants: ProfileInput["variants"]) => ({ ...general, variants });
 
-  test("twice, show-unsure, what-else, and test-pass change no prompt and no agent of a review, a re-review, or a check", () => {
+  test("twice, show-unsure, and test-pass change no prompt and no agent of a review, a re-review, or a check", () => {
     const texts = (p: typeof general) =>
       JSON.stringify([
         mainAgent(p, FULL),
@@ -922,7 +922,7 @@ describe("review v3 prompt switches", () => {
         verifyAgent(p, FULL),
         verifierAgent(p, FULL),
       ]);
-    for (const v of ["twice", "show-unsure", "what-else", "test-pass"] as const) expect(texts(withVariants(v))).toBe(texts(withVariants()));
+    for (const v of ["twice", "show-unsure", "test-pass"] as const) expect(texts(withVariants(v))).toBe(texts(withVariants()));
   });
 
   test("the default prompt of each run kind is byte for byte the same as its pinned hash (prompt version 2.11)", () => {
@@ -1099,7 +1099,6 @@ describe("review v3 prompt switches", () => {
       "submodules",
       "test-pass",
       "twice",
-      "what-else",
     ]);
     const { variants: _, ...old } = general;
     const parsed = profileInput.parse(old);
@@ -1119,7 +1118,9 @@ describe("review v3 prompt switches", () => {
     retired.push("recheck", "recheck-plain");
     // Removed 2026-12-25 (docs/plans/review-v2/experimental-switches.md section 10).
     retired.push("architecture", "handoff", "line-history", "twice-small", "verify-first");
-    expect(profileInput.parse({ ...old, variants: ["twice", ...retired.slice(-5), "bogus", 7, "spec-focus", "twice"] }).variants).toEqual([
+    // Removed 2026-12-30 (docs/plans/review-v2/experimental-switches.md section 11).
+    retired.push("what-else");
+    expect(profileInput.parse({ ...old, variants: ["twice", ...retired.slice(-6), "bogus", 7, "spec-focus", "twice"] }).variants).toEqual([
       "spec-focus",
       "twice",
     ]);

@@ -874,18 +874,18 @@ describe("eval:compare --cases-from and the base revision (measurement.md Invari
 
   test("a variant of the same base profile gives no profile warning; another base still warns", () => {
     const base = result(two, [run(ID(1), 1, [])], { profile: stored({ variants: [] }) });
-    const what = result(two, [run(ID(1), 1, [])], { profile: stored({ variants: ["what-else"] }) });
+    const what = result(two, [run(ID(1), 1, [])], { profile: stored({ variants: ["test-pass"] }) });
     expect(what.profile.revision).not.toBe(base.profile.revision);
     expect(baseRevision(base, what)).toBe(base.profile.revision);
     expect(compareText(base, what)).not.toContain("used different profiles");
-    const other = result(two, [run(ID(1), 1, [])], { profile: stored({ variants: ["what-else"], note: "another base" }) });
+    const other = result(two, [run(ID(1), 1, [])], { profile: stored({ variants: ["test-pass"], note: "another base" }) });
     expect(compareText(base, other)).toContain("A and B used different profiles");
     expect(abBaseRevision).toBe(baseRevision);
   });
 
   test("a stored profile that does not give back its revision keeps it", () => {
     const base = result(two, [], { profile: stored({ variants: [] }) });
-    const odd = result(two, [], { profile: { ...stored({ variants: ["what-else"] }), revision: "abcdef0123" } });
+    const odd = result(two, [], { profile: { ...stored({ variants: ["test-pass"] }), revision: "abcdef0123" } });
     expect(baseRevision(base, odd)).toBe("abcdef0123");
     expect(baseRevision(base, result(two, []))).toBe("0123456789");
   });

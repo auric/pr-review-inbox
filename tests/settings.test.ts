@@ -10,7 +10,15 @@ import { createApp } from "../src/server/app";
 import { dbPath, PROFILES_VERSION, readConfig, writeConfig } from "../src/server/config";
 import { createLive } from "../src/server/live";
 import { log } from "../src/server/log";
-import { EXPLAIN_V2, type Profile, profileRevision, RETIRED_PROFILES, SHIPPED_PROFILES, shippedHash } from "../src/server/review/catalog";
+import {
+  EXPLAIN_V2,
+  type Profile,
+  profileRevision,
+  RETIRED_PROFILES,
+  SHIPPED_PROFILES,
+  shippedHash,
+  testPass,
+} from "../src/server/review/catalog";
 import { createSecrets, type SecretBackend } from "../src/server/secrets";
 import { createSettings, type Settings } from "../src/server/settings";
 import { profileInput, type SettingsDto, type TaskPreviewDto } from "../src/shared/dto";
@@ -1122,7 +1130,7 @@ describe("settings API", () => {
       [
         10,
         { id: "general", variants: ["spec-focus", "what-else"], edited: { variants: none } },
-        { ...general, variants: ["show-unsure", "spec-focus", "test-pass", "what-else"] },
+        { ...general, variants: ["show-unsure", "spec-focus", "test-pass"] },
       ],
       [10, { id: "general", variants: ["show-unsure"], edited: { variants: none } }, general],
       [6, { ...general, variants: [], note: "Mine" }, { ...general, note: "Mine" }],
@@ -1186,6 +1194,28 @@ describe("settings API", () => {
         expect(JSON.parse(readFileSync(file, "utf8")).profilesVersion).toBe(PROFILES_VERSION);
         expect(readConfig(dir)?.profiles).toEqual([want, explain, own]);
       }
+  });
+
+  // experimental-switches.md section 11: the removed switch What else? turned test-pass off.
+  test("version 13: a stored profile with what-else loads and saves without it, and its test pass runs again", async () => {
+    const { file, write } = await oldConfig();
+    const stored = {
+      variants: ["show-unsure", "spec-focus", "test-pass", "what-else"],
+      edited: { variants: shippedHash(general.variants) },
+    };
+    const variants = ["show-unsure", "spec-focus", "test-pass"] as Profile["variants"];
+    write(PROFILES_VERSION, [{ id: "general", ...stored }, { id: "explain" }, { ...custom, variants: ["test-pass", "what-else"] }]);
+    const want = [{ ...general, variants }, explain, { ...custom, variants: ["test-pass"] }] as Profile[];
+    const s = setup();
+    const got = (await s.get()).profiles;
+    expect(got).toEqual(want);
+    expect(got.map(testPass)).toEqual([true, false, true]);
+    // A page from before the update can still send the name.
+    const sent = got.map((p, i) => (i ? p : { ...p, variants: [...p.variants, "what-else"] })) as Profile[];
+    expect((await s.put({ baseUrl: fake.url, profiles: sent })).status).toBe(200);
+    s.settings.close();
+    expect(readFileSync(file, "utf8")).not.toContain("what-else");
+    expect(readConfig(dir)?.profiles).toEqual(want);
   });
 
   test("version 13: test-pass turned off after the upgrade stays off after each start", async () => {

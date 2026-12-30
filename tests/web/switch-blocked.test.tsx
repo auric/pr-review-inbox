@@ -4,7 +4,7 @@
 // The line at a review switch that is on but blocked by another switch, and the rule that the server uses for the same switch.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SHIPPED_PROFILES, testPass, twice, whatElse } from "../../src/server/review/catalog";
+import { SHIPPED_PROFILES, testPass, twice } from "../../src/server/review/catalog";
 import { type ProfileInput, VARIANTS, type Variant } from "../../src/shared/dto";
 import { blockedText, SWITCHES, toDrafts } from "../../src/web/settings/profiles";
 
@@ -23,19 +23,15 @@ const PASS = "Does not run while";
 describe("blocked review switches", () => {
   test("each pair, all blockers, and no line for a switch that is off or alone", () => {
     expect(blockedText("test-pass", ["test-pass", "twice"])).toBe(`${PASS} Thorough review is on.`);
-    expect(blockedText("test-pass", ["test-pass", "what-else"])).toBe(`${PASS} What else? is on.`);
-    expect(blockedText("test-pass", ["test-pass", "twice", "what-else"])).toBe(`${PASS} Thorough review or What else? is on.`);
-    expect(blockedText("what-else", ["twice", "what-else"])).toBe(`${PASS} Thorough review is on.`);
     expect(blockedText("test-pass", ["test-pass"])).toBeNull();
-    expect(blockedText("test-pass", ["twice", "what-else"])).toBeNull();
-    expect(blockedText("what-else", ["test-pass", "what-else"])).toBeNull();
-    for (const v of VARIANTS.filter((x) => x !== "test-pass" && x !== "what-else")) expect(blockedText(v, VARIANTS)).toBeNull();
+    expect(blockedText("test-pass", ["twice"])).toBeNull();
+    for (const v of VARIANTS.filter((x) => x !== "test-pass")) expect(blockedText(v, VARIANTS)).toBeNull();
   });
 
-  test("the page and the server agree for each set of the three switches", () => {
-    const runs = { twice, "what-else": whatElse, "test-pass": testPass };
+  test("the page and the server agree for each set of the two switches", () => {
+    const runs = { twice, "test-pass": testPass };
     const names = Object.keys(runs) as (keyof typeof runs)[];
-    for (let bits = 0; bits < 8; bits++) {
+    for (let bits = 0; bits < 4; bits++) {
       const variants = names.filter((_, i) => bits & (1 << i));
       for (const v of names) expect(runs[v]({ variants }), `${v} in ${variants}`).toBe(variants.includes(v) && !blockedText(v, variants));
     }
@@ -52,8 +48,8 @@ describe("blocked review switches", () => {
         </TooltipProvider>,
       );
     };
-    const on = row("test-pass", ["test-pass", "what-else"]);
-    expect(on).toContain(`${PASS} What else? is on.</p>`);
+    const on = row("test-pass", ["test-pass", "twice"]);
+    expect(on).toContain(`${PASS} Thorough review is on.</p>`);
     expect(on).toContain('aria-describedby="profile-0-test-pass-blocked profile-0-test-pass-help"');
     expect(on).toContain('checked=""');
     expect(on).not.toContain('disabled=""');

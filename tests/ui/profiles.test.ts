@@ -404,7 +404,7 @@ describe("profile editor model", () => {
     expect(profileList.parse([stored])[0]?.variants).toEqual([]);
     const d = toDrafts([
       p("general", "General", { variants: ["show-unsure"] }),
-      p("security", "Security", { variants: ["what-else"] }),
+      p("security", "Security", { variants: ["spec-focus"] }),
       p("same", "Same", { variants: ["show-unsure", "stack"] }),
     ]);
     expect(copyTargets(d, 0)).toEqual([1]);
@@ -412,10 +412,10 @@ describe("profile editor model", () => {
       "General has no skills and no MCP servers. Refuted findings: Hide. Show low-confidence findings: on.",
     );
     const on = change(d, { act: "copy", i: 0 });
-    expect(toProfiles(on).map((x) => x.variants)).toEqual([["show-unsure"], ["show-unsure", "what-else"], ["show-unsure", "stack"]]);
+    expect(toProfiles(on).map((x) => x.variants)).toEqual([["show-unsure"], ["show-unsure", "spec-focus"], ["show-unsure", "stack"]]);
     expect(profileList.safeParse(toProfiles(on)).success).toBe(true);
-    const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["what-else"] } }), { act: "copy", i: 1 });
-    expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
+    const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["spec-focus"] } }), { act: "copy", i: 1 });
+    expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["spec-focus"], ["stack"]]);
   });
 
   test("a new profile shows low-confidence findings and has the test pass; copy between Review and Explain leaves the switches of the target", () => {
@@ -430,7 +430,7 @@ describe("profile editor model", () => {
   test("Blind-spot checks: copy carries it on and off with Show unsure findings and keeps other variants", () => {
     const d = toDrafts([
       p("general", "General", { variants: ["blind-spots", "show-unsure"] }),
-      p("security", "Security", { variants: ["show-unsure", "what-else"] }),
+      p("security", "Security", { variants: ["show-unsure", "spec-focus"] }),
       p("same", "Same", { variants: ["blind-spots", "show-unsure", "stack"] }),
     ]);
     expect(copyTargets(d, 0)).toEqual([1]);
@@ -440,12 +440,12 @@ describe("profile editor model", () => {
     const on = change(d, { act: "copy", i: 0 });
     expect(toProfiles(on).map((x) => x.variants)).toEqual([
       ["blind-spots", "show-unsure"],
-      ["blind-spots", "show-unsure", "what-else"],
+      ["blind-spots", "show-unsure", "spec-focus"],
       ["blind-spots", "show-unsure", "stack"],
     ]);
     expect(profileList.safeParse(toProfiles(on)).success).toBe(true);
-    const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["what-else"] } }), { act: "copy", i: 1 });
-    expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
+    const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["spec-focus"] } }), { act: "copy", i: 1 });
+    expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["spec-focus"], ["stack"]]);
   });
 
   test("review-quality-2026.md item 6b: the check model saves and round-trips; empty means the main run model", () => {
@@ -613,9 +613,9 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and Experimental switches", () => {
-  test("the Experimental fold has the four unproven variants in evidence order with one short help line each; a hidden variant has no switch", () => {
+  test("the Experimental fold has the three unproven variants in evidence order with one short help line each; a hidden variant has no switch", () => {
     // experimental-switches.md section 4: measured switches first, then the switches that are not measured.
-    expect(EXPERIMENTAL.map(([v]) => v)).toEqual(["what-else", "obligations", "spec-focus", "blind-spots"]);
+    expect(EXPERIMENTAL.map(([v]) => v)).toEqual(["obligations", "spec-focus", "blind-spots"]);
     // The user decision of 2026-12-10: "Blind-spot checks" is an opt-in switch, and its help ends with its recorded verdict.
     const [, blindLabel, blindHelp] = EXPERIMENTAL.find(([v]) => v === "blind-spots") ?? [];
     expect(blindLabel).toBe("Blind-spot checks");
@@ -633,19 +633,8 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     expect(unsureHelp?.startsWith("At Balanced, a low-confidence finding above nit shows in Drafts at minor")).toBe(true);
     expect(unsureHelp).toContain("It is on by default, because");
     expect(unsureHelp?.endsWith(verdictText("show-unsure"))).toBe(true);
-    expect(withVariant(["what-else"], "show-unsure", true)).toEqual(["show-unsure", "what-else"]);
-    // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.
-    const [, label, help] = EXPERIMENTAL.find(([v]) => v === "what-else") ?? [];
-    expect(label).toBe("What else?");
-    expect(help).not.toContain("Second look");
-    expect(help).toContain("Thorough review turns it off.");
-    expect(help).toContain("It turns off Extra pass over changed tests.");
-    expect(SWITCHES.find(([v]) => v === "twice")?.[2]).toContain("It turns off What else? and Extra pass over changed tests.");
-    expect(help).not.toContain("Three focused passes");
-    // measurement.md B6: the help ends with the recorded verdict (src/shared/verdicts.json), which names its usage.
-    expect(help).toContain(verdictText("what-else"));
-    expect(help).toContain("The extra step added known problems found");
-    expect(help).toContain("times the review without it.");
+    expect(withVariant(["spec-focus"], "show-unsure", true)).toEqual(["show-unsure", "spec-focus"]);
+    expect(SWITCHES.find(([v]) => v === "twice")?.[2]).toContain("run once. It turns off Extra pass over changed tests.");
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "spec-focus")) {
       expect(help.endsWith(verdictText(v)), v).toBe(true);
       expect(withVariant([], v, true)).toEqual([v]);
@@ -664,7 +653,6 @@ describe("stack, submodules, twice, and Experimental switches", () => {
       "twice:more-usage",
       "test-pass:more-usage",
       "show-unsure:check",
-      "what-else:experimental",
       "obligations:experimental",
       "spec-focus:experimental",
       "blind-spots:experimental",
@@ -676,10 +664,10 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     // test-pass is on by default, so the closed row names only the opt-in switches.
     const [t] = toDrafts([p("x", "X", { variants: ["test-pass", "twice"] })]) as [Draft];
     expect(rowSummary(t, "default model, default effort")).toBe("Runs with default model, default effort. Thorough review.");
-    // test-pass.md section 4: the help names the size limit, the usage, and the switches that win over it.
+    // test-pass.md section 4: the help names the size limit, the usage, and the switch that wins over it.
     const passHelp = SWITCHES.find(([v]) => v === "test-pass")?.[2] ?? "";
     expect(passHelp).toContain(`from ${TEST_PASS_MIN_LINES} changed test lines`);
-    expect(passHelp).toContain("Thorough review and What else? turn it off.");
+    expect(passHelp).toContain("Thorough review turns it off.");
     expect(passHelp.endsWith(verdictText("test-pass"))).toBe(true);
     expect(verdictText("test-pass")).toBe(
       "Measured on 29 cases: proven gain. The extra step added known problems found +18.2 points (90% range +6.5 to +30.3). Usage 1.29 times the review without it.",
@@ -695,8 +683,8 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     expect(withVariant(["submodules"], "submodules", true)).toEqual(["submodules"]);
     expect(withVariant(["stack", "obligations"], "twice", true)).toEqual(["obligations", "stack", "twice"]);
     expect(withVariant(["twice", "obligations"], "twice", false)).toEqual(["obligations"]);
-    expect(withVariant(["twice", "obligations"], "what-else", true)).toEqual(["obligations", "twice", "what-else"]);
-    expect(withVariant(["what-else", "lists2"], "what-else", false)).toEqual(["lists2"]);
+    expect(withVariant(["twice", "obligations"], "spec-focus", true)).toEqual(["obligations", "spec-focus", "twice"]);
+    expect(withVariant(["spec-focus", "lists2"], "spec-focus", false)).toEqual(["lists2"]);
   });
 
   test("an edit of the switch saves the server form, so the saved list compares equal", () => {

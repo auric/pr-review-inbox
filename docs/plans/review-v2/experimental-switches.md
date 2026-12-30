@@ -230,3 +230,20 @@ The user decided on 2026-12-24 to remove five variants, because none showed a ga
 - The read side stays. An old run keeps its prompt version text, for example "2.11+line-history". Its log still names the tool. A stored run summary of twice-small still parses.
 - An old eval result still scores. A recording with verify-first still replays, because the variant changed only the first check.
 - The seed kind "architecture" of the seeded set stays.
+
+## 11. Removal of "What else?" (2026-12-30)
+
+The user decided on 2026-12-30 to remove the Experimental switch "What else?" (variant what-else). The switch Spec checks (spec-focus) stays, because the user wants it.
+
+- No clear gain was measured. The recorded verdict of 2026-12-18 was inconclusive on 31 cases: d +2.1 points (0.0 to +6.5), usage 1.16 times the review without it.
+- There is no idea to improve it.
+- It turned off the Extra pass over changed tests (test-pass), which has a proven gain. Now only Thorough review turns that pass off.
+
+What changed:
+
+- The second turn of the finder, its prompt, its usage rule, the switch, and the verdict are gone. A review run has no live input now. Task sessions keep theirs.
+- The fold keeps three switches: Companion edits and criteria, Spec checks, and Blind-spot checks.
+- A stored profile drops the name on read and keeps every other edit. The next save stores the profile without the name. `PROFILES_VERSION` stays 13. A profile with test-pass and what-else on now runs the test pass.
+- Every other profile gets the same prompt bytes, so `REVIEW_PROMPT_VERSION` does not change.
+- The read side stays. "Details" of an old run still shows `summary.whatElse`, and `testPassOff` can still name "What else?".
+- An old eval result with what-else keeps the class addon and its cost rule. An old recording with it cannot replay, because it changed the finder.

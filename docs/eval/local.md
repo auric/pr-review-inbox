@@ -341,7 +341,7 @@ The variant `parts` was removed on 2026-11-28. A result file from before keeps t
 
 ## Finder passes
 
-Each finding item of a run with two finder passes holds its pass as `pass`, from 1: the arm of a Thorough review (`twice`, and the removed `twice-small`) or the turn of `what-else`. A stored result of the removed variant `lenses3` has passes 1 to 3. A one-pass run has no `pass`.
+Each finding item of a run with two finder passes holds its pass as `pass`, from 1: the arm of a Thorough review (`twice`, and the removed `twice-small`), 2 for the test pass (`test-pass`), or the turn of the removed `what-else`. A stored result of the removed variant `lenses3` has passes 1 to 3. A one-pass run has no `pass`.
 
 - The slice table gets the rows `pass k` and `only pass k`: the counted must-finds that an item of pass k raised, hidden items included, and those that no other pass raised.
 - `eval:compare` prints the same rows for A and B side by side. A file without passes shows "-".
@@ -444,7 +444,7 @@ Ship decisions use grounded metrics only. Grounded metrics come from the matcher
 `bun run eval:measure` runs a wave of docs/plans/review-v2/measurement.md: the control and each arm in blocks, the labels, and the verdict of each arm after each block. Point `REVIEW_LOOP_EVAL_LOCAL` at the frozen set and `CLAUDE_CONFIG_DIR` at the run account first.
 
 ```
-bun run eval:measure -- --arms what-else@out:<design result.json>,obligations@out:<design result.json> --design <design result.json> --blocks 2 --model <model ID> --results <folder> --real
+bun run eval:measure -- --arms test-pass@out:<design result.json>,obligations@out:<design result.json> --design <design result.json> --blocks 2 --model <model ID> --results <folder> --real
 ```
 
 - An arm is `<variant>[+<variant>]@<subset>`. `in:<result.json>` takes the cases of that file, and `out:<result.json>` takes the other cases of the local set, without each PR group that has a case of that file or a case with `split: "dev"`. The file must come from the same build of the set. `large` takes the cases whose case field `large` is true (rules 5). `all` takes all cases.
@@ -461,7 +461,7 @@ bun run eval:measure -- --control <c.json>,<more.json> --arms <variant>@out:<des
 ```
 
 - `large` here is the case field. It is not the `--large` rule of eval:ab, which takes the cases that give the shipped profile the rl-reviewer agent.
-- The class of an arm comes from its variants. obligations and request-scope are replay. show-unsure is rescore. what-else, twice, and test-pass are addon. test-pass can still replay the finder with run.ts `--replay-find`. All other variants are arms. A stored result with the removed `verify-first`, `recheck`, `recheck-plain`, or `verify-scope` keeps the class replay, and one with `twice-small` or `second-look` keeps addon. The command refuses an arm with variants of two classes.
+- The class of an arm comes from its variants. obligations and request-scope are replay. show-unsure is rescore. twice and test-pass are addon. test-pass can still replay the finder with run.ts `--replay-find`. All other variants are arms. A stored result with the removed `verify-first`, `recheck`, `recheck-plain`, or `verify-scope` keeps the class replay, and one with `twice-small`, `second-look`, or `what-else` keeps addon. The command refuses an arm with variants of two classes.
 - The control is the shipped profile without a variant. It runs the cases of all arms in each block, also after an arm stops. The wave ends when no arm is live.
 - Without `--real`, the command prints the plan: the arms with their classes and case counts, the block order, the runs per block, and the files. For an existing wave folder, it also prints the saved states and the open label work. It starts no CLI, writes nothing, and exits with code 2.
 - `--real` needs `--model`. All runs get the same `--model`, `--effort` (default medium), and `--advisor`. Only a swap changes one of them for its arm. Before block 1, the command checks `claude auth status` and writes `plan.json`: a hash of the case IDs of each arm, the blocks, the verdict rule, the commit and the dirty state, the model, the effort, `--advisor off`, the CLI version, and authMethod.

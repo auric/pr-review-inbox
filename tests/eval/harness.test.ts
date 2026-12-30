@@ -249,7 +249,7 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(finderChange(base, { ...p.profile, variants: ["style55"] })).toEqual(["variants"]);
     // review-practice-2026-11-27.md R2: the removed second-look added a finder run, so an old recording with it cannot replay.
     expect(finderChange(base, { ...p.profile, variants: ["second-look"] })).toEqual(["variants"]);
-    // what-else.md: what-else adds a finder turn, so --replay-find and --candidate-replay refuse it like second-look.
+    // what-else.md: the removed what-else added a finder turn, so an old recording with it cannot replay.
     expect(finderChange(base, { ...p.profile, variants: ["what-else"] })).toEqual(["variants"]);
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
     expect(VERIFY_ONLY).toEqual([
@@ -404,6 +404,8 @@ describe("eval harness without --real (AC-M2)", () => {
     removed.push("second-look", "lenses3", "verify-scope");
     // Removed 2026-12-25 (experimental-switches.md section 10).
     removed.push("architecture", "handoff", "line-history", "twice-small", "verify-first");
+    // Removed 2026-12-30 (experimental-switches.md section 11).
+    removed.push("what-else");
     for (const bad of ["bogus", ...retired, ...removed, "spec-focus,", ""])
       expect(parseOptions(["--variants", bad])).toHaveProperty("error");
     expect(profileOf([]).variants).toEqual([]);
@@ -429,7 +431,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of blind-spots, build-record, judge-proof, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, test-pass, twice, what-else.",
+        "--variants must be a comma list of blind-spots, build-record, judge-proof, lists2, obligations, request-scope, show-unsure, spec-focus, stack, submodules, test-pass, twice.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -1241,8 +1243,6 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       // obligations changes only the verify prompts. spec-focus changes the finder.
       expect(refusal(["--variants", "obligations"])).toBeNull();
       expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
-      // what-else.md: what-else adds a finder turn, so it cannot replay.
-      expect(refusal(["--variants", "what-else"])).toContain("the recording ran finder prompt version");
       // An old recording with a removed verify-only variant replays. One with a removed finder variant is refused.
       const removed = (v: string) => ({ ...a, promptVersion: `${a.promptVersion}+${v}`, profile: { ...a.profile, variants: [v] } });
       for (const v of ["verify2", "refute-issue", "security2-verify"]) expect(refusal([], removed(v))).toBeNull();
@@ -1251,9 +1251,10 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       // Removed 2026-12-11 (experimental-switches.md ES3): verify-scope changed only the verify prompts, so its recording replays.
       expect(refusal([], removed("verify-scope"))).toBeNull();
       expect(refusal(["--variants", "obligations"], removed("verify-scope"))).toBeNull();
-      // Removed 2026-12-25 (experimental-switches.md section 10): verify-first changed only the first check. The others changed the finder.
+      // Removed 2026-12-25 (experimental-switches.md section 10): verify-first changed only the first check. The others
+      // and what-else, removed 2026-12-30 (section 11), changed the finder.
       expect(refusal([], removed("verify-first"))).toBeNull();
-      for (const v of ["architecture", "handoff", "line-history"])
+      for (const v of ["architecture", "handoff", "line-history", "what-else"])
         expect(refusal([], removed(v))).toContain(`the recording ran finder prompt version ${a.promptVersion}+${v}`);
       // thorough-review.md section 9: twice in the recording or in this run is refused, also when both have it.
       const twice = "a Thorough review (variant twice or twice-small) cannot replay";
@@ -1938,15 +1939,15 @@ describe("submodule probe cases with the fake CLI (WP-SM3)", () => {
 describe("summary fields in the result (measurement plan MS2)", () => {
   const ID = "probe-clean-axis-ticks";
   test(
-    "twice copies runs and unreadFiles; what-else copies its counts with costUsd",
+    "twice copies runs and unreadFiles; test-pass copies its counts",
     async () => {
       const both = (await fakeEval(ID, ["--variants", "twice"])).result.runs[0];
       expect(both?.status).toBe("completed");
       expect(both?.runs).toEqual({ count: 2, copies: 0 });
       expect(both?.unreadFiles).toBe(3);
-      expect(both?.whatElse).toBeUndefined();
-      const more = (await fakeEval(ID, ["--variants", "what-else"])).result.runs[0];
-      expect(more?.whatElse).toEqual({ found: 0, costUsd: expect.any(Number) });
+      expect(both?.testPass).toBeUndefined();
+      const more = (await fakeEval(ID, ["--variants", "test-pass"])).result.runs[0];
+      expect(more?.testPass).toEqual({ lines: expect.any(Number), min: 200 });
       expect(more?.runs).toBeUndefined();
     },
     SLOW,
