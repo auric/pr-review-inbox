@@ -719,13 +719,15 @@ export function Rows(props: {
   idOf?: (r: DiffRowDto) => string;
   marked?: ReadonlySet<number>;
   after?: (k: number) => ReactNode;
+  // Long lines wrap, for text such as a plan. Else the box scrolls to the side.
+  wrap?: boolean;
 }) {
   const { rows } = props;
   const last = rows.at(-1);
   // Wide enough for the largest line number of either side.
   const nw = `${String(Math.max(99, last?.old ?? 0, last?.new ?? 0)).length + 1}ch`;
   return (
-    <div translate="no" className="rl-dv" style={{ "--nw": nw } as CSSProperties}>
+    <div translate="no" className={props.wrap ? "rl-dv rl-wrap" : "rl-dv"} style={{ "--nw": nw } as CSSProperties}>
       <figure aria-label={props.label} className="rl-dvi m-0">
         {rows.map((r, k) => {
           const gap = hidden(rows[k - 1], r);

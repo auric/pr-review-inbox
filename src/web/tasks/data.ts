@@ -27,6 +27,7 @@ import type {
   ReviewItemDto,
   RunDetail,
   RunDto,
+  SpecDiffDto,
   TaskAllowInput,
   TaskAnswersInput,
   TaskCommandsInput,
@@ -73,6 +74,16 @@ export const useTaskDiff = (id: number, part: number, head: string | null, enabl
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: async () =>
       read<TaskDiffDto>(await api.api.tasks[":id"].parts[":part"].diff.$get({ param: { id: String(id), part: String(part) } })),
+  });
+
+// "Accept the change" takes the files of the disk, so each mount reads them again.
+export const useSpecDiff = (id: number, step: number) =>
+  useQuery({
+    queryKey: ["task", id, "spec-change", step],
+    staleTime: 0,
+    retry: false,
+    queryFn: async () =>
+      read<SpecDiffDto>(await api.api.tasks[":id"]["spec-change"][":step"].$get({ param: { id: String(id), step: String(step) } })),
   });
 
 // The files change without a notice, so each mount reads them again.

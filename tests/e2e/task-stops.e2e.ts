@@ -143,6 +143,9 @@ test("one card per stop: a question, a change that you reject, a change that you
   await card(page).getByRole("button", { name: "Reject", exact: true }).click();
   await expect(change).toContainText("Change 2", { timeout: 60_000 });
   await expect(primary(page)).toHaveText("Accept the change");
+  // AC-PRG316: the changed text stands above the button.
+  await expect(change.getByText("Claude changed 1 plan file, 1 line.")).toBeVisible();
+  await expect(change.getByRole("figure", { name: "Changes in specs/ABC-42/plan.md" })).toContainText("# Plan: changed 2");
   await primary(page).click();
 
   // 3. The command to allow. Its form has no button of its own.

@@ -2158,10 +2158,15 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       expect([states(), waits(), now().parts[0]?.hold?.text]).toEqual([
         ["pr_open", "ready"],
         ["uncommitted"],
-        `PROJ/app has commits in the folder ${wt.repo} that the task does not have. Click "Run the checks again" in More.`,
+        `PROJ/app has commits in the folder ${wt.repo} that the task does not have. Click "Run the checks again".`,
       ]);
+      // AC-PRG317: the main button is the click of the sentence, and the hold ends with its run, before the next sync.
+      const go = shownView(now(), null, { ...OPTS, tracker: "Jira" }).view;
+      expect(go.primary).toEqual({ kind: "rerun", label: "Run the checks again", part: s.part().id });
+      expect(go.more.map((a) => a.kind)).not.toContain("rerun");
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks", part: s.part().id }).status).toBe(202);
       await s.loop.idle(s.task);
+      expect([waits(), now().parts[0]?.hold]).toEqual([["late-pr"], undefined]);
       await cycle();
       expect([s.blocked(), waits(), now().parts[0]?.hold]).toEqual([null, ["late-pr"], undefined]);
     },
@@ -2185,8 +2190,12 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       await hand("commit", "-qam", "By hand");
       endPr(s.db, "lib", "merged");
       await cycle();
-      const text = `PROJ/lib has commits in the folder ${wt.repo} that the task does not have. Click "Run the checks again" in More.`;
-      expect([states(), waits(), now().parts[0]?.hold]).toEqual([["pr_open", "ready"], ["uncommitted"], { kind: "uncommitted", text }]);
+      const text = `PROJ/lib has commits in the folder ${wt.repo} that the task does not have. Click "Run the checks again".`;
+      expect([states(), waits(), now().parts[0]?.hold]).toEqual([
+        ["pr_open", "ready"],
+        ["uncommitted"],
+        { kind: "uncommitted", text, record: true },
+      ]);
       await checks();
       expect(rowOf(now(), "lib").head).not.toBe(head);
       await cycle();
@@ -2241,9 +2250,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
         await hand(...(keep ? ["merge", "-q", ref] : ["update-ref", "-d", ref]));
         if (keep) {
           await cycle();
-          expect(text()).toBe(
-            `PROJ/app has commits in the folder ${repo} that the task does not have. Click "Run the checks again" in More.`,
-          );
+          expect(text()).toBe(`PROJ/app has commits in the folder ${repo} that the task does not have. Click "Run the checks again".`);
         }
         // Another commit before the next check: the hold names it before any click.
         const two = await commit("two.ts");

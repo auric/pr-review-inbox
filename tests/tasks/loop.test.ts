@@ -6,7 +6,7 @@
 // No test starts the real CLI, reaches a forge, or touches the user's clone or data folder.
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
@@ -31,7 +31,7 @@ import { changedLines, createLoop, dropFiles, LOCK_GLOBS, REVIEW_FIX_TRIES, TEST
 import { pushTaskBranch } from "../../src/server/tasks/push";
 import { PAUSED, recoverTasks, taskDto } from "../../src/server/tasks/tasks";
 import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, setupMark, status } from "../../src/server/tasks/worktree";
-import type { ProfileInput, RunConflict, RunSummary, TaskAllowInput, TaskDto } from "../../src/shared/dto";
+import type { ProfileInput, RunConflict, RunSummary, SpecDiffDto, TaskAllowInput, TaskDto } from "../../src/shared/dto";
 import { DEFAULT_TEST_GLOBS, RUN_TIME_MAX_MS, TASK_NOTE_MAX_BYTES, type TaskBlocked } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
 import { callKey, readRecords } from "../support/fake-claude";
@@ -1527,6 +1527,73 @@ describe("the loop of one part (spec.md section 6.7)", () => {
           .map((x) => x.attempt),
       ).toEqual([1, 2]);
       expect(s.part().state).toBe("self_reviewed");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG316: the page reads the changed text of each plan file before the answer, and the read changes nothing",
+    async () => {
+      const at = (n: string) => `specs/${KEY}/${n}`;
+      const s = await setup({
+        seq: {
+          "implement:build": [
+            // The answer to this change commits the plan, so the next change has an old text.
+            { writes: [{ path: `repo/${at("plan.md")}`, text: "# Plan\nKeep.\n" }] },
+            {
+              writes: [
+                { path: `repo/${at("plan.md")}`, text: "# Plan: <b>changed</b>\nKeep.\n" },
+                { path: `repo/${at("notes.md")}`, text: "A note.\nTwo.\n" },
+              ],
+            },
+            { writes: [TEST_FILE, WORKS], ticks: TICK },
+          ],
+        },
+      });
+      const SESSION = "s".repeat(64);
+      const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
+      const get = async (step: number) => {
+        const res = await app.request(`http://127.0.0.1:7317/api/tasks/${s.task}/spec-change/${step}`, {
+          headers: { host: "127.0.0.1:7317", "x-rl-session": SESSION },
+        });
+        return { status: res.status, body: (await res.json()) as SpecDiffDto & { error?: string } };
+      };
+      await s.build();
+      const first = s.blocked()?.step as number;
+      expect((await get(first)).body.files).toMatchObject([{ path: at("plan.md"), oldPath: null, added: 2, removed: 0 }]);
+      expect((await s.loop.specChange(s.db, s.task, first, { version: s.t().version, accept: true })).status).toBe(200);
+      await s.loop.idle(s.task);
+      const b = s.blocked();
+      expect(b?.kind).toBe("spec_change");
+      const id = b?.step as number;
+      const w = await s.wt();
+      const before = await status(w);
+      const r = await get(id);
+      expect(r.status).toBe(200);
+      const by = (n: string) => r.body.files.find((f) => (f.path ?? f.oldPath) === at(n));
+      expect(r.body.files.map((f) => f.path).sort()).toEqual([at("notes.md"), at("plan.md")]);
+      // The old text is the last commit, and the new text is the file on the disk.
+      expect(by("plan.md")?.rows.map((x) => [x.kind, x.text])).toEqual([
+        ["del", "# Plan"],
+        ["add", "# Plan: <b>changed</b>"],
+        ["ctx", "Keep."],
+      ]);
+      expect(by("notes.md")).toMatchObject({ oldPath: null, added: 2, removed: 0, more: 0 });
+      expect(await status(w)).toEqual(before);
+
+      // A folder that the app cannot read gives a sentence.
+      renameSync(w.repo, `${w.repo}-away`);
+      const gone = await get(id);
+      renameSync(`${w.repo}-away`, w.repo);
+      expect([gone.status, typeof gone.body.error]).toEqual([409, "string"]);
+      // A file that the step deleted has no new path.
+      rmSync(join(w.repo, ...at("plan.md").split("/")));
+      expect((await get(id)).body.files.find((f) => f.oldPath === at("plan.md"))).toMatchObject({ path: null, added: 0 });
+      // Another step, and after the answer: no change waits.
+      expect((await get(id + 1)).status).toBe(404);
+      expect((await s.loop.specChange(s.db, s.task, id, { version: s.t().version, accept: false })).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect((await get(id)).status).toBe(404);
     },
     SLOW,
   );

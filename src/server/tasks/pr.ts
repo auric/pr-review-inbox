@@ -2379,8 +2379,12 @@ export async function movedSubs(
 }
 
 async function diffFiles(cache: string, env: Record<string, string>, base: string, head: string): Promise<TaskDiffDto["files"]> {
-  const text = await git([`--git-dir=${cache}`, "diff", ...diffArgs, base, head], { env, timeoutMs: DIFF_MS });
-  return parseDiff(text).map((f) => {
+  return patchFiles(await git([`--git-dir=${cache}`, "diff", ...diffArgs, base, head], { env, timeoutMs: DIFF_MS }));
+}
+
+// The files of a patch with the row and line caps of the page.
+export const patchFiles = (text: string): TaskDiffDto["files"] =>
+  parseDiff(text).map((f) => {
     let added = 0;
     let removed = 0;
     for (const r of f.rows) {
@@ -2390,4 +2394,3 @@ async function diffFiles(cache: string, env: Record<string, string>, base: strin
     const rows = f.rows.slice(0, MAX_ROWS).map((r) => (r.text.length > MAX_LINE ? { ...r, text: r.text.slice(0, MAX_LINE) } : r));
     return { path: f.path, oldPath: f.oldPath, binary: f.binary, added, removed, rows, more: f.rows.length - rows.length };
   });
-}

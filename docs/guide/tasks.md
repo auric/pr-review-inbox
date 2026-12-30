@@ -254,7 +254,7 @@ You can check out a submodule in `repo` yourself and commit in it. When the app 
 
 ### Plan changes
 
-When Claude changes the plan, the task stops and shows what changed.
+When Claude changes the plan, the task stops. The box shows Claude's reason and the changed lines of each plan file. A long change has its own scroll.
 
 - "Accept the change" commits it.
 - "Reject" runs the step again and tells Claude that you rejected the change.

@@ -318,6 +318,8 @@ const ABANDON: Action = { kind: "abandon", label: "Abandon the task" };
 const GO_PR: Action = { kind: "go-pr", label: "Go to the PR" };
 const REOPEN: Action = { kind: "reopen", label: "Reopen the task" };
 const CHECK_AGAIN: Action = { kind: "check-again", label: "Check again" };
+// The main button of a hold with PartHold.record. withRecord compares this object, because "Check again" has other uses.
+const RECORD: Action = { ...CHECK_AGAIN };
 const RECOMMENDED: Action = { kind: "recommended", label: "Use the recommended answers" };
 // task-stops.md section 2: these buttons send the form or the choice that stands in the card, so the form shows only beside them.
 const CARD_FORMS: ReadonlySet<ActionKind> = new Set(["send-answers", "accept-change", "allow", "commands", "add-repo", "refuse-repo"]);
@@ -364,6 +366,11 @@ export function withSetup(
   const more = [...v.more];
   more.splice(at < 0 ? more.length : at, 0, ...add);
   return { ...v, more, detail };
+}
+// The click that ends the hold comes out of More. Without that click on offer, "Check again" stays.
+function withRecord(v: TaskView): TaskView {
+  const go = v.primary === RECORD && (v.more.find((a) => a.kind === "rerun") ?? v.more.find((a) => a.kind === "setup"));
+  return go ? { ...v, primary: go, more: v.more.filter((a) => a !== go) } : v;
 }
 // The detail line of a check stop whose command setup can make.
 export const setupLine = (path: string) => `The check did not find ${path}. If setup makes this file, click “Run setup again”.`;
@@ -1997,7 +2004,7 @@ export function taskView(
   if (hold)
     return wait(
       `${o.name ? `${o.name}: ` : ""}${hold.text}`,
-      wants === "uncommitted" ? CHECK_AGAIN : null,
+      wants === "uncommitted" ? checkOf(hold).primary : null,
       [goPr, CLOSE],
       "pr",
       wants === "uncommitted",
@@ -2096,7 +2103,7 @@ export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
   const base = withAside(t, part, withBelow(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)));
-  const view = withoutWork(t, part, withEnds(t, withTheirs(t, part, withPosts(part, withSetup(t, part, base), o.picks))));
+  const view = withoutWork(t, part, withEnds(t, withTheirs(t, part, withPosts(part, withRecord(withSetup(t, part, base)), o.picks))));
   // A row with a finding stays below each other wait of the PR.
   if (part && !view.red && view.screen === "pr" && !view.running) {
     const others = redBuilds(t, part).list.flatMap((b) => (b.ci ? redRow(b, part.id, o.runner) : []));
@@ -2538,7 +2545,7 @@ const endHold = (t: Pick<TaskDto, "state">, p: TaskPartDto) =>
 // The app reads the folder again by itself, but only from time to time. So the user gets a button after the work in the folder.
 const checkOf = (hold: PartHold) => {
   const needsYou = hold.kind === "uncommitted";
-  return { primary: needsYou ? CHECK_AGAIN : null, needsYou };
+  return { primary: !needsYou ? null : hold.record ? RECORD : CHECK_AGAIN, needsYou };
 };
 
 // The merged and declined PRs of the other repositories.

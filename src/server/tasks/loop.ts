@@ -26,6 +26,7 @@ import type {
   TaskCommandListInput,
   TaskCommandsInput,
   TaskCommentsInput,
+  TaskDiffFileDto,
   TaskPlanChangeInput,
   TaskRepoAskInput,
   TaskResumeInput,
@@ -197,7 +198,7 @@ import {
   verdictOf,
 } from "./plan-changes";
 import { onServer, serverHeads } from "./pointer";
-import { moveSpecPr } from "./pr";
+import { moveSpecPr, patchFiles } from "./pr";
 import { startPrTexts } from "./pr-text";
 import { ENDED_PR, goneReason, type PreflightDeps, pickRefusal, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
@@ -5280,11 +5281,13 @@ export function createLoop(opts: LoopOptions) {
         );
       const kept = foreign.filter((x) => !late.includes(x));
       const where = kept.map((x) => (x.wt as Worktree).repo).join(" and ");
+      // Only the commits by hand hold the part, and a command of the task is there to run. So one click records them and ends the hold.
+      const record = !out.length && built && !click.startsWith("add");
       if (kept.length)
         out.push(
-          `${has(kept.map((x) => repoLabel(x.row)))} commits in the folder${kept.length === 1 ? "" : "s"} ${where} that the task does not have. ${built ? `${upper(go)}.` : "Take them out of the branch, or finish the task."}`,
+          `${has(kept.map((x) => repoLabel(x.row)))} commits in the folder${kept.length === 1 ? "" : "s"} ${where} that the task does not have. ${built ? `${upper(record ? go.replace(" in More", "") : go)}.` : "Take them out of the branch, or finish the task."}`,
         );
-      return out.length ? { kind: "uncommitted", text: out.join(" ") } : null;
+      return out.length ? { kind: "uncommitted", text: out.join(" "), ...(record && { record }) } : null;
     } catch (e) {
       const why = noUrl((e as Error).message);
       if (e instanceof OffBranch && e.loose) {
@@ -5315,6 +5318,25 @@ export function createLoop(opts: LoopOptions) {
     // The first build of a part writes files before its first commit. A part that did not start has no head and no folder.
     if (!part.head && !existsSync(join(partDir(dataDir, db, id, part.ord), "repo"))) return [];
     return uncommittedIn(await context(db, t, part, "build", true));
+  }
+  // The change to the plan that waits for the answer to this step: the plan files on the disk against the last commit. "Accept the change"
+  // commits these files. It leaves the worktree as it is. null: no change waits.
+  async function specDiff(db: Database, id: number, stepId: number): Promise<TaskDiffFileDto[] | null> {
+    const t = taskRow(db, id);
+    const b = t && blockedOf(t);
+    if (!t || b?.kind !== "spec_change" || b.step !== stepId) return null;
+    const row = db.query(Q.step).get({ id: stepId, task: id }) as { part: number; detail_json: string } | null;
+    const part = parts(db, id).find((p) => p.id === row?.part);
+    if (!row || !part) return null;
+    const paths = (JSON.parse(row.detail_json) as { specChange?: { paths: string[] } | null }).specChange?.paths ?? [];
+    const c = await context(db, t, part, "build", true);
+    const tmp = mkdtempSync(join(tmpdir(), "rl-plan-"));
+    try {
+      const file = await savePatch(c.wt, join(tmp, "plan.patch"), paths, true);
+      return file ? patchFiles(readFileSync(file, "utf8")) : [];
+    } finally {
+      removePathSync(tmp);
+    }
   }
   async function uncommittedIn(c: Ctx): Promise<string[]> {
     const edits: readonly RepoTree[] = editTrees(c.trees);
@@ -8083,6 +8105,7 @@ export function createLoop(opts: LoopOptions) {
     },
 
     uncommitted,
+    specDiff,
 
     // spec.md section 6.7, Line endings, Repair: pr.ts runs it before each push and PR create of a part.
     async matchBase(db: Database, id: number, partId: number) {

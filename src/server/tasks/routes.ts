@@ -21,6 +21,7 @@ import {
   type RepoTaskSettingsDto,
   type RunConflict,
   repoTaskSettingsInput,
+  type SpecDiffDto,
   specChangeInput,
   type TaskConflict,
   type TaskCopiesDto,
@@ -611,6 +612,19 @@ export function createTaskRoutes(opts: {
           return answer(c, await loop.specChange(db, id, step, c.req.valid("json")));
         },
       )
+      .get("/tasks/:id/spec-change/:step", stepParam, async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, step } = c.req.valid("param");
+        try {
+          const files = await loop.specDiff(db, id, step);
+          return files
+            ? c.json<SpecDiffDto>({ files }, 200)
+            : c.json<ApiError>({ error: "No change to the plan waits for this step." }, 404);
+        } catch (e) {
+          return c.json<ApiError>({ error: noUrl((e as Error).message) }, 409);
+        }
+      })
       .post("/tasks/:id/size", idParam, body(taskSizeInput, "Pick small, medium, or large."), (c) => {
         const db = openDb();
         return db ? answer(c, tasks.size(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);

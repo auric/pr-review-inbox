@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { MetaDto, TaskDto, TaskQuestionDto } from "../../src/shared/dto";
+import type { MetaDto, TaskDiffFileDto, TaskDto, TaskQuestionDto } from "../../src/shared/dto";
 import { stepDetail } from "../../src/shared/task";
 import type { TaskAt } from "../../src/web/tasks/model";
 import { part, step, task } from "../support/task-samples";
@@ -15,6 +15,7 @@ const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { TaskView } = await import("../../src/web/tasks/TaskView");
+const { SpecChangeBody } = await import("../../src/web/tasks/SpecChange");
 if (stub) delete g.document;
 
 console.log(`task-stop-card.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/TaskView", import.meta.dir)}`);
@@ -172,5 +173,78 @@ describe("AC-PRG304: a form shows only beside its main button", () => {
     const other = visible(page(two, { part: 8, pr: 1, by: null }));
     expect(other).not.toContain(form);
     expect(other).toMatch(/data-primary[^>]*>Go to ABC-11/);
+  });
+});
+
+describe("AC-PRG316: the card shows the changed text of the plan before the answer", () => {
+  const P = "specs/ABC-1/plan.md";
+  const file = (o: Partial<TaskDiffFileDto>, lines = 1): TaskDiffFileDto => ({
+    path: P,
+    oldPath: P,
+    binary: false,
+    added: lines,
+    removed: 0,
+    rows: Array.from({ length: lines }, (_, k) => ({ kind: "add" as const, old: 1, new: k + 1, text: `Line ${k + 1} <img src=x>` })),
+    more: 0,
+    ...o,
+  });
+  const body = (o: Partial<Parameters<typeof SpecChangeBody>[0]>) =>
+    renderToStaticMarkup(<SpecChangeBody runner="Claude" paths={[P]} error={null} {...o} />);
+  const plain = (html: string) => html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
+
+  test("a short change shows directly, as plain text", () => {
+    const html = body({ files: [file({})] });
+    expect(plain(html)).toStartWith("|Claude changed 1 plan file, 1 line.|");
+    expect(plain(html)).toContain("Line 1 &lt;img src=x&gt;");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("overflow-y-auto");
+  });
+
+  test("a long change stands in one box with its own scroll, which the keyboard reaches", () => {
+    const html = body({
+      paths: [P, "specs/ABC-1/notes.md"],
+      files: [file({}, 20), file({ path: "specs/ABC-1/notes.md", oldPath: null, more: 3 }, 20)],
+    });
+    expect(plain(html)).toContain("Claude changed 2 plan files, 40 lines. Scroll in the box to read all of it.");
+    expect(html.split("overflow-y-auto").length).toBe(2);
+    expect(html).toContain('tabindex="0"');
+    expect(plain(html)).toContain("|specs/ABC-1/notes.md|New file, +20 −0|");
+    expect(plain(html)).toContain("|3 more lines are not shown.|");
+    // One paragraph that fills the screen.
+    const tall = file({ rows: [{ kind: "add", old: 1, new: 1, text: "word ".repeat(500) }] });
+    expect(body({ files: [tall] })).toContain("overflow-y-auto");
+  });
+
+  test("a deleted, a moved, a binary, and a missing file each have one sentence", () => {
+    const text = plain(
+      body({
+        paths: ["a.md", "b.md", "c.png", "d.md"],
+        files: [
+          file({ path: null, oldPath: "a.md", added: 0, removed: 1 }),
+          file({ path: "e.md", oldPath: "b.md" }),
+          file({ path: "c.png", oldPath: "c.png", binary: true, rows: [] }),
+        ],
+      }),
+    );
+    expect(text).toContain("|a.md|Deleted, +0 −1|");
+    expect(text).toContain("|b.md|This file is now e.md.|");
+    expect(text).toContain("|c.png|Binary file. The diff has no lines to show.|");
+    expect(text).toContain("|d.md|The app cannot show the change to this file.|");
+  });
+
+  test("the read runs, or it fails: the paths stay, and the card keeps both buttons", () => {
+    expect(body({})).toContain('aria-label="Loading the change"');
+    const text = plain(body({ error: "The folder is gone." }));
+    expect(text).toContain("The app cannot show the changed text. The folder is gone. You can still answer.");
+    expect(text).toContain(P);
+    const html = page({
+      state: "implementing",
+      parts: [part({ state: "implementing" })],
+      steps: [step({ id: 9, part: 1, kind: "spec_change", detail: stepDetail.parse({ specChange: { paths: [P] } }) })],
+      blocked: { kind: "spec_change", step: 9, text: "Needs you: Claude proposes a change to the spec." },
+    });
+    expect(card(html)).toContain(P);
+    expect(card(html)).toContain("Accept the change");
+    expect(card(html)).toContain("Reject");
   });
 });

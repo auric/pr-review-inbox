@@ -150,6 +150,7 @@ import { RedList, RedProof } from "./RedBuilds";
 import { RepoAskForm, type RepoPick } from "./RepoAsk";
 import { useRowFocus } from "./RowTalk";
 import { SortLine, TalkLine } from "./SortLine";
+import { SpecChange } from "./SpecChange";
 import { SpecDocs } from "./SpecDocs";
 import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
@@ -1825,17 +1826,12 @@ export function Content(props: {
   if (props.card && props.shown && screen === "change" && step)
     return (
       <section aria-label="Change to the plan" className="grid gap-3">
-        <p className="m-0 text-sm">
-          {runner} changed {step.detail.specChange?.paths.length === 1 ? "this plan file" : "these plan files"}:{" "}
-          <span translate="no" className="font-mono text-xs">
-            {step.detail.specChange?.paths.join(", ")}
-          </span>
-        </p>
         {step.detail.notes.map((n) => (
           <p key={n} className="m-0 text-sm text-ink-2">
             {n}
           </p>
         ))}
+        <SpecChange task={t.id} step={step.id} paths={step.detail.specChange?.paths ?? []} runner={runner} />
       </section>
     );
 

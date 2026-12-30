@@ -521,6 +521,14 @@ details[open] > summary .rl-chev {
   /* --rl-sw: the height of the switch above the file rows (FileDiff.tsx useBarTop). */
   scroll-margin: calc(48px + var(--rl-sw, 0px)) 0 48px;
 }
+.rl-wrap .rl-dvi {
+  width: auto;
+}
+.rl-wrap .rl-dr {
+  grid-template-columns: var(--nw) var(--nw) 2ch minmax(0, 1fr);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .rl-dr[data-k="add"] {
   background: var(--add);
 }

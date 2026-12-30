@@ -2590,7 +2590,8 @@ export type TaskPartDto = {
   // unread: the app could not read a repository, and it tries again.
   hold?: PartHold;
 };
-export type PartHold = { kind: "uncommitted" | "theirs" | "unread"; text: string };
+// record: "Run the checks again" ends this hold, or "Run setup again" for a task without a check command.
+export type PartHold = { kind: "uncommitted" | "theirs" | "unread"; text: string; record?: true };
 
 // GET /api/tasks/:id/parts/:part/uncommitted: the repositories ("PROJ/lib") with changes that no commit holds. A push does not send them.
 export type UncommittedDto = { repos: string[] };
@@ -2694,6 +2695,9 @@ export type TaskDiffDto = {
     error?: string;
   }[];
 };
+
+// GET /api/tasks/:id/spec-change/:step: the change to the plan files that waits for the answer. A path of the step can be absent.
+export type SpecDiffDto = { files: TaskDiffFileDto[] };
 
 export type TaskStepDto = {
   id: number;

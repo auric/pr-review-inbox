@@ -15,6 +15,7 @@ import type {
   BuildDto,
   PartCiDto,
   PartCommentsDto,
+  PartHold,
   PartWait,
   SubtaskDto,
   TaskDto,
@@ -4545,6 +4546,29 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     expect(v.more.map((a) => a.kind)).toContain("rerun");
     const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13);
     expect([row?.text, row?.actor, row?.action]).toEqual([UNCOMMITTED.text, "You", null]);
+  });
+
+  test("AC-PRG317: only a commit by hand holds the part: the main button is the click that ends the hold, and it leaves More", () => {
+    const text = 'PROJ/lib has commits in the folder C:/work/lib that the task does not have. Click "Run the checks again".';
+    const hold = { kind: "uncommitted" as const, text, record: true as const };
+    const kinds = (v: TaskView) => [v.primary?.kind, v.needsYou, v.more.map((a) => a.kind)];
+    const at8 = (h: PartHold, o: Partial<TaskDto>) =>
+      shownView(open([merged8], {}, { parts: [at("pr_open", { hold: h })], ...o }), null, SUB_OPTS).view;
+    const v = at8(hold, { canChecks: true, canSetup: true });
+    expect([v.status, v.primary?.label]).toEqual([text, "Run the checks again"]);
+    expect(kinds(v)).toEqual(["rerun", true, ["go-pr", "setup", "task-commands", "close"]]);
+    // Without a check command, the setup records the commit.
+    expect(kinds(at8(hold, { canSetup: true }))).toEqual(["setup", true, ["go-pr", "task-commands", "close"]]);
+    // No click is on offer, and an answer without the new value.
+    expect(kinds(at8(hold, {}))).toEqual(["check-again", true, ["go-pr", "task-commands", "close"]]);
+    expect(kinds(at8({ kind: "uncommitted", text }, { canChecks: true }))).toEqual([
+      "check-again",
+      true,
+      ["go-pr", "rerun", "task-commands", "close"],
+    ]);
+    const t = { ...subs("pr_open", [merged8], { hold }), canChecks: true };
+    const s = shownView(t, 13, SUB_OPTS).view;
+    expect([s.status, s.primary]).toEqual([`ABC-13 (2 of 2): ${text}`, { kind: "rerun", label: "Run the checks again", part: 13 }]);
   });
 
   test("AC-PRG235: an answer that the app did not get asks for nothing, also after a request for changes, a decline, and a merge", () => {
