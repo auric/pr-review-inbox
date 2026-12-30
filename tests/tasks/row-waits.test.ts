@@ -183,6 +183,8 @@ function setup(state: TaskState, plan: "one" | "parts", list: PartSpec[]) {
     // The rule of the table for every state: the row and the view name the same actor, and the header reads the same row.
     expect([s.text, v.needsYou]).toEqual([s.text, s.needsYou]);
     expect(rowStatus(d)).toEqual(s);
+    // AC-PRG307: each wait of the user has one main button. A merged task with open checklist steps shows the checklist instead.
+    if (v.needsYou && v.screen !== "end") expect([v.status, v.primary?.kind ?? null]).not.toEqual([v.status, null]);
     return [s.text, s.needsYou, v.primary?.kind ?? null];
   };
   // The submodule PROJ/lib with an open PR in the first part. unpushed: its commits are not on the server.
@@ -211,7 +213,7 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
   const cases: [string, PartSpec, [string, boolean, string | null]][] = [
     ["nothing waits", open({}), ["Waiting for review", false, "go-pr"]],
     ["the build passed", open({ build: "passed" }), ["Waiting for review", false, "go-pr"]],
-    ["b: declined", { state: "declined", pr: { declined: true } }, ["Needs you: the PR was declined", true, "close"]],
+    ["b: declined", { state: "declined", pr: { declined: true } }, ["Needs you: the PR was declined", true, "go-pr"]],
     ["i: conflicts", open({ conflicted: true }), ["Needs you: conflicts with the base branch", true, "update"]],
     ["i, k: conflicts after a local update", open({ conflicted: true, unpushed: true }), ["Needs you: push the new commits", true, "push"]],
     ["k: commits not pushed", open({ unpushed: true, comments: 2 }), ["Needs you: push the new commits", true, "push"]],
@@ -425,7 +427,7 @@ describe("a task with several PRs (spec.md section 6.12, Several parts)", () => 
     const h = setup("ready", "parts", [open({ comments: 2, build: "failed" }, { adopted: true })]);
     expect(h.look()).toEqual(["Waiting for review", false, "go-pr"]);
     const d = setup("ready", "parts", [{ state: "declined", adopted: true, pr: { declined: true } }, open({})]);
-    expect(d.look()).toEqual(["Needs you: the PR was declined", true, null]);
+    expect(d.look()).toEqual(["Needs you: the PR was declined", true, "go-pr"]);
   });
 
   test("the spec part: its comments and its decline wait; its build does not", () => {
@@ -501,17 +503,17 @@ describe("commits of other people on the task branch", () => {
   });
 
   // AC-PRG178: the app cannot get these commits, so the row does not ask for that click.
-  test("a rewritten branch: the row names the missing commits, and the view offers no button", () => {
+  test("a rewritten branch: the row names the missing commits, and the view offers Check again", () => {
     const LOST = "Needs you: commits of the branch are missing";
     for (const p of [open({ unpushed: true }), open({ conflicted: true })]) {
       const h = setup("ready", "one", [p]);
       const move = { part: h.ids[0] as number, taskRepo: h.main, newCommits: 0, theirs: null, rewrote: "Somebody rewrote the branch." };
       setBaseMoves(h.db, h.id, [move], 1);
-      expect(h.look()).toEqual([LOST, true, null]);
+      expect(h.look()).toEqual([LOST, true, "check-again"]);
     }
   });
 
-  test("one branch is only new and the other one is rewritten: no button for both, and the row says so", () => {
+  test("one branch is only new and the other one is rewritten: Check again for both, and the row says so", () => {
     const LOST = "Needs you: commits of the branch are missing";
     for (const plan of ["one", "parts"] as const)
       for (const lost of ["main", "submodule"]) {
@@ -525,7 +527,7 @@ describe("commits of other people on the task branch", () => {
           ...(r.role === lost ? { theirs: null, rewrote: "Somebody rewrote the branch." } : { theirs: news }),
         }));
         setBaseMoves(h.db, h.id, moves, 1);
-        expect(h.look()).toEqual([LOST, true, null]);
+        expect(h.look()).toEqual([LOST, true, "check-again"]);
       }
   });
 
@@ -730,7 +732,7 @@ describe("a late repository without a PR", () => {
     expect(next.look()).toEqual(ONE);
     const d = setup("ready", "one", [{ state: "declined", pr: { declined: true } }]);
     late(d, "lib");
-    expect(d.look()).toEqual(["Needs you: the PR was declined", true, "close"]);
+    expect(d.look()).toEqual(["Needs you: the PR was declined", true, "go-pr"]);
   });
 
   test("a closed task waits for nothing, and Reopen brings the wait back", () => {

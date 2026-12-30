@@ -2376,12 +2376,12 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
         "get-commits",
         `${BRANCH} has 1 commit on the server that this task does not have.`,
       ]);
-      // Somebody rewrote the branch: no click takes it, so the sentence says what to do.
+      // Somebody rewrote the branch: no click takes it, so the sentence says what to do, and the button checks again.
       await push("HEAD~1");
       await remoteCommit(s.appRepo, BRANCH, { "src/theirs.ts": "export const theirs = 2;\n" }, "Rewritten");
       await cycle();
       const odd = shownView(now(), null, { ...OPTS, tracker: "Jira" }).view;
-      expect([states(), waits(), odd.primary]).toEqual([["pr_open", "ready"], ["theirs"], null]);
+      expect([states(), waits(), odd.primary?.kind]).toEqual([["pr_open", "ready"], ["theirs"], "check-again"]);
       expect(odd.status).toStartWith(`Somebody rewrote ${BRANCH} of PROJ/app. It lost 1 commit that this task has.`);
       await push("HEAD");
       await remoteCommit(s.appRepo, BRANCH, { "src/theirs.ts": "export const theirs = 1;\n" }, "By a colleague");

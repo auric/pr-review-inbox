@@ -12,6 +12,9 @@
 - Build a Jira task: when a part also changes another repository, the next part now waits by itself until that change merged, and then starts. The page names the change that it waits for. Before, you had to click "Wait for the merge".
 - Build a Jira task: a submodule or an added repository can change again after its pull request merged. The app opens a second pull request for the new commits, and the page names the merged one. The same click also pushes the main repository when its commits can go out.
 - Build a Jira task: the list of parts now names a pull request to open, a failed opening, and a submodule pointer to move, each with its button. Before, it said "In review".
+- Build a Jira task: when a task stops and needs you, one box under the title now shows what happened, what the app needs, and one main button. A question, a command to allow, a request for a repository, or a change to the plan stands in that box, and no longer far below the button.
+- Build a Jira task: "Accept the change" and "Reject" for a change to the plan now stand beside each other, so you need one click. "Review the change" is gone.
+- Build a Jira task: more stops have a main button. "Go to <part>" shows the part that needs you first, "Go to the PR" opens a declined pull request, and "Check again" reads the folder and the branch again after you put them in order.
 - Build a Jira task: "Push and open the PR" in the list of parts now also opens the dialog when another part is on the page.
 - Build a Jira task: Claude no longer reviews a repository of the task that has no change. Each changed repository still gets its own review.
 - Build a Jira task: the points of Claude's own review that nobody fixed now stay on the page while the pull request is open, in a closed fold. Before, they went away when the pull request opened.

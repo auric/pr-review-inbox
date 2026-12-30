@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The form of a task that waits on blocked kind repo (docs/plans/review-v2/add-repo.md section 5.4): the runner's reason as plain text,
-// the repository, and its base branch. The header button "Add the repository" submits this form. "Go on without it" stands beside it.
+// the repository, and its base branch. The main button "Add the repository" of the card submits this form. "Go on without it" stands beside it.
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -66,7 +66,7 @@ export function RepoAskForm(props: {
     <form
       id={REPO_ASK_FORM}
       aria-labelledby="task-repo-ask-title"
-      className="grid gap-3 rounded-md border bg-card px-4 py-3"
+      className="grid gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (props.busy) return;
@@ -79,7 +79,8 @@ export function RepoAskForm(props: {
       }}
     >
       <div className="grid gap-0.5">
-        <p id="task-repo-ask-title" className="m-0 text-sm font-semibold">
+        {/* The status of the card says the same. */}
+        <p id="task-repo-ask-title" className="sr-only">
           {runner} needs another repository
         </p>
         <p className="m-0 max-w-[72ch] text-sm text-ink-2 [overflow-wrap:anywhere]">

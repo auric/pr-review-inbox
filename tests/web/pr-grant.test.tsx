@@ -321,6 +321,8 @@ const page = (t: TaskDto, screen: "plan" | "pr" = "plan") =>
     <QueryClientProvider client={new QueryClient()}>
       <Content
         t={t}
+        card={false}
+        shown={false}
         runner={R}
         screen={screen}
         running={false}

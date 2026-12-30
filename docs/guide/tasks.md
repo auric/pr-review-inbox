@@ -65,6 +65,7 @@ With "Ask before Claude reads a Jira attachment" off in Settings, Jira, every bo
 ## Read the Task view
 
 - The status and the main button come first. The button names your next step.
+- When a task stops and needs you, one box under the title holds everything: what happened, what the app needs from you, and one main button. A question, a command to allow, or a change to the plan is in the same box.
 - The step strip and the closed line "Task setup" are below the button.
 - "Task setup" holds the profile, the workflow, the allowed commands, "Repository settings", and your note for Claude.
 - The closed line "Folders on this computer" shows where the repositories of the task are on your disk. See [The folders of a task](#the-folders-of-a-task).
@@ -77,7 +78,8 @@ Claude reads the task and the code, then asks a few questions.
 
 - Each question says why it matters and offers options. The recommended option starts selected.
 - "Send answers" sends your choices.
-- After you change a choice, the form also shows "Use the recommended answers". It sends the recommended options instead.
+- "Use the recommended answers" in More sends the recommended options instead of your choices.
+- Your choices and notes stay when you look at another part, open another page, or reload.
 - "Copy as Markdown" and "Save .md" above the questions give you the open questions as Markdown. Paste them into your own Claude Code session for a deeper answer, then answer in the app.
 
 ![The Task view with the step strip, the status sentence, and the questions with the recommended options](../screenshots/task-questions.webp)
@@ -251,7 +253,7 @@ You can check out a submodule in `repo` yourself and commit in it. When the app 
 
 ### Plan changes
 
-When Claude changes the plan, "Review the change" shows it.
+When Claude changes the plan, the task stops and shows what changed.
 
 - "Accept the change" commits it.
 - "Reject" runs the step again and tells Claude that you rejected the change.
@@ -434,7 +436,7 @@ The task list, the count in the sidebar, and the notification say what waits for
 
 | Row | Meaning |
 |---|---|
-| "Needs you: the PR was declined" | A colleague declined the pull request. |
+| "Needs you: the PR was declined" | A colleague declined the pull request. "Go to the PR" opens it. Open it again on Bitbucket to go on, or close the task. In a task with several parts, you can also drop the part. |
 | "Needs you: move a part to its new base" | The part below merged. |
 | "Needs you: a PR did not open" | One pull request of several repositories failed. |
 | "Needs you: point at the merged submodule" | A submodule pull request merged. |
@@ -486,7 +488,7 @@ Claude reads the log as data in the session of the part and finds the cause. In 
 
 ### Tell Claude
 
-Each wait after the build started has the box "Tell Claude" under the main button.
+Each wait after the build started has the box "Tell Claude" below the steps.
 
 1. Write what Claude should change.
 2. Click "Send to Claude", or press `Ctrl+Enter`.
@@ -592,7 +594,7 @@ When somebody deleted the branch before the pull request opened, click "Push and
 
 The app opens no pull request without a change. When the target branch has the change already, for example after a squash merge, the message says so. When the change is complete, click "Close the task" in More. For a part of a task with several pull requests, click "Skip this part" in More.
 
-When a pull request was declined, you can drop its part with "Drop this part". When other parts are built on top of it, skip them first with "Skip this part" in More. Start with the top part.
+When a pull request was declined, you can drop its part with "Drop this part" beside "Go to the PR". When other parts are built on top of it, skip them first with "Skip this part" in More. Start with the top part.
 
 When somebody deleted the branch of an open pull request, the push stops and names the commit. Bring the branch back at that commit, then push again.
 

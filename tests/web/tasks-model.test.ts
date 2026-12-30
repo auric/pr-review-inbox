@@ -161,7 +161,7 @@ import {
   withoutSpecConfirm,
   withSetup,
 } from "../../src/web/tasks/model";
-import { answersOf, changedPicks, QuestionsForm } from "../../src/web/tasks/Questions";
+import { answersOf, QuestionsForm } from "../../src/web/tasks/Questions";
 import { TellClaude } from "../../src/web/tasks/TellClaude";
 import { draft, MIN, NOW, PLAN, part, prComments, prRow, step, task, thread } from "../support/task-samples";
 
@@ -304,6 +304,8 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
         { client: new QueryClient() },
         createElement(Content, {
           t,
+          card: false,
+          shown: false,
           runner: R,
           screen: view(t).screen,
           running: false,
@@ -615,11 +617,11 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     for (const p of ended) {
       const at = (kind: "question" | "allow" | "spec_change", o: Partial<TaskDto> = {}) =>
         view(building({ state: "ready", parts: [p], blocked: { kind, step: 4, text: "Needs you." }, ...o }));
-      expect(at("question", { questions: [question({ id: 9, source: "loop", step: 4 })] }).primary?.kind).toBe("answer");
+      expect(at("question", { questions: [question({ id: 9, source: "loop", step: 4 })] }).primary?.kind).toBe("send-answers");
       expect(at("allow", { allowAsk }).primary?.kind).toBe("allow");
-      expect(at("spec_change").primary?.kind).toBe("review-change");
+      expect(at("spec_change").primary?.kind).toBe("accept-change");
       // The app question with no open question row has no form, so the end of the PR comes first.
-      expect(at("question").primary?.kind).toBe("close");
+      expect(at("question").primary?.kind).toBe(p.state === "merged" ? "close" : "go-pr");
     }
   });
 
@@ -646,7 +648,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect([v.primary?.kind, v.more[0]?.kind]).toEqual(["resume", "without"]);
   });
 
-  test("blocked question with a question row: Answer the question on the questions screen", () => {
+  test("AC-PRG305, blocked question with a question row: one Send answers, and Use the recommended answers in More", () => {
     const v = view(
       building({
         blocked: { kind: "question", step: 5, text: "Needs you: Claude asks: how to handle empty input?" },
@@ -655,8 +657,8 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     );
     expect(shape(v)).toEqual({
       status: "Needs you: Claude asks: how to handle empty input?",
-      primary: "Answer the question",
-      more: ["Stop"],
+      primary: "Send answers",
+      more: ["Use the recommended answers", "Stop"],
       screen: "questions",
     });
   });
@@ -681,12 +683,12 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(large)).toMatchObject({ primary: "Continue", more: ["Stop"] });
   });
 
-  test("blocked spec_change: Review the change, Reject in More", () => {
+  test("AC-PRG306, blocked spec_change: Accept the change, and Reject beside it", () => {
     const v = view(building({ blocked: { kind: "spec_change", step: 6, text: "Needs you: Claude proposes a change to the spec." } }));
     expect(shape(v)).toEqual({
       status: "Needs you: Claude proposes a change to the spec.",
-      primary: "Review the change",
-      more: ["Reject", "Stop"],
+      primary: "Accept the change",
+      more: ["Stop"],
       screen: "change",
     });
   });
@@ -1051,7 +1053,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     expect(of("question", 45)).toMatchObject({ primary: "Continue", more: ["See why", "Stop", "Leave it"] });
     expect(of("preflight", null)).toMatchObject({ primary: "Try again", more: ["Stop", "Leave it"] });
     const asked = { questions: [question({ source: "loop", step: 45 })] };
-    expect(of("question", 45, asked)).toMatchObject({ primary: "Answer the question", more: ["Stop"] });
+    expect(of("question", 45, asked)).toMatchObject({ primary: "Send answers", more: ["Use the recommended answers", "Stop"] });
     expect(of("spec_change", 46).more).not.toContain("Leave it");
     const allowAsk = { step: 47, requests: [{ pattern: "make", command: "make", reason: "It builds." }], warning: false };
     expect(of("allow", 47, { allowAsk }).more).toEqual(["Stop"]);
@@ -2784,7 +2786,8 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       const t = subTask([p13({ state: "pr_open", remotePr: 52, waiting: ["Anna"] }), waits]);
       expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 14)).toMatchObject({ text: "Waits.", actor, action: null });
       const v = subtaskView(t, waits, SUB_OPTS);
-      expect([v.primary, v.needsYou, v.more.some((a) => a.kind === "start-now")]).toEqual([null, actor === "You", false]);
+      const go = actor === "You" ? { kind: "go-part" as const, label: "Go to ABC-13 (1 of 2)", part: 13 } : null;
+      expect([v.primary, v.needsYou, v.more.some((a) => a.kind === "start-now")]).toEqual([go, actor === "You", false]);
     }
     const text = "Needs you: ABC-14 builds on ABC-13, which also changes PROJ/lib. Let ABC-14 wait for the merge of ABC-13.";
     const t = subTask([p13({ state: "pr_open", remotePr: 52 }), p14({ start: "stack", after: 13 })], {
@@ -2864,10 +2867,10 @@ describe("reasons of parts that build at the same time (spec.md section 6.25.6, 
     expect(subtaskRows(noWait, SUB_OPTS).find((r) => r.part?.id === 13)).toMatchObject({ text: "Claude builds it.", actor: R });
   });
 
-  test("the part with the first reason answers all questions; the waiting part says whom to act on first and has no primary button", () => {
+  test("the part with the first reason answers all questions; the waiting part says whom to act on first, and its button goes there", () => {
     const t = both();
     const v13 = withSetup(t, t.parts[0] ?? null, subtaskView(t, t.parts[0] ?? null, SUB_OPTS));
-    expect([v13.status, v13.primary?.kind, v13.screen]).toEqual([first.text, "answer", "questions"]);
+    expect([v13.status, v13.primary?.kind, v13.screen]).toEqual([first.text, "send-answers", "questions"]);
     expect(openQuestions(t, "loop").map((q) => q.id)).toEqual([1, 2]);
     expect(questions.map((q) => questionPart(t, q))).toEqual(["ABC-13 (1 of 2)", "ABC-14 (2 of 2)"]);
     expect(questionPart(task({ questions }), questions[0] as TaskQuestionDto)).toBeNull();
@@ -2876,7 +2879,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25.6, 
     expect(v14).toMatchObject({
       status: waiting.text,
       detail: "Act on ABC-13 (1 of 2) first.",
-      primary: null,
+      primary: { kind: "go-part", label: "Go to ABC-13 (1 of 2)", part: 13 },
       needsYou: true,
       screen: "build",
     });
@@ -2891,16 +2894,16 @@ describe("reasons of parts that build at the same time (spec.md section 6.25.6, 
     const t = both();
     const held = { ...t, parts: t.parts.map((p) => ({ ...p, blocked: null })), queued: 0 };
     const v = subtaskView(held, held.parts[1] ?? null, SUB_OPTS);
-    expect([v.status, v.primary, v.running, v.more.map((a) => a.kind)]).toEqual([
+    expect([v.status, v.primary?.label, v.running, v.more.map((a) => a.kind)]).toEqual([
       "ABC-14 (2 of 2) waits until you act on ABC-13 (1 of 2).",
-      null,
+      "Go to ABC-13 (1 of 2)",
       false,
       ["stop"],
     ]);
     // A message of the part that waits behind that reason does not run.
     const send = step({ id: 90, part: 14, kind: "instruct", item: "I1", state: "waiting", run: null });
     const queued = subtaskView({ ...held, steps: [send, ...held.steps] }, held.parts[1] ?? null, SUB_OPTS);
-    expect([queued.status, queued.primary, queued.running]).toEqual([v.status, null, false]);
+    expect([queued.status, queued.primary, queued.running]).toEqual([v.status, v.primary, false]);
     const free = subtaskView({ ...held, blocked: null }, held.parts[1] ?? null, SUB_OPTS);
     expect(free.status).toBe("Claude builds ABC-14 (2 of 2).");
   });
@@ -3156,9 +3159,7 @@ describe("ps5-plan.md section 4.4: push-back questions", () => {
       createElement(QuestionsForm, {
         task: { id: 1, key: "ABC-1", title: "Add a flag" },
         questions,
-        busy: false,
         onSend: () => {},
-        onRecommended: () => {},
       }),
     );
 
@@ -3175,13 +3176,8 @@ describe("ps5-plan.md section 4.4: push-back questions", () => {
     expect(html.match(/Recommended/g)?.length).toBe(1);
     expect(html).not.toMatch(/id="tq-5-\d"[^>]*checked/);
     expect(html).toMatch(/id="tq-6-0"[^>]*checked/);
-    // The form starts on the recommended options, so its button shows only after a choice changes. More keeps the item.
-    const plain = form([question({ id: 6, source: "loop" })]);
-    expect(plain).not.toContain("Use the recommended answers");
-    const q6 = question({ id: 6, source: "loop" });
-    expect(changedPicks([q6], { 6: { choice: q6.recommended, text: "note" } })).toBe(false);
-    expect(changedPicks([q6], { 6: { choice: (q6.recommended ?? 0) + 1, text: "" } })).toBe(true);
-    expect(changedPicks([pushback], { 5: { choice: null, text: "" } })).toBe(false);
+    // AC-PRG305: the card has the one send button, so the form has none.
+    expect(form([question({ id: 6, source: "loop" })])).not.toMatch(/type="submit"|Send answers/);
   });
 
   test("a push-back card shows the check, the reason, and the proof; the warning only when the app did not find the proof", () => {
@@ -3255,9 +3251,7 @@ describe("the open questions as Markdown", () => {
   });
 
   test("the form shows Copy as Markdown and Save .md", () => {
-    const html = renderToStaticMarkup(
-      createElement(QuestionsForm, { task: T, questions: [question()], busy: false, onSend: () => {}, onRecommended: () => {} }),
-    );
+    const html = renderToStaticMarkup(createElement(QuestionsForm, { task: T, questions: [question()], onSend: () => {} }));
     expect(html).toContain("Copy as Markdown");
     expect(html).toContain("Save .md");
   });
@@ -3734,9 +3728,9 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
   // section 9.4, "Continue does").
   const KINDS: Record<string, (ActionKind | null)[]> = {
     "POST /tasks/:id/resume": ["resume", "continue-part", "repair"],
-    "POST /tasks/:id/answers": ["answer"],
+    "POST /tasks/:id/answers": ["send-answers"],
     "PUT /repos/:project/:repo/task-settings": ["time-limit"],
-    "POST /tasks/:id/spec-change/:step": ["review-change"],
+    "POST /tasks/:id/spec-change/:step": ["accept-change"],
     "POST /tasks/:id/allow": ["allow"],
     "POST /tasks/:id/repo-ask": ["add-repo"],
     "POST /tasks/:id/commands/:step": ["commands"],
@@ -4243,12 +4237,14 @@ describe("ps5-plan.md section 3: push-back questions in the status row", () => {
     view(building({ blocked: { kind: "question", cause: "claude", step: 4, text: "Needs you: x." }, questions }));
 
   // pushback.md AC-B114 (user decision 2026-12-17): the primary sends the form, for one push-back or many. The status keeps "Judge them".
-  test("Send decisions submits the push-back form; Answer the question when one question has no point", () => {
+  test("Send decisions submits the push-back form; Send answers when one question has no point, without the recommended answers", () => {
     const pb = (id: number) => question({ id, source: "loop", step: 4, point: { ...card, id }, recommended: null });
     expect(asked([pb(1)]).primary).toEqual({ kind: "send-answers", label: "Send decisions" });
     expect(asked([pb(1), pb(2)]).primary).toEqual({ kind: "send-answers", label: "Send decisions" });
     expect(asked([pb(1), pb(2)]).screen).toBe("questions");
-    expect(asked([pb(1), question({ id: 2, source: "loop", step: 4 })]).primary).toEqual({ kind: "answer", label: "Answer the question" });
+    const both = asked([pb(1), question({ id: 2, source: "loop", step: 4 })]);
+    expect(both.primary).toEqual({ kind: "send-answers", label: "Send answers" });
+    expect(both.more.map((a) => a.label)).not.toContain("Use the recommended answers");
   });
 });
 
@@ -4484,7 +4480,7 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     ]);
     const t = subs("declined", [declined]);
     const s = subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS);
-    expect([s.status, s.primary?.kind, s.more[0]?.kind]).toEqual(["ABC-13 (2 of 2): the PR of PROJ/tools was declined.", "go-pr", "drop"]);
+    expect([s.status, s.primary?.kind, s.second?.kind]).toEqual(["ABC-13 (2 of 2): the PR of PROJ/tools was declined.", "go-pr", "drop"]);
   });
 
   test("no repository has a change: Close, or Skip in a parts plan, never a push", () => {
@@ -4521,12 +4517,12 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     for (const state of ["pr_open", "changes_requested", "approved"] as const) {
       const t = open([merged8], { hold: UNCOMMITTED }, { canChecks: true, parts: [at(state, { hold: UNCOMMITTED })] });
       const v = shownView(t, null, SUB_OPTS).view;
-      expect([v.status, v.primary, v.needsYou]).toEqual([UNCOMMITTED.text, null, true]);
+      expect([v.status, v.primary?.kind, v.needsYou]).toEqual([UNCOMMITTED.text, "check-again", true]);
       expect(v.more.map((a) => a.kind)).toEqual(["go-pr", "rerun", "task-commands", "close"]);
     }
     const t = { ...subs("pr_open", [merged8], { hold: UNCOMMITTED }), canChecks: true };
     const v = shownView(t, 13, SUB_OPTS).view;
-    expect([v.status, v.primary, v.needsYou]).toEqual([`ABC-13 (2 of 2): ${UNCOMMITTED.text}`, null, true]);
+    expect([v.status, v.primary?.kind, v.needsYou]).toEqual([`ABC-13 (2 of 2): ${UNCOMMITTED.text}`, "check-again", true]);
     expect(v.more.map((a) => a.kind)).toContain("rerun");
     const row = subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13);
     expect([row?.text, row?.actor, row?.action]).toEqual([UNCOMMITTED.text, "You", null]);
@@ -4599,6 +4595,8 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
         { client: new QueryClient() },
         createElement(Content, {
           t,
+          card: false,
+          shown: false,
           runner: R,
           screen: view(t).screen,
           running: false,

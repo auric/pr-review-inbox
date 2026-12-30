@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The Task view (docs/plans/review-v2/spec.md sections 6.12 and 7): a header with the key, the title, and the size, one status
-// sentence in a polite live region, one primary button, a More menu, the step strip, and the closed fold "Task setup", then the Tell
-// box (section 6.18.1), the content of the current step, and the tabs Questions, Spec, Plan, Log, and Diff. model.ts decides the sentence and the actions. Focus moves to the
-// new primary button after a state change.
+// The Task view (docs/plans/review-v2/spec.md sections 6.12 and 7): a header with the key, the title, and the size, then the card
+// (task-stops.md section 2) with one status sentence in a polite live region, the form of the stop, one primary button, and a More menu.
+// Below it stand the step strip, the closed fold "Task setup", the Tell box (section 6.18.1), the content of the current step, and the tabs
+// Questions, Spec, Plan, Log, and Diff. model.ts decides the sentence and the actions. After a state change, the focus moves to the new
+// primary button, or to the status when the card has a form.
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Ellipsis, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { type FormEvent, forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -53,7 +54,7 @@ import {
   useTaskAction,
   useTaskRun,
 } from "./data";
-import { docSlot, loadEdit } from "./drafts";
+import { docSlot, loadEdit, saveAnswer } from "./drafts";
 import { Folders } from "./Folders";
 import { JiraMoveDialog } from "./JiraMoveDialog";
 import { LogTab, stepId } from "./LogTab";
@@ -62,6 +63,7 @@ import {
   type ActionKind,
   blockedPart,
   type CommentPicks,
+  checklistInCard,
   closeConfirm,
   closed as closedPart,
   codeParts,
@@ -71,6 +73,7 @@ import {
   docList,
   findingToast,
   fixThreads,
+  formInCard,
   gitNote,
   goneBase,
   grantLine,
@@ -160,10 +163,11 @@ const LIMIT_FORM = "task-limit-form";
 export type TaskApi = { step: (d: 1 | -1) => void; primary: () => void; layer: (target: EventTarget | null) => Layer; close: () => void };
 
 type Tab = "questions" | "attachments" | "spec" | "plan" | "log" | "diff";
+const noHold = () => {};
 const OPEN_DIALOG = '[data-slot="dialog-content"]:not([data-closed])';
 // The base picker of "Pick a base branch" (spec.md section 6.16.7).
 const PICK_BASE = "task-pick-base";
-// The form of Questions.tsx. The header primary "Send answers" submits it.
+// The form of Questions.tsx. The primary "Send answers" submits it.
 const QUESTIONS_FORM = "task-questions";
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -357,6 +361,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         const note = (dto as TaskDto & { defaultsNote?: string }).defaultsNote;
         if (note) toast.add({ title: "Saved for this task.", description: note });
         if (a.kind === "plan") dropPlanForm(t.id);
+        if (a.kind === "answers") for (const q of openQuestions(t, questionSource(t))) saveAnswer(t.id, q.id, null);
         if (a.kind === "commands" && a.defaults) qc.invalidateQueries({ queryKey: ["task-settings", t.project, t.repo] });
         after?.(dto);
       },
@@ -570,6 +575,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     const own = rows.find((r) => r.project === c.project && r.repo === c.repo)?.state;
     return openPart && own !== "merged" && own !== "declined";
   };
+  // task-stops.md section 2: the form stands in the card only when the main button sends it.
+  const cardForm = formInCard(view);
+  const cardList = checklistInCard(view);
   const showsGroups = (view.screen === "pr" || offersPost(view)) && !view.running;
   const rowFocus = useRowFocus();
   const errorRow =
@@ -649,14 +657,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       case "tell":
       case "tracker-move":
         return;
-      case "answer":
-        return requestAnimationFrame(() =>
-          root.current
-            ?.querySelector<HTMLElement>("#task-questions input:checked, #task-questions input, #task-questions textarea")
-            ?.focus(),
-        );
       case "recommended":
         return send({ kind: "answers", input: { answers: [], recommended: true } });
+      case "go-part":
+        // The button gets the action of that part, so a second Enter must not press it.
+        if (target) setFocusId(target.id);
+        setErrorText(null);
+        return document.getElementById("task-status")?.focus();
       case "approve":
         return (document.getElementById(PLAN_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "send-answers":
@@ -725,10 +732,21 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         return setTimeOpen("late");
       case "task-commands":
         return setTimeOpen("all");
-      case "review-change":
-        return focus("task-change");
+      case "accept-change":
       case "reject-change":
-        return t.blocked?.step && send({ kind: "change", step: t.blocked.step, accept: false });
+        return t.blocked?.step && send({ kind: "change", step: t.blocked.step, accept: kind === "accept-change" });
+      case "check-again":
+        return send({ kind: "base-check" }, (dto) => {
+          if (shownView(dto, target?.id ?? null, opts).view.primary?.kind !== "check-again") return;
+          toast.add({
+            title: "Checked again. The problem is still there.",
+            description: "The message at the top of the task says what to do.",
+          });
+          // The button was off during the check, so it lost the focus.
+          requestAnimationFrame(() => {
+            if (document.activeElement === document.body) primaryRef.current?.focus({ preventScroll: true });
+          });
+        });
       case "open-pr": {
         setPrError(null);
         setErrorText(null);
@@ -857,7 +875,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const mark = `${t.state}:${t.blocked?.kind ?? ""}:${part?.blocked?.kind ?? ""}:${view.primary?.kind ?? ""}:${focused?.id ?? ""}`;
   const userPick = useRef(focusId);
   const sortStop = useRef(false);
+  // The card had a form before the last state change.
+  const hadForm = useRef(false);
   useEffect(() => {
+    const sent = hadForm.current;
+    hadForm.current = cardForm;
     const moved = userPick.current !== focusId;
     userPick.current = focusId;
     if (focusAfter.current === null || moved) {
@@ -872,9 +894,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     sortStop.current = false;
     if (stopped) return;
     const inside = !a || a === document.body || !!root.current?.contains(a);
-    if (inside && !keepsFocus(a) && !document.querySelector(OPEN_DIALOG) && !prOpen)
-      (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
-  }, [mark, prOpen, focusId]);
+    if (inside && !keepsFocus(a) && !document.querySelector(OPEN_DIALOG) && !prOpen) {
+      const status = document.getElementById("task-status");
+      const next = cardForm ? status : (primaryRef.current ?? primaryLink.current ?? status);
+      next?.focus({ preventScroll: true });
+      // The button of a long form stands far below the status, so the page can show neither the new status nor the new button.
+      if (sent) status?.scrollIntoView({ block: "nearest" });
+    }
+  }, [mark, prOpen, focusId, cardForm]);
 
   // build-record.md section 15.8: a click on the PR lands on "Sort the comments", else on the status. "Judge comments" starts the sort, so
   // it lands on the status. The view can show the cached task first, and the effect above then moves the focus for the state that the read
@@ -985,7 +1012,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         // "Push to <branch>" can be wider than a narrow page.
         className="h-auto min-h-8 max-w-full py-1 whitespace-normal [overflow-wrap:anywhere]"
         disabled={busy}
-        onClick={() => run(a.kind, partFor(a), a.pr, a.red)}
+        onClick={(e) => {
+          // "Go to <part>" can turn this same button into the submit button of a form before the click ends. The click must not send it.
+          e.preventDefault();
+          run(a.kind, partFor(a), a.pr, a.red);
+        }}
       >
         {a.kind === "move" && part && retry === part.id ? "Try again" : a.label}
       </Button>
@@ -996,6 +1027,34 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const state = rowStatus(t);
   const grant = grantLine(t, part);
   const keyUrl = webLink(taskUrl(taskLink, t.key));
+  const content = (card: boolean) => (
+    <Content
+      t={t}
+      card={card}
+      shown={cardForm}
+      runner={runner}
+      screen={view.screen}
+      running={view.running}
+      busy={busy}
+      limitOpen={limitOpen}
+      limit={limit}
+      onLimit={setLimit}
+      onSend={send}
+      onBase={(branch, taskRepo) => act.mutateAsync({ kind: "base", branch, ...(taskRepo !== undefined && { taskRepo }) })}
+      onRun={run}
+      onPr={onPr}
+      part={part}
+      tracker={trackerName}
+      onMove={setMoving}
+      onHold={card && !cardForm ? noHold : setHold}
+      problem={planProblem}
+      onProblem={setPlanProblem}
+      onRunLog={openLog}
+      repoAct={repoAct}
+      stopping={act.isPending}
+      onRepo={answerRepo}
+    />
+  );
 
   return (
     <div ref={root} data-task={t.id} className="grid max-w-[920px] gap-5 px-6 pt-5 pb-10">
@@ -1036,221 +1095,237 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             {shellText(t.shell.mode, 0)}
           </p>
         )}
-        <div className="grid gap-0.5">
-          {subRows.length > 0 && focused && (
-            <p className="m-0 text-xs text-ink-2">
-              Shown:{" "}
-              <span translate="no" className="font-mono">
-                {partLabel(t, focused)}
-              </span>{" "}
-              {subRows.find((r) => r.part?.id === focused.id)?.summary}
+        {/* One element in each state, so the live region and the focus stay. */}
+        <div
+          {...(view.needsYou && { "data-task-stop": "" })}
+          className={cn("grid gap-2.5", view.needsYou && "rounded-md border bg-card px-4 py-3")}
+        >
+          <div className="grid gap-0.5">
+            {subRows.length > 0 && focused && (
+              <p className="m-0 text-xs text-ink-2">
+                Shown:{" "}
+                <span translate="no" className="font-mono">
+                  {partLabel(t, focused)}
+                </span>{" "}
+                {subRows.find((r) => r.part?.id === focused.id)?.summary}
+              </p>
+            )}
+            {/* In a card, the line says the same stop in other words. With several parts, it speaks about the whole task. */}
+            {(subs || !view.needsYou) && !sameWords(state.text, view.status) && (
+              <p data-task-state className="m-0 text-xs text-muted-foreground">
+                {state.text}
+              </p>
+            )}
+            <div className="flex items-center gap-1.5">
+              {view.running && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+              <p
+                id="task-status"
+                tabIndex={-1}
+                aria-live="polite"
+                aria-describedby={waiting ? "task-comments-line" : undefined}
+                className="m-0 min-w-0 text-[15px] font-medium outline-none [overflow-wrap:anywhere]"
+              >
+                <LimitText text={view.status} onOpen={onSection} />
+              </p>
+            </div>
+            {view.red?.shown?.ci && <RedProof ci={view.red.shown.ci} name={view.red.shown.name} />}
+            {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
+            {/* spec.md AC-PRG69 and AC-PRG84: a PR at another commit than the pushed one, and a branch that got its commits again. */}
+            {(subs ? rows : t.prs).flatMap((r) =>
+              [r.otherHead, r.movedBack].map(
+                (line) =>
+                  line && (
+                    <p key={line} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                      {line}
+                    </p>
+                  ),
+              ),
+            )}
+            {unsentLines(t).map((line) => (
+              <p key={line} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                {line}
+              </p>
+            ))}
+            <AppOpened rows={(subs ? rows : t.prs).filter((r) => r.appOpened)} onPr={onPr} />
+            {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
+            {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
+            {waiting && (
+              <p id="task-comments-line" className="m-0 text-sm text-ink-2">
+                {waiting}
+              </p>
+            )}
+            {comments.map((c) => (
+              <SortLine
+                key={`${c.pr}:${c.sort?.run}`}
+                of={c}
+                named={manyPrs}
+                runner={runner}
+                onLog={(r) => openLog(r, true)}
+                onStop={stopLine}
+              />
+            ))}
+            {timeOpen !== "all" && timeOpen !== "line" && (
+              <FindLine
+                task={t}
+                runner={runner}
+                onRunLog={openLog}
+                onShow={() => setTimeOpen("line")}
+                onStop={() => document.getElementById("task-status")?.focus({ preventScroll: true })}
+              />
+            )}
+            {loose.map((x) => (
+              <TalkLine key={`talk:${x.run}`} talk={x} runner={runner} onLog={(r) => openLog(r, true)} onStop={stopLine} />
+            ))}
+            <p role="status" className="sr-only">
+              <span key={said.n}>{said.text}</span>
             </p>
-          )}
-          {!sameWords(state.text, view.status) && (
-            <p data-task-state className="m-0 text-xs text-muted-foreground">
-              {state.text}
-            </p>
-          )}
-          <div className="flex items-center gap-1.5">
-            {view.running && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
-            <p
-              id="task-status"
-              tabIndex={-1}
-              aria-live="polite"
-              aria-describedby={waiting ? "task-comments-line" : undefined}
-              className="m-0 min-w-0 text-[15px] font-medium outline-none [overflow-wrap:anywhere]"
-            >
-              <LimitText text={view.status} onOpen={onSection} />
-            </p>
+            {view.screen === "pr" && (
+              <BuildLine b={subs ? (part?.remotePr != null ? part.build : null) : prBuild(t)} className="text-sm text-ink-2" />
+            )}
+            {view.theirs && <TheirCommits of={view.theirs} />}
+            {view.lines.length > 0 && (
+              <ul aria-label="Repositories to update" className="m-0 grid list-none gap-0.5 p-0 text-sm text-ink-2">
+                {view.lines.map((l) => (
+                  <li key={l} translate="no">
+                    {l}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {view.red?.shown?.ci && <RedProof ci={view.red.shown.ci} name={view.red.shown.name} />}
-          {view.detail && <p className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{view.detail}</p>}
-          {/* spec.md AC-PRG69 and AC-PRG84: a PR at another commit than the pushed one, and a branch that got its commits again. */}
-          {(subs ? rows : t.prs).flatMap((r) =>
-            [r.otherHead, r.movedBack].map(
-              (line) =>
-                line && (
-                  <p key={line} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
-                    {line}
-                  </p>
-                ),
-            ),
-          )}
-          {unsentLines(t).map((line) => (
-            <p key={line} className="m-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
-              {line}
-            </p>
-          ))}
-          <AppOpened rows={(subs ? rows : t.prs).filter((r) => r.appOpened)} onPr={onPr} />
-          {view.screen === "ready" && part?.grantFolder && <GrantFolder path={part.grantFolder} />}
-          {view.screen === "ready" && part?.grantHold && <GrantPoints key={part.id} part={part} onPoints={() => focus("own-points")} />}
-          {waiting && (
-            <p id="task-comments-line" className="m-0 text-sm text-ink-2">
-              {waiting}
-            </p>
-          )}
-          {comments.map((c) => (
-            <SortLine
-              key={`${c.pr}:${c.sort?.run}`}
-              of={c}
-              named={manyPrs}
-              runner={runner}
-              onLog={(r) => openLog(r, true)}
-              onStop={stopLine}
+          <div className="contents" {...rowFocus}>
+            {showsGroups &&
+              comments.map(
+                (c) =>
+                  c.groups.length > 0 && (
+                    <CommentGroups
+                      key={c.pr}
+                      of={c}
+                      named={manyPrs}
+                      runner={runner}
+                      picks={groupPicks}
+                      disabled={busy}
+                      onPick={(key, x) => setGroupPicks(({ [key]: _, ...others }) => (x === undefined ? others : { ...others, [key]: x }))}
+                      onAct={actOnRow}
+                      onDraft={(threads) => void sortNow([{ ...c, fresh: threads }])}
+                      error={rowError}
+                      talk={{
+                        meta,
+                        live: takesTalks(c),
+                        open: talks,
+                        onOpen: (row, open) =>
+                          setTalks((s) => {
+                            const out = new Set(s);
+                            if (open) out.add(row);
+                            else out.delete(row);
+                            return out;
+                          }),
+                        onLog: (r) => openLog(r, true),
+                        onPr: () => onPr({ project: c.project, repo: c.repo, id: c.prId }),
+                        announce: (text) => setSaid((s) => ({ text, n: s.n + 1 })),
+                        onChangePlan: (it, rev) => takePlanChange(t, it, rev),
+                        onUndo: (change) => undoPlanChange(t, change),
+                      }}
+                    />
+                  ),
+              )}
+          </div>
+          {gone && (
+            <BaseField
+              id={PICK_BASE}
+              project={gone.project}
+              repo={gone.repo}
+              base={gone.branch}
+              name={gone.name}
+              gone
+              onBase={(branch) => act.mutateAsync({ kind: "base", branch, taskRepo: gone.taskRepo })}
             />
-          ))}
-          {timeOpen !== "all" && timeOpen !== "line" && (
-            <FindLine
-              task={t}
-              runner={runner}
-              onRunLog={openLog}
-              onShow={() => setTimeOpen("line")}
-              onStop={() => document.getElementById("task-status")?.focus({ preventScroll: true })}
-            />
           )}
-          {loose.map((x) => (
-            <TalkLine key={`talk:${x.run}`} talk={x} runner={runner} onLog={(r) => openLog(r, true)} onStop={stopLine} />
-          ))}
-          <p role="status" className="sr-only">
-            <span key={said.n}>{said.text}</span>
-          </p>
-          {view.screen === "pr" && (
-            <BuildLine b={subs ? (part?.remotePr != null ? part.build : null) : prBuild(t)} className="text-sm text-ink-2" />
-          )}
-          {view.theirs && <TheirCommits of={view.theirs} />}
-          {view.lines.length > 0 && (
-            <ul aria-label="Repositories to update" className="m-0 grid list-none gap-0.5 p-0 text-sm text-ink-2">
-              {view.lines.map((l) => (
-                <li key={l} translate="no">
-                  {l}
-                </li>
-              ))}
-            </ul>
-          )}
+          {/* It stays in the page while the user looks at another part, so the choices in the form stay too. */}
+          <div hidden={!cardForm}>{content(true)}</div>
+          {cardList && <Checklist t={t} runner={runner} />}
           {statusError && (
             <p role="alert" className="m-0 text-sm text-destructive">
               {statusError}
             </p>
           )}
-        </div>
-        <div className="contents" {...rowFocus}>
-          {showsGroups &&
-            comments.map(
-              (c) =>
-                c.groups.length > 0 && (
-                  <CommentGroups
-                    key={c.pr}
-                    of={c}
-                    named={manyPrs}
-                    runner={runner}
-                    picks={groupPicks}
-                    disabled={busy}
-                    onPick={(key, x) => setGroupPicks(({ [key]: _, ...others }) => (x === undefined ? others : { ...others, [key]: x }))}
-                    onAct={actOnRow}
-                    onDraft={(threads) => void sortNow([{ ...c, fresh: threads }])}
-                    error={rowError}
-                    talk={{
-                      meta,
-                      live: takesTalks(c),
-                      open: talks,
-                      onOpen: (row, open) =>
-                        setTalks((s) => {
-                          const out = new Set(s);
-                          if (open) out.add(row);
-                          else out.delete(row);
-                          return out;
-                        }),
-                      onLog: (r) => openLog(r, true),
-                      onPr: () => onPr({ project: c.project, repo: c.repo, id: c.prId }),
-                      announce: (text) => setSaid((s) => ({ text, n: s.n + 1 })),
-                      onChangePlan: (it, rev) => takePlanChange(t, it, rev),
-                      onUndo: (change) => undoPlanChange(t, change),
+          {(primary || view.more.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {primary && button(primary)}
+              {view.second && (
+                <Button variant="outline" disabled={busy} onClick={() => view.second && run(view.second.kind)}>
+                  {view.second.label}
+                </Button>
+              )}
+              {/* The plan text stands below the whole approval form. */}
+              {primary?.kind === "approve" && tabs.includes("spec") && (
+                <Button variant="outline" onClick={readPlan}>
+                  Read the plan
+                </Button>
+              )}
+              {view.more.length > 0 && (
+                <DropdownMenu modal={false}>
+                  <Hint label="More actions">
+                    <DropdownMenuTrigger render={<Button variant="outline" aria-label="More actions" disabled={busy} />}>
+                      More
+                      <Ellipsis aria-hidden data-icon="inline-end" />
+                    </DropdownMenuTrigger>
+                  </Hint>
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-64"
+                    finalFocus={() => {
+                      const el = menuFocus.current;
+                      menuFocus.current = null;
+                      // AC-UX10: a state change while the menu closes moved the focus to the new primary. Keep it there.
+                      const now = document.activeElement;
+                      if (!el) return !now || (now !== primaryRef.current && now.id !== "task-status");
+                      // A mouse click shows no :focus-visible, so data-jump marks the target ([data-jump]:focus in index.css).
+                      el.setAttribute("data-jump", "");
+                      // The lib of TypeScript 5 has no focusVisible.
+                      el.focus({ focusVisible: true } as FocusOptions);
+                      el.addEventListener("blur", () => el.removeAttribute("data-jump"), { once: true });
+                      el.scrollIntoView({ block: "center" });
+                      return false;
                     }}
-                  />
-                ),
-            )}
-        </div>
-        {gone && (
-          <BaseField
-            id={PICK_BASE}
-            project={gone.project}
-            repo={gone.repo}
-            base={gone.branch}
-            name={gone.name}
-            gone
-            onBase={(branch) => act.mutateAsync({ kind: "base", branch, taskRepo: gone.taskRepo })}
-          />
-        )}
-        {(primary || view.more.length > 0) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {primary && button(primary)}
-            {view.second && (
-              <Button variant="outline" disabled={busy} onClick={() => view.second && run(view.second.kind)}>
-                {view.second.label}
-              </Button>
-            )}
-            {/* The plan text stands below the whole approval form. */}
-            {primary?.kind === "approve" && tabs.includes("spec") && (
-              <Button variant="outline" onClick={readPlan}>
-                Read the plan
-              </Button>
-            )}
-            {view.more.length > 0 && (
-              <DropdownMenu modal={false}>
-                <Hint label="More actions">
-                  <DropdownMenuTrigger render={<Button variant="outline" aria-label="More actions" disabled={busy} />}>
-                    More
-                    <Ellipsis aria-hidden data-icon="inline-end" />
-                  </DropdownMenuTrigger>
-                </Hint>
-                <DropdownMenuContent
-                  align="start"
-                  className="w-64"
-                  finalFocus={() => {
-                    const el = menuFocus.current;
-                    menuFocus.current = null;
-                    // AC-UX10: a state change while the menu closes moved the focus to the new primary. Keep it there.
-                    if (!el) return !primaryRef.current || document.activeElement !== primaryRef.current;
-                    // A mouse click shows no :focus-visible, so data-jump marks the target ([data-jump]:focus in index.css).
-                    el.setAttribute("data-jump", "");
-                    // The lib of TypeScript 5 has no focusVisible.
-                    el.focus({ focusVisible: true } as FocusOptions);
-                    el.addEventListener("blur", () => el.removeAttribute("data-jump"), { once: true });
-                    el.scrollIntoView({ block: "center" });
-                    return false;
-                  }}
-                >
-                  <DropdownMenuGroup>
-                    {view.more.map((a) =>
-                      a.kind === "go-build" ? (
-                        buildHref && (
-                          <DropdownMenuItem key={a.kind} render={<a href={buildHref} {...external} />}>
+                  >
+                    <DropdownMenuGroup>
+                      {view.more.map((a) =>
+                        a.kind === "go-build" ? (
+                          buildHref && (
+                            <DropdownMenuItem key={a.kind} render={<a href={buildHref} {...external} />}>
+                              {a.label}
+                              <ExternalLink aria-hidden className="ml-auto" />
+                            </DropdownMenuItem>
+                          )
+                        ) : (
+                          <DropdownMenuItem key={`${a.kind}-${a.pr ?? ""}`} onClick={() => run(a.kind, partFor(a), a.pr, a.red)}>
                             {a.label}
-                            <ExternalLink aria-hidden className="ml-auto" />
                           </DropdownMenuItem>
-                        )
-                      ) : (
-                        <DropdownMenuItem key={`${a.kind}-${a.pr ?? ""}`} onClick={() => run(a.kind, partFor(a), a.pr, a.red)}>
-                          {a.label}
-                        </DropdownMenuItem>
-                      ),
-                    )}
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )}
-        {part && noteFor.length > 0 && <UncommittedNote task={t.id} parts={[part.id]} next={noteFor} />}
-        {view.red && view.red.others.length > 0 && (
-          <RedList
-            rows={view.red.others}
-            title={view.red.shown ? "Other failed builds" : "Failed builds"}
-            busy={busy}
-            error={redError}
-            onAct={(a, id) => run(a.kind, partFor(a), a.pr, a.red, id)}
-          />
-        )}
+                        ),
+                      )}
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          )}
+          {part && noteFor.length > 0 && <UncommittedNote task={t.id} parts={[part.id]} next={noteFor} />}
+          {view.red && view.red.others.length > 0 && (
+            <RedList
+              rows={view.red.others}
+              title={view.red.shown ? "Other failed builds" : "Failed builds"}
+              busy={busy}
+              error={redError}
+              onAct={(a, id) => run(a.kind, partFor(a), a.pr, a.red, id)}
+            />
+          )}
+          {view.screen === "plan" && planProblem && (
+            <p id="plan-problem" role="alert" className="m-0 text-sm text-destructive">
+              {planProblem.text}
+            </p>
+          )}
+        </div>
         {grant !== null && (
           <div data-task-grant className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-ink-2">
             {grant && <p className="m-0">{grant}</p>}
@@ -1258,11 +1333,6 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               Stop opening PRs by itself
             </Button>
           </div>
-        )}
-        {view.screen === "plan" && planProblem && (
-          <p id="plan-problem" role="alert" className="m-0 text-sm text-destructive">
-            {planProblem.text}
-          </p>
         )}
         <StepStrip steps={stripSteps(t)} />
         <details data-task-setup className="group/setup">
@@ -1309,7 +1379,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
 
       {subRows.length > 0 && (
         <SubtaskList
-          rows={subRows}
+          // The second button of the card stands in the row of its part too.
+          rows={subRows.map((r) => (r.part?.id === focused?.id && r.action?.kind === view.second?.kind ? { ...r, action: null } : r))}
           focused={focused?.id ?? null}
           primary={view.primary?.kind ?? null}
           tracker={fromTracker ? trackerName : null}
@@ -1362,36 +1433,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         />
       )}
 
-      <Content
-        t={t}
-        runner={runner}
-        screen={view.screen}
-        running={view.running}
-        busy={busy}
-        limitOpen={limitOpen}
-        limit={limit}
-        onLimit={setLimit}
-        onSend={send}
-        onBase={(branch, taskRepo) => act.mutateAsync({ kind: "base", branch, ...(taskRepo !== undefined && { taskRepo }) })}
-        onRun={run}
-        onPr={onPr}
-        part={part}
-        tracker={trackerName}
-        onMove={setMoving}
-        onHold={setHold}
-        problem={planProblem}
-        onProblem={setPlanProblem}
-        onRunLog={openLog}
-        repoAct={repoAct}
-        stopping={act.isPending}
-        onRepo={answerRepo}
-      />
+      {!cardForm && content(false)}
 
       <LeftPoints key={`points-${part?.id ?? 0}`} points={leftPoints(t, part, view.screen)} runner={runner} tell={box !== "none"} />
 
       <Assumptions t={t} runner={runner} />
 
-      <Checklist t={t} runner={runner} />
+      {!cardList && <Checklist t={t} runner={runner} />}
 
       <section aria-label="Details" className="grid gap-2">
         <h3 className="m-0 text-xs font-semibold text-ink-2">Details</h3>
@@ -1588,8 +1636,12 @@ function AppOpened({ rows, onPr }: { rows: readonly TaskPrDto[]; onPr: (ref: PrR
 }
 
 // The content of the current step (spec.md section 6.12: "then the content of the current step").
+// card: the form of the stop, for the card (task-stops.md section 2). Else the content below the header, without a form.
+// shown: the main button of the view sends the form. The forms of a request stay mounted while the user looks at another part.
 export function Content(props: {
   t: TaskDto;
+  card: boolean;
+  shown: boolean;
   runner: string;
   screen: ReturnType<typeof taskView>["screen"];
   // A step runs. The plan fields wait for its end, because the run can replace the plan.
@@ -1621,13 +1673,8 @@ export function Content(props: {
   const advice = useAdvice(t.id);
   const b = t.blocked;
   const step = b?.step ? t.steps.find((s) => s.id === b.step) : undefined;
-  const box = (children: ReactNode, label: string, id?: string) => (
-    <section
-      id={id}
-      tabIndex={id ? -1 : undefined}
-      aria-label={label}
-      className="grid gap-3 rounded-md border bg-card px-4 py-3 outline-offset-2"
-    >
+  const box = (children: ReactNode, label: string) => (
+    <section aria-label={label} className="grid gap-3 rounded-md border bg-card px-4 py-3">
       {children}
     </section>
   );
@@ -1670,7 +1717,7 @@ export function Content(props: {
     </>
   );
 
-  if (screen === "questions") {
+  if (screen === "questions" && props.card === props.shown) {
     const source = questionSource(t);
     const loop = source === "loop";
     const open = openQuestions(t, source);
@@ -1688,9 +1735,7 @@ export function Content(props: {
             summary={loop ? null : t.interview?.summary}
             questions={open}
             label={(q) => questionPart(t, q)}
-            busy={busy}
-            onSend={(answers, done) => props.onSend({ kind: "answers", input: { answers } }, done)}
-            onRecommended={(done) => props.onSend({ kind: "answers", input: { answers: [], recommended: true } }, done)}
+            onSend={(answers) => props.onSend({ kind: "answers", input: { answers } })}
             advice={
               loop
                 ? {
@@ -1710,7 +1755,7 @@ export function Content(props: {
     );
   }
 
-  if (screen === "plan") {
+  if (screen === "plan" && !props.card) {
     if (t.plan?.adding)
       return (
         <AddApproval
@@ -1760,9 +1805,9 @@ export function Content(props: {
     );
   }
 
-  if (screen === "change" && step)
-    return box(
-      <>
+  if (props.card && props.shown && screen === "change" && step)
+    return (
+      <section aria-label="Change to the plan" className="grid gap-3">
         <p className="m-0 text-sm">
           {runner} changed {step.detail.specChange?.paths.length === 1 ? "this plan file" : "these plan files"}:{" "}
           <span translate="no" className="font-mono text-xs">
@@ -1774,20 +1819,10 @@ export function Content(props: {
             {n}
           </p>
         ))}
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => props.onSend({ kind: "change", step: step.id, accept: true })}>
-            Accept the change
-          </Button>
-          <Button variant="outline" disabled={busy} onClick={() => props.onRun("reject-change")}>
-            Reject
-          </Button>
-        </div>
-      </>,
-      "Change to the plan",
-      "task-change",
+      </section>
     );
 
-  if (b?.kind === "allow" && t.allowAsk)
+  if (props.card && b?.kind === "allow" && t.allowAsk)
     return (
       <AllowAskForm
         key={t.allowAsk.step}
@@ -1799,7 +1834,7 @@ export function Content(props: {
       />
     );
 
-  if (b?.kind === "repo" && t.repoAsk) {
+  if (props.card && b?.kind === "repo" && t.repoAsk) {
     const { repoAct } = props;
     // An answer to an earlier request of the task says nothing about this one.
     const sent = repoAct?.sent?.kind === "repo-ask" && repoAct.sent.step === t.repoAsk.step ? repoAct.sent : null;
@@ -1824,7 +1859,7 @@ export function Content(props: {
     );
   }
 
-  if (b?.kind === "command" && t.commandAsk)
+  if (props.card && b?.kind === "command" && t.commandAsk)
     return (
       <CommandProposalForm
         key={t.commandAsk.step}
@@ -1837,6 +1872,8 @@ export function Content(props: {
         }
       />
     );
+
+  if (props.card) return null;
 
   if (screen === "build" || screen === "ready") {
     // spec-pr-path.md section 4.2: the spec part holds the plan files only. It has no tasks of its own and no line limit.

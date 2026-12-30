@@ -133,7 +133,7 @@ test("a refused push shows the commits of a colleague; one click gets them, and 
   // 1. Build with the form of the Tasks view, the recommended answers, and the plan on the release base with the "task/" prefix.
   await buildTask(page, "PROJ1/sample-repo-2");
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
   await page.getByLabel("Prefix", { exact: true }).fill("task/");

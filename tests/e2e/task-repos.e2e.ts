@@ -117,7 +117,7 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   expect(created.status).toBe(201);
   await openApp(page, `/tasks/${(created.json as { id: number }).id}`);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
 
   // 1. AC-B33, AC-B44: the plan lists each repository with its access and the reason of the one that the task cannot change. Each one
   // that the task changes has its own base picker. The proposal of the spec run shows with Add and Skip.
@@ -311,7 +311,7 @@ test("a submodule that changes after the PR opened: its own button, a dialog wit
   await taskRepos({ clone: true });
   const created = await api(page, "POST", "/api/tasks", { project: "PROJ1", repo: "app", key: JIRA_ISSUE });
   await openApp(page, `/tasks/${(created.json as { id: number }).id}`);
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click({ timeout: 60_000 });
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click({ timeout: 60_000 });
   await expect(status(page)).toHaveText(/^The plan is ready/, { timeout: 60_000 });
   await primary(page).click();
   await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();

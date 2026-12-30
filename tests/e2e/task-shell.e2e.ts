@@ -227,7 +227,7 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
 
   // 3. The plan offers Claude's proposals ticked, each with its reason. An interpreter pattern shows its warning.
   await openApp(page, taskPath);
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   const plan = page.locator("[data-plan-allow]");
   await expect(plan.getByRole("checkbox", { name: "Allow bun run gen *" })).toBeChecked();
@@ -417,7 +417,7 @@ test("a fix step that changes no file asks; the approved checks switch gives the
   await buildTask(page, REPO);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   const taskPath = new URL(page.url()).pathname;
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
   await primary(page).click();
@@ -506,7 +506,7 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
   await taskBase({ move: { branch: RELEASE, files: { "tests/readme.test.ts": README_TEST } } });
   await buildTask(page, REPO);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   const pick = page.getByRole("combobox", { name: "Base branch" });
   await pick.click();

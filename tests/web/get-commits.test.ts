@@ -140,18 +140,18 @@ describe("one part", () => {
 });
 
 describe("the other cases without the button", () => {
-  test("AC-PRG178: a rewritten branch gives its sentence in the place of the push and of the button", () => {
+  test("AC-PRG178: a rewritten branch gives its sentence in the place of the push, and Check again", () => {
     const text = `Somebody rewrote ${B} of PROJ/repo. It lost 1 commit that this task has.`;
     const { theirs: _, ...none } = theirs();
     const bases = [{ ...none, rewrote: text }];
     const v = show(one({ ...AHEAD, bases }));
-    expect([v.status, v.primary, v.needsYou, v.theirs]).toEqual([text, null, true, undefined]);
+    expect([v.status, v.primary?.kind, v.needsYou, v.theirs]).toEqual([text, "check-again", true, undefined]);
     expect(v.more.map((a) => a.kind)).not.toContain("get-commits");
     const waits = show(one({ ...OPEN, bases }));
     expect([waits.primary?.kind, waits.detail]).toEqual(["go-pr", text]);
     // Another repository with commits to get: the server refuses the action for all repositories.
     const both = show(one({ ...AHEAD, bases: [...bases, theirs(2, { taskRepo: 2 })] }));
-    expect([both.status, both.primary, both.theirs]).toEqual([text, null, undefined]);
+    expect([both.status, both.primary?.kind, both.theirs]).toEqual([text, "check-again", undefined]);
   });
 
   test("AC-PRG202: a spec part with a rewritten branch keeps the button in More, because its text names it", () => {

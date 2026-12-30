@@ -58,6 +58,9 @@ async function stopDemo(child: ChildProcess) {
   await Promise.race([exited, new Promise((ok) => setTimeout(ok, 10_000))]);
 }
 
+// The main button of the stop card sends the questions form. Another main button there lets the click time out.
+const sendAnswers = (page: Page) => page.locator("[data-task-stop] [data-primary]", { hasText: /^Send answers$/ }).click();
+
 // Chromium encodes the PNG screenshot as WebP, so the script needs no image package.
 let encoder: Page;
 async function save(page: Page, name: string, clip?: Locator) {
@@ -356,7 +359,7 @@ async function shots(browser: Browser) {
   await questions.waitFor({ timeout: RUN_MS });
   await rest();
   await save(page, "task-questions");
-  await questions.getByRole("button", { name: "Send answers" }).click();
+  await sendAnswers(page);
   await page.locator("#task-plan").waitFor({ timeout: RUN_MS });
   // spec.md section 6.22.5: the plan check and the repair of ABC-10688 (scripts/demo.ts CHECK_MAJOR) end before the approval.
   await page.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 3 * RUN_MS });
@@ -583,7 +586,7 @@ async function shots(browser: Browser) {
   await m.goto(`${BASE}/tasks/${made.id}`);
   const asked = m.locator("#task-questions");
   await asked.waitFor({ timeout: RUN_MS });
-  await asked.getByRole("button", { name: "Send answers" }).click();
+  await sendAnswers(m);
   const repos = m.getByRole("list", { name: "Repositories of the task" });
   await repos.waitFor({ timeout: RUN_MS });
   await m.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 2 * RUN_MS });
@@ -629,7 +632,7 @@ async function shots(browser: Browser) {
   await s.goto(`${BASE}/tasks/${created.id}`);
   const subAsked = s.locator("#task-questions");
   await subAsked.waitFor({ timeout: RUN_MS });
-  await subAsked.getByRole("button", { name: "Send answers" }).click();
+  await sendAnswers(s);
   const planned = s.getByRole("list", { name: "Sub-tasks of the plan" });
   await planned.waitFor({ timeout: RUN_MS });
   await s.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 2 * RUN_MS });
@@ -723,7 +726,7 @@ async function shots(browser: Browser) {
   await sp.goto(`${BASE}/tasks/${reviewed.id}`);
   const specAsked = sp.locator("#task-questions");
   await specAsked.waitFor({ timeout: RUN_MS });
-  await specAsked.getByRole("button", { name: "Send answers" }).click();
+  await sendAnswers(sp);
   await sp.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 2 * RUN_MS });
   await sp
     .getByRole("group", { name: "Plan review" })

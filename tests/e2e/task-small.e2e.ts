@@ -241,18 +241,16 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   const file = await saved;
   expect(file.suggestedFilename()).toBe("ABC-42-questions.md");
   expect(readFileSync((await file.path()) as string, "utf8")).toBe(md);
-  // The form starts on the recommended options, so "Use the recommended answers" shows only after a change.
-  const rec = form.getByRole("button", { name: "Use the recommended answers" });
-  await expect(rec).toHaveCount(0);
-  await form.getByRole("radio", { name: /Drop it/ }).check();
-  await expect(rec).toBeVisible();
-  await form.getByRole("radio", { name: /Keep it/ }).check();
-  await expect(rec).toHaveCount(0);
-  // The header shows the state words of the Tasks row. Round 1 has no answered question, so the Log tab shows.
-  await expect(page.locator("[data-task-state]")).toHaveText("Needs you: answer the questions");
+  // AC-PRG305: More has "Use the recommended answers", and the page has one send button.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Use the recommended answers" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Send answers" })).toHaveCount(1);
+  // The Tasks row has its state words. The card does not repeat them. Round 1 has no answered question, so the Log tab shows.
+  await expect(page.locator("[data-task-state]")).toHaveCount(0);
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: answer the questions");
   await expect(page.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
-  // The header primary sends the form.
+  // The primary sends the form.
   await primary(page).click();
 
   // 3. The plan: the size, the commands, and the warning of the first build in this repository.
@@ -468,7 +466,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   expect(second.status).toBe(201);
   await openApp(page, `/tasks/${(second.json as { id: number }).id}`);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   await expect(base).toHaveValue(BASE);
   await expect(chip(page, "feature/")).toBeChecked();
@@ -514,7 +512,7 @@ test("a plan over the line limit: the rule line, Change the limit, then small, C
   await buildTask(page, "PROJ1/sample-repo-2");
   await expect(page).toHaveURL(/\/tasks\/\d+$/);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(primary(page)).toHaveText("Approve the plan", { timeout: 60_000 });
 
   // 1. Only large fits. The rule line explains each disabled size, and the More menu has no "Change size".
@@ -638,7 +636,7 @@ test("the Build form lists the attachments with boxes and asks the policy questi
   await expect(panel.getByRole("checkbox", { name: /sync-worker\.log/ })).not.toBeChecked();
   await expect(panel.getByText(/Downloaded\. \S+ does not get it\./)).toBeVisible();
   await expect(panel.getByText("A change applies from the next step.", { exact: false })).toBeVisible();
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   const spec = (await runFiles()).at(-1);
   expect(spec?.attachments).toEqual(["10100.png"]);

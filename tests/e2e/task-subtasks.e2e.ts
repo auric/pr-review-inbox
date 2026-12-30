@@ -398,27 +398,36 @@ test("spec.md section 6.25 (AC-B156): two parts that build at once both ask; bot
   await expect(status(page)).toHaveText("Needs you: Claude asks: Flush before the write lock?", { timeout: 180_000 });
   await expect(row(page, "ABC-14")).toContainText("Needs you: Claude asks: Measure the wait in ms?", { timeout: 60_000 });
   for (const key of ["ABC-13", "ABC-14"]) await expect(row(page, key)).toContainText("Who acts: You");
-  await expect(primary(page)).toHaveText("Answer the question");
+  await expect(primary(page)).toHaveText("Send answers");
   const questions = page.getByRole("form", { name: "Questions" });
   await expect(questions.getByRole("group")).toHaveCount(2);
   await expect(questions.getByRole("group").first()).toContainText(/ABC-13 \(\d of 3\)\s*Flush before the write lock\?/);
   await expect(questions.getByRole("group").last()).toContainText(/ABC-14 \(\d of 3\)\s*Measure the wait in ms\?/);
-  // The view of the waiting part says whom to act on first and has no primary button.
-  await row(page, "ABC-14")
-    .getByRole("button", { name: /^ABC-14/ })
-    .click();
-  await expect(status(page)).toHaveText("Needs you: Claude asks: Measure the wait in ms?");
-  await expect(page.getByText(/^Act on ABC-13 \(\d of 3\) first\.$/)).toBeVisible();
-  await expect(primary(page)).toHaveCount(0);
-  await row(page, "ABC-13")
-    .getByRole("button", { name: /^ABC-13/ })
-    .click();
   await questions
     .getByRole("group")
     .first()
     .getByRole("radio", { name: /^Rename/ })
     .check();
-  await questions.getByRole("button", { name: "Send answers" }).click();
+  // AC-PRG304, AC-PRG308: the view of the waiting part has no form. Its main button goes to the part that the user must act on first.
+  await row(page, "ABC-14")
+    .getByRole("button", { name: /^ABC-14/ })
+    .click();
+  await expect(status(page)).toHaveText("Needs you: Claude asks: Measure the wait in ms?");
+  await expect(page.getByText(/^Act on ABC-13 \(\d of 3\) first\.$/)).toBeVisible();
+  await expect(questions).toBeHidden();
+  await expect(primary(page)).toHaveText(/^Go to ABC-13 \(\d of 3\)$/);
+  await primary(page).click();
+  await expect(status(page)).toHaveText("Needs you: Claude asks: Flush before the write lock?");
+  await expect(status(page)).toBeFocused();
+  // The picked option stays after the way to the other part, and after a reload.
+  const rename = questions
+    .getByRole("group")
+    .first()
+    .getByRole("radio", { name: /^Rename/ });
+  await expect(rename).toBeChecked();
+  await page.reload();
+  await expect(rename).toBeChecked({ timeout: 30_000 });
+  await primary(page).click();
 
   // One submit answers both questions. Each part builds again and waits for its PR click.
   await expect(row(page, "ABC-13")).toContainText("Ready. Push it and open its PR.", { timeout: 240_000 });

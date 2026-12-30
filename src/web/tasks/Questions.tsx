@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The Questions form (docs/plans/review-v2/spec.md sections 6.12 and 7.1, AC-UX5): each question with "Why it matters", radio
-// buttons with the recommended option preselected and labeled, an optional note, "Send answers", and "Use the recommended answers"
-// after the user changes a choice.
+// buttons with the recommended option preselected and labeled, and an optional note. The main button of the card submits this form.
 // The answered questions of earlier rounds show below as a read-only list. A push-back form can ask for a second opinion
 // (pushback.md section 6.23.12). The advice shows under each push-back and never picks an option.
 import { Check, Copy, Download, LoaderCircle, ScrollText, TriangleAlert } from "lucide-react";
@@ -43,10 +42,6 @@ export function answersOf(qs: TaskQuestionDto[], picks: Record<number, Pick>): T
   return out;
 }
 
-// A choice that differs from its recommended option. "Use the recommended answers" shows only then, because the form starts on them.
-export const changedPicks = (qs: TaskQuestionDto[], picks: Record<number, Pick>) =>
-  qs.some((q) => q.kind === "choice" && recommendedOf(q) !== null && (picks[q.id]?.choice ?? null) !== recommendedOf(q));
-
 // The second opinion of the push-back form. partOf: the part of a push-back question. runs: TaskDto.advice. error: a refused start or stop.
 export type AdviceProps = {
   partOf: (q: TaskQuestionDto) => number | null;
@@ -67,15 +62,11 @@ export function QuestionsForm(props: {
   questions: TaskQuestionDto[];
   // spec.md section 6.25.6: the part of each loop question in a task with sub-tasks.
   label?: (q: TaskQuestionDto) => string | null;
-  busy: boolean;
-  // done: the server took the answers. The stored drafts then go.
-  onSend: (answers: TaskAnswersInput["answers"], done: () => void) => void;
-  onRecommended: (done: () => void) => void;
+  onSend: (answers: TaskAnswersInput["answers"]) => void;
   advice?: AdviceProps;
 }) {
   const { questions } = props;
   const task = props.task.id;
-  const noRecommended = questions.some((q) => q.point !== null);
   const [picks, setPicks] = useState(() => start(task, questions));
   const [missing, setMissing] = useState<number | null>(null);
   const set = (id: number, p: Partial<Pick>) => {
@@ -83,9 +74,6 @@ export function QuestionsForm(props: {
     const q = questions.find((x) => x.id === id);
     saveAnswer(task, id, next.text || (q && next.choice !== recommendedOf(q)) ? next : null);
     setPicks((all) => ({ ...all, [id]: next }));
-  };
-  const clear = () => {
-    for (const q of questions) saveAnswer(task, q.id, null);
   };
   const send = () => {
     const a = answersOf(questions, picks);
@@ -95,7 +83,7 @@ export function QuestionsForm(props: {
       return;
     }
     setMissing(null);
-    props.onSend(a, clear);
+    props.onSend(a);
   };
   return (
     <form
@@ -194,17 +182,6 @@ export function QuestionsForm(props: {
           </FieldSet>
         );
       })}
-      <div className="flex flex-wrap items-center gap-2">
-        {/* spec.md section 7.1, AC-UX1: the header holds the one primary button. In the interview it is "Send answers" too. */}
-        <Button type="submit" variant="outline" disabled={props.busy}>
-          {questions.every((q) => q.point !== null) ? "Send decisions" : "Send answers"}
-        </Button>
-        {!noRecommended && changedPicks(questions, picks) && (
-          <Button type="button" variant="outline" disabled={props.busy} onClick={() => props.onRecommended(clear)}>
-            Use the recommended answers
-          </Button>
-        )}
-      </div>
       {props.advice && <SecondOpinion questions={questions} {...props.advice} />}
     </form>
   );

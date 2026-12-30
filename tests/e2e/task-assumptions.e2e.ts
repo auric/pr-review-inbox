@@ -152,7 +152,7 @@ test("Decisions Claude made: the build goes on, nothing waits, and Change sends 
   // 1. The build decides two details itself. It does not wait, and the Task view lists both.
   await buildTask(page, REPO);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   const bugfix = page.getByRole("radio", { name: "bugfix/", exact: true });
   await page.locator("label", { has: bugfix }).click();

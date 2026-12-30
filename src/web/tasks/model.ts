@@ -17,6 +17,7 @@ import {
   listedOnly,
   type PartCiDto,
   type PartCommentsDto,
+  type PartHold,
   type PlanKept,
   type PointerLeave,
   RUN_TEXT_BYTES,
@@ -150,8 +151,7 @@ export const allDocsText = (t: Pick<TaskDto, "docs">) =>
     .join("\n");
 
 export type ActionKind =
-  | "answer"
-  // The header primary of the interview questions. It submits the Questions form (Questions.tsx).
+  // The main button of the open questions. It submits the Questions form (Questions.tsx).
   | "send-answers"
   | "recommended"
   | "approve"
@@ -161,12 +161,17 @@ export type ActionKind =
   | "resume"
   | "see-why"
   | "change-limit"
-  | "review-change"
+  // task-stops.md section 2: the answer to a change of the plan. Each one sends at once.
+  | "accept-change"
   | "reject-change"
   | "open-pr"
   | "show-diff"
   | "fix-points"
   | "go-pr"
+  // task-stops.md section 2: "Go to <part>" shows the part of the action, which the user must act on first.
+  | "go-part"
+  // "Check again" after the user worked in the folder or on the branch: POST /tasks/:id/base-check.
+  | "check-again"
   | "update"
   | "undo-update"
   // get-commits.md section 5: "Get their commits".
@@ -248,6 +253,8 @@ export function sendOf(kind: ActionKind, part: number | null): TaskAction | null
       return { kind: "resume", option: kind };
     case "cancel-resume":
       return { kind: "resume", option: "disarm" };
+    case "check-again":
+      return { kind: "base-check" };
     // task-commands.md section 3.5: with a part, "Run the checks again" of a built part. The caller gives no part for a red check reason.
     case "rerun":
       return part === null ? { kind: "resume", option: "checks" } : { kind: "resume", option: "checks", part };
@@ -275,7 +282,7 @@ export type TaskView = {
   // One line per repository whose base moved or whose PR has conflicts, when the update changes several (spec.md section 6.18.5).
   lines: string[];
   primary: Action | null;
-  // A visible button beside the primary: "ask-again" of a plan that waits for the approval.
+  // A visible button beside the primary, such as "ask-again" of a plan that waits for the approval, "reject-change", or "drop".
   // "sort-comments": new comments beside sorted groups or accepted replies.
   second?: Action;
   more: Action[];
@@ -302,6 +309,13 @@ const OPEN_PR = "Push and open the PR…";
 const CLOSE: Action = { kind: "close", label: "Close the task" };
 const GO_PR: Action = { kind: "go-pr", label: "Go to the PR" };
 const REOPEN: Action = { kind: "reopen", label: "Reopen the task" };
+const CHECK_AGAIN: Action = { kind: "check-again", label: "Check again" };
+const RECOMMENDED: Action = { kind: "recommended", label: "Use the recommended answers" };
+// task-stops.md section 2: these buttons send the form or the choice that stands in the card, so the form shows only beside them.
+const CARD_FORMS: ReadonlySet<ActionKind> = new Set(["send-answers", "accept-change", "allow", "commands", "add-repo", "refuse-repo"]);
+export const formInCard = (v: Pick<TaskView, "primary">) => v.primary !== null && CARD_FORMS.has(v.primary.kind);
+// A merged task that waits for its checklist: the checklist stands in the card and has the only buttons of the stop.
+export const checklistInCard = (v: Pick<TaskView, "screen" | "needsYou">) => v.screen === "end" && v.needsYou;
 // The part states with a worktree (server tasks.ts HAS_WORKTREE).
 const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_reviewed", "pr_open", "changes_requested", "approved"]);
 
@@ -1546,7 +1560,7 @@ export function taskView(
         ...base,
         status: `${R} has ${plural(open.length, "question")} before it writes the plan.`,
         primary: { kind: "send-answers", label: "Send answers" },
-        more: [{ kind: "recommended", label: "Use the recommended answers" }, STOP],
+        more: [RECOMMENDED, STOP],
         screen: "questions",
         needsYou: true,
       };
@@ -1619,14 +1633,20 @@ export function taskView(
       };
     if (last?.state === "declined" && withoutMain(t, last)) {
       const hold = endHold(t, last);
-      if (hold)
-        return { ...base, status: hold.text, primary: null, more: [GO_PR, CLOSE], screen: "pr", needsYou: hold.kind === "uncommitted" };
+      if (hold) return { ...base, status: hold.text, ...checkOf(hold), more: [GO_PR, CLOSE], screen: "pr" };
       const [first] = declinedRows(t, last);
       const go: Action = { kind: "go-pr", label: "Go to the PR", pr: first?.pr ?? undefined };
       return { ...base, status: declinedText(t, last), primary: go, more: [CLOSE], screen: "pr", needsYou: true };
     }
     if (last?.prState === "DECLINED")
-      return { ...base, status: "The PR was declined on the server.", primary: CLOSE, screen: "pr", needsYou: true };
+      return {
+        ...base,
+        status: `The PR was declined. Open it again on ${o.forge} to go on, or close the task.`,
+        primary: GO_PR,
+        more: [CLOSE],
+        screen: "pr",
+        needsYou: true,
+      };
   }
 
   // implementing, and ready with a send, an update, or a reason of them (spec.md section 6.18).
@@ -1696,13 +1716,18 @@ export function taskView(
         if (!open.length) return blocked(go, [...rerun, ...again, ...why, STOP, ...leave]);
         // pushback.md AC-B114: the primary of a push-back stop sends the form. A missing choice shows its error line in the form.
         if (open.every((q) => q.point !== null)) return blocked({ kind: "send-answers", label: "Send decisions" }, [STOP], "questions");
-        return blocked({ kind: "answer", label: "Answer the question" }, [STOP], "questions");
+        // The server refuses the recommended answers while a push-back is open, because a push-back has none.
+        const all = open.some((q) => recommendedOf(q) !== null) && open.every((q) => q.point === null);
+        return blocked({ kind: "send-answers", label: "Send answers" }, all ? [RECOMMENDED, STOP] : [STOP], "questions");
       }
       case "size":
         // No code sets this kind now. A stored one takes the plain Continue row.
         return blocked(go, [...why, STOP, ...leave]);
       case "spec_change":
-        return blocked({ kind: "review-change", label: "Review the change" }, [{ kind: "reject-change", label: "Reject" }, STOP], "change");
+        return {
+          ...blocked({ kind: "accept-change", label: "Accept the change" }, [STOP], "change"),
+          second: { kind: "reject-change", label: "Reject" },
+        };
       case "slot":
         return { ...working(b.text, [STOP]), detail: step ? elapsed(o.now - step.startedAt) : null };
       case "preflight":
@@ -1921,7 +1946,7 @@ export function taskView(
     return {
       ...wait(
         theirText(t, part),
-        rewroteText(t, part) ? null : GET_COMMITS,
+        rewroteText(t, part) ? CHECK_AGAIN : GET_COMMITS,
         [
           { kind: "show-diff", label: "Show the diff" },
           ...(t.state === "implementing" && part.points.length
@@ -1960,7 +1985,14 @@ export function taskView(
     };
   }
   const hold = part && (wants === "uncommitted" || !wants) ? endHold(t, part) : null;
-  if (hold) return wait(`${o.name ? `${o.name}: ` : ""}${hold.text}`, null, [goPr, CLOSE], "pr", wants === "uncommitted");
+  if (hold)
+    return wait(
+      `${o.name ? `${o.name}: ` : ""}${hold.text}`,
+      wants === "uncommitted" ? CHECK_AGAIN : null,
+      [goPr, CLOSE],
+      "pr",
+      wants === "uncommitted",
+    );
   if (wants === "sorted" || wants === "replies") {
     const post: Action[] = posts ? [{ kind: "post-replies", label: postLabel(posts) }] : [];
     const words = [
@@ -2180,7 +2212,7 @@ function withPosts(part: TaskPartDto | null, v: TaskView, picks?: CommentPicks):
 export const closed = (p: TaskPartDto) =>
   FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
 
-const ACTS_ON_GROUPS: ReadonlySet<ActionKind> = new Set(["send-comments", "post-replies", "push-post", "push"]);
+const ACTS_ON_GROUPS: ReadonlySet<ActionKind> = new Set(["send-comments", "post-replies", "push-post", "push", "check-again"]);
 const offersSort = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a?.kind === "sort-comments");
 // The PRs that "Sort the comments" of v sorts. Empty: v does not offer it.
 export const toSort = (part: TaskPartDto | null, v: TaskView): PartCommentsDto[] => (offersSort(v) ? unsorted(part?.comments ?? []) : []);
@@ -2482,6 +2514,11 @@ function otherWait(t: TaskDto, p: TaskPartDto) {
 // no-main-pr.md section 6: why the last base check kept a part open whose PRs all ended. A done task keeps no hold.
 const endHold = (t: Pick<TaskDto, "state">, p: TaskPartDto) =>
   t.state === "ready" || t.state === "implementing" ? (p.hold ?? null) : null;
+// The app reads the folder again by itself, but only from time to time. So the user gets a button after the work in the folder.
+const checkOf = (hold: PartHold) => {
+  const needsYou = hold.kind === "uncommitted";
+  return { primary: needsYou ? CHECK_AGAIN : null, needsYou };
+};
 
 // The merged and declined PRs of the other repositories.
 const endedOthers = (t: Pick<TaskDto, "prs">, parts: TaskPartDto[]): TaskPrDto[] =>
@@ -3025,6 +3062,22 @@ const firstLabel = (t: TaskDto) => {
   const p = t.parts.find((x) => x.id === blockedPart(t));
   return p ? partLabel(t, p) : t.key;
 };
+const goTo = (t: TaskDto, p: TaskPartDto | null | undefined): Action | null =>
+  p ? { kind: "go-part", label: `Go to ${partLabel(t, p)}`, part: p.id } : null;
+const goFirst = (t: TaskDto) =>
+  goTo(
+    t,
+    t.parts.find((x) => x.id === blockedPart(t)),
+  );
+// The part that holds a planned part: schedule.ts heldBelow takes the lowest part below, because the PRs merge in that order.
+function goHolder(t: TaskDto, p: TaskPartDto): Action | null {
+  const below: TaskPartDto[] = [];
+  for (let x = lowerPart(t, p); x && !below.includes(x); x = lowerPart(t, x)) below.unshift(x);
+  const kind = p.waitKind === "pointer" ? "pointer" : "other-declined";
+  return goTo(t, below.find((x) => partWait(partFacts(t, x, x.build))?.kind === kind) ?? below.at(-1));
+}
+// AC-WAR51: no part starts while a reason of another part waits for the user.
+const waitsForFirst = (t: TaskDto, p: TaskPartDto) => !p.wait && needsUser(t.blocked) && blockedPart(t) !== p.id;
 
 // spec.md section 6.25.6: the part label of a loop question in a task with sub-tasks, by the part of its step.
 export function questionPart(
@@ -3229,9 +3282,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
         return { text: `Removed in ${o.tracker}.`, actor: "You", action: { kind: "drop", label: "Drop" } };
       if (spec) return { text: "The app adds the plan files next.", actor: "The app", action: drop };
       const lower = lowerPart(t, p);
-      // AC-WAR51: no part starts while a reason waits.
-      if (!p.wait && needsUser(t.blocked) && blockedPart(t) !== p.id)
-        return { text: `Waits until you act on ${firstLabel(t)}.`, actor: "You", action: null };
+      if (waitsForFirst(t, p)) return { text: `Waits until you act on ${firstLabel(t)}.`, actor: "You", action: null };
       const text = p.wait ?? `${R} builds it next.`;
       if (lower?.state === "declined") return { text, actor: "You", action: drop };
       if (lower?.away) return { text, actor: awayRow(t, lower, lower.away, o).actor, action: null };
@@ -3599,7 +3650,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       ...base,
       status: p.blocked.kind === "usage" ? usageStatus(p.blocked, o.runner, o.now) : p.blocked.text,
       detail: `Act on ${firstLabel(t)} first.`,
-      primary: null,
+      primary: goFirst(t),
       more: [...(p.blocked.step !== null ? [{ kind: "see-why", label: "See why" } as const] : []), STOP],
       screen: "build",
       needsYou: true,
@@ -3615,11 +3666,13 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     const gone = p.away.state === "gone" || p.away.loop === true;
     const next = gone && !p.adopted ? awayNext(t, p) : null;
     const how = lowerHow(t, p, o.forge);
+    const holder = holderOf(t, p);
+    const declinedHolder = holder?.state === "declined";
     return {
       ...base,
       status: `${name}: ${awayText(t, p, p.away, o.forge)}`,
       detail: next && (next.action?.kind === "move" ? how : [next.status, how].filter(Boolean).join(" ")),
-      primary: next?.action ?? null,
+      primary: next?.action ?? (declinedHolder ? goTo(t, holder) : null),
       more: [
         ...(next ? [{ kind: "show-diff", label: "Show the diff" } as const] : []),
         ...(p.remotePr !== null ? [goPr] : []),
@@ -3628,7 +3681,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         ...extra,
       ],
       screen: next && p.remotePr === null ? "ready" : "pr",
-      needsYou: gone || holderOf(t, p)?.state === "declined",
+      needsYou: gone || declinedHolder,
     };
   }
   const hold = endHold(t, p);
@@ -3637,12 +3690,13 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       const row = partRow(t, p, o);
       const acts = [...(row.action && row.action.kind !== "drop" ? [row.action] : []), drop];
       const needsYou = p.waitKind === "declined" || p.waitKind === "pointer";
-      return { ...base, status: `${name}: ${row.text}`, primary: null, more: [...acts, ...extra], screen: "build", needsYou };
+      const primary = !row.action && waitsForFirst(t, p) ? goFirst(t) : needsYou ? goHolder(t, p) : null;
+      return { ...base, status: `${name}: ${row.text}`, primary, more: [...acts, ...extra], screen: "build", needsYou };
     }
     case "implementing": {
       // spec.md section 6.25.6: the reason of another part holds this part too.
       if (b && b.kind !== "slot")
-        return { ...base, status: `${name} waits until you act on ${firstLabel(t)}.`, primary: null, more: [STOP], screen: "build" };
+        return { ...base, status: `${name} waits until you act on ${firstLabel(t)}.`, primary: goFirst(t), more: [STOP], screen: "build" };
       // Another part can hold the first open row of the task, so this part reads its own row. Hold needs an open row.
       const step = partStep(t, p.id);
       const more: Action[] = step && HOLD_AT.has(rowPhase(step)) ? [...holdOf(p.id), STOP] : [STOP];
@@ -3684,16 +3738,17 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         return {
           ...base,
           status: `${name}: ${hold.text}`,
-          primary: null,
+          ...checkOf(hold),
           more: [goPr, ...extra],
           screen: "pr",
-          needsYou: hold.kind === "uncommitted",
         };
       return {
         ...base,
         status: only ? `${name}: ${lowerFirst(declinedText(t, p))}` : `${name}: the PR was declined${p.adopted ? " outside the app" : ""}.`,
-        primary: only ? { ...goPr, pr: declinedRows(t, p)[0]?.pr ?? undefined } : null,
-        more: [drop, ...extra],
+        // specView gives a declined spec PR its own main button.
+        ...(p.kind === "spec"
+          ? { primary: null, more: [drop, ...extra] }
+          : { primary: only ? { ...goPr, pr: declinedRows(t, p)[0]?.pr ?? undefined } : goPr, second: drop, more: extra }),
         screen: "pr",
         needsYou: true,
       };

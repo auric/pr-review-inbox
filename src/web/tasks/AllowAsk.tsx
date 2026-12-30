@@ -3,7 +3,7 @@
 
 // The row of a task that waits on blocked kind allow (docs/plans/review-v2/spec.md section 6.21.4): each command that the step asks
 // to allow, with the refused command, the runner's reason, and the choice Allow once (default), Allow for this repository, or Refuse. The
-// header button "Continue" submits this form. The first "Allow for this repository" shows the first-use warning first.
+// main button "Continue" of the card submits this form. The first "Allow for this repository" shows the first-use warning first.
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { TaskAllowAskDto } from "../../shared/dto";
@@ -27,7 +27,7 @@ export function AllowAskForm(props: {
     <form
       id={ALLOW_FORM}
       aria-labelledby="task-allow-title"
-      className="grid gap-3 rounded-md border bg-card px-4 py-3"
+      className="grid gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         const { decisions, warning } = allowDecisions(ask, picks);
@@ -36,7 +36,8 @@ export function AllowAskForm(props: {
       }}
     >
       <div className="grid gap-0.5">
-        <p id="task-allow-title" className="m-0 text-sm font-semibold">
+        {/* The status of the card says the same. */}
+        <p id="task-allow-title" className="sr-only">
           {runner} asks to allow {n === 1 ? "a command" : `${n} commands`}.
         </p>
         <p className="m-0 text-sm text-ink-2">

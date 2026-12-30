@@ -122,7 +122,7 @@ async function build(page: Page, seq: ClaudeScenario["seq"], spec = SPEC) {
   expect(created.status).toBe(201);
   await openApp(page, `/tasks/${(created.json as { id: number }).id}`);
   await expect(status(page)).toHaveText(/ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText(/^The plan is ready: small/, { timeout: 60_000 });
   await page.locator("[data-primary]").click();
   await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();

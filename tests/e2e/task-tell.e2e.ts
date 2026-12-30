@@ -145,7 +145,7 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   // 1. Build with the form of the Tasks view, the recommended answers, and the plan on the release base with the "task/" prefix.
   await buildTask(page, "PROJ1/sample-repo-2");
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   const pick = page.getByRole("combobox", { name: "Base branch" });
   await pick.click();

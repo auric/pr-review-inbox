@@ -131,7 +131,7 @@ test("task drafts survive a reload, and Settings, Commands saves the task rules 
   await expect(note).toHaveValue("Keep the old flag for one release.", { timeout: 30_000 });
   await expect(other).toBeChecked();
   // A successful send clears the stored answers.
-  await form.getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(form).toBeHidden({ timeout: 30_000 });
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /^rl:task:\d+:q:/.test(k)))).toEqual([]);
 

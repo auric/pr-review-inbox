@@ -3,9 +3,10 @@
 
 // The row of a task that waits on blocked kind command (docs/plans/review-v2/fix-setup-checks.md section 7): each command change of
 // the repair run, with the old and the new argument list, the time limits, the variables of an env form, the reason of the runner, and
-// Approve or Discard with no default. The header button "Continue" submits this form. It stays off until each change has a choice.
+// Approve or Discard with no default. The main button "Continue" of the card submits this form. It stays off until each change has a choice.
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 import type { TaskCommandAskDto } from "../../shared/dto";
 import { envForm, limitText } from "../../shared/task";
 import { foundText, removalText } from "./commands";
@@ -70,7 +71,8 @@ export function CommandProposalForm(props: {
     <form
       id={formId}
       aria-labelledby={`${formId}-title`}
-      className="grid gap-3 rounded-md border bg-card px-4 py-3"
+      // In the Task view, the card has the border, and its status says the title.
+      className={cn("grid gap-3", props.formId && "rounded-md border bg-card px-4 py-3")}
       onSubmit={(e) => {
         e.preventDefault();
         if (hold === null)
@@ -81,7 +83,7 @@ export function CommandProposalForm(props: {
       }}
     >
       <div className="grid gap-0.5">
-        <p id={`${formId}-title`} className="m-0 text-sm font-semibold">
+        <p id={`${formId}-title`} className={props.formId ? "m-0 text-sm font-semibold" : "sr-only"}>
           {foundText(runner, ask.proposals.length)}
         </p>
         <p className="m-0 text-sm text-ink-2">

@@ -166,7 +166,7 @@ async function startBuild(page: Page, claude: ClaudeScenario, o: { live?: boolea
 
   await buildTask(page, "PROJ1/sample-repo-2");
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
   await primary(page).click();
