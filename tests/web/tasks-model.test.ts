@@ -4556,15 +4556,15 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
       shownView(open([merged8], {}, { parts: [at("pr_open", { hold: h })], ...o }), null, SUB_OPTS).view;
     const v = at8(hold, { canChecks: true, canSetup: true });
     expect([v.status, v.primary?.label]).toEqual([text, "Run the checks again"]);
-    expect(kinds(v)).toEqual(["rerun", true, ["go-pr", "setup", "task-commands", "close"]]);
+    expect(kinds(v)).toEqual(["rerun", true, ["go-pr", "setup", "task-commands", "finish", "abandon"]]);
     // Without a check command, the setup records the commit.
-    expect(kinds(at8(hold, { canSetup: true }))).toEqual(["setup", true, ["go-pr", "task-commands", "close"]]);
+    expect(kinds(at8(hold, { canSetup: true }))).toEqual(["setup", true, ["go-pr", "task-commands", "finish", "abandon"]]);
     // No click is on offer, and an answer without the new value.
-    expect(kinds(at8(hold, {}))).toEqual(["check-again", true, ["go-pr", "task-commands", "close"]]);
+    expect(kinds(at8(hold, {}))).toEqual(["check-again", true, ["go-pr", "task-commands", "finish", "abandon"]]);
     expect(kinds(at8({ kind: "uncommitted", text }, { canChecks: true }))).toEqual([
       "check-again",
       true,
-      ["go-pr", "rerun", "task-commands", "close"],
+      ["go-pr", "rerun", "task-commands", "finish", "abandon"],
     ]);
     const t = { ...subs("pr_open", [merged8], { hold }), canChecks: true };
     const s = shownView(t, 13, SUB_OPTS).view;
