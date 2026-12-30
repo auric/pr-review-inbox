@@ -201,7 +201,7 @@ The loop fixes only the blocker and major points that its check confirms. The ot
 - The app runs your commands, commits the fix, and runs its own review again.
 - While a run works on the task, the button is disabled and says why.
 
-When the PR opens, the points that nobody fixed stay in the closed fold "2 points of Claude's own review" below the pull request. They wait for nothing. To fix one there, tell Claude. A new commit of Claude gets its own review, and the fold then shows only the points of that review. In a part with several pull requests, the points of one repository go when its pull request is merged. The fold goes when the pull request is merged or declined, or when you close the task.
+When the PR opens, the points that nobody fixed stay in the closed fold "2 points of Claude's own review" below the pull request. They wait for nothing. To fix one there, tell Claude. A new commit of Claude gets its own review, and the fold then shows only the points of that review. In a part with several pull requests, the points of one repository go when its pull request is merged. The fold goes when the pull request is merged or declined, or when you finish or abandon the task.
 
 ### Hold, Stop, and Continue
 
@@ -376,7 +376,7 @@ When the change is ready, click "Push and open the PR…". The dialog shows the 
 
 "Push and open PR" pushes the branch and opens the pull request.
 
-When Claude changed nothing, the task says "There is no change to push" and shows what Claude said. Click "Close the task" when this is correct. If not, tell Claude what to change.
+When Claude changed nothing, the task says "There is no change to push" and shows what Claude said. Click "Finish the task" when this is correct. If not, tell Claude what to change.
 
 ![The open-PR dialog of a task part: the key as fixed text before the title that Claude wrote, the description with What changed and why, How to test, and Risks, and the reviewers](../screenshots/task-open-pr.webp)
 
@@ -437,7 +437,7 @@ The task list, the count in the sidebar, and the notification say what waits for
 
 | Row | Meaning |
 |---|---|
-| "Needs you: the PR was declined" | A colleague declined the pull request. "Go to the PR" opens it. Open it again on Bitbucket to go on, or close the task. In a task with several parts, you can also drop the part. |
+| "Needs you: the PR was declined" | A colleague declined the pull request. "Go to the PR" opens it. Open it again on Bitbucket to go on, or finish the task. In a task with several parts, you can also drop the part. |
 | "Needs you: move a part to its new base" | The part below merged. |
 | "Needs you: a PR did not open" | One pull request of several repositories failed. |
 | "Needs you: point at the merged submodule" | A submodule pull request merged. |
@@ -593,7 +593,7 @@ To merge by hand:
 
 When somebody deleted the branch before the pull request opened, click "Push and open the PR…" again. The app then pushes the branch again. It does not do this when somebody else opened a pull request from that branch. When that pull request merged the same commits, the app uses it. Otherwise, the message names the pull request and says what to do.
 
-The app opens no pull request without a change. When the target branch has the change already, for example after a squash merge, the message says so. When the change is complete, click "Close the task" in More. For a part of a task with several pull requests, click "Skip this part" in More.
+The app opens no pull request without a change. When the target branch has the change already, for example after a squash merge, the message says so. When the change is complete, click "Finish the task" in More. For a part of a task with several pull requests, click "Skip this part" in More.
 
 When a pull request was declined, you can drop its part with "Drop this part" beside "Go to the PR". When other parts are built on top of it, skip them first with "Skip this part" in More. Start with the top part.
 
@@ -660,14 +660,22 @@ When a part has its branch or its pull request on the server, the task cannot ta
 
 A click to open a PR checks only the repositories of that PR. A push needs no base branch in a repository that has a pull request and no new commits. When it stops, the other built parts still take messages, updates, checks, and their own PRs.
 
-## Close a task
+## Finish or abandon a task
 
-- "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works. After a Stop, a push that already started still ends. Until then, Close asks you to wait and try again.
-- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. With several repositories, it also names the repositories with that work. A line names each repository with changes that are not committed. A task whose pull requests all merged closes at once, unless some commits are in no pull request.
-- Close deletes no branch, pull request, or worktree. Work that is not on the server stays on this computer.
-- A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.
-- A closed task shows "Reopen the task".
-- Undo and "Reopen the task" put the task back in the state before Close, with its plan, its work, and its reason. Each part then starts a new Claude session.
+A task ends by itself when all its pull requests merged. To end it before that, use one of these two choices in More:
+
+- "Finish the task": the result is good, and you need nothing more from the app. It shows after you approved the plan, while Claude does not work.
+- "Abandon the task": you give the task up. It shows in each open task, also before the build and while Claude works. The app then stops Claude and waits for the end of the work, at most 30 seconds. When the work takes longer, the task stays open, and the page asks you to try again.
+
+"Stop" is only a pause: "Continue" goes on.
+
+- The app asks first. The question names only what applies: the work that stops, the pull requests that stay open, the parts that are not built, the branches whose work is not on the server, and the end of "Open the PRs when they are ready". A line names each repository with changes that are not committed.
+- "Finish the task" does not ask when all pull requests merged and all commits are on the server.
+- Both choices delete no branch, pull request, or folder, and they write nothing to Bitbucket or Jira. Work that is not on the server stays on this computer. When Claude worked on a message or an update, the app takes that work back, as "Stop" does.
+- While a push runs, the app asks you to wait and try again.
+- A message with "Undo" shows for a few seconds. Press `F6` to reach it with the keyboard.
+- The list then shows "Finished" or "Abandoned". A task whose pull requests merged shows "Done". "Closed" is a task that you ended in an older version of the app.
+- Undo and "Reopen the task" put the task back in the state before, with its plan and its work. Each part then starts a new Claude session. When Claude worked at that moment, the task is "Stopped", and "Continue" goes on. The app then opens no pull request by itself.
 - A task whose pull requests merged cannot open again. A new build of the same key makes a new task.
 
 ## Safety

@@ -6,8 +6,8 @@
 // has at most one secondary action and the More item "Move in <tracker>…". model.ts subtaskRows decides the words. A stack plan
 // (self-approved-plans.md section 5.1) lists its parts with no tracker status, no tracker item, and no parent row.
 // ConfirmDialog is the one confirm of a part action that changes the code host, such as "Move <key> to <base>".
-import { Ellipsis } from "lucide-react";
-import type { ReactNode } from "react";
+import { Ellipsis, LoaderCircle } from "lucide-react";
+import { type ReactNode, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -152,6 +152,7 @@ function RowMore(props: { label: string; item: string; onMove: () => void }) {
 // listName: the name of another list, such as the commits that a pointer move leaves out.
 export type ConfirmReply = { at: string; text: string; note: string | null };
 // note: a line that the page reads after the dialog opens.
+// wait: the dialog stays open while its request runs, and it shows this line. run then closes the dialog.
 export type Confirm = {
   title: string;
   text: string;
@@ -160,16 +161,27 @@ export type Confirm = {
   list?: ConfirmReply[];
   listName?: string;
   note?: ReactNode;
+  wait?: string;
 };
 
-export function ConfirmDialog(props: { confirm: Confirm | null; busy: boolean; onClose: () => void }) {
+export function ConfirmDialog(props: {
+  confirm: Confirm | null;
+  busy: boolean;
+  onClose: () => void;
+  finalFocus?: () => HTMLElement | true;
+}) {
   const c = props.confirm;
+  // busy changes after the click event, so a fast second click still finds the button on.
+  const sent = useRef<Confirm | null>(null);
+  const waits = props.busy && c?.wait !== undefined;
+  // The request goes on after a close, so the dialog stays until its answer.
+  const close = () => !waits && props.onClose();
   return (
-    <Dialog open={c !== null} onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent className="sm:max-w-[460px]" onKeyDown={dialogKeys(props.onClose)}>
+    <Dialog open={c !== null} onOpenChange={(open) => !open && close()}>
+      <DialogContent className="sm:max-w-[460px]" showCloseButton={!waits} onKeyDown={dialogKeys(close)} finalFocus={props.finalFocus}>
         <DialogHeader>
           <DialogTitle>{c?.title}</DialogTitle>
-          <DialogDescription>{c?.text}</DialogDescription>
+          <DialogDescription className="whitespace-pre-line">{c?.text}</DialogDescription>
         </DialogHeader>
         {c?.note}
         {c?.list && c.list.length > 0 && (
@@ -187,17 +199,27 @@ export function ConfirmDialog(props: { confirm: Confirm | null; busy: boolean; o
             ))}
           </ul>
         )}
+        {c?.wait && (
+          <p role="status" className={cn("m-0 text-sm text-ink-2", !waits && "sr-only")}>
+            {waits && c.wait}
+          </p>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={props.onClose}>
+          <Button variant="outline" disabled={waits} onClick={close}>
             Cancel
           </Button>
           <Button
             disabled={props.busy}
+            focusableWhenDisabled
+            className="aria-disabled:cursor-default aria-disabled:opacity-50"
             onClick={() => {
-              c?.run();
-              props.onClose();
+              if (!c || sent.current === c) return;
+              sent.current = c;
+              c.run();
+              if (!c.wait) props.onClose();
             }}
           >
+            {waits && <LoaderCircle aria-hidden data-icon="inline-start" className="motion-safe:animate-spin" />}
             {c?.confirm}
           </Button>
         </DialogFooter>

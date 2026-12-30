@@ -480,7 +480,7 @@ describe("commits of other people on the task branch", () => {
     ["conflicts", open({ conflicted: true }), [GET, true, "get-commits"]],
     ["comments first", open({ comments: 1 }), ["Needs you: 1 comment", true, "sort-comments"]],
     ["a build", open({ build: "failed" }), ["Needs you: the PR build failed", true, "find-cause"]],
-    ["a merged part", { state: "merged", pr: {} }, ["Done", false, "close"]],
+    ["a merged part", { state: "merged", pr: {} }, ["Done", false, null]],
   ];
   test.each(cases)("%s", (_, p, want) => {
     const h = setup("ready", "one", [p]);

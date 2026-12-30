@@ -78,7 +78,7 @@ test("Close sends the version and how the task ends, with no Stop before it", as
     return Response.json({ id: 1, state: "done" });
   }) as typeof fetch;
   for (const state of ["implementing", "ready"] as const)
-    expect((await send({ ...seen, state } as TaskDto, { kind: "close" })).state).toBe("done");
+    expect((await send({ ...seen, state } as TaskDto, { kind: "close", as: "finished" })).state).toBe("done");
   expect(calls).toEqual([
     ["/api/tasks/1/close", { version: 3, as: "finished" }],
     ["/api/tasks/1/close", { version: 3, as: "finished" }],

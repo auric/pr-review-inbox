@@ -63,7 +63,7 @@ describe("one part", () => {
     expect(shape(v)).toEqual({
       status: `Waiting for Anna Lee's review. ${two}`,
       primary: GET,
-      more: ["Go to the PR", "Commands of this task", "Close the task"],
+      more: ["Go to the PR", "Commands of this task", "Finish the task", "Abandon the task"],
       needsYou: false,
     });
     expect(v.primary?.kind).toBe("get-commits");
@@ -81,7 +81,7 @@ describe("one part", () => {
     expect(shape(show(one(AHEAD)))).toEqual({
       status: two,
       primary: GET,
-      more: ["Show the diff", "Go to the PR", "Commands of this task", "Close the task"],
+      more: ["Show the diff", "Go to the PR", "Commands of this task", "Finish the task", "Abandon the task"],
       needsYou: true,
     });
   });
@@ -91,7 +91,7 @@ describe("one part", () => {
     expect(shape(built)).toEqual({
       status: two,
       primary: GET,
-      more: ["Show the diff", "Commands of this task", "Close the task"],
+      more: ["Show the diff", "Commands of this task", "Finish the task", "Abandon the task"],
       needsYou: true,
     });
     expect(built.screen).toBe("ready");
@@ -112,7 +112,7 @@ describe("one part", () => {
       const v = show(t);
       expect([kind, v.primary?.label === GET, v.more.filter((a) => a.label === GET).length]).toEqual([kind, false, 1]);
       expect(v.theirs?.text).toBe(two);
-      expect(v.more.at(-1)?.label).toBe("Close the task");
+      expect(v.more.slice(-2).map((a) => a.label)).toEqual(["Finish the task", "Abandon the task"]);
     }
   });
 
@@ -194,7 +194,11 @@ const row = (o: Partial<TaskDto["steps"][number]> & { repos?: boolean; undone?: 
 describe("while it runs and after it", () => {
   test("running: the sentence, with Stop", () => {
     const run = (repos: boolean) => one(OPEN, { steps: [row({ state: "running", endedAt: null, repos })] });
-    expect(shape(show(run(true)))).toMatchObject({ status: `Getting the new commits of ${B}: merging.`, primary: null, more: ["Stop"] });
+    expect(shape(show(run(true)))).toMatchObject({
+      status: `Getting the new commits of ${B}: merging.`,
+      primary: null,
+      more: ["Stop", "Abandon the task"],
+    });
     expect(show(run(true)).running).toBe(true);
     expect(show(run(false)).status).toBe(`Getting the new commits of ${B}.`);
     expect(stepSentence(run(true), run(true).steps[0] as never, "Claude")).toContain("merging");
@@ -207,7 +211,11 @@ describe("while it runs and after it", () => {
     const resolve = step({ id: 41, kind: "resolve", part: 7, item: "U1", state: "running", endedAt: null, run: 5, detail });
     const claude = "Claude resolves the conflicts in src/a.ts and 1 more file.";
     const v = show(one(OPEN, { steps: [resolve, row({ state: "running", endedAt: null })] }));
-    expect(shape(v)).toMatchObject({ status: `Getting the new commits of ${B}: ${claude}`, primary: null, more: ["Stop"] });
+    expect(shape(v)).toMatchObject({
+      status: `Getting the new commits of ${B}: ${claude}`,
+      primary: null,
+      more: ["Stop", "Abandon the task"],
+    });
     const own = step({ id: 40, kind: "update", part: 7, state: "running", endedAt: null });
     expect(show(one(OPEN, { steps: [resolve, own, row({ id: 30 })] })).status).toBe(claude);
   });

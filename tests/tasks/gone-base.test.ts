@@ -222,7 +222,7 @@ test(
     const tools = () => openTools(s, two);
     expect(await tools()).toBe(text);
     s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $three").run({ three });
-    expect(await tools()).toBe(`${text} Then close the task.`);
+    expect(await tools()).toBe(`${text} Then finish the task.`);
   },
   2 * SLOW,
 );

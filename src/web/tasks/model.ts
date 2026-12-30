@@ -66,6 +66,7 @@ import {
   TASK_DOCS,
   type TaskBlocked,
   type TaskDoc,
+  type TaskEnd,
   type TaskSize,
 } from "../../shared/task";
 import {
@@ -74,6 +75,7 @@ import {
   childPushes,
   commentSums,
   declinedOthers,
+  endWord,
   failedPrs,
   hasPost,
   latePrs,
@@ -179,8 +181,10 @@ export type ActionKind =
   | "retry-prs"
   | "pointer"
   | "pick-base"
-  | "close"
-  // spec.md section 6.35: "Reopen the task" of a closed task.
+  // task-stops.md section 3.2: "Finish the task" and "Abandon the task".
+  | "finish"
+  | "abandon"
+  // spec.md section 6.35: "Reopen the task" of an ended task.
   | "reopen"
   // spec.md section 6.7: "Run setup again" on the part that the view shows. ps5-plan.md D2: the resume option setup with the part.
   | "setup"
@@ -244,10 +248,13 @@ export type Action = { kind: ActionKind; label: string; part?: number; pr?: numb
 export function sendOf(kind: ActionKind, part: number | null): TaskAction | null {
   switch (kind) {
     case "stop":
-    case "close":
     case "reopen":
     case "resume":
       return { kind };
+    case "finish":
+      return { kind: "close", as: "finished" };
+    case "abandon":
+      return { kind: "close", as: "abandoned" };
     case "without":
     case "leave":
       return { kind: "resume", option: kind };
@@ -306,7 +313,8 @@ export const SIZE_LINE: Record<TaskSize, string> = {
 
 const STOP: Action = { kind: "stop", label: "Stop" };
 const OPEN_PR = "Push and open the PR…";
-const CLOSE: Action = { kind: "close", label: "Close the task" };
+const CLOSE: Action = { kind: "finish", label: "Finish the task" };
+const ABANDON: Action = { kind: "abandon", label: "Abandon the task" };
 const GO_PR: Action = { kind: "go-pr", label: "Go to the PR" };
 const REOPEN: Action = { kind: "reopen", label: "Reopen the task" };
 const CHECK_AGAIN: Action = { kind: "check-again", label: "Check again" };
@@ -322,7 +330,7 @@ const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_review
 // The part states with a finished build (server loop.ts BUILT_PARTS).
 const BUILT = new Set<TaskPartDto["state"]>(["self_reviewed", "pr_open", "changes_requested", "approved"]);
 
-// The More items of the task and of the shown part. Each one stands before Stop and Close the task.
+// The More items of the task and of the shown part. Each one stands before Stop and Finish the task.
 // task-commands.md section 3.4: "Commands of this task" while the task builds or is ready and nothing runs. loop.ts saveCommands
 // refuses the other cases with 409.
 // task-commands.md section 3.5: "Run the checks again" for a built part that is not the spec part, while no reason waits and the list
@@ -352,7 +360,7 @@ export function withSetup(
     if (missing) detail = [setupLine(missing), v.detail].filter(Boolean).join(" ");
   }
   add.push({ kind: "task-commands", label: "Commands of this task" });
-  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
+  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "finish");
   const more = [...v.more];
   more.splice(at < 0 ? more.length : at, 0, ...add);
   return { ...v, more, detail };
@@ -630,7 +638,7 @@ const holdOf = (part: number | null): Action[] => (part === null ? [] : [{ kind:
 const againOf = (t: TaskDto, p: TaskPartDto): Action[] =>
   restartable(t, p) ? [{ kind: "restart", label: "Start this part again", part: p.id }] : [];
 
-// The On hold row. A stopped task offers Close the task, because the server refuses Stop there.
+// The On hold row. A stopped task offers Finish the task, because the server refuses Stop there.
 function heldView(t: TaskDto, p: TaskPartDto): TaskView {
   return {
     status: `${upper(partRef(t, p))} is on hold. Its work is kept.`,
@@ -765,7 +773,7 @@ function withTheirs(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView
   if (t.state !== "implementing" && t.state !== "ready") return v;
   const list = partBases(t, part);
   const text = theirText(t, part);
-  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
+  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "finish");
   const withGet = v.more.toSpliced(at < 0 ? v.more.length : at, 0, GET_COMMITS);
   if (rewroteText(t, part)) {
     // AC-PRG202: a spec part runs no checks that record the merge by hand, so its text names this button.
@@ -1517,18 +1525,18 @@ export function taskView(
 
   if (t.state === "failed") return { ...base, status: b ? `The task failed: ${b.text}` : "The task failed.", primary: null, screen: "end" };
   if (t.state === "done") {
-    // spec.md section 6.35: only a task that Close ended before its merge opens again.
+    // spec.md section 6.35: only a task that the user ended before its merge opens again.
     if (t.closedAt !== null)
       return {
         ...base,
-        status: "Closed. The branches and PRs stay as they are.",
+        status: `${endWord(t.closedAs)}. The branches and PRs stay as they are.`,
         primary: t.closedFrom === null ? null : REOPEN,
         screen: "end",
       };
     return {
       ...base,
       status: `Done. ${endText(t, codeParts(t))}`,
-      primary: CLOSE,
+      primary: null,
       screen: "end",
     };
   }
@@ -1628,7 +1636,8 @@ export function taskView(
       return {
         ...base,
         status: `Done. ${endText(t, prs)}`,
-        primary: CLOSE,
+        primary: null,
+        more: [CLOSE],
         screen: "end",
       };
     if (last?.state === "declined" && withoutMain(t, last)) {
@@ -1641,7 +1650,7 @@ export function taskView(
     if (last?.prState === "DECLINED")
       return {
         ...base,
-        status: `The PR was declined. Open it again on ${o.forge} to go on, or close the task.`,
+        status: `The PR was declined. Open it again on ${o.forge} to go on, or finish the task.`,
         primary: GO_PR,
         more: [CLOSE],
         screen: "pr",
@@ -1870,7 +1879,7 @@ export function taskView(
       const end = o.name ? o.skip : CLOSE;
       const said = t.steps.find((s) => s.part === part.id && (s.kind === "implement" || s.kind === "instruct") && s.detail.summary)?.detail
         .summary;
-      const correct = end && `If this is correct, ${o.name ? "skip this part" : "close the task"}. If not, tell ${R} what to change.`;
+      const correct = end && `If this is correct, ${o.name ? "skip this part" : "finish the task"}. If not, tell ${R} what to change.`;
       return {
         ...wait(
           `There is no change to push for ${o.name ?? t.key}.`,
@@ -2087,7 +2096,7 @@ export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
   const base = withAside(t, part, withBelow(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)));
-  const view = withoutWork(t, part, withClose(t, withTheirs(t, part, withPosts(part, withSetup(t, part, base), o.picks))));
+  const view = withoutWork(t, part, withEnds(t, withTheirs(t, part, withPosts(part, withSetup(t, part, base), o.picks))));
   // A row with a finding stays below each other wait of the PR.
   if (part && !view.red && view.screen === "pr" && !view.running) {
     const others = redBuilds(t, part).list.flatMap((b) => (b.ci ? redRow(b, part.id, o.runner) : []));
@@ -2154,29 +2163,32 @@ function withAside(t: TaskDto, part: TaskPartDto | null, v: TaskView): TaskView 
   return aside.length || sides.length ? { ...v, detail: [v.detail, ...sides, ...aside].filter(Boolean).join(" ") } : v;
 }
 
-// spec.md section 6.35: a task that builds nothing now always has a way to end it. machine.ts takes no CLOSE in implementing, so data.ts
-// send stops the task first. The server refuses Close while a step waits or runs.
-function withClose(t: TaskDto, v: TaskView): TaskView {
-  const live = v.running || t.working || runningStep(t) !== null;
-  const ends = [v.primary, ...v.more].some((a) => a?.kind === "stop" || a?.kind === "close");
-  if (live || ends || (t.state !== "implementing" && t.state !== "ready")) return v;
-  return { ...v, more: [...v.more, CLOSE] };
+// The server stops this work before Abandon, and it refuses Finish until then. A message that waits behind a reason is no work.
+export function works(t: TaskDto, v: Pick<TaskView, "running">): boolean {
+  const run = runningStep(t);
+  return v.running || t.working || (run !== null && !(t.blocked && unstarted(run)));
+}
+// task-stops.md section 3.2: Finish and Abandon are the last items of More of each open task. Before the plan approval, only Abandon.
+function withEnds(t: TaskDto, v: TaskView): TaskView {
+  if (t.state === "done" || t.state === "failed") return v;
+  const at = t.state === "stopped" ? t.stoppedFrom : t.state;
+  const finish = at !== "interview" && at !== "spec_draft" && !works(t, v) && v.primary?.kind !== "finish";
+  return { ...v, more: [...v.more.filter((a) => a.kind !== "finish"), ...(finish ? [CLOSE] : []), ABANDON] };
 }
 
-// The confirm of "Close the task": what stays, the open PRs, and the work that is only on this computer. null: every PR merged and all
-// work is on the server, so Close acts at once.
-export function closeConfirm(t: TaskDto, o: { runner: string; forge: string }) {
+// task-stops.md section 3.4: the confirm of Finish and Abandon. Each line is a fact that applies now. live: works(). null: every PR
+// merged and all work is on the server, so Finish acts at once.
+export function closeConfirm(t: TaskDto, as: TaskEnd, o: { runner: string; forge: string; live: boolean }) {
   const parts = t.parts.filter((p) => p.state !== "abandoned");
   const merged = (p: TaskPartDto) => p.state === "merged" || p.prState === "MERGED";
-  const done = t.state === "done";
-  const live = parts.filter((p) => !merged(p) || p.away);
+  const rest = parts.filter((p) => !merged(p) || p.away);
   const rows = t.prs.filter((r) => parts.some((p) => p.id === r.part));
-  const open = [...live.filter((p) => p.remotePr !== null && !closed(p))].map((x) => `#${x.remotePr}`);
+  const open = [...rest.filter((p) => p.remotePr !== null && !closed(p))].map((x) => `#${x.remotePr}`);
   open.push(...openSubPrs(rows).map((r) => `${prName(r)} #${r.remotePr}`));
   const prs = [...new Set(open)];
   // same: the head is the base commit, the merge commit, or in the merged PR, so it is on the server.
   const ahead = (x: Pick<TaskPrDto, "head" | "pushed" | "same">) => x.head !== null && x.head !== x.pushed && !x.same;
-  const local = (done ? parts.filter(merged) : parts).filter(
+  const local = parts.filter(
     (p) =>
       !p.adopted &&
       p.state !== "planned" &&
@@ -2188,14 +2200,23 @@ export function closeConfirm(t: TaskDto, o: { runner: string; forge: string }) {
     const names = own.some((r) => r.role !== "main") ? own.filter(ahead).map(prName) : [];
     return names.length ? `${p.branch} in ${listText(names)}` : p.branch;
   };
-  if (!local.length && (done || (parts.length > 0 && !live.length))) return null;
+  if (as === "finished" && !local.length && parts.length > 0 && !rest.length) return null;
+  // A run that waits for the run slot does nothing yet.
+  const runs = o.live && (t.blocked?.kind !== "slot" || t.steps.some((s) => s.state === "running"));
+  const later = codeParts(t).length > 1 ? codeParts(t).filter((p) => p.state === "planned" && !p.adopted) : [];
+  const one = prs.length === 1;
   const text = [
-    "The app ends its work on this task. It deletes no branch, PR, or worktree.",
-    prs.length ? `${prs.length === 1 ? "PR" : "PRs"} ${listText(prs)} ${prs.length === 1 ? "stays" : "stay"} open on ${o.forge}.` : "",
+    runs ? `${o.runner} stops its work now.` : "",
+    prs.length
+      ? `${one ? "PR" : "PRs"} ${listText(prs)} ${one ? "stays" : "stay"} open on ${o.forge}. The app no longer follows ${one ? "it" : "them"}.`
+      : "",
+    later.length ? `Not built: ${listText(later.map((p) => partName(t, p)))}.` : "",
     local.length ? `The work on ${listText(local.map(place))} is not on the server. It stays on this computer.` : "",
-    done ? "" : `“Reopen the task” brings it back. ${o.runner} then starts a new session.`,
+    grantLine(t, null) === null ? "" : "The app no longer opens PRs by itself.",
+    `“Reopen the task” brings it back. ${o.runner} then starts a new session.`,
   ];
-  return { title: `Close ${t.key}?`, text: text.filter(Boolean).join(" "), confirm: CLOSE.label };
+  const verb = as === "finished" ? "Finish" : "Abandon";
+  return { title: `${verb} ${t.key}?`, text: text.filter(Boolean).join("\n"), confirm: `${verb} the task` };
 }
 
 const postLabel = (n: number, word = "Post") => `${word} ${plural(n, "reply", "replies")}`;
@@ -2204,7 +2225,7 @@ export const offersPost = (v: TaskView) => [v.primary, ...v.more].some((a) => a?
 function withPosts(part: TaskPartDto | null, v: TaskView, picks?: CommentPicks): TaskView {
   const n = v.running || offersPost(v) || !part || closed(part) ? 0 : replyPosts(part.comments ?? [], picks).length;
   if (!n) return v;
-  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
+  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "finish");
   const more = [...v.more];
   more.splice(at < 0 ? more.length : at, 0, { kind: "post-replies", label: postLabel(n) });
   return { ...v, more };
@@ -3187,7 +3208,7 @@ const holderOf = (t: Pick<TaskDto, "parts">, p: TaskPartDto) => t.parts.find((x)
 function insideText(t: TaskDto, p: TaskPartDto, forge: string): string | null {
   const inside = p.state === "declined" && !p.away ? t.parts.find((x) => holderOf(t, x)?.id === p.id) : undefined;
   if (!inside) return null;
-  return `${partName(t, inside)} merged into ${p.branch}, but the PR of ${partName(t, p)} is declined. Open that PR again on ${forge}, or close the task.`;
+  return `${partName(t, inside)} merged into ${p.branch}, but the PR of ${partName(t, p)} is declined. Open that PR again on ${forge}, or finish the task.`;
 }
 function awayRow(t: TaskDto, p: TaskPartDto, a: NonNullable<TaskPartDto["away"]>, o: SubOpts): Pick<SubRow, "text" | "actor" | "action"> {
   const text = awayText(t, p, a, o.forge);
@@ -3621,7 +3642,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
   const name = partLabel(t, p);
   // A stack plan has no tracker items (self-approved-plans.md section 5.1).
   const extra = t.subtasks ? [trackerMove(o.tracker), read] : [];
-  const withExtra = (v: TaskView): TaskView => ({ ...v, more: [...v.more.filter((a) => a.kind !== "close"), ...extra] });
+  const withExtra = (v: TaskView): TaskView => ({ ...v, more: [...v.more.filter((a) => a.kind !== "finish"), ...extra] });
   // The task stays in implementing while another part builds or waits. The view of a part with a PR reads like a task in ready, and
   // the loop work on another part is not the work of this part.
   const run = runningStep(t);

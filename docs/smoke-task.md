@@ -46,7 +46,7 @@ This test checks "Build a Jira task" (review v2 part 6) against a real Bitbucket
     - The title is "`<KEY1>`: `<summary>`". The description has the goal, "Acceptance:", "Tests:", and "Tasks:" with one line for each task. It starts with 🤖 when Settings, Posts, has "Mark Claude-drafted comments with 🤖" on.
     - The commits are "`<KEY1>`: `<summary>`" for the build, and a fix commit for each round of fixes that changed files, such as "`<KEY1>`: Fix the review points of part 1", all with your name and email.
     - `<TARGET>` has no new commit. No other branch is new.
-15. In the Task view, open "More actions" and click "Close the task". Expect a question that names the PR that stays open. Click "Close the task". Expect "Closed. The branches and PRs stay as they are." and no main button. Expect the row "Closed" in the group "Done". Check Bitbucket: the branch and the pull request still exist.
+15. In the Task view, open "More actions" and click "Finish the task". Expect a question that names the PR that stays open. Click "Finish the task". Expect "Finished. The branches and PRs stay as they are." and the main button "Reopen the task". Expect the row "Finished" in the group "Done". Check Bitbucket: the branch and the pull request still exist.
 
 ## B. Branch prefixes, base branch, and an existing branch (Gate UBR)
 
@@ -56,10 +56,10 @@ Run this part after part S. It needs the branch `smoke/<KEY1>-<slug>` and the op
 2. Start `<KEY5>` as in S1. Answer the questions. On the plan screen, expect the chips `smoke/`, `feature/`, `bugfix/`, `hotfix/`, and "Other…", with `smoke/` selected. Expect the name `smoke/<KEY5>-<slug>`: it is cut at a hyphen and has at most 97 characters, so the suffix `-99` still fits in 100. Record its length.
 3. Click "Base branch". Expect a list of the branches of `<REPO>` with "(default)" after `<TARGET>`. Type a part of the name `<BASE2>`. Expect the list to change after a short wait. Type `zzzz`. Expect "No branch matches “zzzz”." Clear the field and type the name `<BASE2>`. Press the down arrow key until `<BASE2>` is marked, then press Enter.
 4. Expect the dialog "The plan was written on `<TARGET>`. Write it again on `<BASE2>`?" with "The plan starts again. Your answers stay." Click "Cancel". Expect the base `<TARGET>` and the focus in "Base branch". Pick `<BASE2>` again with the mouse, then click "Write the plan again".
-5. Expect "Claude is writing the plan.", then the plan again. Expect `<REPO> into <BASE2>` in the header, `smoke/` still selected, and your answers in the Questions tab. Open "More actions", click "Stop", then "Close the task". Check Bitbucket: no branch `smoke/<KEY5>-…` exists.
+5. Expect "Claude is writing the plan.", then the plan again. Expect `<REPO> into <BASE2>` in the header, `smoke/` still selected, and your answers in the Questions tab. Open "More actions" and expect no "Finish the task". Click "Abandon the task" and confirm. Expect the message "`<KEY5>` abandoned" and the row "Abandoned". Check Bitbucket: no branch `smoke/<KEY5>-…` exists.
 6. Start `<KEY1>` again as in S1. The task of part S is closed, so a new task starts. Answer the questions. On the plan screen, expect `smoke/` selected and the base `<TARGET>`: the app keeps the base of the last approved plan in `<REPO>`, and the plan of `<KEY5>` was not approved. Expect "`smoke/<KEY1>-<slug>` already exists on the server." with "Continue on `smoke/<KEY1>-<slug>`" selected, "Build on top of its commits. The app never overwrites them.", "PR #`<n>` from this branch stays the PR of this task." with the number of the part S pull request, and "Start a new branch (`smoke/<KEY1>-<slug>-2`)".
-7. Keep "Continue on". Approve the plan. Expect the build to start on the commits of part S. When "Push and open the PR…" shows, click it, then "Push and open PR". Expect "Waiting for the review of your PR. Nothing to do." Check Bitbucket: the branch `smoke/<KEY1>-<slug>` has the part S commits and the new commits after them, and no second pull request exists. Close the task.
-8. Start `<KEY1>` a third time. Answer the questions. On the plan screen, pick "Start a new branch (`smoke/<KEY1>-<slug>-2`)". Approve the plan. When the Plan tab names the part branch `smoke/<KEY1>-<slug>-2`, open "More actions" and click "Stop", then "Close the task". Check Bitbucket: no branch `smoke/<KEY1>-<slug>-2` exists, because nothing was pushed.
+7. Keep "Continue on". Approve the plan. Expect the build to start on the commits of part S. When "Push and open the PR…" shows, click it, then "Push and open PR". Expect "Waiting for the review of your PR. Nothing to do." Check Bitbucket: the branch `smoke/<KEY1>-<slug>` has the part S commits and the new commits after them, and no second pull request exists. Finish the task.
+8. Start `<KEY1>` a third time. Answer the questions. On the plan screen, pick "Start a new branch (`smoke/<KEY1>-<slug>-2`)". Approve the plan. When the Plan tab names the part branch `smoke/<KEY1>-<slug>-2`, open "More actions" and click "Abandon the task" while Claude works. Expect "Claude stops its work now." in the question, and confirm. Expect that the question stays until the task ends. Check Bitbucket: no branch `smoke/<KEY1>-<slug>-2` exists, because nothing was pushed.
 
 ## P. Hold, Stop, and Continue
 
@@ -68,7 +68,7 @@ Run this part after part S. It needs the branch `smoke/<KEY1>-<slug>` and the op
 3. Click "Hold" again in a later run. When "Your change is on hold. Its work is kept." shows, stop the app and start it again. Open the task. Expect the same sentence and the row "On hold". Click "Continue". Expect the build to go on from the held point. The Log shows the new run as "Resumed" or "New session". Record which one.
 4. While Claude writes in a later step, open "More actions" and click "Stop". Expect "Stopped. The work is kept.", the button "Continue", and the row "Stopped". The Log shows the stopped step as "Cancelled".
 5. Click "Continue". Expect the build to go on from the last commit. The changes that the stop left are in `<data folder>/tasks/<database name>/<task ID>/patches/<step ID>.patch`. Record whether that file exists and is not empty.
-6. Click "Stop" again. Open "More actions" and click "Close the task". Check Bitbucket: no branch `smoke/<KEY2>-…` and no pull request exist.
+6. Click "Stop" again. Open "More actions" and click "Finish the task". Check Bitbucket: no branch `smoke/<KEY2>-…` and no pull request exist.
 
 ### P, days later: resume a kept transcript (U111)
 
@@ -87,7 +87,7 @@ This block checks the fact U111 of integration-check.md ("Part sessions") with t
 1. Start `<KEY3>`. Make a test that the code cannot pass. For example, before the approval, click Edit on the Spec tab and add a test to task T1.1 that expects a result that the task forbids. Approve the plan.
 2. Expect "Needs you: the checks of part 1 stay red after 3 tries." with the button "See why" and the row "Needs you: tests stay red". The Log shows the "Checks" step with item `base` first, then three "Fix" steps, each one with a "Checks" step after it with "Failed". Claude can also stop earlier: a question with "Answer the question", or "Needs you: the fix run of part 1 changed no file. See why." with "Continue" and "See why" in "More actions". Record which one you see. Click "See why". Expect the focus on the last red "Checks" step, or on the "Fix" step that changed no file. Check Bitbucket: nothing is new.
 3. The line limit is 400 changed lines by default. When a change goes over it, expect no stop. Expect the note "This PR has `<n>` changed lines, over your 400 limit." in the notes of the newest commit in the box of the build. Expect the button "Change the limit" there, with the field "New line limit for this task" and "Save the limit". A one-file task stays under the limit. Record "not reached" in that case.
-4. Click "Stop", then "Close the task" in "More actions".
+4. Click "Abandon the task" in "More actions" and confirm.
 
 ## D. A file that the app does not commit
 
@@ -96,7 +96,7 @@ This block checks the fact U111 of integration-check.md ("Part sessions") with t
 3. Expect the box to show "Files that the app does not commit: CLAUDE.md" and "The worktree went back to the last commit. The changes are saved in `<step ID>`.patch. Continue starts a new run." The Log shows the step as "Failed" with "CLAUDE.md: A step may not change this path."
 4. When Claude does not write the file, record "not written" and the reason from the notes of the step in the Log.
 5. While the task waits with the path reason, write in the Tell Claude box: "Also change the plan file: add a task T1.2 that adds the line smoke to README.md." Click "Send to Claude". When Claude changes the plan, expect "Needs you: Claude proposes a change to the spec." with "Review the change". Click "Reject". Expect the instructions to run again. The Log shows the plan change with "The user rejected the change." and "Runs again without the plan change.", and a second step of the same instructions. Expect no second plan change for the same files. When Claude changes nothing for the plan, record "no plan change".
-6. Click "Stop", then "Close the task" in "More actions". Check Bitbucket: nothing is new.
+6. Click "Abandon the task" in "More actions" and confirm. Check Bitbucket: nothing is new.
 
 ## U. Tell Claude and Update from the base branch (Gate UTU)
 
@@ -114,9 +114,9 @@ Run this part after part S. You need a clone of `<REPO>` of your own to move `<R
 10. In your own clone, add one commit to `<RELEASE>` that changes the same lines of the source file as the task. Push it. Wait until Bitbucket shows a conflict in the pull request. In the app, click "Check now", then reload the Task view after one minute. Expect "Bitbucket reports conflicts between your PR and `<RELEASE>`." with the main button "Update from `<RELEASE>`". When the row says "Waiting for the review of your PR. `<RELEASE>` has 1 new commit." instead, record it: Gate G18 decides the value that marks a conflict. Use "Update from `<RELEASE>`" in "More actions" then.
 11. Click "Update from `<RELEASE>`". Expect "Updating your change from `<RELEASE>`: merging.", then "Claude resolves the conflicts in `<file>`.", then the checks and the own review. When Claude resolves the conflict, expect "Your change has new commits that are not on the server yet." The Log shows "Update from the base" and a "Conflicts" step. When the update stops instead, expect "The update from `<RELEASE>` stopped: `<reason>`. The branch is as it was." with the main button "Try again". Record which case you saw and the reason.
 12. Check Bitbucket: the task branch has no new commit since step 9. No push happened without a click. The main button is "Push to `<branch>`". Do not click it.
-13. Open "More actions" and click "Close the task". Delete the extra commits on `<RELEASE>` from your own clone if the repository allows it, else record their IDs for clean up.
+13. Open "More actions" and click "Finish the task". Delete the extra commits on `<RELEASE>` from your own clone if the repository allows it, else record their IDs for clean up.
 14. Pick a base branch after a delete. In your own clone, push a new branch `<GONE>` from `<RELEASE>` with one commit that the task does not change. Start `<KEY7>` as in S1, pick `<GONE>` in "Base branch", and approve the plan. While "Claude builds your change: …" shows, click Stop in "More actions". Delete `<GONE>` on Bitbucket. Click "Continue". Expect "Needs you: `<GONE>` no longer exists in `<REPO>`. Pick another base branch." with the main button "Pick a base branch" and "Try again" in "More actions".
-15. Click "Pick a base branch". Expect the focus in "Base branch" under the status. Pick `<RELEASE>`. Expect the confirm "Build on `<RELEASE>`?" and click "Use `<RELEASE>`". Expect the build to go on, then "The base branch is now `<RELEASE>`. Update the branch before the PR." with the main button "Update from `<RELEASE>`" and no "Push and open the PR as is…". Click it. Expect "Your change is ready: `<n>` tasks, `<n>` lines, checks green." Click "Push and open the PR…", then "Push and open PR". Check Bitbucket: the PR into `<RELEASE>` has only the task commits, not the commit of `<GONE>`. Close the task.
+15. Click "Pick a base branch". Expect the focus in "Base branch" under the status. Pick `<RELEASE>`. Expect the confirm "Build on `<RELEASE>`?" and click "Use `<RELEASE>`". Expect the build to go on, then "The base branch is now `<RELEASE>`. Update the branch before the PR." with the main button "Update from `<RELEASE>`" and no "Push and open the PR as is…". Click it. Expect "Your change is ready: `<n>` tasks, `<n>` lines, checks green." Click "Push and open the PR…", then "Push and open PR". Check Bitbucket: the PR into `<RELEASE>` has only the task commits, not the commit of `<GONE>`. Finish the task.
 
 ## GC. Get the commits of a colleague
 
@@ -150,7 +150,7 @@ Run this part after part S. You need a second Bitbucket user who can comment on 
    - A reason against a fix: ask for a change that breaks a requirement of the Jira task, and that the sort calls valid. Pick Fix and send it. Expect "Claude found a reason against this fix: <reason>", the quote, and the buttons "Fix anyway" and "Use the reply" or "Draft reply". Record each case where Claude objects with a known reason, or fixes without a warning. Pick "Fix anyway" and send it. Expect the change in the commit.
    - The talk about a verdict: pick a push-back whose quote comes from the plan. Click "Is the plan wrong here?". Expect the log and Cancel at once. Open "Ask Claude about this" on a second comment while the first talk runs. When Claude agrees, expect the old and the new plan text. Click "Change the plan and fix". Expect "You changed the plan here." with Undo, and Fix pressed. Click Undo. Expect the old state of the plan and the new verdict. Check Bitbucket: no reply and no commit yet.
    - The plan file, on a medium or large task: repeat the change of the plan. Expect "Before Claude starts, the app also changes this text in the plan file." Send the comment to Claude. Expect the commit "<key>: Change the plan" before the commit of the fix, with only that text changed, and "The app changed the plan file too." Click "Push and post". Expect the path of the plan file in the confirm. After the push, open the plan file in the PR. Expect the new text. When the comment says that the plan file keeps the old text, record the reason.
-9. Open the PR in the PR view and press f. Expect the Task view of `<KEY6>`, not the Judge comments sheet. As the reviewer, add one more comment, and sort it in the task. Open the PR again. Expect its reply card without Accept, no "drafts" count for it in the list, and "Open in the task". Click it, and expect the task at that comment. Tick "Resolve after posting", post, and expect the resolved thread on Bitbucket. Add and sort one more comment, then close the task. Expect the normal card with Accept on the PR.
+9. Open the PR in the PR view and press f. Expect the Task view of `<KEY6>`, not the Judge comments sheet. As the reviewer, add one more comment, and sort it in the task. Open the PR again. Expect its reply card without Accept, no "drafts" count for it in the list, and "Open in the task". Click it, and expect the task at that comment. Tick "Resolve after posting", post, and expect the resolved thread on Bitbucket. Add and sort one more comment, then finish the task. Expect the normal card with Accept on the PR.
 
 ### LS, a part that also changes a submodule (large-repos.md)
 
@@ -161,7 +161,7 @@ Use a large Jira task for `<MAIN>` of part N whose first part needs a change in 
 3. Open part 2. Expect "Waits for the `<SUB>` change of … to merge.", and no "Start now".
 4. Merge the PR of `<SUB>` in Bitbucket. After the next sync, expect "Waits until … points at the merged commit of `<SUB>`." on part 2.
 5. In part 1, click "Point `<MAIN>` at the merged commit". Approve the PR of part 1 in Bitbucket. Expect part 2 to start by itself after the next sync.
-6. Open "More actions" and click "Close the task".
+6. Open "More actions" and click "Finish the task".
 
 ## N. Several repositories: a repository and its submodule
 
@@ -178,7 +178,7 @@ Write `<KEY7>` so that it changes one file in `<PATH>` and adds or changes one t
 9. Click "Point `<MAIN>` at the merged commit". Expect "Pointing `<MAIN>` at the merged commit.", then "Pushing the branch to `<MAIN>`.", then "Waiting for the review of your PR. Nothing to do." Check Bitbucket: the task branch of `<MAIN>` has the new commit "`<KEY7>`: point `<PATH>` at the merged commit", and its gitlink is the merge commit. When the view asks "Bitbucket did not name the merge commit. Point `<MAIN>` at the newest `<base>` commit of `<SUB>`?", record it, then click "Point `<MAIN>` at the newest `<base>` commit".
 10. A refused create shows "Failed: `<reason>`" on its row with its own "Try again", and the status "1 of 2 PRs are open. The PR for `<SUB>` failed." with "Try again for `<SUB>`". Real Bitbucket refuses a create only without Repository write, so `tests/e2e/task-repos.e2e.ts` covers it. Record "covered by the e2e test".
 11. Write in "Tell Claude" that one more line of `<SUB>` must change, and send it. Expect "PR #<number> of `<SUB>` merged. `<SUB>` has new commits and needs a new PR." and "PR #<number> merged before." in the row of `<SUB>`. Click "Push and open the PR for `<SUB>`…" and send. Check Bitbucket: the second pull request comes from `<branch>-2` and holds only the new line. Merge it with a squash and delete its branch, then click "Check now". Click "Point `<MAIN>` at the merged commit". Expect no error.
-12. Open "More actions" and click "Close the task".
+12. Open "More actions" and click "Finish the task".
 
 ## T. A Jira task with sub-tasks (Gate UT)
 
@@ -222,7 +222,7 @@ Run this part after part S. Run it once on Jira Server or Data Center, and once 
 36. Click "Approve the changed plan". Expect ABC-17 to build, or a "Waits …" sentence on its row. Record the sentence. When ABC-17 shows "Ready. Push it and open its PR.", do not open it. Check Bitbucket: still no branch of ABC-17.
 37. In Jira, delete ABC-14, or move it to another parent. In the app, open "More actions" and click "Read Jira again". Expect ABC-14 with "Removed in Jira.", "Who acts: You", and the button "Drop".
 38. Click "Drop". Expect the confirm "Drop ABC-14?" with "The app builds no PR for it. An open PR stays open." Click "Drop". Expect the row "Dropped." Check Bitbucket: `<PREFIX>ABC-14-early` still has the recorded head of step 4.
-39. Open "More actions" and click "Close the task". When "Close the task" does not show, record it, click "Stop" first, and then "Close the task".
+39. Open "More actions" and click "Finish the task". When "Finish the task" does not show, record it, and click "Abandon the task".
 
 ## F. A check that was red before the task, and Claude runs the checks (Gate UF)
 
@@ -237,7 +237,7 @@ Run this part with `<REPO>` and a small Jira task `<KEY9>`. It checks the checks
 6. Remove the failing lint command in Settings, Commands. Click "Continue" in "More actions". Expect the build to go on. When you keep the command instead, expect "Continue" to start a "Fix" step for it.
 7. Open a "Fix" step in the Log tab when one runs, and click "Run log". Expect a Bash command that runs the approved test command, and the step line "Commands: allowlist, 0 patterns, `<n>` approved checks" when the list is empty. Record whether Claude ran the check. When no fix step runs, record "no fix step".
 8. When a refused command shows in a run log, expect "Refused by the allowlist" only in allowlist mode. Expect "Refused by a Claude Code safety check" for a refusal that no rule explains. Expect "Refused by the deny list" for git and the network programs. Record each refusal note.
-9. Click "Stop", then "Close the task" in "More actions". Turn off "Claude may run the approved checks" again when you do not want it.
+9. Click "Abandon the task" in "More actions" and confirm. Turn off "Claude may run the approved checks" again when you do not want it.
 
 ## T2. A remote build over ssh with a skill
 
@@ -258,7 +258,7 @@ Run this part after part S, when "Commands Claude may run" is code complete (WP-
 13. While a remote build runs, click "Stop". Expect the step to stop within 5 s. Run `ssh <build-host alias> pgrep -af timeout`. The remote build can still run: Stop does not end a remote process. `timeout 600` ends it later. Record what you see.
 14. Click "Continue". Expect the build to go on and end with "Your change is ready: `<n>` tasks, `<n>` lines, checks green." Open the Diff tab. Expect only the source and test files of the task. Expect no build output and no file from `<dir>`. When the repository keeps its tests outside the default globs, the notes of the newest commit can show "Claude added or changed no test file." Then add the test folder to "Test files" in Settings.
 15. In the data folder, open the part folder of the task and go to `context/skills/remote-build/`. Expect SKILL.md and no `id_smoke`. Expect the skills index to name 1 key file left out.
-16. Open "More actions" and click "Close the task". Run `ssh <build-host alias> rm -rf <dir>`.
+16. Open "More actions" and click "Finish the task". Run `ssh <build-host alias> rm -rf <dir>`.
 
 ## LS. A large task that you approve yourself (Gate UL-S)
 
@@ -276,7 +276,7 @@ Run this part after part S, when SA-3 of self-approved-plans.md is built. It che
 10. When part 2 is ready, click "Push and open the PR for part 2 of `<n>`…". Expect the dialog "Push `<PREFIX>``<KEY20>`-2-`<slug>` and open a PR into `<PREFIX>``<KEY20>`-1-`<slug>`?" Click "Push and open PR". Check Bitbucket: the PR of part 2 targets the branch of part 1. Its Diff tab lists only the files of part 2. The PR of part 1 says "Please keep this branch until `<KEY20>` (2 of `<n>`) moves to the new target."
 11. Run 1: merge the PR of part 1 with a merge commit. Untick "Delete source branch after merging". In the app, click "Check now". Expect "Move `<KEY20>` (2 of `<n>`) to `<TARGET>`". Click it and confirm. Check Bitbucket: the PR of part 2 targets `<TARGET>`, and its branch has no new commit.
 12. Run 2: merge the PR of part 1 with the squash strategy. Untick "Delete source branch after merging". Click "Check now". Expect "Update from `<TARGET>`" on part 2. Click it, then "Push and move to `<TARGET>`" and confirm. Check Bitbucket: the PR of part 2 targets `<TARGET>`, its Diff tab lists only the files of part 2, and its branch history still holds the head of step 10. So no force push happened.
-13. Open "More actions" and click "Close the task".
+13. Open "More actions" and click "Finish the task".
 
 ### LS, a merge into the branch below (merged-below.md)
 
@@ -314,9 +314,9 @@ Run this part after part S. It checks the plan check run and its repair round (d
 4. When the check found a blocker or a major problem, expect "Claude is writing the plan again to fix `<n>` problems of the check." Then expect "The plan is ready: …" with the button "Approve the plan". Record which of these lines shows under the commands: "Claude checked the plan against the code and found no problem.", "The plan check found `<n>` problems: …", or "Claude wrote the plan again to fix `<n>` problems of the check."
 5. Open the Plan tab. Expect "Contracts and risks", "Plan check", and "App checks", each with its items. After a repair, each item of "Plan check" ends with "Claude: fixed.", "Claude: not changed.", or "Claude gave no answer for this problem." Record the count of problems by severity, the count of fixed problems, and the count of "not checked" lines in the coverage of the plan run.
 6. Open the Log tab. Expect "Plan check" and, after a repair, "Plan again after the check". Record the turns of the check run from the run log.
-7. Read each problem against the code. Record how many are real, and how many name a wrong file or line. Close the task.
+7. Read each problem against the code. Record how many are real, and how many name a wrong file or line. Finish the task.
 8. Start `<KEY4>`. When "Claude is checking the plan against the code." shows, open "More actions" and click "Stop". Expect "Stopped at: checking the plan." Click "Continue". Expect the plan with "You stopped the plan check. You can still approve the plan." and no new run in the Log tab.
-9. Open Settings, Tasks, and turn "Check each plan with a second Claude run" off. Close the task of `<KEY4>`, and start `<KEY4>` again. Expect the plan with no check line and no "Plan check" step in the Log. Turn the switch on again. Close the task.
+9. Open Settings, Tasks, and turn "Check each plan with a second Claude run" off. Finish the task of `<KEY4>`, and start `<KEY4>` again. Expect the plan with no check line and no "Plan check" step in the Log. Turn the switch on again. Finish the task.
 
 ## SP. A plan that colleagues review first in a spec PR (Gate US-P)
 
@@ -333,12 +333,12 @@ Run this part after part LS, when SP-3 of docs/plans/review-v2/spec-pr-path.md i
 9. As `<COLLEAGUE>`, comment and ask for one more part. Click "Check now". Expect "Needs you: the plan edit changes the parts of the plan. A spec PR keeps the approved parts." and no new commit on the spec branch. Answer the comment in Bitbucket.
 10. As `<COLLEAGUE>`, approve the spec PR. In the app, click "Check now". Expect the notification "Colleagues approved the plan of `<KEY21>`. Part 1 starts." Expect the code part to start with no click. Record the time from the approval to the start.
 11. When the code part is ready, click "Push and open the PR…". Expect the dialog to name `<PREFIX>``<KEY21>`-spec as the target. Click "Push and open PR". Check Bitbucket: the code PR targets the spec branch, and its Diff tab lists only the code files.
-12. Merge the spec PR with a merge commit. Untick "Delete source branch after merging". In the app, click "Check now". Expect "Move `<CODE21>` to `<TARGET>`". Click it and confirm. Check Bitbucket: the code PR targets `<TARGET>`, and its branch has no new commit. Open "More actions" and click "Close the task".
+12. Merge the spec PR with a merge commit. Untick "Delete source branch after merging". In the app, click "Check now". Expect "Move `<CODE21>` to `<TARGET>`". Click it and confirm. Check Bitbucket: the code PR targets `<TARGET>`, and its branch has no new commit. Open "More actions" and click "Finish the task".
 13. Build `<KEY22>` as in step 1. Expect "Only large fits." and 2 parts. Pick "Colleagues review the plan first, in a spec PR." and click "Approve the plan". Expect the rows "`<KEY22>` (plan)", "`<KEY22>` (1 of 2)", and "`<KEY22>` (2 of 2)", and the header "Parts: 2, one PR each".
 14. Open the spec PR as in step 6. Check Bitbucket: its files hold the full plan of `<KEY22>`.
 15. Click "Start without approval" on part 1. Expect the confirm "Colleagues have not approved the spec yet. Start building anyway?" Click Cancel. Expect part 1 not to start.
 16. As `<COLLEAGUE>`, approve the spec PR, and click "Check now". Expect part 1 to start with no click. When part 1 is ready, open its PR. Check Bitbucket: the PR of part 1 targets `<PREFIX>``<KEY22>`-spec.
-17. Merge the spec PR with the squash strategy. Untick "Delete source branch after merging". Click "Check now". Expect "Update from `<TARGET>`" on part 1. Click it, then "Push and move to `<TARGET>`", and confirm. Check Bitbucket: the PR of part 1 targets `<TARGET>`, and its branch history still holds the head of step 16. So no force push happened. Open "More actions" and click "Close the task".
+17. Merge the spec PR with the squash strategy. Untick "Delete source branch after merging". Click "Check now". Expect "Update from `<TARGET>`" on part 1. Click it, then "Push and move to `<TARGET>`", and confirm. Check Bitbucket: the PR of part 1 targets `<TARGET>`, and its branch history still holds the head of step 16. So no force push happened. Open "More actions" and click "Finish the task".
 
 ## W. A task with the workflow "Lead and agents"
 
@@ -350,7 +350,7 @@ Run this part after part S. It checks the writing agents of docs/plans/review-v2
 4. Expect "Your change is ready: `<n>` tasks, `<n>` lines, checks green." Open the Diff tab. Expect only the test file and the source file of the task. Check Bitbucket: no new branch exists.
 5. Open the Log tab and click "Run log" of the build run. Expect at least one Agent row with an app agent: rl-implementer, rl-implementer-strong, rl-investigator, rl-runner, or rl-explorer. Expect no "built-in" in its row. Click the row. Expect its Read, Edit, Write, and Bash calls under it. Record each agent that ran, its count of calls, and each refused command of an agent.
 6. Type a small change in "Tell Claude" and send it. When the step ends, open the run log of "Your instructions". Record whether an agent ran.
-7. Record the cost and the time that the Plan tab shows for the part. Compare them with part S. Close the task.
+7. Record the cost and the time that the Plan tab shows for the part. Compare them with part S. Finish the task.
 
 ## FC. Find the commands of a task (Gate U-FC)
 
@@ -362,7 +362,7 @@ Run this part after part S. It checks "Find the commands" of docs/plans/review-v
 4. When the run ends, expect a change that adds `unittests` with kind test and a reason that names a file and a line. Record each other change, with its kind and whether it is right.
 5. Click Approve on `unittests` and Discard on each other change. Leave "Also save it for new tasks of `<REPO>`" clear. Click "Save the choices". Expect `unittests` in the task list. Open Settings, Repository commands and rules, and expect no change for `<REPO>`.
 6. Click "Run the checks again". Open the Log tab. Expect "Find the commands" and a check that ran `unittests`.
-7. Click "Find the commands" again. Expect "Claude found no new command." or only changes that you can explain. Close the task.
+7. Click "Find the commands" again. Expect "Claude found no new command." or only changes that you can explain. Finish the task.
 
 ## AR. Add a repository to a running task (Gate UAR)
 
@@ -379,7 +379,7 @@ Run this part after part S. `<LIB>` is another personal test repository that you
 9. Open the Log tab. Expect "Claude asked for `<LIB>`. You added it." Expect no command that ran in `<LIB>` by itself.
 10. Click "Push and open 2 PRs…". Expect one row per repository. Expect "No checks ran in this repository." only on the row of `<LIB>`.
 11. Click "Push and open 2 PRs". Check Bitbucket. Expect one new pull request in each repository, from the task branch into its base branch. Expect a link to the other pull request in each description.
-12. Close the task. Start `<KEY25>` in the same way. At the request, click "Go on without it". Expect the build to go on. Expect no second request for `<LIB>`, and "Claude asked for `<LIB>`. You went on without it." in the Log tab. Close the task.
+12. Finish the task. Start `<KEY25>` in the same way. At the request, click "Go on without it". Expect the build to go on. Expect no second request for `<LIB>`, and "Claude asked for `<LIB>`. You went on without it." in the Log tab. Finish the task.
 
 After the main pull request merged. `<KEY33>` is a small Jira task for `<REPO>` only.
 
@@ -414,13 +414,13 @@ Gate UPG is open for the user. Run this part after parts S, N, LS, and AR. In th
 2. Tick it and approve the plan. Check Bitbucket: no task branch exists. Wait for the end of the build and do not click anything.
 3. When the list "Decisions Claude made" has a decision of the build, expect no push, the sentence "Claude made a decision during the build. Look at it, then open the PR.", and the button "Push and open the PR…". Expect "Needs you: push and open the PR" in the Tasks list. When the task waits for a question or a possible problem of the own review, expect the question or the problem directly under the sentence. With listed points, expect "Show the points of the own review", and click it. When the task waits for a new file that is not in the commit, expect the folder of the app with a copy button, and find the file there. Record it, click the button, and repeat steps 1 and 2 with another small task. Else expect one new pull request without a click and one notice that it opened. Expect "Opening the PR" in the Tasks list before that, if you see the list in time. Expect no notice "Part 1 of 1 is ready for its PR."
 4. Read the pull request in Bitbucket. Expect the text of Claude or the plan text, the reviewers of step 1, and the target branch of the plan. In the Log tab, expect green checks and an own review before the push.
-5. Send a small change with "Tell Claude". When it ends, expect "Push to `<branch>`" and no push by itself. Close the task.
-6. Build `<KEY27>` up to the plan. Expect the tick off, although you ticked it for the last task. Leave it off and approve. When the part is ready, expect no branch on Bitbucket and the normal button. Close the task.
-7. Build `<KEY28>` with the tick. During the build, click "Stop opening PRs by itself". When the part is ready, expect no branch on Bitbucket and the normal button. Close the task.
-8. Build `<KEY29>` with the tick. During the build, push another commit under the name of the task branch from a clone of your own. When the part is ready, expect "The app could not open this PR: …" with the normal button and no pull request. Wait two minutes and expect no second try. Delete the branch on Bitbucket, click the button, and expect the pull request. Close the task.
-9. Build `<KEY30>` with the tick. During the build, stop the app with Ctrl+C and start it again with the same data folder. While the task waits for Continue, expect only "Stop opening PRs by itself", without a line beside it. Click Continue when the task asks for it. When the part is ready, expect one pull request in `<SUB>` and one in `<MAIN>` without a click. Each description links the other one. Close the task.
-10. Build `<KEY31>` with the tick. Expect the pull request of part 1 without a click. Expect part 2 to wait for the review of part 1. When a part waits for your click, expect no line that says that the app opens the first PR of each part. Approve part 1 as a colleague and click "Check now". Expect part 2 to build, and then its pull request without a click. Merge part 1 with a merge commit. Expect "Move" as a button and no move by itself. Close the task.
-11. Build `<KEY32>` with the tick and add `<LIB>` during the build, as in part AR. When the part is ready, expect no branch in `<REPO>` or `<LIB>` and "No checks ran in `<LIB>`. Look at the change, then open the PR." Push a commit without conflicts to the base branch of `<REPO>` from a clone of your own, click "Check now", and click "Update from `<branch>`". When the update ends, expect "No own review covers the newest commit. Look at the change, then open the PR." In the confirm, expect "No complete own review ran at this commit." only for a repository whose own review failed two times. Click the normal button and expect one pull request in each repository. Close the task.
+5. Send a small change with "Tell Claude". When it ends, expect "Push to `<branch>`" and no push by itself. Finish the task.
+6. Build `<KEY27>` up to the plan. Expect the tick off, although you ticked it for the last task. Leave it off and approve. When the part is ready, expect no branch on Bitbucket and the normal button. Finish the task.
+7. Build `<KEY28>` with the tick. During the build, click "Stop opening PRs by itself". When the part is ready, expect no branch on Bitbucket and the normal button. Finish the task.
+8. Build `<KEY29>` with the tick. During the build, push another commit under the name of the task branch from a clone of your own. When the part is ready, expect "The app could not open this PR: …" with the normal button and no pull request. Wait two minutes and expect no second try. Delete the branch on Bitbucket, click the button, and expect the pull request. Finish the task.
+9. Build `<KEY30>` with the tick. During the build, stop the app with Ctrl+C and start it again with the same data folder. While the task waits for Continue, expect only "Stop opening PRs by itself", without a line beside it. Click Continue when the task asks for it. When the part is ready, expect one pull request in `<SUB>` and one in `<MAIN>` without a click. Each description links the other one. Finish the task.
+10. Build `<KEY31>` with the tick. Expect the pull request of part 1 without a click. Expect part 2 to wait for the review of part 1. When a part waits for your click, expect no line that says that the app opens the first PR of each part. Approve part 1 as a colleague and click "Check now". Expect part 2 to build, and then its pull request without a click. Merge part 1 with a merge commit. Expect "Move" as a button and no move by itself. Finish the task.
+11. Build `<KEY32>` with the tick and add `<LIB>` during the build, as in part AR. When the part is ready, expect no branch in `<REPO>` or `<LIB>` and "No checks ran in `<LIB>`. Look at the change, then open the PR." Push a commit without conflicts to the base branch of `<REPO>` from a clone of your own, click "Check now", and click "Update from `<branch>`". When the update ends, expect "No own review covers the newest commit. Look at the change, then open the PR." In the confirm, expect "No complete own review ran at this commit." only for a repository whose own review failed two times. Click the normal button and expect one pull request in each repository. Finish the task.
 
 ## RB. The cause of a failed build (Gate URB)
 
@@ -452,7 +452,7 @@ Run this part with a task that has an open pull request in `<REPO>`, for example
 - From part U: the result line of each "Your instructions" group, the rebase result of step 9, the row of step 10 (conflict row or base row), and the case of step 11 with its reason.
 - From part GC: the time from the push to the offer, whether step 4 needed no reload, and the text of step 8.
 - From part N: the repository rows with their access and reason, the proposal (name or "none"), the order of the two creates, and whether Bitbucket named the merge commit.
-- From part T: the Jira deployment, the start and the reason of each plan row, the proposed open PR limit with its reason, the time of the status sync or "manual read", the move names of the dialog, the merge line of step 29, the sentence of ABC-17 after the approval, and whether "Close the task" needed "Stop" first.
+- From part T: the Jira deployment, the start and the reason of each plan row, the proposed open PR limit with its reason, the time of the status sync or "manual read", the move names of the dialog, the merge line of step 29, the sentence of ABC-17 after the approval, and whether "Finish the task" needed "Stop" first.
 - From part LS: the count of parts, the time from the approval to the start of part 2, and the result of the move in run 1 and of the update in run 2. Also the sentence of part 2 after each merge into the branch below.
 - From part SP: the time of the plan-edit run, the time from the spec approval to the start of the code part, and the result of the move and of the update.
 - From part FC: the files that Claude read first, each change with its kind and whether it is right, and the turns of the run.

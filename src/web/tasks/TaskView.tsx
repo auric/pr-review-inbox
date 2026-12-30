@@ -139,6 +139,7 @@ import {
   WITHOUT_SPEC_CONFIRM,
   withoutMain,
   withoutSpecConfirm,
+  works,
 } from "./model";
 import { KeptPrText, OpenPrDialog, OpenPrsDialog, type PrRowInput, UncommittedNote } from "./OpenPrDialog";
 import { GrantFolder, GrantPoints, LeftPoints, OwnPoints } from "./OwnPoints";
@@ -351,12 +352,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const focusAfter = useRef<string | null>(null);
   const menuFocus = useRef<HTMLElement | null>(null);
 
-  const send = (a: TaskAction, after?: (dto: TaskDto) => void) => {
+  // settled: runs before after and before the error shows.
+  const send = (a: TaskAction, after?: (dto: TaskDto) => void, settled?: () => void) => {
     setErrorText(null);
     const kept = a.kind === "allow" || a.kind === "commands";
     if (!kept) stepAct.clear();
     (kept ? stepAct.send : act.mutate)(a, {
       onSuccess: (dto) => {
+        settled?.();
         // task-commands.md R8: the commands that "Also save it for new tasks" kept in the task only.
         const note = (dto as TaskDto & { defaultsNote?: string }).defaultsNote;
         if (note) toast.add({ title: "Saved for this task.", description: note });
@@ -366,6 +369,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         after?.(dto);
       },
       onError: (e) => {
+        settled?.();
         // The error stays with the answer, also after the user leaves the view.
         if (kept) return;
         if (!(e instanceof ApiError && e.field === "branch")) return setErrorText(e.message);
@@ -411,12 +415,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
       el?.scrollIntoView({ block: "start" });
     });
   };
-  // spec.md section 6.35: the toast of Close offers Undo. A task whose PRs merged gets no toast, because it cannot open again.
+  // spec.md section 6.35: the toast of Finish and Abandon offers Undo. A task whose PRs merged gets no toast, because it cannot open again.
   // Undo reads the task from the cache at click time, because the toast outlives the view.
   const closed = (dto: TaskDto) => {
     if (dto.closedFrom === null) return;
     const shown = toast.add({
-      title: `${dto.key} closed`,
+      title: `${dto.key} ${dto.closedAs ?? "closed"}`,
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -638,10 +642,17 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     // A red check reason has its own "Run the checks again", which sends no part (task-commands.md section 3.5).
     const direct = sendOf(kind, kind === "rerun" && t.blocked && !clickReason(t.blocked) ? null : (target?.id ?? null));
     if (direct?.kind === "close") {
-      const c = closeConfirm(t, { runner, forge: meta.forge.name });
-      const go = () => send(direct, closed);
+      const live = works(t, view);
+      const c = closeConfirm(t, direct.as, { runner, forge: meta.forge.name, live });
+      const go = () => send(direct, closed, () => setConfirm(null));
       const folders = t.parts.filter((p) => !p.adopted && p.state !== "planned" && p.state !== "abandoned").map((p) => p.id);
-      return c ? setConfirm({ ...c, run: go, note: <UncommittedNote task={t.id} parts={folders} next={["close"]} /> }) : go();
+      if (!c) return go();
+      return setConfirm({
+        ...c,
+        run: go,
+        note: <UncommittedNote task={t.id} parts={folders} next={["close"]} />,
+        ...(live && { wait: "The app waits for the end of the work. This can take up to 30 seconds." }),
+      });
     }
     if (direct) return send(direct);
     switch (kind) {
@@ -1545,7 +1556,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           }}
         />
       )}
-      <ConfirmDialog confirm={confirm} busy={busy} onClose={() => setConfirm(null)} />
+      <ConfirmDialog
+        confirm={confirm}
+        busy={busy}
+        onClose={() => setConfirm(null)}
+        // An ended task has no More button, which opened the dialog.
+        finalFocus={() => (t.state === "done" ? (primaryRef.current ?? document.getElementById("task-status") ?? true) : true)}
+      />
       {timeOpen && (timeOpen !== "late" || late) && (
         <TimeLimitDialog
           task={t}

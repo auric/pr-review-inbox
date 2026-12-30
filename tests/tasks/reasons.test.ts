@@ -82,7 +82,7 @@ describe("reason exits in implementing", () => {
       const forms: [TaskBlocked, string][] = [
         [
           { kind: "spec_change", step: row, text: "Needs you: Claude proposes a change to the plan." },
-          "Accept or reject the change to the spec first.",
+          "Accept or reject the change to the plan first.",
         ],
         [{ kind: "allow", step: row, text: "Needs you: Claude asks to allow a command." }, "Pick a choice for each command first."],
         [{ kind: "slot", step: row, text: "Waiting for a free run slot." }, "The build waits for the run slot. It goes on by itself."],
@@ -236,7 +236,7 @@ describe("reason exits in ready", () => {
         .run({ t: s.task, step: send });
       const forms: [TaskBlocked, string][] = [
         [{ kind: "question", cause: "claude", step: send, ...n }, "Answer the question first."],
-        [{ kind: "spec_change", step: send, ...n }, "Accept or reject the change to the spec first."],
+        [{ kind: "spec_change", step: send, ...n }, "Accept or reject the change to the plan first."],
         [{ kind: "allow", step: send, ...n }, "Pick a choice for each command first."],
         [{ kind: "slot", step: send, ...n }, "The build waits for the run slot. It goes on by itself."],
       ];

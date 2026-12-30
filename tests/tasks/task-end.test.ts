@@ -5,7 +5,7 @@
 // writes real files in the task worktree, a bun script is the test command, and a temp bare remote holds the repository. No test starts
 // the real CLI, reaches a forge, or touches the user's clone or data folder. routes-grid.test.ts tests the statuses of the route.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { createLoop, STILL_ENDS, STILL_WORKS } from "../../src/server/tasks/loop";
@@ -167,6 +167,12 @@ describe("Abandon while the task works (AC-PRG311)", () => {
       const w = await s.wt();
       writeFileSync(join(w.repo, "mine.txt"), "mine\n");
       const before = [row(s), await folder(w)];
+      // The confirm of Abandon names these files while the run still writes. The read takes no git lock and changes nothing.
+      const { id: part } = s.db.query("SELECT id FROM task_part WHERE task = $t").get({ t: s.task }) as { id: number };
+      const lock = join(w.admin, "index.lock");
+      writeFileSync(lock, "");
+      expect(await s.loop.uncommitted(s.db, s.task, part)).toEqual(["PROJ/repo"]);
+      rmSync(lock);
       expect(said(await end("finished"))).toEqual([409, STILL_WORKS]);
       expect([row(s), await folder(w), open(s)]).toEqual([...before, 2]);
       expect((await end("abandoned")).status).toBe(200);

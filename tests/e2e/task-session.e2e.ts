@@ -184,7 +184,7 @@ test("Hold keeps the work of a building part, the confirm of Start again sends n
   await expect(status(page)).toHaveText(BUILDING, { timeout: 180_000 });
   await expect.poll(async () => (await runArgv())?.stdin.includes("- Mode: build") ?? false, { timeout: 60_000 }).toBe(true);
   const building = await menu(page);
-  await expect(building.getByRole("menuitem")).toHaveText(["Hold", "Stop"]);
+  await expect(building.getByRole("menuitem")).toHaveText(["Hold", "Stop", "Abandon the task"]);
   await building.getByRole("menuitem", { name: "Hold", exact: true }).click();
 
   // 2. AC-B369: the part is on hold, and Continue takes the focus.
@@ -194,7 +194,13 @@ test("Hold keeps the work of a building part, the confirm of Start again sends n
 
   // 3. AC-B370: the confirm of Start again closes on Esc and on Cancel, and sends nothing.
   const held = await menu(page);
-  await expect(held.getByRole("menuitem")).toHaveText(["Start this part again", "Commands of this task", "Stop"]);
+  await expect(held.getByRole("menuitem")).toHaveText([
+    "Start this part again",
+    "Commands of this task",
+    "Stop",
+    "Finish the task",
+    "Abandon the task",
+  ]);
   await held.getByRole("menuitem", { name: "Start this part again" }).click();
   const confirm = page.getByRole("dialog", { name: "Start your change again?" });
   await expect(confirm).toBeVisible();
@@ -251,7 +257,13 @@ test("a usage limit with a future reset arms the resume, and Cancel the resume g
   await expect(status(page)).toHaveText(new RegExp(`^\\S+ resumes at ${time}\\.$`));
   await expect(primary(page)).toHaveCount(0);
   const armed = await menu(page);
-  await expect(armed.getByRole("menuitem")).toHaveText(["Cancel the resume", "Commands of this task", "Stop"]);
+  await expect(armed.getByRole("menuitem")).toHaveText([
+    "Cancel the resume",
+    "Commands of this task",
+    "Stop",
+    "Finish the task",
+    "Abandon the task",
+  ]);
 
   // 3. "Cancel the resume" sends option disarm, and the button comes back.
   expect(await resumeBody(page, () => armed.getByRole("menuitem", { name: "Cancel the resume" }).click())).toMatchObject({
@@ -416,12 +428,90 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
   expect(pushed.heads[branch]).not.toBe(opened.heads[branch]);
   expect(pushed.updates[branch]).toEqual([...(opened.updates[branch] ?? []), [opened.heads[branch], pushed.heads[branch]]]);
 
-  // 5. The question of "Close the task" names the changes too.
-  await (await menu(page)).getByRole("menuitem", { name: "Close the task" }).click();
+  // 5. The question of "Finish the task" names the changes too.
+  await (await menu(page)).getByRole("menuitem", { name: "Finish the task" }).click();
   await expect(dialog.locator("[data-uncommitted]")).toHaveText(
     /^\S+\/\S+ has changes that are not committed\. They stay on this computer\.$/,
   );
   await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+// docs/plans/review-v2/task-stops.md section 3 (AC-PRG315). The route holds or refuses the request, so the test sees each state of the wait.
+test("Abandon while Claude works: the keyboard cancels first, a refusal keeps the task, and one request ends it", async ({ page }) => {
+  test.setTimeout(600_000);
+  await startBuild(page, CLAUDE);
+  await expect(status(page)).toHaveText(BUILDING, { timeout: 180_000 });
+  await expect.poll(async () => (await runArgv())?.stdin.includes("- Mode: build") ?? false, { timeout: 60_000 }).toBe(true);
+  const more = page.getByRole("button", { name: "More actions" });
+  const dialog = page.getByRole("dialog", { name: /^Abandon \S+\?$/ });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const abandon = dialog.getByRole("button", { name: "Abandon the task" });
+  const open = async () => {
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Finish the task" })).toHaveCount(0);
+    await page.keyboard.press("End");
+    await expect(page.getByRole("menuitem", { name: "Abandon the task" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(cancel).toBeFocused();
+  };
+
+  // 1. Enter and Escape cancel, and the focus goes back to More.
+  await open();
+  await expect(dialog).toContainText("Claude stops its work now.");
+  await expect(dialog).toContainText(/ is not on the server\. It stays on this computer\./);
+  for (const key of ["Escape", "Enter"]) {
+    if (key === "Enter") await open();
+    await page.keyboard.press(key);
+    await expect(dialog).toBeHidden();
+    await expect(more).toBeFocused();
+  }
+  await expect(status(page)).toHaveText(BUILDING);
+
+  // 2. The server still waits for the work after 30 s: its text shows, and the task takes the next click.
+  const url = "**/api/tasks/*/close";
+  const error = "The app still waits for the end of the work on this task. The task stays open. Try again in a moment.";
+  await page.route(url, (r) => r.fulfill({ status: 409, json: { error } }), { times: 1 });
+  await open();
+  await abandon.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("[role=alert]", { hasText: error })).toBeVisible();
+  await expect(more).toBeEnabled();
+
+  // 3. During the wait the question stays, and a second click, Enter, and Escape do nothing.
+  let sent = 0;
+  const gate = Promise.withResolvers<void>();
+  await page.route(url, async (r) => {
+    sent++;
+    await gate.promise;
+    await r.continue();
+  });
+  await open();
+  await page.keyboard.press("Tab");
+  await expect(abandon).toBeFocused();
+  // Two clicks before the page can turn the button off.
+  await abandon.evaluate((e: HTMLElement) => {
+    e.click();
+    e.click();
+  });
+  await expect(dialog.getByRole("status").filter({ hasText: "This can take up to 30 seconds." })).toBeVisible();
+  await expect(abandon).toBeDisabled();
+  await expect(abandon).toBeFocused();
+  for (const key of ["Enter", "Escape"]) await page.keyboard.press(key);
+  await expect(dialog).toBeVisible();
+  gate.resolve();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  expect(sent).toBe(1);
+  await expect(status(page)).toHaveText("Abandoned. The branches and PRs stay as they are.");
+  await expect(page.getByText(/^\S+ abandoned$/)).toBeVisible();
+  await expect(primary(page)).toHaveText("Reopen the task");
+  await expect(primary(page)).toBeFocused();
+
+  // 4. The build is stopped after Reopen, and both choices are there.
+  await primary(page).click();
+  await expect(status(page)).toHaveText("Stopped. The work is kept.");
+  await expect((await menu(page)).getByRole("menuitem").last()).toHaveText("Abandon the task");
+  await expect(page.getByRole("menuitem", { name: "Finish the task" })).toBeVisible();
 });
 
 // Three minor points that the loop does not fix. Each anchors on its own line of the build diff.

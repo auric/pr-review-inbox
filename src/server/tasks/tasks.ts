@@ -268,7 +268,7 @@ export type Facts = { gate?: boolean; unpushed?: boolean };
 export const TASK_CHANGED = "The task changed on another page. Check it again.";
 // spec.md section 6.35: the 409 texts of Reopen.
 export const REOPEN_MERGED = "This task cannot open again. Its PRs merged, or it closed before the app could open a closed task.";
-export const REOPEN_OTHER = (key: string) => `Another task of ${key} is open. Close it first, then open this task again.`;
+export const REOPEN_OTHER = (key: string) => `Another task of ${key} is open. Finish or abandon that task first, then reopen this one.`;
 // The ref of the needs_you event of a task that the restart recovery stopped, before "@" and the time (notify.ts).
 export const RESTART_REF = "restart";
 

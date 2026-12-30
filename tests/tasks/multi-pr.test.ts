@@ -546,7 +546,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         expect([lists() - before, creates(s).length - sent, await remoteHead(s.m.app.remote, s.m.app.env)]).toEqual([asked, 0, null]);
         expect(rowOf(dto(s), "app").pushed).toBe(tip);
       };
-      const merged = `PR #${pr.id} from the branch ${BRANCH} of PROJ/app is merged, and the server does not have that branch any more. If the change is complete, close the task. If not, bring the branch back, then try again.`;
+      const merged = `PR #${pr.id} from the branch ${BRANCH} of PROJ/app is merged, and the server does not have that branch any more. If the change is complete, finish the task. If not, bring the branch back, then try again.`;
       const other = `PR #${pr.id} uses the branch ${BRANCH} of PROJ/app, but the server does not have that branch any more. Bring the branch back, then try again.`;
       await refused(merged, 2);
       pr.state = "OPEN";
@@ -1052,7 +1052,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         await update();
         if (reverts) {
           await click(["app"]);
-          const error = `The app cannot find the whole change of ${BRANCH} in main. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in main, close the task.`;
+          const error = `The app cannot find the whole change of ${BRANCH} in main. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in main, finish the task.`;
           expect(rowOf(dto(s), "app")).toMatchObject({ state: "failed", error });
           await put(merged, main);
         } else {
@@ -1304,7 +1304,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         ["pr_open", null],
         [
           "failed",
-          `PR #${app.id} of PROJ/app merged this commit already, so a new PR would be empty. If the change is complete, close the task. If not, add a commit, then try again.`,
+          `PR #${app.id} of PROJ/app merged this commit already, so a new PR would be empty. If the change is complete, finish the task. If not, add a commit, then try again.`,
         ],
       ]);
       expect([openPrs(s, "app"), openPrs(s, "lib")]).toEqual([0, 1]);
@@ -1639,7 +1639,9 @@ describe("a repository that changes for the first time after the main PR opened 
         { kind: "open-pr", label: "Push and open the PR for PROJ/lib…" },
         true,
       ]);
-      expect(closeConfirm(now(), OPTS)?.text).toContain(`The work on ${BRANCH} in PROJ/lib is not on the server.`);
+      expect(closeConfirm(now(), "finished", { ...OPTS, live: false })?.text).toContain(
+        `The work on ${BRANCH} in PROJ/lib is not on the server.`,
+      );
 
       const create = key("POST", "/rest/api/1.0/projects/PROJ/repos/lib/pull-requests");
       const real = s.fake.routes[create];
@@ -1819,7 +1821,7 @@ describe("a repository that changes for the first time after the main PR opened 
         [];
       expect([r.status, refusal(r)]).toEqual([
         409,
-        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Run git rebase --onto main ${start} in the folder of PROJ/other. Then push the branch, and open its PR in Bitbucket. Then close the task.`,
+        `The base branch of PROJ/other is now main. The app cannot update ${BRANCH}, because the main PR merged. Run git rebase --onto main ${start} in the folder of PROJ/other. Then push the branch, and open its PR in Bitbucket. Then finish the task.`,
       ]);
       expect(await remoteHead(s.m.remotes.other as string, s.m.app.env)).toBeNull();
       s.db.query("DELETE FROM task_base_change WHERE task_repo = (SELECT id FROM task_repo WHERE repo = 'other')").run();
@@ -2077,7 +2079,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
         ["pr_open", "ready"],
         {
           kind: "unread",
-          text: "The app could not read main of PROJ/app. It tries again after each sync. If you have no access any more, close the task.",
+          text: "The app could not read main of PROJ/app. It tries again after each sync. If you have no access any more, finish the task.",
         },
       ]);
       renameSync(`${s.appRepo.remote}-away`, s.appRepo.remote);
@@ -2124,7 +2126,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       expect([states(), waits(), now().parts[0]?.hold?.text]).toEqual([
         ["declined", "ready"],
         ["uncommitted"],
-        `PROJ/app has changes in the folder ${repo} that no commit holds. Undo them, or close the task.`,
+        `PROJ/app has changes in the folder ${repo} that no commit holds. Undo them, or finish the task.`,
       ]);
       rmSync(file);
       await cycle();
@@ -2527,7 +2529,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       expect(kinds()).not.toContain("open-pr");
       mergeMain(s.db);
       expect(states()).toEqual(["merged", "ready"]);
-      expect(kinds()).toEqual([undefined, "close"]);
+      expect(kinds()).toEqual([undefined, "finish"]);
       // The target loses the change, so lib needs its PR.
       await remoteCommit(s.lib, "main", { "lib.c": "int lib;\n" });
       await cycle();
@@ -2570,7 +2572,7 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       s.db.query("UPDATE task_pr SET head = base_commit").run();
       const none = {
         status: 409,
-        error: `${BRANCH} has no change against main, so a new PR would be empty. If this is correct, close the task. If not, tell Claude what to change.`,
+        error: `${BRANCH} has no change against main, so a new PR would be empty. If this is correct, finish the task. If not, tell Claude what to change.`,
       };
       expect(await click("lib", "app")).toMatchObject(none);
       expect(await op.open(s.db, s.task, s.part().id, { version: s.t().version, reviewers: [] })).toMatchObject(none);

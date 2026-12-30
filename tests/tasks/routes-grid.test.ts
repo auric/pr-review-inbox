@@ -600,15 +600,13 @@ describe("the folders of a part (spec.md section 6.12)", () => {
     const main = row?.taskRepo ?? -1;
     expect((await open(ids.part, main)).status).toBe(204);
     expect(opened).toEqual([wt.repo]);
-    // The line before a push. The seeded part has no commit, so nothing goes out.
+    // The line before a push and before the end of the task. The seeded part has no commit yet, as in its first build.
     const left = async (part: number) => {
       const r = await send("GET", `/api/tasks/${s.task}/parts/${part}/uncommitted`);
       return [r.status, r.body as unknown];
     };
     expect(await left(ids.part)).toEqual([200, { repos: [] }]);
     writeFileSync(join(wt.repo, "left.txt"), "x\n");
-    expect(await left(ids.part)).toEqual([200, { repos: [] }]);
-    s.db.query("UPDATE task_part SET head = $head WHERE id = $id").run({ id: ids.part, head: s.base });
     expect(await left(ids.part)).toEqual([200, { repos: ["PROJ/repo"] }]);
 
     // The part and the repository of another task.
@@ -632,6 +630,8 @@ describe("the folders of a part (spec.md section 6.12)", () => {
     rmSync(wt.repo, { recursive: true, force: true });
     expect(await folders()).toEqual([]);
     expect((await open(ids.part, main)).status).toBe(409);
+    expect(await left(ids.part)).toEqual([200, { repos: [] }]);
+    s.db.query("UPDATE task_part SET head = $head WHERE id = $id").run({ id: ids.part, head: s.base });
     expect((await left(ids.part))[0]).toBe(409);
     expect(opened).toHaveLength(2);
   }, 120_000);

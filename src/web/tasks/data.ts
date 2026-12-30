@@ -47,7 +47,7 @@ import type {
   UncommittedDto,
 } from "../../shared/dto";
 import { MAX_REPLY_THREADS } from "../../shared/review";
-import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskSize } from "../../shared/task";
+import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskEnd, type TaskSize } from "../../shared/task";
 import { api } from "../api";
 import { confirmPosts, fetchPlan, retryPost } from "../publish/data";
 import { sendItem } from "../review/data";
@@ -393,7 +393,9 @@ export type TaskAction =
   | { kind: "repo"; taskRepo: number; add: boolean }
   | { kind: "docs"; doc: TaskDoc; text: string }
   | { kind: "size"; size: TaskSize }
-  | { kind: "stop" | "close" | "reopen" }
+  | { kind: "stop" | "reopen" }
+  // task-stops.md section 3.2: Finish and Abandon.
+  | { kind: "close"; as: TaskEnd }
   // ps4-plan.md section 4: leave gives back the reason before a follow-up in ready, disarm cancels an armed usage resume, and part ends
   // the hold of that part. ps5-plan.md D2 and D3: without is "Go on without these fixes", and setup with part is "Run setup again".
   // fix-setup-checks.md section 5.3: repair with part is the repair button "Let <runner> find a fix". The server refuses part together
@@ -518,9 +520,9 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.parts[":part"].skip.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "restart":
       return read(await tasks.parts[":part"].restart.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
-    // task-stops.md section 3.5: the server stops the build itself, or it refuses while a step runs.
+    // task-stops.md section 3.5: Abandon stops the work on the server and waits for its end, at most 30 s.
     case "close":
-      return read(await tasks.close.$post({ param, json: { version, as: "finished" } }));
+      return read(await tasks.close.$post({ param, json: { version, as: a.as } }));
     case "reopen":
       return read(await tasks.reopen.$post({ param, json: { version } }));
     case "limit":

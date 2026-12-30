@@ -38,7 +38,8 @@ More keys:
 - In a "Tell Claude…" field, `Ctrl+Enter` sends the message.
 - On the large view of an Explain diagram, `+` `-` `0` `1` change the zoom.
 - In a text field of Settings, `Esc` leaves the field first. Then it closes Settings.
-- After "Close the task", `F6` reaches the message with "Undo".
+- In the question of "Finish the task" and "Abandon the task", the focus starts on "Cancel", and `Esc` cancels.
+- After "Finish the task" or "Abandon the task", `F6` reaches the message with "Undo".
 
 "Mark unread" is also in the More actions menu of a pull request. A pull request that is open when you mark it stays unread until you open it again.
 

@@ -812,7 +812,7 @@ describe("Push and move when the PR on the server is not as the app shows it", (
         const writes = s.w.writes.length;
         expect(await s.prs.move(s.db, s.task, s.pB, { ...version(s), push: true })).toMatchObject({
           status: 409,
-          error: `PR #${hand.id} of PROJ/repo merged this commit already, so a new PR would be empty. If the change is complete, ${own === "declined" ? "drop this sub-task" : "close the task"}. If not, add a commit, then try again.`,
+          error: `PR #${hand.id} of PROJ/repo merged this commit already, so a new PR would be empty. If the change is complete, ${own === "declined" ? "drop this sub-task" : "finish the task"}. If not, add a commit, then try again.`,
         });
         expect([ofB(s), s.w.writes.length]).toEqual([before, writes]);
         await newCommit(s, s.pB, 2, B, { "src/b.txt": "b2\n" });
@@ -1869,7 +1869,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       await y.cycle();
       expect(states(s)).toEqual(["declined", "pr_open", "planned"]);
       expect(dto(s, s.pB)?.away?.state).toBe("waits");
-      const text = `ABC-12 merged into ${A}, but the PR of ABC-11 is declined. Open that PR again on Bitbucket, or close the task.`;
+      const text = `ABC-12 merged into ${A}, but the PR of ABC-11 is declined. Open that PR again on Bitbucket, or finish the task.`;
       expect(await s.loop.drop(s.db, s.task, s.pA, version(s))).toMatchObject({ status: 409, error: text });
       // An older version marked B as merged.
       s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: s.pB });
@@ -1981,7 +1981,7 @@ describe("the PR of B merged into the branch of A (merged-below.md, ML-1 and ML-
       expect([states(s)[1], s.t().state, await hasB(s)]).toEqual(["self_reviewed", "implementing", false]);
       expect(dto(s, s.pB)?.away).toMatchObject({ state: "gone", reverted: revert });
       const error =
-        "The app cannot find the whole change of ABC-12 in main. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in main, close the task.";
+        "The app cannot find the whole change of ABC-12 in main. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in main, finish the task.";
       expect(await moveB(s)).toMatchObject({ status: 409, error });
       expect(s.part(s.pB).base_branch).toBe(A);
       // The first way: the revert of the revert.

@@ -621,7 +621,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       expect(at("allow", { allowAsk }).primary?.kind).toBe("allow");
       expect(at("spec_change").primary?.kind).toBe("accept-change");
       // The app question with no open question row has no form, so the end of the PR comes first.
-      expect(at("question").primary?.kind).toBe(p.state === "merged" ? "close" : "go-pr");
+      expect(at("question").primary?.kind).toBe(p.state === "merged" ? undefined : "go-pr");
     }
   });
 
@@ -734,7 +734,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(v)).toEqual({
       status: "Stopped. The work is kept.",
       primary: "Continue",
-      more: ["Start this part again", "Close the task"],
+      more: ["Start this part again", "Finish the task"],
       screen: "build",
     });
     expect([v.primary?.kind, v.more[0]?.part, v.detail]).toEqual(["resume", 7, "The run was cancelled."]);
@@ -747,7 +747,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(v)).toEqual({
       status: "Waiting for Anna Lee's review. Nothing to do.",
       primary: "Go to the PR",
-      more: ["Close the task"],
+      more: ["Finish the task"],
       screen: "pr",
     });
   });
@@ -767,7 +767,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(failed)).toEqual({
       status: "The build of your PR failed: unit tests.",
       primary: "Let Claude find the cause",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect(failed.needsYou).toBe(true);
@@ -782,9 +782,9 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(prBuild(unopened)).toBeNull();
   });
 
-  test("ready with a merged PR: Done, Close the task", () => {
+  test("ready with a merged PR: Done, and the ends are in More only", () => {
     const v = view(building({ state: "ready", parts: [part({ state: "pr_open", remotePr: 101, prState: "MERGED" })] }));
-    expect(shape(v)).toMatchObject({ status: "Done. The PR merged.", primary: "Close the task" });
+    expect(shape(v)).toMatchObject({ status: "Done. The PR merged.", primary: null, more: ["Finish the task"] });
   });
 
   test("task-builder-v2.md section 11.1: ready with a merged PR and an open checklist step names the wait, with no primary", () => {
@@ -806,29 +806,38 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(v)).toEqual({
       status: "The PR merged. Finish your checklist: 2 steps are open.",
       primary: null,
-      more: ["Close the task"],
+      more: ["Finish the task"],
       screen: "end",
     });
     expect(v.needsYou).toBe(true);
     const one = view(building({ state: "ready", parts: merged, external: [row("open", 1), row("waived", 2)] }));
     expect(one.status).toBe("The PR merged. Finish your checklist: 1 step is open.");
     const none = view(building({ state: "ready", parts: merged, external: [row("done", 1), row("waived", 2)] }));
-    expect(shape(none)).toMatchObject({ status: "Done. The PR merged.", primary: "Close the task" });
+    expect(shape(none)).toMatchObject({ status: "Done. The PR merged.", primary: null });
   });
 
-  test("done: Close the task, then Closed with no primary", () => {
-    expect(shape(view(building({ state: "done" })))).toMatchObject({ status: "Done. The PR merged.", primary: "Close the task" });
+  test("a done task has no button when its PRs merged or when it closed before migration 063", () => {
+    expect(shape(view(building({ state: "done" })))).toMatchObject({ status: "Done. The PR merged.", primary: null, more: [] });
     expect(shape(view(building({ state: "done", closedAt: NOW })))).toMatchObject({ primary: null, screen: "end" });
   });
 
-  test("AC-B472: a task that Close ended before its merge offers Reopen the task; it sends at once", () => {
+  test("AC-B472, AC-PRG315: a task that the user ended before its merge says how, and it offers Reopen the task", () => {
+    const words = [
+      [null, "Closed"],
+      ["finished", "Finished"],
+      ["abandoned", "Abandoned"],
+    ] as const;
     for (const closedFrom of ["ready", "stopped"] as const)
-      expect(shape(view(building({ state: "done", closedAt: NOW, closedFrom })))).toMatchObject({
-        status: "Closed. The branches and PRs stay as they are.",
-        primary: "Reopen the task",
-        more: [],
-        screen: "end",
-      });
+      for (const [closedAs, word] of words) {
+        const t = building({ state: "done", closedAt: NOW, closedFrom, closedAs });
+        expect(rowStatus(t)).toEqual({ text: word, needsYou: false });
+        expect(shape(view(t))).toMatchObject({
+          status: `${word}. The branches and PRs stay as they are.`,
+          primary: "Reopen the task",
+          more: [],
+          screen: "end",
+        });
+      }
     expect(sendOf("reopen", null)).toEqual({ kind: "reopen" });
   });
 
@@ -989,7 +998,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     expect(shape(view(rows.conflicts))).toEqual({
       status: "Bitbucket reports conflicts between your PR and release/2.1.",
       primary: "Update from release/2.1",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
   });
@@ -998,7 +1007,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     expect(shape(view(rows.openMoved))).toEqual({
       status: "Waiting for Anna Lee's review. release/2.1 has 5 new commits.",
       primary: "Go to the PR",
-      more: ["Update from release/2.1", "Close the task"],
+      more: ["Update from release/2.1", "Finish the task"],
       screen: "pr",
     });
   });
@@ -1096,7 +1105,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     expect(shape(v)).toEqual({
       status: "Your change has new commits that are not on the server yet.",
       primary: "Push to feature/ABC-12-trim-spaces-in-user-names",
-      more: ["Show the diff", "Go to the PR", "Close the task"],
+      more: ["Show the diff", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect([v.primary?.kind, v.needsYou, sendOf("push", 7)]).toEqual(["push", true, { kind: "push", part: 7 }]);
@@ -2019,10 +2028,12 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     expect(shape(view(t))).toEqual({
       status: "PROJ/lib has commits and no PR yet.",
       primary: "Push and open the PR for PROJ/lib…",
-      more: ["Show the diff", "Go to the PR", "Close the task"],
+      more: ["Show the diff", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
-    expect(closeConfirm(t, { runner: R, forge: "Bitbucket" })?.text).toContain("is not on the server. It stays on this computer.");
+    expect(closeConfirm(t, "finished", { runner: R, forge: "Bitbucket", live: false })?.text).toContain(
+      "is not on the server. It stays on this computer.",
+    );
     const two = [LIB, prRow({ taskRepo: 6, repo: "other", role: "added" }), { ...main, head: "c".repeat(40) }];
     expect(shape(view(multi(two, READY_OPEN)))).toMatchObject({
       status: "PROJ/lib and PROJ/other have commits and no PR yet. Open their PRs first. Then push the other new commits.",
@@ -2090,14 +2101,18 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
       ]);
       const mixed = view(one([LIB, opened(tools, 9)]));
       expect(mixed.detail).toBe("Open the page of the PROJ/tools PR to answer or fix its comments.");
-      expect(mixed.more.map((a) => a.label)).toEqual(["Show the diff", "Go to PROJ/tools #9", "Close the task"]);
+      expect(mixed.more.map((a) => a.label)).toEqual(["Show the diff", "Go to PROJ/tools #9", "Finish the task"]);
       const open = view(one([opened(LIB, 8), opened(tools, 9)]));
       expect([open.status, open.primary, open.detail]).toEqual([
         "The main PR merged. Waiting for the PROJ/lib and PROJ/tools PRs.",
         go(LIB),
         "Open the pages of the PROJ/lib and PROJ/tools PRs to answer or fix their comments.",
       ]);
-      expect(open.more).toEqual([{ kind: "show-diff", label: "Show the diff" }, go(tools, 9), { kind: "close", label: "Close the task" }]);
+      expect(open.more).toEqual([
+        { kind: "show-diff", label: "Show the diff" },
+        go(tools, 9),
+        { kind: "finish", label: "Finish the task" },
+      ]);
       // A failed opening keeps its reason.
       expect(view(one([{ ...LIB, state: "failed", error: "The token cannot push." }])).detail).toBe("The token cannot push.");
     });
@@ -2114,7 +2129,7 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
       ];
       for (const [prs, text] of cases) {
         for (const state of ["ready", "done"] as const)
-          expect(shape(view(one(prs, { state })))).toMatchObject({ status: `Done. ${text}`, primary: "Close the task", screen: "end" });
+          expect(shape(view(one(prs, { state })))).toMatchObject({ status: `Done. ${text}`, primary: null, screen: "end" });
         const t = subs(prs);
         const own = text === "The PR merged." ? "merged." : text.replace(/^./, (x) => x.toLowerCase());
         expect(subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS).status).toBe(`ABC-13 (2 of 2): ${own}`);
@@ -2316,7 +2331,7 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     expect(shape(view(multi([opened(LIB, 41), opened(MAIN, 101)], READY_OPEN)))).toEqual({
       status: "All 2 PRs are open. Waiting for Anna Lee's review. Nothing to do.",
       primary: "Go to the PR",
-      more: ["Close the task"],
+      more: ["Finish the task"],
       screen: "pr",
     });
   });
@@ -3525,7 +3540,7 @@ describe("ps5-plan.md section 4.2: Hold, On hold, Skip, and Start again", () => 
     expect(shape(view(t))).toEqual({
       status: "Your change is on hold. Its work is kept.",
       primary: "Continue",
-      more: ["Start this part again", "Close the task"],
+      more: ["Start this part again", "Finish the task"],
       screen: "build",
     });
     expect(view(t).needsYou).toBe(true);
@@ -3534,7 +3549,7 @@ describe("ps5-plan.md section 4.2: Hold, On hold, Skip, and Start again", () => 
     expect(shape(subtaskView(s, p, SUB_OPTS))).toEqual({
       status: "ABC-13 (2 of 2) is on hold. Its work is kept.",
       primary: "Continue",
-      more: ["Skip this part", "Start this part again", "Close the task"],
+      more: ["Skip this part", "Start this part again", "Finish the task"],
       screen: "build",
     });
     // A focus on a part that is not held keeps the stopped row, because a plain Continue leaves the hold in place.
@@ -4062,7 +4077,8 @@ describe("ps5-plan.md section 4.2: the request of each action", () => {
     expect(sendOf("hold", 7)).toEqual({ kind: "hold", part: 7 });
     expect(sendOf("push", 7)).toEqual({ kind: "push", part: 7 });
     expect(sendOf("stop", 7)).toEqual({ kind: "stop" });
-    expect(sendOf("close", null)).toEqual({ kind: "close" });
+    expect(sendOf("finish", null)).toEqual({ kind: "close", as: "finished" });
+    expect(sendOf("abandon", null)).toEqual({ kind: "close", as: "abandoned" });
     for (const k of ["skip", "restart", "open-pr", "change-limit", "see-why"] as const) expect([k, sendOf(k, 7)]).toEqual([k, null]);
     for (const k of ["setup", "repair", "hold", "push", "continue-part"] as const) expect([k, sendOf(k, null)]).toEqual([k, null]);
   });
@@ -4210,7 +4226,7 @@ describe("ps5-plan.md section 3: the stopped row of a build", () => {
     expect(shape(v)).toEqual({
       status: "Stopped at part 2. The work is kept.",
       primary: "Continue",
-      more: ["Start this part again", "Close the task"],
+      more: ["Start this part again", "Finish the task"],
       screen: "build",
     });
     const t = subTask([p12(), p13({ state: "implementing" })], {
@@ -4225,9 +4241,9 @@ describe("ps5-plan.md section 3: the stopped row of a build", () => {
   });
 
   test("a pushed part has no Start again; a stop before the build keeps its text with Continue", () => {
-    expect(stopped({ parts: [part({ pushed: "a".repeat(40) })] }).more.map((a) => a.kind)).toEqual(["close"]);
+    expect(stopped({ parts: [part({ pushed: "a".repeat(40) })] }).more.map((a) => a.kind)).toEqual(["finish"]);
     const v = view(task({ state: "stopped", stoppedFrom: "interview", steps: [step({ id: 1, kind: "interview", state: "cancelled" })] }));
-    expect(shape(v)).toEqual({ status: "Stopped at: reading the task.", primary: "Continue", more: ["Close the task"], screen: "build" });
+    expect(shape(v)).toEqual({ status: "Stopped at: reading the task.", primary: "Continue", more: ["Finish the task"], screen: "build" });
   });
 });
 
@@ -4440,10 +4456,10 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     expect(shape(view(t))).toEqual({
       status: "Waiting for Anna Lee's review. Nothing to do.",
       primary: "Go to the PR",
-      more: ["Close the task"],
+      more: ["Finish the task"],
       screen: "pr",
     });
-    const text = closeConfirm(t, { runner: R, forge: "Bitbucket" })?.text;
+    const text = closeConfirm(t, "finished", { runner: R, forge: "Bitbucket", live: false })?.text;
     expect(text).toContain("PR PROJ/lib #8 stays open on Bitbucket.");
     expect(text).not.toContain("is not on the server");
     const row = subtaskRows(subs("pr_open", [opened(lib, 8)]), SUB_OPTS).find((r) => r.part?.id === 13);
@@ -4476,7 +4492,7 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     expect([no.status, no.primary, no.more.map((a) => a.kind)]).toEqual([
       "The PR of PROJ/tools was declined.",
       { kind: "go-pr", label: "Go to the PR", pr: 1009 },
-      ["close"],
+      ["finish"],
     ]);
     const t = subs("declined", [declined]);
     const s = subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS);
@@ -4488,10 +4504,13 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     const v = view(multi([main], { key: "ABC-12", steps }));
     expect([v.status, v.detail, v.primary?.kind, v.needsYou]).toEqual([
       "There is no change to push for ABC-12.",
-      "The code is correct already. If this is correct, close the task. If not, tell Claude what to change.",
-      "close",
+      "The code is correct already. If this is correct, finish the task. If not, tell Claude what to change.",
+      "finish",
       true,
     ]);
+    // The main button is Finish, so More does not repeat it.
+    const more = shownView(multi([main], { key: "ABC-12", steps }), null, SUB_OPTS).view.more.map((a) => a.kind);
+    expect([more.includes("finish"), more.at(-1)]).toEqual([false, "abandon"]);
     const kinds = (x: TaskView) => [x.primary, ...x.more].map((a) => a?.kind);
     expect(kinds(v)).not.toContain("open-pr");
     const t = subs("self_reviewed", []);
@@ -4518,7 +4537,7 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
       const t = open([merged8], { hold: UNCOMMITTED }, { canChecks: true, parts: [at(state, { hold: UNCOMMITTED })] });
       const v = shownView(t, null, SUB_OPTS).view;
       expect([v.status, v.primary?.kind, v.needsYou]).toEqual([UNCOMMITTED.text, "check-again", true]);
-      expect(v.more.map((a) => a.kind)).toEqual(["go-pr", "rerun", "task-commands", "close"]);
+      expect(v.more.map((a) => a.kind)).toEqual(["go-pr", "rerun", "task-commands", "finish", "abandon"]);
     }
     const t = { ...subs("pr_open", [merged8], { hold: UNCOMMITTED }), canChecks: true };
     const v = shownView(t, 13, SUB_OPTS).view;
@@ -4531,7 +4550,7 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
   test("AC-PRG235: an answer that the app did not get asks for nothing, also after a request for changes, a decline, and a merge", () => {
     for (const state of ["pr_open", "changes_requested", "declined"] as const) {
       const v = view(open([merged8], {}, { parts: [at(state, { hold: UNREAD })] }));
-      expect([v.status, v.primary, v.needsYou, v.more.map((a) => a.kind)]).toEqual([UNREAD.text, null, false, ["go-pr", "close"]]);
+      expect([v.status, v.primary, v.needsYou, v.more.map((a) => a.kind)]).toEqual([UNREAD.text, null, false, ["go-pr", "finish"]]);
       const t = subs(state, [merged8], { hold: UNREAD });
       const s = shownView(t, 13, SUB_OPTS).view;
       expect([s.status, s.primary, s.needsYou]).toEqual([`ABC-13 (2 of 2): ${UNREAD.text}`, null, false]);
@@ -4539,7 +4558,7 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
       expect([row?.text, row?.actor, row?.action]).toEqual([UNREAD.text, "The app", null]);
     }
     const end = view(open([merged8], { state: "merged", hold: UNREAD }));
-    expect([end.status, end.primary, end.more.map((a) => a.kind)]).toEqual([`All PRs merged. ${UNREAD.text}`, null, ["close"]]);
+    expect([end.status, end.primary, end.more.map((a) => a.kind)]).toEqual([`All PRs merged. ${UNREAD.text}`, null, ["finish"]]);
     const t = subs("merged", [merged8], { hold: UNREAD });
     expect(subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS).status).toEndWith(`merged. ${UNREAD.text}`);
     expect(subtaskRows(t, SUB_OPTS).find((r) => r.part?.id === 13)?.text).toBe(`Merged. ${UNREAD.text}`);
@@ -4576,7 +4595,7 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
       expect([end.status, end.primary, end.more.map((a) => a.kind)]).toEqual([
         "The PR merged. The app checks that the target still has the change of PROJ/lib.",
         null,
-        ["close"],
+        ["finish"],
       ]);
     }
   });
@@ -4681,7 +4700,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(v)).toEqual({
       status: "3 comments on the PR wait for you.",
       primary: "Sort the comments",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect([v.primary?.kind, v.needsYou]).toEqual(["sort-comments", true]);
@@ -4692,7 +4711,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(view(t))).toEqual({
       status: "1 group to fix, 2 to answer.",
       primary: "Send 1 group to Claude",
-      more: ["Post 2 replies", "Go to the PR", "Close the task"],
+      more: ["Post 2 replies", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect(groups.map(groupChoice)).toEqual(["fix", "reply", "reply"]);
@@ -4716,7 +4735,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(view(withC({ groups: mixed })))).toEqual({
       status: "2 comments need your decision.",
       primary: null,
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect(fixThreads(sortedPr(mixed), { "9:1": "fix" })).toEqual([{ pr: 5, threads: [101, 104] }]);
@@ -4873,7 +4892,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(shape(v)).toEqual({
         status: "2 comments on PR #8 of PROJ/lib and 1 comment on PR #7 of PROJ/app wait for you.",
         primary: "Sort the comments",
-        more: [...GO, "Close the task"],
+        more: [...GO, "Finish the task"],
         screen: "pr",
       });
       expect(v.more.map((a) => a.pr)).toEqual([4, 5, undefined]);
@@ -4888,7 +4907,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
         "Show the diff",
         "Go to PR #8 of PROJ/lib",
         "Go to PR #7 of PROJ/app",
-        "Close the task",
+        "Finish the task",
       ]);
     });
 
@@ -4897,7 +4916,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(shape(v)).toEqual({
         status: "1 group to fix, 2 to answer. 2 comments on PR #7 of PROJ/app wait for a sort.",
         primary: "Send 1 group to Claude",
-        more: ["Post 2 replies", ...GO, "Close the task"],
+        more: ["Post 2 replies", ...GO, "Finish the task"],
         screen: "pr",
       });
       expect(v.second).toEqual({ kind: "sort-comments", label: "Sort 2 new comments" });
@@ -4922,7 +4941,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
 
     test("without a Fix group the replies of the sort post", () => {
       const v = view(two({}, { groups: groups.slice(1) }));
-      expect([v.primary?.label, v.more.map((a) => a.label)]).toEqual(["Post 2 replies", [...GO, "Close the task"]]);
+      expect([v.primary?.label, v.more.map((a) => a.label)]).toEqual(["Post 2 replies", [...GO, "Finish the task"]]);
     });
 
     test("the replies of both PRs count together, and a waiting group can still go", () => {
@@ -4930,7 +4949,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(shape(v)).toEqual({
         status: "Your change has new commits that are not on the server yet. 3 replies wait.",
         primary: "Push and post 3 replies",
-        more: ["Show the diff", ...GO, "Close the task"],
+        more: ["Show the diff", ...GO, "Finish the task"],
         screen: "pr",
       });
       expect(v.second).toEqual({ kind: "send-comments", label: "Send 1 group to Claude" });
@@ -4957,7 +4976,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(v)).toEqual({
       status: "Your change has new commits that are not on the server yet. 2 replies wait.",
       primary: "Push and post 2 replies",
-      more: ["Show the diff", "Go to the PR", "Close the task"],
+      more: ["Show the diff", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect(v.primary?.kind).toBe("push-post");
@@ -4974,7 +4993,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(v)).toEqual({
       status: "1 reply waits. 2 new comments wait for a sort.",
       primary: "Post 1 reply",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect(v.second?.label).toBe("Sort 2 new comments");
@@ -4984,13 +5003,13 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(view(withC({ groups: [...groups, ...finals(1)] })))).toEqual({
       status: "1 group to fix, 2 to answer. 1 reply waits.",
       primary: "Send 1 group to Claude",
-      more: ["Post 3 replies", "Go to the PR", "Close the task"],
+      more: ["Post 3 replies", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect(shape(view(withC({ groups: [...groups.slice(2), ...finals(2)] })))).toEqual({
       status: "1 group to answer. 2 replies wait.",
       primary: "Post 3 replies",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     // A thread that Claude works on, a reply on its way, or a discarded draft is no group.
@@ -5013,7 +5032,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(shape(v)).toEqual({
       status: "Nothing to do while Claude sorts the comments.",
       primary: null,
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect([v.needsYou, toSort(t.parts[0] ?? null, v)]).toEqual([false, []]);
@@ -5262,61 +5281,88 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(labels(at({ ...withC({ groups: finals(1) }), bases: moved(0, { conflicted: true }) }))).toContain("Post 1 reply");
     expect(labels(at(withC({ groups: finals(1) })))).not.toContain("Post 1 reply");
     const step = instruct({ state: "running", endedAt: null });
-    expect(labels(at({ ...withC({ groups: finals(1) }), canInstruct: false, steps: [step] }))).toEqual(["Stop"]);
+    expect(labels(at({ ...withC({ groups: finals(1) }), canInstruct: false, steps: [step] }))).toEqual(["Stop", "Abandon the task"]);
   });
 
-  test("ux-audit-2026-12-22.md finding 10: each task that builds nothing now offers Close the task, once and last", () => {
+  test("AC-PRG315: Finish while nothing works after the plan approval, and Abandon last in each open state", () => {
     const o = { runner: R, forge: "Bitbucket", tracker: "Tracker", now: NOW };
     const ends = (t: TaskDto, focus: number | null = null) => {
       const v = shownView(t, focus, o).view;
-      return [v.primary, ...v.more].flatMap((a) => (a?.kind === "stop" || a?.kind === "close" ? [a.kind] : []));
+      expect(v.more.at(-1)).toEqual({ kind: "abandon", label: "Abandon the task" });
+      return [v.primary, ...v.more].flatMap((a) => (a && ["stop", "finish", "abandon"].includes(a.kind) ? [a.kind] : []));
     };
     const built = building({ parts: [part({ state: "self_reviewed", head: "b".repeat(40) })] });
-    expect(ends(built)).toEqual(["close"]);
-    expect(shownView(built, null, o).view.more.at(-1)?.label).toBe("Close the task");
+    expect(ends(built)).toEqual(["finish", "abandon"]);
     // A part of a parts plan names the whole task in the label.
     const parts = subTask([p12(), p14({ state: "pr_open", remotePr: 114, prState: "OPEN" })]);
-    for (const p of parts.parts) expect(ends({ ...parts, state: "ready" }, p.id)).toEqual(["close"]);
-    // The server refuses Close while a step runs, and the view of a running step has Stop.
-    expect(ends({ ...built, working: true })).toEqual(["stop"]);
-    expect(ends({ ...parts, working: true }, parts.parts[1]?.id)).toEqual([]);
-    expect(ends(building({ blocked: { kind: "red", step: null, text: "Needs you: the tests fail." } }))).toEqual(["stop"]);
-    expect(ends(task({ state: "interview" }))).toEqual(["stop"]);
+    for (const p of parts.parts) expect(ends({ ...parts, state: "ready" }, p.id)).toEqual(["finish", "abandon"]);
+    // The server refuses Finish while a step runs, also a step of another part.
+    expect(ends({ ...built, working: true })).toEqual(["stop", "abandon"]);
+    expect(ends({ ...parts, working: true }, parts.parts[1]?.id)).toEqual(["abandon"]);
+    const red = { kind: "red", step: null, text: "Needs you: the tests fail." } as const;
+    expect(ends(building({ blocked: red }))).toEqual(["stop", "finish", "abandon"]);
+    // A message that waits behind a reason is no work, so the server takes Finish.
+    const waits = instruct({ state: "waiting", run: null, endedAt: null });
+    expect(ends(building({ blocked: red, steps: [waits] }))).toEqual(["stop", "finish", "abandon"]);
+    for (const state of ["interview", "spec_draft"] as const) {
+      expect(ends(task({ state }))).toEqual(["stop", "abandon"]);
+      expect(ends(task({ state: "stopped", stoppedFrom: state }))).toEqual(["abandon"]);
+    }
+    expect(ends(building({ state: "stopped", stoppedFrom: "implementing" }))).toEqual(["finish", "abandon"]);
+    for (const state of ["done", "failed"] as const) {
+      const v = shownView(building({ state }), null, o).view;
+      expect([v.primary, v.more]).toEqual([null, []]);
+    }
   });
 
-  test("ux-audit-2026-12-22.md finding 10: the confirm of Close says what stays, and a merged task closes at once", () => {
-    const o = { runner: R, forge: "Bitbucket" };
+  test("AC-PRG315: the confirm names each fact that applies and no other, and a merged task finishes at once", () => {
+    const o = { runner: R, forge: "Bitbucket", live: false };
     const [head, old] = ["b".repeat(40), "a".repeat(40)];
-    const keeps = "The app ends its work on this task. It deletes no branch, PR, or worktree.";
     const back = "“Reopen the task” brings it back. Claude then starts a new session.";
-    const text = (...parts: TaskPartDto[]) => closeConfirm(building({ parts }), o)?.text;
+    const lines = (...l: string[]) => [...l, back].join("\n");
+    const both = (t: TaskDto, live = false) => {
+      const text = closeConfirm(t, "abandoned", { ...o, live })?.text;
+      expect(closeConfirm(t, "finished", { ...o, live })?.text).toBe(text as string);
+      return text;
+    };
+    const text = (...parts: TaskPartDto[]) => both(building({ parts }));
     const p = part({ branch: "task/ABC-12", state: "self_reviewed", head, pushed: null });
-    expect(closeConfirm(building({ parts: [p] }), o)).toMatchObject({ title: "Close ABC-12?", confirm: "Close the task" });
+    const one = building({ parts: [p] });
+    expect(closeConfirm(one, "finished", o)).toMatchObject({ title: "Finish ABC-12?", confirm: "Finish the task" });
+    expect(closeConfirm(one, "abandoned", o)).toMatchObject({ title: "Abandon ABC-12?", confirm: "Abandon the task" });
     const local = "The work on task/ABC-12 is not on the server. It stays on this computer.";
-    expect(text(p)).toBe(`${keeps} ${local} ${back}`);
+    const pr = "PR #101 stays open on Bitbucket. The app no longer follows it.";
+    expect(text(p)).toBe(lines(local));
     const open = { ...p, state: "pr_open" as const, remotePr: 101, prState: "OPEN" };
-    expect(text({ ...open, pushed: head })).toBe(`${keeps} PR #101 stays open on Bitbucket. ${back}`);
-    expect(text({ ...open, pushed: old })).toBe(`${keeps} PR #101 stays open on Bitbucket. ${local} ${back}`);
+    expect(text({ ...open, pushed: head })).toBe(lines(pr));
+    expect(text({ ...open, pushed: old })).toBe(lines(pr, local));
     const two = { ...p, id: 8, ord: 2, branch: "task/ABC-12-2", remotePr: 102, state: "pr_open" as const, prState: "OPEN", pushed: head };
-    expect(text({ ...open, pushed: head }, two)).toContain("PRs #101 and #102 stay open on Bitbucket.");
+    expect(text({ ...open, pushed: head }, two)).toBe(lines("PRs #101 and #102 stay open on Bitbucket. The app no longer follows them."));
     // A declined PR is not open. Its unpushed commits are still named.
-    expect(text({ ...open, state: "declined", prState: "DECLINED", pushed: old })).toBe(`${keeps} ${local} ${back}`);
+    expect(text({ ...open, state: "declined", prState: "DECLINED", pushed: old })).toBe(lines(local));
     // A PR that the app did not create has no local work, and a planned part has no branch.
-    expect(text({ ...open, adopted: true, pushed: null }, part({ id: 9, state: "planned" }))).toBe(
-      `${keeps} PR #101 stays open on Bitbucket. ${back}`,
-    );
-    expect(closeConfirm(building({ state: "done" }), o)).toBeNull();
+    const later = part({ id: 9, ord: 2, state: "planned" });
+    expect(text({ ...open, adopted: true, pushed: null }, later)).toBe(lines(pr, "Not built: ABC-12 (2 of 2)."));
+    // Before the build, the only part of a task is no news.
+    expect(text(part({ state: "planned" }))).toBe(back);
+    expect(both(task({ state: "interview", parts: [] }))).toBe(back);
+    expect(both(one, true)).toBe(lines("Claude stops its work now.", local));
+    // A run that waits for the run slot does no work.
+    const slot = { kind: "slot", step: null, text: "Waiting for a free run." } as const;
+    expect(both({ ...one, blocked: slot }, true)).toBe(lines(local));
+    const grant = { ...one, parts: [{ ...open, pushed: head }, later], settings: { ...one.settings, autoOpen: true } };
+    expect(both(grant)).toBe(lines(pr, "Not built: ABC-12 (2 of 2).", "The app no longer opens PRs by itself."));
+
     const merged = part({ state: "merged", remotePr: 101, prState: "MERGED", head, pushed: head });
-    expect(closeConfirm(building({ state: "ready", parts: [merged] }), o)).toBeNull();
-    // A commit that is in no merged PR is named, also after the merge. A task that ended by itself cannot open again.
+    expect(closeConfirm(building({ state: "ready", parts: [merged] }), "finished", o)).toBeNull();
+    expect(closeConfirm(building({ state: "ready", parts: [merged] }), "abandoned", o)?.text).toBe(back);
+    // A commit that is in no merged PR is named, also after the merge.
     const main = { ...merged, branch: "task/ABC-12" };
     const lib = prRow({ taskRepo: 4, repo: "lib", part: main.id, role: "submodule", state: "merged", remotePr: 7, head, pushed: old });
-    const after = (state: "ready" | "done", r: TaskPrDto) => closeConfirm({ ...building({ state, parts: [main] }), prs: [r] }, o)?.text;
-    const inLib = local.replace("ABC-12 is", "ABC-12 in PROJ/lib is");
-    expect(after("ready", lib)).toBe(`${keeps} ${inLib} ${back}`);
-    expect(after("done", lib)).toBe(`${keeps} ${inLib}`);
+    const after = (r: TaskPrDto) => closeConfirm({ ...building({ state: "ready", parts: [main] }), prs: [r] }, "finished", o)?.text;
+    expect(after(lib)).toBe(lines(local.replace("ABC-12 is", "ABC-12 in PROJ/lib is")));
     // same: the head is the merge commit, which is on the server.
-    expect(after("ready", { ...lib, same: true })).toBeUndefined();
+    expect(after({ ...lib, same: true })).toBeUndefined();
   });
 
   test("a stopped comment run never refills the Tell box, and its note names no box", () => {
@@ -5433,19 +5479,19 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
     expect(shape(v)).toEqual({
       status: "The build of your PR failed: app build.",
       primary: "Let Claude find the cause",
-      more: ["Go to the build", "Go to the PR", "Close the task"],
+      more: ["Go to the build", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect([v.primary?.kind, v.primary?.part, v.more[0]?.kind, v.needsYou]).toEqual(["find-cause", 7, "go-build", true]);
     // spec.md section 6.12, part wait c: a PR outside the app waits for its author, not for the user.
-    expect(shape(view(red({ adopted: true })))).toMatchObject({ primary: "Go to the PR", more: ["Close the task"] });
+    expect(shape(view(red({ adopted: true })))).toMatchObject({ primary: "Go to the PR", more: ["Finish the task"] });
     // New commits that are not on the server come first: the build is of the old head.
     expect(view(red({ head: "d".repeat(40) })).primary?.kind).toBe("push");
     // After a push and before the sync reads the new PR head, the build is of an older commit, which the server refuses.
     const pushed = "d".repeat(40);
     expect(shape(view(red({ head: pushed, pushed })))).toMatchObject({
       primary: "Go to the build",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
     });
   });
 
@@ -5468,7 +5514,7 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
     expect(shape(other)).toEqual({
       status: "Nothing to fix here. Something else broke app build: The package mirror is down.",
       primary: "Go to the build",
-      more: ["Fix it anyway", "Look for the cause again", "Go to the PR", "Close the task"],
+      more: ["Fix it anyway", "Look for the cause again", "Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect([other.needsYou, other.detail]).toEqual([true, null]);
@@ -5477,7 +5523,7 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
     expect(shape(change)).toMatchObject({
       status: "This PR broke app build: The test needs the new name.",
       primary: "Let Claude fix it",
-      more: ["Go to the build", "Look for the cause again", "Go to the PR", "Close the task"],
+      more: ["Go to the build", "Look for the cause again", "Go to the PR", "Finish the task"],
     });
     expect([change.primary?.kind, change.primary?.part, change.primary?.red?.ci?.step]).toEqual(["fix-build", 7, 30]);
     expect(shape(view(red({ ci: ci({ state: "unclear", why: "Claude gave no cause." }) })))).toMatchObject({
@@ -5516,7 +5562,7 @@ describe("AC-JL9: the red-build rows of a task PR", () => {
     expect(shape(v)).toEqual({
       status: "2 builds of your PR failed: app build, QA tests.",
       primary: "Let Claude find the cause",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Go to the PR", "Finish the task"],
       screen: "pr",
     });
     expect([v.primary?.red, v.red]).toEqual([undefined, { shown: null, others: [] }]);
@@ -6161,7 +6207,7 @@ describe("a PR that merged into the branch of another part (merged-below.md, Tex
   const T1 = `PR #52 merged into ${INTO}, the branch of ABC-12. main gets it when ABC-12 merges.`;
   const T2 = `PR #52 merged into ${INTO}. The app checks whether main has it.`;
   const T3 = `PR #52 merged into ${INTO}, but main does not have ABC-13. Move ABC-13 to main, then open a new PR.`;
-  const T5 = `ABC-13 merged into ${INTO}, but the PR of ABC-12 is declined. Open that PR again on Forge, or close the task.`;
+  const T5 = `ABC-13 merged into ${INTO}, but the PR of ABC-12 is declined. Open that PR again on Forge, or finish the task.`;
   const T7 = `PR #52 merged into ${INTO}, but main does not have ABC-13. Open a PR from ${INTO} to main on Forge. When main has the change, drop ABC-13 here.`;
 
   test("T1, AC-PRG167: a wait for the part below, in each state with a PR, also merged by an older version", () => {
@@ -6223,7 +6269,7 @@ describe("a PR that merged into the branch of another part (merged-below.md, Tex
     expect(below.row).toEqual([T5, "You", "Go to the PR"]);
     expect([below.v.status, below.v.primary?.kind, below.v.needsYou]).toEqual([`ABC-12 (1 of 2): ${T5}`, "go-pr", true]);
     expect(below.more).not.toContain("Drop this sub-task");
-    expect(below.more).toContain("Close the task");
+    expect(below.more).toContain("Finish the task");
     expect(look(t, 13).row).toEqual([T5, "You", null]);
   });
 

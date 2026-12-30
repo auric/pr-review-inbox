@@ -127,7 +127,7 @@ The pull request of ABC-13 goes into the branch of ABC-12 at first. When somebod
 | "… develop gets it when ABC-12 merges." | Nothing. The part is done when the pull request of ABC-12 merges. |
 | "… The app checks whether develop has it." | Nothing. The app reads the commits in the next sync. |
 | "… but develop does not have ABC-13. Move ABC-13 to develop, then open a new PR." | Click "Move ABC-13 to develop", then "Push and open the PR…". After a squash merge, "Update from develop" comes first. |
-| "… but the PR of ABC-12 is declined." | Open the pull request of ABC-12 again on Bitbucket, or close the task. |
+| "… but the PR of ABC-12 is declined." | Open the pull request of ABC-12 again on Bitbucket, or finish the task. |
 | "… Commit <commit> in that branch took the change out again." | Somebody reverted ABC-13 there. Revert that commit on Bitbucket, or move ABC-13 to develop after ABC-12 merged. When the move cannot work, the page says what to do. |
 | "… the PRs of these parts merged into each other. …" | Merge the named branch into develop on Bitbucket. Then click "Move ABC-13 to develop". |
 | "… Open a PR from <branch> to develop on Bitbucket." | The app did not create this pull request, so it cannot move it. Open the new one on Bitbucket. When develop has the change, drop the part. |
@@ -260,13 +260,13 @@ The app pushes no branch and opens no pull request in a repository without a cha
 
 - When the main repository has no change, the view says "PROJ/app has no change, so it gets no PR." The button names the other repository: "Push and open the PR for PROJ/lib…".
 - The part then follows the pull requests of the other repositories. You sort, answer, and fix their comments in the task, as for a main pull request.
-- The part is done when these pull requests merged. When some merged and others were declined, the view names both. When all were declined, open one again on Bitbucket, or drop the part with the button beside "Go to the PR". In a task with one part, "Close the task" is in More.
+- The part is done when these pull requests merged. When some merged and others were declined, the view names both. When all were declined, open one again on Bitbucket, or drop the part with the button beside "Go to the PR". In a task with one part, "Finish the task" is in More.
 - The part stays open while its folder has changes that no commit holds, or commits that the task does not have. The view names the repository, the folder, and what to do. After you cleaned the folder, click "Check again".
 - The part also stays open while a colleague has commits on its branch. Click "Get their commits".
-- When the app cannot read a repository any more, for example without access, close the task.
+- When the app cannot read a repository any more, for example without access, finish the task.
 - When the target branch of a repository has the change already, the view says "main already has the change of PROJ/lib, so it gets no PR."
 - When Claude changes the main repository later, the button says "Push and open the PR for PROJ/app…".
-- When no repository of a part has a change, the button is "Skip this part". In a task with one part, it is "Close the task". While a started part builds on it, the button is "Tell Claude".
+- When no repository of a part has a change, the button is "Skip this part". In a task with one part, it is "Finish the task". While a started part builds on it, the button is "Tell Claude".
 
 ### After the main pull request merged
 

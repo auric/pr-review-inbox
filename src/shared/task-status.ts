@@ -16,7 +16,7 @@ import type {
 } from "./dto";
 import { plural } from "./outcome";
 import type { ReplyPayload } from "./review";
-import { BUILT_PARTS, type PartState } from "./task";
+import { BUILT_PARTS, type PartState, type TaskEnd } from "./task";
 
 // ps5-plan.md D4: what the open step row of a part does. The DTO has no stored value for it, so it follows from the step kind and item.
 // null: no build work, such as the interview, the plan, a push, or a PR.
@@ -355,9 +355,12 @@ const CAUSE_NEEDS: Partial<Record<string, string>> = {
   // spec-pr-path.md SP-4.
   "error/plan_parts": "Needs you: the parts of the plan changed",
 };
+// task-stops.md section 3.4: how the user ended the task. null: it closed before migration 082.
+const END_WORDS: Record<TaskEnd, string> = { finished: "Finished", abandoned: "Abandoned" };
+export const endWord = (as: TaskEnd | null | undefined) => (as ? END_WORDS[as] : "Closed");
 export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
   const p = r.progress;
-  if (r.state === "done") return { text: r.closedAt === null ? "Done" : "Closed", needsYou: false };
+  if (r.state === "done") return { text: r.closedAt === null ? "Done" : endWord(r.closedAs), needsYou: false };
   if (r.state === "failed") return { text: "Failed", needsYou: false };
   if (r.state === "stopped") return { text: "Stopped", needsYou: true };
   if (r.blocked) {

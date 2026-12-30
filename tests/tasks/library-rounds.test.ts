@@ -483,7 +483,7 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
       waits();
       expect(s.dto().parts[0]?.hold).toEqual({
         kind: "unread",
-        text: "The app could not read main of PROJ/lib. It tries again after each sync. If you have no access any more, close the task.",
+        text: "The app could not read main of PROJ/lib. It tries again after each sync. If you have no access any more, finish the task.",
       });
       renameSync(`${s.bare.lib.remote}-away`, s.bare.lib.remote);
       const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "commit", item: "pointer", state: "running" });
@@ -1278,7 +1278,7 @@ describe("the pushes of a round (library-again.md section 4)", () => {
       const [status, text] = await s.click();
       const wt = await s.libWt();
       const m =
-        /^(.+) of PROJ\/lib has commits that its next PR must not show\. The app cannot update \1, because the main PR merged\. Run git (rebase --onto \w+ \w+) in the folder of PROJ\/lib\. Then push HEAD to a new branch (\S+), and open its PR in Bitbucket\. Then close the task\.$/.exec(
+        /^(.+) of PROJ\/lib has commits that its next PR must not show\. The app cannot update \1, because the main PR merged\. Run git (rebase --onto \w+ \w+) in the folder of PROJ\/lib\. Then push HEAD to a new branch (\S+), and open its PR in Bitbucket\. Then finish the task\.$/.exec(
           String(text),
         );
       expect([status, m?.[1], m?.[3], text]).toEqual([409, BRANCH, NEXT, expect.any(String)]);

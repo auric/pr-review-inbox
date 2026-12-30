@@ -356,10 +356,10 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   expect(Object.keys(before.heads).filter((b) => b.startsWith("task/"))).toEqual([]);
   expect(before.creates).toEqual([]);
 
-  // ux-audit-2026-12-22.md finding 10: a finished task can close before its PR. The confirm says that its work is not on the server.
+  // ux-audit-2026-12-22.md finding 10: a built task can end before its PR. The confirm says that its work is not on the server.
   await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Close the task" }).click();
-  const closing = page.getByRole("dialog", { name: `Close ${JIRA_ISSUE}?` });
+  await page.getByRole("menuitem", { name: "Finish the task" }).click();
+  const closing = page.getByRole("dialog", { name: `Finish ${JIRA_ISSUE}?` });
   await expect(closing).toContainText(/ is not on the server\. It stays on this computer\./);
   await closing.getByRole("button", { name: "Cancel" }).click();
   await expect(closing).toBeHidden();
@@ -427,19 +427,19 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   expect(created).toMatch(/^🤖\n\n## What changed and why\n\nThe README names the state\.\n\nTasks:\n/);
   expect(created.split("Tasks:")).toHaveLength(2);
 
-  // 7. Close the task. The branch and the PR stay. spec.md section 6.35 (AC-B475): the toast offers Undo, F6 and Tab reach it, and Undo
-  // and "Reopen the task" give back the state before Close.
+  // 7. Finish the task. The branch and the PR stay. spec.md section 6.35 (AC-B475): the toast offers Undo, F6 and Tab reach it, and Undo
+  // and "Reopen the task" give back the state before.
   const waiting = "Waiting for the review of your PR. Nothing to do.";
-  const close = async () => {
+  const finish = async () => {
     await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Close the task" }).click();
-    await expect(closing).toContainText(/ PR #\d+ stays open on Bitbucket\. /);
-    await closing.getByRole("button", { name: "Close the task" }).click();
-    await expect(status(page)).toHaveText("Closed. The branches and PRs stay as they are.");
+    await page.getByRole("menuitem", { name: "Finish the task" }).click();
+    await expect(closing).toContainText(/PR #\d+ stays open on Bitbucket\. The app no longer follows it\./);
+    await closing.getByRole("button", { name: "Finish the task" }).click();
+    await expect(status(page)).toHaveText("Finished. The branches and PRs stay as they are.");
     await expect(primary(page)).toBeFocused();
   };
-  await close();
-  await expect(page.getByText(`${JIRA_ISSUE} closed`)).toBeVisible();
+  await finish();
+  await expect(page.getByText(`${JIRA_ISSUE} finished`)).toBeVisible();
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await page.keyboard.press("F6");
   for (let i = 0; i < 5 && !(await undo.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
@@ -447,18 +447,18 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await page.keyboard.press("Enter");
   await expect(status(page)).toHaveText(waiting);
   await expect(primary(page)).toHaveText("Go to the PR");
-  await close();
+  await finish();
   await expect(primary(page)).toHaveText("Reopen the task");
   await primary(page).click();
   await expect(status(page)).toHaveText(waiting);
-  await close();
+  await finish();
   await expect(primary(page)).toHaveText("Reopen the task");
   expect((await taskRemote()).heads[branch]).toBe(after.heads[branch]);
   expect((await taskRemote()).creates).toHaveLength(1);
 
   // The Tasks view lists the task with its status.
   await page.getByRole("button", { name: /^Tasks: / }).click();
-  await expect(page.locator("[data-row]", { hasText: TITLE })).toContainText("Closed");
+  await expect(page.locator("[data-row]", { hasText: TITLE })).toContainText("Finished");
 
   // 8. A second task with the same key (spec.md section 6.16.4). Its base starts at the last pick of the repository. With "task/", the
   // branch of the first task exists on the server: "Continue on" starts selected, and the approval sends the choice.

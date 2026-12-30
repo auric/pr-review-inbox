@@ -414,7 +414,7 @@ describe("Tell Claude (spec.md section 6.18.2)", () => {
       s.db
         .query("UPDATE task SET blocked_json = $b WHERE id = $id")
         .run({ b: JSON.stringify({ ...RED, kind: "spec_change" }), id: s.task });
-      expect((await leave(s.t().version)).body.error).toBe("Accept or reject the change to the spec first.");
+      expect((await leave(s.t().version)).body.error).toBe("Accept or reject the change to the plan first.");
       s.db.query("UPDATE task SET state = 'implementing', blocked_json = $b WHERE id = $id").run({ b: JSON.stringify(RED), id: s.task });
       expect((await leave(s.t().version)).body.error).toBe("Leave works only in ready.");
     },

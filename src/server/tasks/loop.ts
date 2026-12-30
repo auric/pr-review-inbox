@@ -5050,7 +5050,7 @@ export function createLoop(opts: LoopOptions) {
   // AC-PRG242: a lost access or a removed repository never comes back, so the sentence names the way out.
   const unreadHold = (branch: string, repo: string): PartHold => ({
     kind: "unread",
-    text: `The app could not read ${branch} of ${repo}. It tries again after each sync. If you have no access any more, close the task.`,
+    text: `The app could not read ${branch} of ${repo}. It tries again after each sync. If you have no access any more, finish the task.`,
   });
 
   const taskBase = (db: Database, id: number, r: RoundRow) =>
@@ -5221,7 +5221,7 @@ export function createLoop(opts: LoopOptions) {
         if (!m.theirs && !m.rewritten && !m.dropped) continue;
         const text = `${branch} of ${repoName(r)} has commits on the server that this task does not have.`;
         if (BUILT_PARTS.has(part.state)) return { kind: "theirs", text };
-        return { kind: "uncommitted", text: `${text} Move them to another branch if you need them. Then close the task.` };
+        return { kind: "uncommitted", text: `${text} Move them to another branch if you need them. Then finish the task.` };
       } catch (e) {
         log(`Task ${id}: cannot read ${branch} of ${repoName(r)}: ${noUrl((e as Error).message)}`);
         return unreadHold(branch, repoName(r));
@@ -5269,20 +5269,20 @@ export function createLoop(opts: LoopOptions) {
       }
       const out = late.map(
         (x) =>
-          `The PR of ${repoLabel(x.row)} merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. ${built ? `To go on without them, run git reset --keep ${ended(x.row.id)?.pushed?.slice(0, 12)} in ${(x.wt as Worktree).repo}, then ${go}.` : "If you do not need them, close the task."}`,
+          `The PR of ${repoLabel(x.row)} merged without the newest commits in its folder, so the task cannot send them. If you need them, push them with git and open a new PR on Bitbucket. ${built ? `To go on without them, run git reset --keep ${ended(x.row.id)?.pushed?.slice(0, 12)} in ${(x.wt as Worktree).repo}, then ${go}.` : "If you do not need them, finish the task."}`,
       );
       for (const { at, ref, where, keep } of await offWork(c))
         out.push(`${where} ${keep}${built ? `, then ${go}` : ""}. To go on without them, run ${at} update-ref -d ${ref}.`);
       const names = await uncommittedIn(c);
       if (names.length)
         out.push(
-          `${has(names)} changes in the folder ${folder} that no commit holds. ${built ? `Undo them, or commit them and ${go}.` : "Undo them, or close the task."}`,
+          `${has(names)} changes in the folder ${folder} that no commit holds. ${built ? `Undo them, or commit them and ${go}.` : "Undo them, or finish the task."}`,
         );
       const kept = foreign.filter((x) => !late.includes(x));
       const where = kept.map((x) => (x.wt as Worktree).repo).join(" and ");
       if (kept.length)
         out.push(
-          `${has(kept.map((x) => repoLabel(x.row)))} commits in the folder${kept.length === 1 ? "" : "s"} ${where} that the task does not have. ${built ? `${upper(go)}.` : "Take them out of the branch, or close the task."}`,
+          `${has(kept.map((x) => repoLabel(x.row)))} commits in the folder${kept.length === 1 ? "" : "s"} ${where} that the task does not have. ${built ? `${upper(go)}.` : "Take them out of the branch, or finish the task."}`,
         );
       return out.length ? { kind: "uncommitted", text: out.join(" ") } : null;
     } catch (e) {
@@ -5300,7 +5300,7 @@ export function createLoop(opts: LoopOptions) {
       log(`Task ${id}: could not read the folder of part ${part.ord}: ${why}`);
       return {
         kind: "uncommitted",
-        text: `The app could not read the folder ${folder}. ${why} ${built ? `To repair the folder, ${go}.` : "Repair the folder, or close the task."}`,
+        text: `The app could not read the folder ${folder}. ${why} ${built ? `To repair the folder, ${go}.` : "Repair the folder, or finish the task."}`,
       };
     }
   }
@@ -5311,7 +5311,9 @@ export function createLoop(opts: LoopOptions) {
   async function uncommitted(db: Database, id: number, partId: number): Promise<string[]> {
     const t = taskRow(db, id);
     const part = t ? parts(db, id).find((p) => p.id === partId) : undefined;
-    if (!t || !part?.head || part.adopted) return [];
+    if (!t || !part || part.adopted) return [];
+    // The first build of a part writes files before its first commit. A part that did not start has no head and no folder.
+    if (!part.head && !existsSync(join(partDir(dataDir, db, id, part.ord), "repo"))) return [];
     return uncommittedIn(await context(db, t, part, "build", true));
   }
   async function uncommittedIn(c: Ctx): Promise<string[]> {
@@ -6206,7 +6208,7 @@ export function createLoop(opts: LoopOptions) {
   // part-session.md section 9.4: the 409 of Continue on a reason whose own form comes first.
   const formOf = (db: Database, id: number, b: TaskBlocked | null) =>
     b?.kind === "spec_change"
-      ? "Accept or reject the change to the spec first."
+      ? "Accept or reject the change to the plan first."
       : b?.kind === "allow"
         ? "Pick a choice for each command first."
         : b?.kind === "command"
@@ -6536,8 +6538,8 @@ export function createLoop(opts: LoopOptions) {
     if (inside) {
       const what = `${name(inside)} merged into ${part.branch}`;
       return part.state === "declined"
-        ? `${what}, but the PR of ${name(part)} is declined. Open that PR again on Bitbucket, or close the task.`
-        : `${what}, the branch of ${name(part)}. Open the PR of ${name(part)}, or close the task.`;
+        ? `${what}, but the PR of ${name(part)} is declined. Open that PR again on Bitbucket, or finish the task.`
+        : `${what}, the branch of ${name(part)}. Open the PR of ${name(part)}, or finish the task.`;
     }
     const above = all.filter(
       (p) => p.after_part === part.id && p.base_commit !== null && p.base_branch === part.branch && STARTED.has(p.state),
@@ -6545,7 +6547,7 @@ export function createLoop(opts: LoopOptions) {
     const on = above.find((p) => p.id !== moving && (part.kind !== "spec" || p.state !== "self_reviewed"));
     if (on) {
       // AC-PRG197: only clicks that the server takes now.
-      const off = `${wayOff(db, t, on.id) ?? "close the task"} first.`;
+      const off = `${wayOff(db, t, on.id) ?? "finish the task"} first.`;
       const go =
         canSettle(t, part) || lowerOf(db, t, part)
           ? `If ${t.target_branch} has ${name(part)} already, move ${name(part)} to ${t.target_branch}. If not, ${off}`
@@ -7384,11 +7386,11 @@ export function createLoop(opts: LoopOptions) {
       const b = blockedOf(t);
       // An instruct step on a part with an open PR waits in state ready (spec.md section 6.18.2).
       if ((t.state !== "implementing" && t.state !== "ready") || b?.kind !== "spec_change" || b.step !== stepId)
-        return conflict(db, id, "No change to the spec waits for this step.");
+        return conflict(db, id, "No change to the plan waits for this step.");
       if (drivers.has(id)) return conflict(db, id, BUSY);
       const row = db.query(Q.step).get({ id: stepId, task: id }) as { part: number; item: string | null; detail_json: string } | null;
       const part = parts(db, id).find((p) => p.id === row?.part);
-      if (!row || !part) return conflict(db, id, "No change to the spec waits for this step.");
+      if (!row || !part) return conflict(db, id, "No change to the plan waits for this step.");
       const inside = input.accept ? inLower(db, t, part) : null;
       if (inside) return conflict(db, id, inside);
       const detail = JSON.parse(row.detail_json) as { specChange?: { paths: string[] } | null; notes?: string[] };

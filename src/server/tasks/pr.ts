@@ -538,10 +538,10 @@ const nameOf = (r: Pick<PrRow, "project" | "repo">) => `${r.project}/${r.repo}`;
 // AC-PRG164: what ends a row whose change is in the target already. Skip takes a part without a PR, and Drop a declined one. AC-PRG197: only
 // clicks that the server takes now, so a started part on top goes first.
 const wayOut = (db: Database, t: TaskRow, r: PrRow) => {
-  if (r.role !== "main" || !partsPlan(t)) return "close the task";
+  if (r.role !== "main" || !partsPlan(t)) return "finish the task";
   const end =
     r.remotePr === null ? "skip this part" : r.state === "declined" ? `drop this ${t.subtasks === 1 ? "sub-task" : "part"}` : null;
-  if (!end) return "close the task";
+  if (!end) return "finish the task";
   const rows = db.query(Q.rows).all({ task: t.id }) as FullPart[];
   const part = rows.find((p) => p.id === r.part) as FullPart;
   const top = onTop(rows, part);
@@ -549,12 +549,12 @@ const wayOut = (db: Database, t: TaskRow, r: PrRow) => {
   if (!top && !inside) return end;
   if (canSettle(t, part) || lowerOf(db, t, part, rows)) return `move this part to ${t.target_branch}`;
   const off = top && !inside ? wayOff(db, t, top.id) : null;
-  return off ? `${off}, then ${end}` : "close the task";
+  return off ? `${off}, then ${end}` : "finish the task";
 };
 // AC-PRG196, AC-PRG239: a PR of these commits would show no change, and the target does not have all of it. The last exit is for an update
 // that merged the commit which took the change out, because a revert on Bitbucket does not help there.
 const takenOutText = (name: string, to: string) =>
-  `The app cannot find the whole change of ${name} in ${to}. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in ${to}, close the task.`;
+  `The app cannot find the whole change of ${name} in ${to}. A later commit can have taken it out again. Revert that commit on Bitbucket and click again, or tell Claude to make the change again. If nothing is missing in ${to}, finish the task.`;
 
 // spec.md AC-PRG69: the line for a new PR that is not at the commit that the app pushed, else null. The server makes the PR from the
 // branch, and somebody else can push to it. An empty head and the null object ID of git name no commit.
@@ -685,7 +685,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     const next = first && prRows(db, t, part).find((r) => r.taskRepo === first.row.id && r.earlier);
     // AC-WAR40: a merge keeps the commits of the old base, so only a rebase helps.
     if (merged && first) {
-      const end = db.query(Q.otherOpen).get({ task: t.id, part: part.id }) ? "" : " Then close the task.";
+      const end = db.query(Q.otherOpen).get({ task: t.id, part: part.id }) ? "" : " Then finish the task.";
       const why = next
         ? `${part.branch} of ${nameOf(first)} has commits that its next PR must not show.`
         : `The base branch of ${nameOf(first)} is now ${first.base}.`;
