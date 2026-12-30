@@ -1249,7 +1249,7 @@ Main transitions:
 | any | Stop | stopped |
 | interview, spec_draft | a restart or a usage limit during a Claude step | stopped |
 | stopped | Resume | the state before, from the stopped step |
-| ready, stopped | "Close the task" | done, closed_from holds the state before (section 6.35) |
+| ready, stopped | Finish or Abandon (section 6.41) | done, closed_from holds the state before (section 6.35), and closed_as holds the choice |
 | done (closed_from set) | Undo of Close, or "Reopen the task" | the state in closed_from (section 6.35) |
 
 The machine (src/server/tasks/machine.ts, XState v5 as a pure function; design.md section 5.5, Libraries):
@@ -1744,7 +1744,8 @@ Section 6.16.10 adds the reads for the base branch, the branch search, the write
 | POST /api/tasks/:id/size | `{version, size}` | 200 |
 | POST /api/tasks/:id/limit | `{version, lineBudget: 1 to 100,000}` ("Change the limit", section 6.28, PS5) | 200; 400 for another value and for the old form `{version, keep: true}` (gone since PS5-S2); 409 outside implementing, ready, and a spec_draft plan that waits for its approval, or while a driver works |
 | POST /api/tasks/:id/spec-change/:step | `{version, accept: boolean}` | 200 |
-| POST /api/tasks/:id/stop, /close, /reopen (section 6.35) | `{version}` | 200 |
+| POST /api/tasks/:id/stop, /reopen (section 6.35) | `{version}` | 200 |
+| POST /api/tasks/:id/close (section 6.41) | `{version, as}`, as "finished" or "abandoned" | 200; 409 for an old version, a push in flight, "finished" while Claude works, or work that does not end in 30 s |
 | POST /api/tasks/:id/resume | `{version, option?: "leave" \| "disarm" \| "without" \| "setup", part?}` (section 6.7, Continue; section 6.28, PS4 and PS5) | 200; 202 for option setup; 400 for another option (also `start-step-again`, gone since PS5-S2), for setup without part, and for part with another option; section 6.28 PS5 gives the 409 of without and setup |
 | GET /api/tasks/:id/parts/:part/diff | | DiffDto (existing rows) |
 | GET /api/tasks/:id/parts/:part/uncommitted | | UncommittedDto: the repositories with changes that no commit holds, without the files of the setup and check commands (fix-setup-checks.md section 4.2). The line before a push shows them. It blocks no push. 404 for a part of another task; 409 when the app cannot read the folder |
@@ -4069,12 +4070,13 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 
 "Close the task" in the More menu acted at once. Before this change, nothing could undo it, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close.
 
-User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Close the task". The web sends Stop first when the task is in implementing. Close gets a confirm. It names the open PRs and the branches whose work is not on the server. After the read of the folders, a line names each repository with changes that are not committed: "PROJ/lib has changes that are not committed. They stay on this computer." A task whose PRs all merged closes at once, except when a commit is in no merged PR.
+User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Close the task". The close route sends STOP first when the task is in implementing (section 6.41). Close gets a confirm. It names the open PRs and the branches whose work is not on the server. After the read of the folders, a line names each repository with changes that are not committed: "PROJ/lib has changes that are not committed. They stay on this computer." A task whose PRs all merged closes at once, except when a commit is in no merged PR.
 
 #### 6.35.1 Decisions
 
 - Storage: migration 063 adds `task.closed_from TEXT CHECK (closed_from IN ('spec_pr_open', 'ready', 'stopped'))`. These are the states whose CLOSE goes to done (`CLOSABLE` in machine.ts). CLOSABLE has no spec_pr_open (section 6.36). The CHECK keeps it, and no row holds it. NULL means no Reopen: the task is not closed, its PRs merged, or it closed before migration 063. Old rows need no backfill.
 - Why a new column and not stopped_from: a task closed in stopped needs two facts, the state stopped and its stopped_from. A task whose PRs merged must keep NULL, so the machine can tell the two kinds of done apart. Every reader of stopped_from checks the state stopped first (the resume route, loop.ts resume, stepStrip, and the stopped view of the web model). So a done row can keep stopped_from.
+- Migration 082 adds `task.closed_as` ("finished" or "abandoned", section 6.41). CLOSE writes it, REOPEN clears it, and a done task whose PRs merged has NULL.
 - REOPEN is a new task event. Only done takes it, with the guard closedFrom, and it goes back to the state in closed_from. Every other state refuses it.
 - After Close, the Task view shows the toast "<KEY> closed" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
 - A closed task with closed_from shows "Reopen the task" as its primary. A closed task without closed_from has no primary, as before.
@@ -4086,10 +4088,10 @@ The rows of the task machine that this section adds or changes. The other rows o
 
 | From | Event | Guard | To | Sender | Side effects (owner) |
 |---|---|---|---|---|---|
-| ready | CLOSE | none | done | route close | closed_from = ready; the task reason and the held part rows stay; closed_at; delete the kept transcripts; drop the open command changes (tasks) |
-| stopped | CLOSE | none | done | route close | closed_from = stopped; stopped_from, the task reason, and the held part rows stay; closed_at; delete the kept transcripts (tasks) |
-| done | CLOSE | none | done | route close | closed_from stays; closed_at keeps its first value; a done task without closed_from gets its reason cleared (tasks) |
-| done | REOPEN | closedFrom ready | ready | route reopen | closed_from and closed_at become NULL (tasks); the route syncs the part PRs; the loop arms the timer of an armed usage reason |
+| ready | CLOSE | none | done | route close | closed_from = ready; closed_as; the PR grant ends; the task reason and the held part rows stay; closed_at; delete the kept transcripts; drop the open command changes (tasks) |
+| stopped | CLOSE | none | done | route close | closed_from = stopped; closed_as; the PR grant ends; stopped_from, the task reason, and the held part rows stay; closed_at; delete the kept transcripts (tasks) |
+| done | CLOSE | none | done | route close | closed_from and closed_as stay; closed_at keeps its first value; a done task without closed_from gets its reason cleared (tasks) |
+| done | REOPEN | closedFrom ready | ready | route reopen | closed_from, closed_as, and closed_at become NULL, and the PR grant stays off (tasks); the route syncs the part PRs; the loop arms the timer of an armed usage reason |
 | done | REOPEN | closedFrom stopped | stopped | route reopen | as above; stopped_from stays, so Continue resumes as before Close |
 | done | REOPEN | closedFrom null | refused | route reopen | 409 with REOPEN_MERGED (tasks) |
 | interview, spec_draft, implementing, ready, stopped, failed | REOPEN | none | refused | route reopen | 409 with the sentence of the state |
@@ -4101,7 +4103,9 @@ done now has edges to other states, so failed is the only terminal of the task m
 
 - Given back: the state, stopped_from, the task reason (task.blocked_json), and the held part rows. Close never removes a worktree, a commit, a branch, or a PR, so the work stays.
 - Not given back: the kept Claude transcripts of the parts and the open command changes. Close deletes the transcripts (part-session.md section 9.3.1). The next build of each part starts a new session, as after "Start this part again" (advancePart RESTART). A Stop already discards the open command changes before a Close from stopped.
-- Running steps: none. Close refuses a task with a waiting or running step (Q.busy), and implementing needs Stop first. A done task starts no step. Reopen checks Q.busy again (load).
+- Not given back: the PR grant (section 6.38). The user opens each PR by a click.
+- An open question or a push-back after a Stop in a build: Continue runs its step again, and the question shows once. The question of a follow-up comes back with no new run.
+- Running steps: none. Finish refuses a task with a running step. Abandon stops it and waits for its end (section 6.41). A done task starts no step. Reopen checks Q.busy again (load).
 - A part that built before the Stop: Reopen gives back stopped with stopped_from implementing. Continue then resumes the build by the Continue rule (loop.ts resume).
 - Open PRs and branches: Close and Reopen change none. The sync skips a done task (gates.ts linked, task-pr.ts LIVE). So the reopen route runs syncParts for the part PRs after REOPEN. A PR that merged or declined while the task was closed moves its part in the same request. ALL_MERGED can then end the task as done, with closed_from NULL.
 - Jira: Close and Reopen write nothing to Jira. The sub-task status read skips a done task and reads again at the next sync.
@@ -4280,7 +4284,7 @@ The guards G1 to G17 are those of pr-grant.md section 3. They are not the Bitbuc
 17. AC-PRG17. Each push of the grant has the lease, and no argument has a `+` refspec or a plain force flag. The branch rules of section 6.8 hold: never the target branch, and never the branch of a PR that the app tracks but did not create.
 18. AC-PRG18. A part with several repositories opens all its rows in one try: all pushes first, deepest first, then the creates, submodules first. Each repository gets one PR. When some rows fail, the others stay open, and "Try again" stays a click.
 19. AC-PRG19. In a stack, each part gets its own one try. An upper part still waits for the review of the lower PR (section 6.20).
-20. AC-PRG20. "Stop opening PRs by itself" on the Task view sets autoOpen to false. From then on, each part waits for the click. A revoke after the version check lets the running opening finish its rows. A Stop does not (AC-PRG36). No button turns the grant on again.
+20. AC-PRG20. "Stop opening PRs by itself" on the Task view sets autoOpen to false. From then on, each part waits for the click. A revoke after the version check lets the running opening finish its rows. A Stop does not (AC-PRG36). Finish and Abandon end the grant too, and it stays off after "Reopen the task" (section 6.41, AC-PRG313). No button turns the grant on again.
 21. AC-PRG21. A stop of the app keeps the grant. When no step row exists yet, the app checks the guards again after the start. When a push or pr step exists, the part waits for the user, and nothing pushes by itself.
 22. AC-PRG22. After a stop between the push and the create, the user's click pushes nothing new and creates the PR. After a stop between the create and its record, the click links the open PR and creates no second one.
 23. AC-PRG23 (package G1, also for manual clicks). The pre-flight accepts a new task branch that exists on the server exactly at the commit of the part. It refuses the branch at any other commit with today's sentence. AC-PRG259 has the rule for an open PR from that branch.
@@ -4708,6 +4712,33 @@ Acceptance criteria (`library-rounds.test.ts`, and `large.test.ts` for AC-LG42 a
 - AC-LG60. The base branch of the library changes before or during a round, and the round then goes back to its merged PR. Two cases: Claude takes the change back, or the new base branch gets it, with or without the merge of PR 1. The merged row is back, and at most one pointer click lets the main repository go out.
 - AC-LG61. A branch of somebody else, or another task, has the name `<branch>-2` in the library: the round takes `<branch>-3`, and round 3 takes `<branch>-4`. The other branch does not change.
 - An app end after the library push, and one after the create, lead to one PR 2 and no second push. Two clicks at the same time open one PR 2.
+
+### 6.41 Task stops: one card, Finish, and Abandon (docs/plans/review-v2/task-stops.md, approved on 2026-12-30)
+
+task-stops.md holds the design, the transition table, the races, and the packages TS-1 to TS-3. TS-1 (the server part of Finish and Abandon) is built.
+
+#### 6.41.1 Decisions
+
+- "Finish the task" ends a task whose result is good. The app refuses it while Claude works, and before the plan approval.
+- "Abandon the task" gives up. It works in each state that is not done or failed. The app stops the work first and waits at most 30 s for its end. After that time the task stays open, and the next click ends it.
+- Both keep each commit, uncommitted file, folder, branch, and PR. A follow-up or an update goes back, and a patch keeps its changes, as with Stop.
+- Finish and Abandon delete no task folder. Undo and "Reopen the task" do not give the PR grant back.
+
+#### 6.41.2 Acceptance criteria
+
+1. AC-PRG303. Each view with needsYou shows its status, detail, form, and buttons in one `data-task-stop` block under the title. No other section stands between them.
+2. AC-PRG304. A form of a stop shows only in the view whose main button sends it. With the focus on another part, it does not show.
+3. AC-PRG305. A stop with a form has one send button. "Use the recommended answers" is in More for each question with a recommended option.
+4. AC-PRG306. A change to the plan has the main button "Accept the change" and the second button "Reject". Each one sends at once.
+5. AC-PRG307. Each key of REASON_EXITS and each PartWaitKind has a view with one main button when needsYou is true. The only exceptions are open checklist steps and a missing stored request.
+6. AC-PRG308. "Go to <part>" moves the focus to that part. "Check again" removes the hold after the user cleaned the folder.
+7. AC-PRG309. Migration 082 keeps old rows with NULL and refuses another value.
+8. AC-PRG310. The close route gives each row of the section 4 table, over all states and both values of `as`.
+9. AC-PRG311. Abandon during a running step ends with no running run, check, or step row, and with state done. Commits, uncommitted files, folders, and branches are unchanged for a build step.
+10. AC-PRG312. Each race and restart of section 4 has a test.
+11. AC-PRG313. Finish and Abandon send no write to the forge or the tracker. They turn the grant off, and Reopen keeps it off.
+12. AC-PRG314. Undo and "Reopen the task" give back the state of closed_from and clear closed_as.
+13. AC-PRG315. More offers Finish and Abandon as section 3.2 says. The confirm names each fact of section 3.4. No text in src/ says "close the task".
 
 ## 7. UX rules check
 

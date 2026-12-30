@@ -91,10 +91,12 @@ import {
   SUBTASK_PARTS_MAX,
   SUBTASKS_READ,
   TASK_DOCS,
+  TASK_ENDS,
   TASK_SIZES,
   type TaskBlocked,
   type TaskCommand,
   type TaskDoc,
+  type TaskEnd,
   type TaskEventKind,
   type TaskRunKind,
   type TaskSettings,
@@ -2197,9 +2199,12 @@ export const taskSizeInput = z.object({ version, size: taskSize });
 export const specChangeInput = z.object({ version, accept: z.boolean() });
 // POST /api/tasks/:id/parts/:part/fix: "Fix all" or "Fix selected" of the own review points. points: the picked open points. Absent: all.
 export const taskFixInput = z.object({ version, points: z.array(z.number().int().positive()).min(1).max(500).optional() });
-// POST /api/tasks/:id/stop, /close, /parts/:part/update, /parts/:part/their-commits, /parts/:part/update/undo (spec.md section
+// POST /api/tasks/:id/stop, /parts/:part/update, /parts/:part/their-commits, /parts/:part/update/undo (spec.md section
 // 6.18.6), and the other part actions.
 export const taskVersionInput = z.object({ version });
+// POST /api/tasks/:id/close (task-stops.md section 3.5).
+export const taskCloseInput = z.object({ version, as: z.enum(TASK_ENDS) });
+export type TaskCloseInput = z.infer<typeof taskCloseInput>;
 // PUT /api/tasks/:id/note: the note of the user for the next Claude steps. An empty text removes the note.
 export const taskNoteInput = z.object({ version, note: taskNoteText });
 // POST /api/tasks/:id/resume (build-redesign.md section 2.2). Absent option: Continue applies the Continue rule. ps4-plan.md section 4:
@@ -2756,6 +2761,8 @@ export type TaskRowDto = {
   closedAt: number | null;
   // spec.md section 6.35: the state before Close. null: the task takes no Reopen.
   closedFrom: TaskState | null;
+  // task-stops.md section 3.5: null while the task is open, when its PRs merged, and when it closed before migration 082.
+  closedAs?: TaskEnd | null;
   // held: the number of parts on hold (ps5-plan.md D6).
   progress: {
     planReady: boolean;

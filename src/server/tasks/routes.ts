@@ -34,6 +34,7 @@ import {
   taskBaseInput,
   taskCiFixInput,
   taskCiInput,
+  taskCloseInput,
   taskCommandListInput,
   taskCommandsInput,
   taskCommentsInput,
@@ -195,7 +196,7 @@ export function createTaskRoutes(opts: {
 }) {
   const opener = opts.openFolder ?? openFolder;
   const { review } = opts;
-  const tasks = createTaskService({ review, settings: opts.settings, live: opts.live, opening: (id) => prs.locks(id) });
+  const tasks = createTaskService({ review, settings: opts.settings, live: opts.live });
   const loop = createLoop({
     review,
     settings: opts.settings,
@@ -498,10 +499,19 @@ export function createTaskRoutes(opts: {
         const before = t?.state === "stopped" && !build && !input.option && input.part === undefined;
         return answer(c, before ? tasks.resume(db, id, input) : loop.resume(db, id, input));
       })
-      .post("/tasks/:id/close", idParam, body(taskVersionInput, "Give the task version."), (c) => {
-        const db = openDb();
-        return db ? answer(c, tasks.close(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
-      })
+      // task-stops.md section 3.5: "Finish the task" and "Abandon the task". The request ends after the work of the task did.
+      .post(
+        "/tasks/:id/close",
+        idParam,
+        body(taskCloseInput, 'Give the task version, and as with "finished" or "abandoned".'),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id } = c.req.valid("param");
+          const input = c.req.valid("json");
+          return answer(c, await loop.endWork(db, id, input, (version) => tasks.close(db, id, { version, as: input.as })));
+        },
+      )
       .put("/tasks/:id/note", idParam, body(taskNoteInput, "Give the task version and the note text."), (c) => {
         const db = openDb();
         return db ? answer(c, tasks.note(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);

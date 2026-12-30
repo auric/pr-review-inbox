@@ -22,6 +22,7 @@ import type {
   TaskAskInput,
   TaskCiFixInput,
   TaskCiInput,
+  TaskCloseInput,
   TaskCommandListInput,
   TaskCommandsInput,
   TaskCommentsInput,
@@ -997,6 +998,12 @@ type Ctx = {
   follow: number | null;
 };
 
+// The texts of the reason question.
+const askText = (asks: { text: string }[]) =>
+  asks.length === 1 ? `Needs you: Claude asks: ${oneLine(asks[0]?.text ?? "")}` : `Needs you: Claude has ${asks.length} questions.`;
+const pushbackText = (n: number, ord: number) =>
+  `Needs you: Claude disagrees with ${n === 1 ? "1 review point" : `${n} review points`} of part ${ord}. Judge ${n === 1 ? "it" : "them"}.`;
+
 type DriverMode = "build" | "instruct" | "update" | "look";
 // ps4-plan.md section 2.5: the rows of a follow-up run, which map to the phase following.
 export const FOLLOW = "(kind = 'instruct' OR (kind = 'fix' AND item IN ('points', 'pushback')))";
@@ -1115,6 +1122,7 @@ const Q = {
   roundPr: `SELECT x.base_commit, x.pushed, x.base_branch, x.remote_pr, p.source_head, p.target_branch, EXISTS (SELECT 1 FROM task_step s
       WHERE s.part = x.part AND s.kind = 'push' AND s.item = $name AND s.detail_json ->> '$.sent' = p.source_head) AS sent
     FROM task_pr x LEFT JOIN pull_request p ON p.id = x.pr WHERE x.id = $id`,
+  works: "SELECT 1 FROM task_step WHERE task = $task AND state = 'running'",
   roundBusy: "SELECT 1 FROM task_step WHERE part = $part AND state = 'running'",
   // step: undoTarget reads it.
   roundStart: `UPDATE task_pr SET state = 'changed', base_branch = $target, base_commit = $base, pr = NULL, remote_pr = NULL, pushed = NULL,
@@ -1270,6 +1278,11 @@ const Q = {
   clearPart: "UPDATE task_part SET blocked_json = NULL, updated_at = $now WHERE id = $id",
   dropAsks: `DELETE FROM task_question WHERE task = $task AND source = 'loop' AND answer_json IS NULL
     AND step IN (SELECT id FROM task_step WHERE part = $part)`,
+  // task-stops.md section 3.3: Continue after a Stop runs the build step of an open question again, so Claude asks it again. A follow-up
+  // that ended with a question does not run again (resumed).
+  dropBuildAsks: `DELETE FROM task_question WHERE task = $task AND source = 'loop' AND state = 'open'
+    AND step IN (SELECT id FROM task_step WHERE ${FOLLOW} IS NOT 1
+      AND part IN (SELECT id FROM task_part WHERE task = $task AND state = 'implementing'))`,
   restartPart: "UPDATE task_part SET head = NULL, lines = NULL, files = NULL, updated_at = $now WHERE id = $id",
   dropStep: "DELETE FROM task_step WHERE id = $id",
   dropPrs: "DELETE FROM task_pr WHERE part = $part AND pushed IS NULL AND pr IS NULL AND remote_pr IS NULL AND earlier_json IS NULL",
@@ -1452,7 +1465,13 @@ export type LoopOptions = {
   syncNow?: () => unknown;
   // true while the app opens PRs, pushes, or moves a pointer of the task (PrOpener.locks). load() reads it.
   opening?: (id: number) => boolean;
+  // The tests set a shorter END_WAIT_MS.
+  endWaitMs?: number;
 };
+// task-stops.md section 3.5: Abandon waits at most this long for the end of the work.
+const END_WAIT_MS = 30_000;
+export const STILL_WORKS = "Claude is still working on this task. Stop it first.";
+export const STILL_ENDS = "The app still waits for the end of the work on this task. The task stays open. Try again in a moment.";
 
 export function createLoop(opts: LoopOptions) {
   const { review, settings, live } = opts;
@@ -1596,6 +1615,9 @@ export function createLoop(opts: LoopOptions) {
     (db.query(Q.open).all({ part }) as { kind: string; item: string | null; state: string }[]).every(
       (o) => (o.kind === "instruct" || isRepair(o)) && o.state === "waiting",
     );
+  // task-stops.md section 4: a run, a check, or a driver works on the task. A driver that only runs its end checks does not count.
+  const works = (db: Database, id: number) =>
+    (drivers.has(id) && !ending.has(id)) || active.has(id) || db.query(Q.works).get({ task: id }) !== null;
   // The version move of a change of a part row only.
   const bump = (db: Database, id: number, version: number) => {
     if (db.query(Q.bump).run({ id, version, now: now() }).changes !== 1) throw new Error(TASK_CHANGED);
@@ -2290,7 +2312,7 @@ export function createLoop(opts: LoopOptions) {
         const attempt = (c.db.query(Q.rowAttempt).get({ id: r.step }) as { attempt: number }).attempt;
         const step = insertStep(c.db, { task: c.id, part: c.part.id, kind: "spec_change", item, attempt, state: "ok" }, now());
         endStep(c.db, step, "ok", { specChange: { paths: plan.spec }, notes: r.result.specChange ? [r.result.specChange] : [] }, now());
-        block(c, { kind: "spec_change", step, text: "Needs you: Claude proposes a change to the spec." });
+        block(c, { kind: "spec_change", step, text: "Needs you: Claude proposes a change to the plan." });
       }
       // part-session.md section 2.4: result.ticked should name the new ticks. A difference gives a Log note only.
       const listed = [...new Set(r.result.ticked)];
@@ -2326,9 +2348,7 @@ export function createLoop(opts: LoopOptions) {
               now: now(),
             });
         })();
-        const n = asks.blocking.length;
-        const text = n === 1 ? `Needs you: Claude asks: ${oneLine(first.text)}` : `Needs you: Claude has ${n} questions.`;
-        block(c, { kind: "question", step: r.step, text });
+        block(c, { kind: "question", step: r.step, text: askText(asks.blocking) });
       }
       // spec.md section 6.18.2: needsBase runs the base check at once.
       if (r.result.needsBase) await refreshBases(c.db, c.id);
@@ -3716,13 +3736,7 @@ export function createLoop(opts: LoopOptions) {
         });
       }
     })();
-    const n = back.length;
-    block(c, {
-      kind: "question",
-      cause: "claude",
-      step,
-      text: `Needs you: Claude disagrees with ${n === 1 ? "1 review point" : `${n} review points`} of part ${c.part.ord}. Judge ${n === 1 ? "it" : "them"}.`,
-    });
+    block(c, { kind: "question", cause: "claude", step, text: pushbackText(back.length, c.part.ord) });
   }
 
   // The own review after an update with a resolve run (part-session.md section 9.3.3, Q57): GO with the guard review, round by round,
@@ -6364,10 +6378,42 @@ export function createLoop(opts: LoopOptions) {
     return t;
   }
 
+  // spec.md section 6.20.6: ends the runs and the checks of every part that builds. The driver ends by itself after it.
+  function endRuns(db: Database, id: number) {
+    review.cancelTask(db, id);
+    abortChecks(id);
+    slotWaits.get(id)?.();
+    changed(id);
+  }
+  // STOP of the task. Returns the refusal, or null.
+  function stopTask(db: Database, t: TaskRow): string | null {
+    const error = db.transaction((): string | null => {
+      const r = advance(db, { task: t.id, version: t.version }, { type: "STOP" }, {}, now());
+      if (r.status !== 200) return r.error;
+      setBlocked(db, { task: t.id, version: r.version }, null, now());
+      return null;
+    })();
+    if (error === null) endRuns(db, t.id);
+    return error;
+  }
+
   // The writes after RESUME. Each part that builds gets the "Fix it anyway" back that the Stop ended, because the page has no other way
-  // to choose it again.
+  // to choose it again. The open question of a follow-up is the reason again, because its run does not run again by itself.
   function resumed(db: Database, id: number, version: number) {
-    partsDone(db, id, setBlocked(db, { task: id, version }, null, now()));
+    const at = partsDone(db, id, setBlocked(db, { task: id, version }, null, now()));
+    db.query(Q.dropBuildAsks).run({ task: id });
+    if (free(db, id)) {
+      const open = db.query(Q.openLoop).all({ task: id }) as (QuestionRow & { step: number | null; point: number | null })[];
+      const step = open[0]?.step ?? null;
+      const part = step === null ? null : partOf(db, { kind: "question", step, text: "" });
+      const row = parts(db, id).find((p) => p.id === part);
+      if (row && !partEnded(db, id, row.id) && !onHold(db, row.id)) {
+        const own = open.filter((q) => q.step === step);
+        const back = own.filter((q) => q.point !== null).length;
+        const b = back ? { cause: "claude" as const, text: pushbackText(back, row.ord) } : { text: askText(own) };
+        setBlocked(db, { task: id, version: at }, { kind: "question", step, ...b }, now());
+      }
+    }
     for (const p of buildingAll(db, id)) {
       const row = db.query(Q.stoppedFix).get({ part: p.id }) as Pick<StepRow, "id" | "part"> | null;
       if (row) runAgain(db, id, row);
@@ -6866,25 +6912,54 @@ export function createLoop(opts: LoopOptions) {
       // the repositories and restores the reason.
       if (modes.has(id)) {
         stopping.add(id);
-        review.cancelTask(db, id);
-        abortChecks(id);
-        slotWaits.get(id)?.();
-        changed(id);
+        endRuns(db, id);
         return { status: 200, task: dto(db, id) };
       }
-      const error = db.transaction((): string | null => {
-        const r = advance(db, { task: id, version: t.version }, { type: "STOP" }, {}, now());
-        if (r.status !== 200) return r.error;
-        setBlocked(db, { task: id, version: r.version }, null, now());
-        return null;
-      })();
-      if (error) return conflict(db, id, error);
-      // spec.md section 6.20.6: Stop ends the runs and the checks of every part that builds.
-      review.cancelTask(db, id);
-      abortChecks(id);
-      slotWaits.get(id)?.();
-      changed(id);
-      return { status: 200, task: dto(db, id) };
+      const error = stopTask(db, t);
+      return error ? conflict(db, id, error) : { status: 200, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/close (task-stops.md section 3.5): ends the work of the task, then calls close with the version of that moment,
+    // with no await between the last check and close. A refusal or an app stop after STOP leaves a stopped task, never a closed one.
+    async endWork(db: Database, id: number, input: TaskCloseInput, close: (version: number) => TaskResult): Promise<TaskResult> {
+      const t = load(db, id, input.version, true);
+      if ("status" in t) return t;
+      if (t.state === "done" || t.state === "failed") return close(t.version);
+      // AC-PRG72: a push or a create that started before a Stop still reaches the server.
+      if (opts.opening?.(id)) return conflict(db, id, OPENING);
+      if (input.as === "finished") {
+        if (t.state === "interview" || t.state === "spec_draft") return conflict(db, id, TASK_STATE_TEXT[t.state]);
+        if (works(db, id)) return conflict(db, id, t.state === "stopped" ? STILL_ENDS : STILL_WORKS);
+      }
+      const end = Date.now() + (opts.endWaitMs ?? END_WAIT_MS);
+      // A follow-up or an update, as in stop(). Its driver undoes the work and drops the mark at its end.
+      if (modes.has(id) && works(db, id)) {
+        stopping.add(id);
+        endRuns(db, id);
+        for (; stopping.has(id); await Bun.sleep(20)) if (Date.now() > end) return conflict(db, id, STILL_ENDS);
+        // Another page started new work during the wait. The newer click wins.
+        if (works(db, id)) return conflict(db, id, TASK_CHANGED);
+      }
+      const cur = () => taskRow(db, id) as TaskRow;
+      const rests = () => cur().state === "stopped" || cur().state === "ready";
+      // Two clicks can wait for the same follow-up. The first one ended the task.
+      if (cur().state === "done") return close(cur().version);
+      if (opts.opening?.(id)) return conflict(db, id, OPENING);
+      if (rests() && !works(db, id)) return close(cur().version);
+      if (rests()) endRuns(db, id);
+      else {
+        const error = stopTask(db, cur());
+        if (error) return conflict(db, id, error);
+      }
+      for (; rests() && (works(db, id) || review.taskBusy(db, id)); await Bun.sleep(20))
+        if (Date.now() > end) {
+          if (works(db, id)) return conflict(db, id, STILL_ENDS);
+          // A run beside the steps holds nothing.
+          break;
+        }
+      if (cur().state === "done") return close(cur().version);
+      if (!rests() || works(db, id)) return conflict(db, id, TASK_CHANGED);
+      return opts.opening?.(id) ? conflict(db, id, OPENING) : close(cur().version);
     },
 
     // POST /api/tasks/:id/resume: the Continue rule keeps or resets the work, and GO picks the phase from the rows (build-redesign.md
@@ -6930,7 +7005,7 @@ export function createLoop(opts: LoopOptions) {
           return null;
         })();
         if (error) return conflict(db, id, error);
-        if (taskRow(db, id)?.state === "implementing") kick(db, id, true);
+        if (taskRow(db, id)?.state === "implementing" && free(db, id)) kick(db, id, true);
         changed(id);
         return { status: 200, task: dto(db, id) };
       }

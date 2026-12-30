@@ -4395,6 +4395,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     cancelTask(db: Database, task: number): boolean {
       return cancelWhere((j) => j.pr === null && j.db === db && j.t.task === task);
     },
+    // task-stops.md section 3.5: a run of the task did not end yet, a side run too.
+    taskBusy: (db: Database, task: number): boolean =>
+      [...active, ...extras].some((j) => j.pr === null && j.db === db && j.t.task === task),
 
     // part-session.md section 2.12, Hold: cancels only the runs of one part, by the key prefix task:<id>:part:<part>: of its steps and
     // own reviews (implement.ts startStep, loop.ts reviewRun).

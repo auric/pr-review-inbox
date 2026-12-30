@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/review-v2/task-stops.md sections 3 and 4 (spec.md section 6.41, AC-PRG310 to AC-PRG314): Finish and Abandon. The fake CLI
+// writes real files in the task worktree, a bun script is the test command, and a temp bare remote holds the repository. No test starts
+// the real CLI, reaches a forge, or touches the user's clone or data folder. routes-grid.test.ts tests the statuses of the route.
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createApp } from "../../src/server/app";
+import { createLoop, STILL_ENDS, STILL_WORKS } from "../../src/server/tasks/loop";
+import { createTaskService, OPENING, recoverTasks, TASK_CHANGED, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { headOf, status, type Worktree } from "../../src/server/tasks/worktree";
+import { TASK_ENDS, TASK_STATE_TEXT, TASK_STATES, type TaskEnd, type TaskState } from "../../src/shared/task";
+import { readRecords } from "../support/fake-claude";
+import { CLEAN, cleanupAll, FIXED, point, QUESTION, review, SLOW, setup, TEST_FILE, TICK, TODO, until, WORKS } from "./loop-fixture";
+import { builtTask, cleanup, remoteCommit, write } from "./update-fixture";
+
+for (const m of ["tasks/routes", "tasks/loop", "tasks/tasks", "review/jobs"])
+  console.log(`task-end.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
+
+afterEach(async () => {
+  await cleanupAll();
+  await cleanup();
+});
+
+type S = Pick<Awaited<ReturnType<typeof setup>>, "db" | "task" | "jobs" | "settings" | "live" | "loop" | "root">;
+const row = (s: S) => taskRow(s.db, s.task) as TaskRow;
+// The columns that section 4 names: state, stopped_from, closed_from, closed_as, and whether closed_at is set.
+const ended = (s: S) => {
+  const t = row(s);
+  return [t.state, t.stopped_from, t.closed_from, t.closed_as, t.closed_at !== null];
+};
+const version = (s: S) => ({ version: row(s).version });
+// The close route without HTTP (routes.ts).
+function ends(s: S, loop: S["loop"] = s.loop) {
+  const tasks = createTaskService({ review: s.jobs, settings: s.settings, live: s.live });
+  const end = (as: TaskEnd, at = row(s).version) =>
+    loop.endWork(s.db, s.task, { version: at, as }, (v) => tasks.close(s.db, s.task, { version: v, as }));
+  return { tasks, end, reopen: () => tasks.reopen(s.db, s.task, version(s)) };
+}
+const said = (r: { status: number }) => [r.status, "error" in r ? r.error : null];
+const open = (s: S) =>
+  (
+    s.db
+      .query(`SELECT (SELECT COUNT(*) FROM review_run WHERE task = $t AND status = 'running')
+        + (SELECT COUNT(*) FROM task_step WHERE task = $t AND state IN ('waiting', 'running')) AS n`)
+      .get({ t: s.task }) as { n: number }
+  ).n;
+const hung = (s: S) => until(() => readRecords<{ childPid?: number }>(join(s.root, "calls.jsonl")).some((x) => x.childPid));
+const read = (w: Worktree, p: string) => (existsSync(join(w.repo, p)) ? readFileSync(join(w.repo, p), "utf8") : null);
+const folder = async (w: Worktree) => ({ head: await headOf(w), changes: await status(w) });
+const patches = (w: Worktree) => {
+  const dir = join(w.dir, "..", "patches");
+  return (existsSync(dir) ? readdirSync(dir) : []).map((f) => readFileSync(join(dir, f), "utf8")).join("");
+};
+const HANG = { "implement:build": [{ hang: true, writes: [TEST_FILE, TODO], ticks: TICK }] };
+const MORE = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const useNewParser = true;\n" };
+
+describe("the end of a task that rests (task-stops.md section 4)", () => {
+  test("AC-PRG310, AC-PRG314: each state takes Finish and Abandon as the table says, and Reopen gives the state back", async () => {
+    const s = await setup();
+    const { end, reopen } = ends(s);
+    type Seed = { state: TaskState; from?: TaskState; closed?: TaskState; as?: TaskEnd };
+    const seeds: Seed[] = [
+      ...TASK_STATES.map((state) => ({ state })),
+      { state: "stopped", from: "implementing" },
+      { state: "stopped", from: "interview" },
+      { state: "done", closed: "ready", as: "finished" },
+      { state: "done", closed: "stopped", as: "abandoned" },
+    ];
+    for (const x of seeds)
+      for (const as of TASK_ENDS) {
+        s.db
+          .query(`UPDATE task SET state = $state, stopped_from = $from, closed_from = $closed, closed_as = $as, closed_at = $at, blocked_json = NULL,
+            version = version + 1`)
+          .run({ state: x.state, from: x.from ?? null, closed: x.closed ?? null, as: x.as ?? null, at: x.as ? 7 : null });
+        const before = row(s);
+        const r = await end(as);
+        const name = `${x.state} ${x.from ?? x.closed ?? ""} ${as}`;
+        const early = x.state === "interview" || x.state === "spec_draft";
+        if (x.state === "failed" || (early && as === "finished")) {
+          expect([name, ...said(r)]).toEqual([name, 409, TASK_STATE_TEXT[x.state]]);
+          expect(row(s)).toEqual(before);
+          continue;
+        }
+        expect([name, r.status]).toEqual([name, 200]);
+        if (x.state === "done") {
+          // The first end stays. A task whose PRs merged has none.
+          expect([name, ...ended(s)]).toEqual([name, "done", null, x.closed ?? null, x.as ?? null, true]);
+          if (x.as) expect(row(s).closed_at).toBe(7);
+          if (!x.closed) {
+            expect([name, reopen().status]).toEqual([name, 409]);
+            continue;
+          }
+        } else {
+          const from = x.state === "ready" ? "ready" : "stopped";
+          const stopped = x.state === "ready" ? null : x.state === "stopped" ? (x.from ?? null) : x.state;
+          expect([name, ...ended(s)]).toEqual([name, "done", stopped, from, as, true]);
+          expect(taskDto(s.db, row(s)).closedAs).toBe(as);
+        }
+        const { closed_from, stopped_from } = row(s);
+        expect([name, reopen().status]).toEqual([name, 200]);
+        expect([name, ...ended(s)]).toEqual([name, closed_from, stopped_from, null, null, false]);
+      }
+  }, 60_000);
+
+  test("AC-PRG313: the end turns the grant off, and Reopen keeps it off, also of a task that closed before migration 082", async () => {
+    const s = await setup({ settings: { autoOpen: true, branchPrefix: "feature/" } });
+    const { end, reopen } = ends(s);
+    const settings = () => JSON.parse(row(s).settings_json);
+    for (const as of TASK_ENDS) {
+      s.db
+        .query("UPDATE task SET settings_json = $j, state = 'ready'")
+        .run({ j: JSON.stringify({ autoOpen: true, branchPrefix: "feature/" }) });
+      expect((await end(as)).status).toBe(200);
+      expect(settings()).toEqual({ autoOpen: false, branchPrefix: "feature/" });
+      expect(reopen().status).toBe(200);
+      expect(settings().autoOpen).toBe(false);
+    }
+    s.db.query("UPDATE task SET settings_json = '{\"autoOpen\":true}', state = 'done', closed_from = 'stopped', closed_at = 1").run();
+    expect(reopen().status).toBe(200);
+    expect(settings().autoOpen).toBe(false);
+  });
+
+  test(
+    "Finish of a ready task with a run beside its steps is no refusal, and it cancels that run",
+    async () => {
+      const s = await setup();
+      s.scenario({ hang: true });
+      s.db.query("UPDATE task SET state = 'ready', commands_json = (SELECT commands_json FROM repo_task_settings)").run();
+      s.db
+        .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, pushed, created_at, updated_at)
+          VALUES ($t, 1, 'single', 'Add the feature', 'feature/K-1', 'main', 'pr_open', 'abc', 1, 1)`)
+        .run({ t: s.task });
+      const token = "s".repeat(64);
+      const app = createApp({ port: 7317, token, live: s.live, settings: s.settings, review: s.jobs });
+      const origin = "http://127.0.0.1:7317";
+      const post = async (path: string, body: object) =>
+        (
+          await app.request(`${origin}/api/tasks/${s.task}/${path}`, {
+            method: "POST",
+            headers: { host: "127.0.0.1:7317", origin, "x-rl-session": token, "content-type": "application/json" },
+            body: JSON.stringify({ ...version(s), ...body }),
+          })
+        ).status;
+      expect(await post("find-commands", {})).toBe(202);
+      await hung(s);
+      expect(await post("close", {})).toBe(400);
+      expect(await post("close", { as: "finished" })).toBe(200);
+      expect(ended(s)).toEqual(["done", null, "ready", "finished", true]);
+      await until(() => open(s) === 0);
+      expect(s.db.query("SELECT status FROM review_run WHERE task = $t").values({ t: s.task })).toEqual([["cancelled"]]);
+    },
+    SLOW,
+  );
+});
+
+describe("Abandon while the task works (AC-PRG311)", () => {
+  test(
+    "a hung build run: Finish is refused and changes nothing; Abandon ends the run and keeps each file; Reopen and Continue build on",
+    async () => {
+      const s = await setup({ seq: HANG });
+      const { end, reopen } = ends(s);
+      s.loop.build(s.db, s.task);
+      await hung(s);
+      const w = await s.wt();
+      writeFileSync(join(w.repo, "mine.txt"), "mine\n");
+      const before = [row(s), await folder(w)];
+      expect(said(await end("finished"))).toEqual([409, STILL_WORKS]);
+      expect([row(s), await folder(w), open(s)]).toEqual([...before, 2]);
+      expect((await end("abandoned")).status).toBe(200);
+      // The end is complete when the request answers.
+      expect([open(s), s.loop.running(s.task), s.jobs.idle()]).toEqual([0, false, true]);
+      expect(ended(s)).toEqual(["done", "implementing", "stopped", "abandoned", true]);
+      expect(await folder(w)).toEqual(before[1] as Awaited<ReturnType<typeof folder>>);
+      expect([read(w, "mine.txt"), read(w, "src/feature.ts")]).toEqual(["mine\n", TODO.text]);
+
+      expect(reopen().status).toBe(200);
+      s.scenario({
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }],
+          "implement:fix": [{ writes: [WORKS] }],
+          review: [{ review: CLEAN }],
+        },
+      });
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      expect(`${read(w, "mine.txt")}${patches(w)}`).toContain("mine");
+    },
+    SLOW,
+  );
+
+  test(
+    "a slow check: Abandon kills it, and the changes that no commit holds stay in the folder",
+    async () => {
+      const s = await setup({ mode: "sleep-late" });
+      const { end } = ends(s);
+      s.loop.build(s.db, s.task);
+      await until(() => existsSync(join(s.root, "check-child.pid")), 120_000);
+      const w = await s.wt();
+      const before = await folder(w);
+      expect(before.changes.length).toBeGreaterThan(0);
+      const t0 = Date.now();
+      expect((await end("abandoned")).status).toBe(200);
+      expect(Date.now() - t0).toBeLessThan(30_000);
+      expect([open(s), ...ended(s)]).toEqual([0, "done", "implementing", "stopped", "abandoned", true]);
+      expect(await folder(w)).toEqual(before);
+    },
+    SLOW,
+  );
+
+  test(
+    "a plan run with no driver: Finish gets the sentence of the state, Abandon ends the run, and Reopen gives the stopped plan back",
+    async () => {
+      const s = await setup();
+      s.scenario({ hang: true });
+      const { tasks, end, reopen } = ends(s);
+      s.db.query("UPDATE task SET state = 'spec_draft'").run();
+      expect((await tasks.planAgain(s.db, s.task, { ...version(s), text: "Again." })).status).toBe(202);
+      await hung(s);
+      expect(said(await end("finished"))).toEqual([409, TASK_STATE_TEXT.spec_draft]);
+      expect((await end("abandoned")).status).toBe(200);
+      expect([open(s), ...ended(s)]).toEqual([0, "done", "spec_draft", "stopped", "abandoned", true]);
+      expect(reopen().status).toBe(200);
+      expect(tasks.resume(s.db, s.task, version(s)).status).toBe(200);
+      expect(row(s).state).toBe("spec_draft");
+    },
+    SLOW,
+  );
+
+  for (const state of ["implementing", "ready"] as const)
+    test(
+      `a follow-up in ${state}: a patch holds the changes of Claude and of the user, the text goes back to the box, and the reason stays in ready`,
+      async () => {
+        const s = await builtTask({ seq: { "implement:instruct": [{ hang: true, writes: [MORE] }] } });
+        const { end, reopen } = ends(s);
+        const w = await s.wt();
+        const head = s.part().head;
+        const RED = { kind: "red", step: null, text: "Needs you: the tests of part 1 stay red after 3 tries." };
+        s.db.query("UPDATE task SET state = $state, blocked_json = $b").run({ state, b: JSON.stringify(RED) });
+        if (state === "ready") s.db.query("UPDATE task_part SET state = 'pr_open', pushed = head").run();
+        expect(s.loop.instruct(s.db, s.task, { ...version(s), text: "Add the flag." }).status).toBe(202);
+        await until(() => read(w, "src/feature.ts") === MORE.text);
+        await write(w, { "notes/mine.txt": "my own line\n" });
+        expect(said(await end("finished"))).toEqual([409, STILL_WORKS]);
+        // Two clicks: this Stop moves no version, so both wait. The first one ends the task.
+        const both = await Promise.all([end("abandoned"), end("abandoned")]);
+        expect(both.map((r) => r.status)).toEqual([200, 200]);
+        const from = state === "ready" ? "ready" : "stopped";
+        expect([open(s), ...ended(s)]).toEqual([0, "done", state === "ready" ? null : state, from, "abandoned", true]);
+        expect(s.steps()[0]?.detail).toMatchObject({
+          undone: true,
+          instruct: { text: "Add the flag.", result: "stopped", committed: false },
+        });
+        expect([await headOf(w), await status(w), s.part().head]).toEqual([head, [], head]);
+        expect(patches(w)).toContain("useNewParser");
+        expect(patches(w)).toContain("my own line");
+        expect((await end("finished")).status).toBe(200);
+        expect(row(s).closed_as).toBe("abandoned");
+        expect(reopen().status).toBe(200);
+        expect([row(s).state, s.blocked()]).toEqual(state === "ready" ? ["ready", RED as never] : ["stopped", null]);
+      },
+      SLOW,
+    );
+
+  test(
+    "an update: the branch goes back to its commit, and a patch holds the file of the user and the resolve of Claude",
+    async () => {
+      const resolved = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const base = 'base';\n" };
+      const late = { path: "repo/late.txt", text: "late line\n" };
+      const s = await builtTask({ seq: { "implement:resolve": [{ hang: true, writes: [resolved, late] }] } });
+      const { end } = ends(s);
+      const w = await s.wt();
+      const head = s.part().head;
+      await write(w, { "mine.txt": "my own line\n" });
+      await remoteCommit(s.r, "main", { "src/feature.ts": "export const feature = 'base';\n" });
+      expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+      await until(() => read(w, "late.txt") !== null);
+      expect(said(await end("finished"))).toEqual([409, STILL_WORKS]);
+      expect((await end("abandoned")).status).toBe(200);
+      expect([open(s), ...ended(s)]).toEqual([0, "done", "implementing", "stopped", "abandoned", true]);
+      expect([await headOf(w), s.part().head]).toEqual([head, head]);
+      const kept = `${patches(w)}${read(w, "mine.txt")}${read(w, "late.txt")}`;
+      expect(kept).toContain("my own line");
+      expect(kept).toContain("late line");
+    },
+    SLOW,
+  );
+});
+
+describe("an open question after Abandon and Reopen (task-stops.md section 3.3)", () => {
+  test(
+    "Continue raises the question of a build run again, and the answer goes to Claude",
+    async () => {
+      const s = await setup({
+        seq: { "implement:build": [{ implement: QUESTION }, { implement: QUESTION }, { writes: [TEST_FILE, WORKS], ticks: TICK }] },
+      });
+      const { end, reopen } = ends(s);
+      await s.build();
+      const reason = s.blocked();
+      expect(reason).toMatchObject({ kind: "question", text: "Needs you: Claude asks: Keep the old name?" });
+      const asked = () => taskDto(s.db, row(s)).questions.filter((q) => q.source === "loop" && q.answer === null);
+      const calls = s.runCalls().length;
+      expect(asked()).toHaveLength(1);
+      expect((await end("abandoned")).status).toBe(200);
+      expect(reopen().status).toBe(200);
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await s.loop.idle(s.task);
+      // The step of the question runs again. The page shows the question once.
+      expect([s.blocked(), s.runCalls().length]).toEqual([{ ...reason, step: expect.any(Number) } as never, calls + 1]);
+      expect(asked().map((q) => q.text)).toEqual([QUESTION.question.text]);
+      const q = asked()[0]?.id as number;
+      expect(s.loop.answer(s.db, s.task, { ...version(s), answers: [{ question: q, choice: 1 }] }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.runCalls().some((c) => c.context["answers.md"]?.includes("Rename"))).toBe(true);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Continue raises the push-back on a review point again, and the decision counts",
+    async () => {
+      const verdict = { verdict: "pushback" as const, why: "plan", reason: "The plan keeps a fixed value.", cite: "spec/card.md#Feature" };
+      const s = await setup({
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }],
+          review: [{ review: review([point("blocker")]) }, { review: CLEAN }],
+          "implement:fix": [{ pointVerdicts: [verdict] }, { pointVerdicts: [verdict] }, { writes: [FIXED] }],
+        },
+      });
+      const { end, reopen } = ends(s);
+      await s.build();
+      const reason = s.blocked();
+      expect(reason).toMatchObject({ kind: "question", cause: "claude" });
+      const calls = s.runCalls().length;
+      expect((await end("abandoned")).status).toBe(200);
+      expect(reopen().status).toBe(200);
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.runCalls().length]).toEqual([{ ...reason, step: expect.any(Number) } as never, calls + 1]);
+      const [q, ...more] = taskDto(s.db, row(s)).questions.filter((x) => x.source === "loop" && x.answer === null);
+      expect(more).toEqual([]);
+      expect(s.loop.answer(s.db, s.task, { ...version(s), answers: [{ question: q?.id as number, choice: 1 }] }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.flow()).toContain("commit:pushback:ok");
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Continue raises the question of a follow-up again with no new run, and the answer goes to Claude",
+    async () => {
+      const s = await builtTask({ seq: { "implement:instruct": [{ implement: QUESTION }, { writes: [MORE] }] } });
+      const { end, reopen } = ends(s);
+      expect(s.loop.instruct(s.db, s.task, { ...version(s), text: "Add the flag." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      const reason = s.blocked();
+      expect(reason).toMatchObject({ kind: "question", text: "Needs you: Claude asks: Keep the old name?" });
+      const runs = s.steps().length;
+      expect((await end("abandoned")).status).toBe(200);
+      expect(reopen().status).toBe(200);
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.steps().length]).toEqual([reason, runs]);
+      const q = taskDto(s.db, row(s)).questions.find((x) => x.source === "loop" && x.answer === null);
+      expect(s.loop.answer(s.db, s.task, { ...version(s), answers: [{ question: q?.id as number, choice: 1 }] }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.steps().filter((x) => x.kind === "instruct")).toHaveLength(2);
+      expect([s.blocked(), read(await s.wt(), "src/feature.ts")]).toEqual([null, MORE.text]);
+    },
+    SLOW,
+  );
+});
+
+describe("races and restarts of the end (AC-PRG312)", () => {
+  // The app's loop with the seams of the wait. held: a run of the task still ends. opening: a push is in flight.
+  async function gated(o: Parameters<typeof setup>[0], endWaitMs?: number) {
+    const s = await setup(o);
+    const at = { held: false, opening: false, remote: Promise.resolve(), reads: 0 };
+    const loop = createLoop({
+      review: {
+        ...s.jobs,
+        taskBusy: (db, task) => at.held || s.jobs.taskBusy(db, task),
+        taskRemote: async (...a) => {
+          at.reads++;
+          await at.remote;
+          return s.jobs.taskRemote(...a);
+        },
+      },
+      settings: s.settings,
+      live: s.live,
+      opening: () => at.opening,
+      endWaitMs,
+    });
+    s.jobs.onStop(() => loop.shutdown());
+    return { ...s, loop, at };
+  }
+
+  test(
+    "two clicks with the same version: the first ends the build, the second gets 409",
+    async () => {
+      const s = await setup({ seq: HANG });
+      const { end } = ends(s);
+      s.loop.build(s.db, s.task);
+      await hung(s);
+      const at = row(s).version;
+      const both = await Promise.all([end("abandoned", at), end("abandoned", at)]);
+      expect(both.map(said)).toEqual([
+        [200, null],
+        [409, TASK_CHANGED],
+      ]);
+      expect(ended(s)).toEqual(["done", "implementing", "stopped", "abandoned", true]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Continue from another page during the wait wins: Abandon gets 409, and the build goes on",
+    async () => {
+      const s = await gated({ seq: HANG });
+      const { end } = ends(s, s.loop);
+      s.loop.build(s.db, s.task);
+      await hung(s);
+      s.at.held = true;
+      const click = end("abandoned");
+      await until(() => !s.loop.running(s.task));
+      expect(row(s).state).toBe("stopped");
+      expect(s.loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      s.at.held = false;
+      expect(said(await click)).toEqual([409, TASK_CHANGED]);
+      expect([...ended(s), s.loop.running(s.task)]).toEqual(["implementing", null, null, null, false, true]);
+      expect((await end("abandoned")).status).toBe(200);
+    },
+    SLOW,
+  );
+
+  test(
+    "a push in flight refuses both ends and changes nothing; a push that starts during the wait leaves the task stopped and open",
+    async () => {
+      const s = await gated({ seq: HANG });
+      const { end } = ends(s, s.loop);
+      s.loop.build(s.db, s.task);
+      await hung(s);
+      s.at.opening = true;
+      const before = row(s);
+      for (const as of TASK_ENDS) expect(said(await end(as))).toEqual([409, OPENING]);
+      expect([row(s), open(s)]).toEqual([before, 2]);
+      Object.assign(s.at, { opening: false, held: true });
+      const click = end("abandoned");
+      await until(() => !s.loop.running(s.task));
+      Object.assign(s.at, { opening: true, held: false });
+      expect(said(await click)).toEqual([409, OPENING]);
+      expect(ended(s)).toEqual(["stopped", "implementing", null, null, false]);
+      s.at.opening = false;
+      expect((await end("abandoned")).status).toBe(200);
+      expect(ended(s)).toEqual(["done", "implementing", "stopped", "abandoned", true]);
+    },
+    SLOW,
+  );
+
+  test(
+    "work that does not end in time: 409 with a sentence, the task stays stopped, also after a restart, and the next click ends it",
+    async () => {
+      const s = await gated({}, 200);
+      const { end } = ends(s, s.loop);
+      let go = () => {};
+      s.at.remote = new Promise((r) => {
+        go = r;
+      });
+      s.loop.build(s.db, s.task);
+      await until(() => s.at.reads > 0);
+      try {
+        expect(said(await end("abandoned"))).toEqual([409, STILL_ENDS]);
+        expect(said(await end("finished"))).toEqual([409, STILL_ENDS]);
+        expect(ended(s)).toEqual(["stopped", "implementing", null, null, false]);
+      } finally {
+        go();
+      }
+      await s.loop.idle(s.task);
+      recoverTasks(s.db);
+      expect(ended(s)).toEqual(["stopped", "implementing", null, null, false]);
+      expect((await end("abandoned")).status).toBe(200);
+      const done = row(s);
+      recoverTasks(s.db);
+      expect(row(s)).toEqual(done);
+    },
+    SLOW,
+  );
+});

@@ -1344,7 +1344,7 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
         const res = await app.request(`${ORIGIN}/api/tasks/${s.task}${path}`, {
           method: "POST",
           headers: HEADERS,
-          body: JSON.stringify({ version: s.t().version }),
+          body: JSON.stringify({ version: s.t().version, ...(path === "/close" && { as: "finished" }) }),
         });
         return { status: res.status, body: (await res.json()) as { state: string } };
       };

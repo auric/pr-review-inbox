@@ -600,7 +600,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       expect(w1).toBeNull();
       expect(w2).toMatchObject({ kind: "question", text: "Needs you: Claude asks: Keep the name two?" });
       expect(partOfStep(s, w2?.step)).toBe(s.p2);
-      expect(w3).toMatchObject({ kind: "spec_change", text: "Needs you: Claude proposes a change to the spec." });
+      expect(w3).toMatchObject({ kind: "spec_change", text: "Needs you: Claude proposes a change to the plan." });
       expect(partOfStep(s, w3?.step)).toBe(s.p3);
       const open = s.db
         .query("SELECT id, step FROM task_question WHERE task = $task AND source = 'loop' AND answer_json IS NULL ORDER BY id")
@@ -969,7 +969,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       // Reject of a plan change ends its step, and the red checks of part 3 move up.
       const change = step(s.p1, "spec_change", { specChange: { paths: ["specs/ABC-11/notes.md"] } });
       next = red(s.p3);
-      set({ kind: "spec_change", step: change, text: "Needs you: Claude proposes a change to the spec." }, [[s.p3, next]]);
+      set({ kind: "spec_change", step: change, text: "Needs you: Claude proposes a change to the plan." }, [[s.p3, next]]);
       expect((await loop.specChange(s.db, s.task, change, { ...v(), accept: false })).status).toBe(200);
       expect(reasons(s)).toEqual([next, null, null, null]);
       expect((s.db.query("SELECT state FROM task_step WHERE id = $id").get({ id: change }) as { state: string }).state).toBe("cancelled");

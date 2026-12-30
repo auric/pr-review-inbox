@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 78;
+const LATEST = 79;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1875,7 +1875,7 @@ test("AC-B303: migration from a version-49 database keeps the task and part rows
     const after = ["task", "task_part", "task_step"].map((n) => db.query(`SELECT * FROM ${n} ORDER BY id`).all());
     const [task, part, steps] = before as [object[], object[], object[]];
     expect(after).toEqual([
-      task.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null, commands_json: null })),
+      task.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null, commands_json: null, closed_as: null })),
       part.map((r) => ({ ...r, pin_wait: null })),
       steps.map((r) => ({ ...r, cut_json: null })),
     ]);
@@ -2027,7 +2027,7 @@ test("migration from a version-53 database keeps the task rows and adds an empty
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(db.query("SELECT * FROM task").all()).toEqual(
-      before.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null, commands_json: null })),
+      before.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null, commands_json: null, closed_as: null })),
     );
     expect(db.query("SELECT COUNT(*) AS n FROM task_external").get()).toEqual({ n: 0 });
     const add = (ord: number, state: string, planTask: string | null, by: string | null = null, task = 1) =>
@@ -2213,7 +2213,7 @@ test("AC-B471: migration from a version-59 database keeps the task rows with clo
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("SELECT * FROM task").all()).toEqual(
-      tasks.map((t) => ({ ...t, closed_from: null, workflow_json: null, note: null, commands_json: null })),
+      tasks.map((t) => ({ ...t, closed_from: null, workflow_json: null, note: null, commands_json: null, closed_as: null })),
     );
     for (const state of ["spec_pr_open", "ready", "stopped"]) db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state });
     for (const state of ["done", "implementing", "interview"])
@@ -2281,7 +2281,7 @@ test("migration from a version-62 database keeps the task rows with note null, a
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, note: null, commands_json: null })));
+    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, note: null, commands_json: null, closed_as: null })));
     db.query("UPDATE task SET note = $note WHERE id = 1").run({ note: "Read the ponytail skill first." });
     expect(db.query("SELECT note FROM task WHERE id = 1").get()).toEqual({ note: "Read the ponytail skill first." });
   } finally {
@@ -2565,6 +2565,26 @@ test("081_task_pr_earlier.sql: a row of an older version has no earlier PR and k
     expect(db.query("SELECT branch, base_commit, head, pushed, remote_pr, state, earlier_json, other_head FROM task_pr").values()).toEqual([
       ["a", "b0", "n", "p", 101, "merged", null, null],
     ]);
+  } finally {
+    db.close();
+  }
+});
+
+test("AC-PRG309: 082_task_closed_as.sql keeps an old closed task with NULL and refuses another value", () => {
+  const db = openDb(join(dir, "closed-as.sqlite"));
+  try {
+    db.exec(`ALTER TABLE task DROP COLUMN closed_as;
+      INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at, closed_at, closed_from)
+      VALUES (1, 'P', 'r', 'K-1', 'T', 'done', 'main', 's/', 1, 1, 2, 'ready')`);
+    db.exec(readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/082_task_closed_as.sql"), "utf8"));
+    const row = () => db.query("SELECT state, closed_at, closed_from, closed_as FROM task").values();
+    expect(row()).toEqual([["done", 2, "ready", null]]);
+    const set = (as: string | null) => db.query("UPDATE task SET closed_as = $as").run({ as });
+    for (const as of ["finished", "abandoned", null]) {
+      set(as);
+      expect(row()).toEqual([["done", 2, "ready", as]]);
+    }
+    for (const as of ["done", "closed", ""]) expect(() => set(as)).toThrow();
   } finally {
     db.close();
   }

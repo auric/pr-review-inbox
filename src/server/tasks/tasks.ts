@@ -29,6 +29,7 @@ import {
   type RunUsage,
   type TaskAdviceDto,
   type TaskAnswersInput,
+  type TaskCloseInput,
   type TaskCommandFindDto,
   type TaskConflict,
   type TaskCreateInput,
@@ -107,6 +108,7 @@ import {
   type TaskBlocked,
   type TaskCommand,
   type TaskDoc,
+  type TaskEnd,
   type TaskSettings,
   type TaskSize,
   type TaskState,
@@ -712,6 +714,7 @@ export type TaskRow = {
   closed_at: number | null;
   // spec.md section 6.35: the state before Close. null: no Reopen.
   closed_from: TaskState | null;
+  closed_as: TaskEnd | null;
   profile: string | null;
   // spec.md section 6.20.8: 1 builds the Jira sub-tasks of key, one PR per part.
   subtasks: number;
@@ -1611,6 +1614,7 @@ export function rowDtos(
       updatedAt: t.updated_at,
       closedAt: t.closed_at,
       closedFrom: t.closed_from,
+      closedAs: t.closed_as,
     };
   });
 }
@@ -2759,8 +2763,6 @@ export type TaskServiceOptions = {
   settings: Settings;
   live: Live;
   now?: () => number;
-  // LoopOptions.opening.
-  opening?: (id: number) => boolean;
 };
 
 export function createTaskService(opts: TaskServiceOptions) {
@@ -4297,24 +4299,28 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
-  // POST /api/tasks/:id/close (spec.md section 6.12): a stopped, ready, or done task ends. Its branches and PRs stay as they are.
-  // spec.md section 6.35: a Close that Reopen can undo keeps the reason of the task.
-  function close(db: Database, id: number, input: { version: number }): TaskResult {
+  // POST /api/tasks/:id/close (spec.md sections 6.12 and 6.41): a stopped, ready, or done task ends. Its branches and PRs stay as they
+  // are. Only loop.ts endWork calls it, after the work of the task ended. spec.md section 6.35: a Close that Reopen can undo keeps the
+  // reason of the task.
+  function close(db: Database, id: number, input: TaskCloseInput): TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
-    // AC-PRG72: a push or a create that started before a Stop still reaches the server, so Close waits for its end.
-    if (opts.opening?.(id)) return conflict(db, t, OPENING);
-    if (db.query(Q.busy).get({ id })) return conflict(db, t, "Claude is still working on this task. Stop it first.");
     const error = db.transaction((): string | null => {
       const at = now();
       const r = advance(db, { task: id, version: t.version }, { type: "CLOSE" }, {}, at);
-      if (r.status !== 200) return "state" in r && r.state === "implementing" ? "Stop the build first, then close the task." : r.error;
+      if (r.status !== 200) return r.error;
       if (t.state === "done" && t.closed_from === null) patch(db, id, r.version, { blocked_json: null }, at);
+      if (t.state !== "done") {
+        grantOff(db, id, at);
+        db.query("UPDATE task SET closed_as = $as WHERE id = $id").run({ id, as: input.as });
+      }
       db.query("UPDATE task SET closed_at = COALESCE(closed_at, $now) WHERE id = $id").run({ id, now: at });
       return null;
     })();
     if (error) return conflict(db, t, error);
+    // The runs beside the steps: a PR text, a second opinion, "Find the commands".
+    review.cancelTask(db, id);
     changed(id);
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
@@ -4332,15 +4338,21 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
+  // spec.md section 6.38: no route turns the grant on again. The version moves only when the grant was on.
+  function grantOff(db: Database, id: number, at: number) {
+    const t = taskRow(db, id) as TaskRow;
+    const s = settingsOf(t);
+    if (s.autoOpen) setSettings(db, { task: id, version: t.version }, { ...s, autoOpen: false }, at, false);
+  }
+
   // DELETE /api/tasks/:id/auto-open (spec.md section 6.38, AC-PRG20): "Stop opening PRs by itself". It works while Claude or a push works,
   // and the new version stops an opening that did not push yet.
   function endGrant(db: Database, id: number, input: { version: number }): TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
-    const s = settingsOf(t);
-    if (!s.autoOpen) return { status: 200, task: taskDto(db, t) };
-    setSettings(db, { task: id, version: t.version }, { ...s, autoOpen: false }, now(), false);
+    if (!settingsOf(t).autoOpen) return { status: 200, task: taskDto(db, t) };
+    grantOff(db, id, now());
     changed(id);
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
@@ -4355,7 +4367,9 @@ export function createTaskService(opts: TaskServiceOptions) {
     const error = db.transaction((): string | null => {
       const r = advance(db, { task: id, version: t.version }, { type: "REOPEN" }, {}, now());
       if (r.status !== 200) return r.error;
-      db.query("UPDATE task SET closed_at = NULL WHERE id = $id").run({ id });
+      db.query("UPDATE task SET closed_at = NULL, closed_as = NULL WHERE id = $id").run({ id });
+      // A task that closed before migration 082 kept its grant.
+      grantOff(db, id, now());
       return null;
     })();
     if (error) return conflict(db, t, error);

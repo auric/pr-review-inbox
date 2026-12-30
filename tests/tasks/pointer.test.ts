@@ -1076,9 +1076,9 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       const click = () => post(`/parts/${s.part().id}/prs`, { rows: rowsIn(s) });
       const one = click();
       await until(asked);
-      expect(await post("/close")).toEqual([409, OPENING]);
+      expect(await post("/close", { as: "finished" })).toEqual([409, OPENING]);
       expect(await post("/stop")).toEqual([200, undefined]);
-      expect([await post("/resume"), await post("/close")]).toEqual([
+      expect([await post("/resume"), await post("/close", { as: "finished" })]).toEqual([
         [409, OPENING],
         [409, OPENING],
       ]);
@@ -1086,12 +1086,12 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       expect(await one).toEqual([409, STOPPED_FIRST]);
       expect([writes(s).length, s.steps().length]).toEqual(before);
       expect((await git(["--git-dir", s.m.app.remote, "branch", "--list", BRANCH], { env: s.m.app.env })).trim()).toBe("");
-      expect(await post("/close")).toEqual([200, undefined]);
+      expect(await post("/close", { as: "finished" })).toEqual([200, undefined]);
       expect(await post("/reopen")).toEqual([200, undefined]);
       expect(await post("/resume")).toEqual([200, undefined]);
       expect(await free(click)).toEqual([202, undefined]);
       await until(() => all(s).every((x) => x === "pr_open"));
-      expect(await free(() => post("/close"))).toEqual([200, undefined]);
+      expect(await free(() => post("/close", { as: "finished" }))).toEqual([200, undefined]);
       expect(s.t().state).toBe("done");
     },
     SLOW,

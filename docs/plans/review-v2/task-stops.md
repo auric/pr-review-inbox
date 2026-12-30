@@ -115,7 +115,7 @@ An allow, command, or repository stop without its stored request has only Stop, 
 | Claude runs, checks | Refused while one runs | Stopped, then the task ends | The task is "Stopped" or waits for its PR. "Continue" goes on. |
 | Side runs (PR text, second opinion) | Stopped | Stopped | The user starts them again |
 | A follow-up or an update that runs | Refused | Taken back, as Stop does today | Send it again |
-| Open question or reason | Kept in ready. Cleared by the Stop in a build. | The same | In a build, Continue raises it again when it still holds |
+| Open question or reason | Kept in ready. Cleared by the Stop in a build. | The same | In a build, Continue runs the step of the reason again, so Claude asks again. The old open question goes, so the page shows it once. The question of a follow-up comes back with no new run. |
 | Open PRs | Stay open. The app follows them no more. | The same | The app reads their state at once (routes:522-539) |
 | Unpushed commits | Stay in the app's folder. The confirm names the branches. | The same | Unchanged |
 | Uncommitted files | Stay. The confirm names the repositories. | The same | Unchanged |
@@ -150,14 +150,14 @@ No table rebuild and no backfill. A flag is necessary, because a finished task c
 `POST /api/tasks/:id/close` takes `{ version, as }`, with `as` "finished" or "abandoned". The DTOs add the optional `closedAs`. One request does the whole work:
 
 1. Refuse an old version (409) and a push in flight (409 with OPENING). Nothing changes.
-2. Finish: refuse while a run, a check, or a driver works (409).
+2. Finish: refuse while a run, a check, or a driver works (409). A driver that only runs its end checks does not work. A message that only waits does not work either. On a stopped task whose work still ends, the answer is the sentence of step 5.
 3. If a follow-up or an update works, stop it and wait for its end.
 4. If the state is interview, spec_draft, or implementing, send STOP.
-5. Wait for the driver of the task and the runs of the task.
-6. Read the task again. If it is not stopped or ready, answer 409 with TASK_CHANGED.
-7. Send CLOSE. In the same transaction, write closed_at and closed_as, and turn the grant off. Then cancel the side runs.
+5. Wait for the driver of the task and the runs of the task, together with step 3 at most 30 s. When the driver still works then, answer 409: "The app still waits for the end of the work on this task. The task stays open. Try again in a moment." The task is then "Stopped", or it stays in ready. The next click ends it.
+6. Read the task again. If it is not stopped, ready, or done, or if new work started, answer 409 with TASK_CHANGED. If a push started, answer 409 with OPENING.
+7. Send CLOSE in the same tick as step 6. In the same transaction, write closed_at and closed_as, and turn the grant off. Then cancel the side runs.
 
-Steps 1 to 6 are a new `endWork` in loop.ts. It reuses `stop` and the driver promise. Step 5 needs one new function in src/server/review/jobs.ts: the `done` promises of the runs of one task. Step 7 extends `close` in tasks.ts. The web then loses its own "Stop first" request (src/web/tasks/data.ts:506-509).
+Steps 1 to 6 are a new `endWork` in loop.ts. It reuses `stop` and the driver promise. Step 5 needs one new function in src/server/review/jobs.ts: `taskBusy`, which tells if a run of the task still ends. `endWork` reads it every 20 ms, because the wait has a limit. Step 7 extends `close` in tasks.ts, which `endWork` gets as a callback. REOPEN also turns the grant off, for a task that closed before migration 082. The web then loses its own "Stop first" request (src/web/tasks/data.ts:506-509).
 
 ## 4. Transitions
 
@@ -192,6 +192,7 @@ The part machine does not change. An ended task sends no event to its parts, so 
 | Two Abandon clicks during a follow-up | That Stop moves no version, so both wait. The first ends the task. The second gets 200 with the same task, and closed_as stays. |
 | Continue from another page during the wait | Abandon answers 409, and the task goes on. The newer click wins. |
 | A push starts during the wait | 409 with OPENING. The task stays open, and the user clicks again. |
+| The work does not end in 30 s | 409 with the sentence of section 3.5 step 5. The task stays open, and the next click ends it. |
 
 ## 5. Facts that this design uses
 
@@ -241,4 +242,4 @@ The part machine does not change. An ended task sends no event to its parts, so 
 - A new state "abandoned", a table of asks, or a rebuild of the tables (November design).
 - A delete or archive of tasks, and a decline of PRs on the server.
 - The Build form line "Earlier work on ABC-123: abandoned on <date>".
-- A copy of the reason through Stop. After a Reopen, Continue raises it again.
+- A copy of the reason through Stop. After a Reopen, Continue raises it again. Limit: a command request or a plan change of a follow-up does not come back. The user sends the message again.

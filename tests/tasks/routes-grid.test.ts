@@ -79,7 +79,9 @@ const ROUTES: Route[] = [
   { name: "resume without", method: "POST", pattern: "resume", body: { option: "without" } },
   { name: "resume setup", method: "POST", pattern: "resume", body: { option: "setup", part: ":part" } },
   { name: "resume part", method: "POST", pattern: "resume", body: { part: ":part" } },
-  { name: "close", method: "POST", pattern: "close", body: {} },
+  // task-stops.md section 4 (AC-PRG310): Finish and Abandon.
+  { name: "finish", method: "POST", pattern: "close", body: { as: "finished" } },
+  { name: "abandon", method: "POST", pattern: "close", body: { as: "abandoned" } },
   { name: "reopen", method: "POST", pattern: "reopen", body: {} },
   { name: "limit", method: "POST", pattern: "limit", body: { lineBudget: 50 } },
   { name: "spec-change", method: "POST", pattern: "spec-change/:step", body: { accept: true } },
@@ -155,32 +157,33 @@ const READS = {
 };
 const LIST = { "task commands": 200 };
 const FIND = { "find-commands": 202 };
+const END = { finish: 200, abandon: 200 };
 const NOT_409: Record<State, Record<string, number>> = {
-  interview: { ...READS, stop: 200, base: 200 },
-  spec_draft: { ...READS, "open folder": 409, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
-  building: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
+  interview: { ...READS, abandon: 200, stop: 200, base: 200 },
+  spec_draft: { ...READS, abandon: 200, "open folder": 409, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
+  building: { ...READS, ...LIST, ...END, ...FIND, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
-  running: { ...READS, ...FIND, stop: 200, hold: 200, instructions: 202, "ask change": 202, "plan-change undo": 409 },
-  red: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
+  running: { ...READS, ...FIND, abandon: 200, stop: 200, hold: 200, instructions: 202, "ask change": 202, "plan-change undo": 409 },
+  red: { ...READS, ...LIST, ...END, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
   // part-session.md section 9.4: a held part goes on by Continue with part only, so a plain Continue builds nothing and answers 409.
-  held: { ...READS, ...LIST, ...FIND, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
+  held: { ...READS, ...LIST, ...END, ...FIND, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
   // The form of the reason answers. An empty answer list is a 400 of the loop. Continue gets 409 with the form sentence.
-  question: { ...READS, ...LIST, ...FIND, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
-  allow: { ...READS, ...LIST, ...FIND, allow: 202, stop: 200, limit: 200, restart: 200 },
+  question: { ...READS, ...LIST, ...END, ...FIND, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
+  allow: { ...READS, ...LIST, ...END, ...FIND, allow: 202, stop: 200, limit: 200, restart: 200 },
   // Approve writes the command and starts the part. Continue gets 409 with the form sentence.
-  command: { ...READS, ...LIST, commands: 202, stop: 200, limit: 200, restart: 200 },
+  command: { ...READS, ...LIST, ...END, commands: 202, stop: 200, limit: 200, restart: 200 },
   // Continue and Tell Claude get 409: the user adds or refuses the repository first.
-  repo: { ...READS, ...LIST, ...FIND, "repo-ask": 202, stop: 200, limit: 200, restart: 200 },
+  repo: { ...READS, ...LIST, ...END, ...FIND, "repo-ask": 202, stop: 200, limit: 200, restart: 200 },
   // Continue before resumeAt arms the reason and starts nothing. disarm needs an armed reason.
-  usage: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200 },
-  usage_armed: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
+  usage: { ...READS, ...LIST, ...END, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200 },
+  usage_armed: { ...READS, ...LIST, ...END, ...FIND, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
   ready: {
     ...READS,
     ...LIST,
     ...FIND,
     stop: 200,
     "resume setup": 202,
-    close: 200,
+    ...END,
     limit: 200,
     instructions: 202,
     "ask change": 202,
@@ -194,15 +197,15 @@ const NOT_409: Record<State, Record<string, number>> = {
     stop: 200,
     resume: 200,
     "resume leave": 200,
-    close: 200,
+    ...END,
     limit: 200,
     instructions: 202,
     "ask change": 202,
   },
-  stopped_impl: { ...READS, resume: 200, close: 200, restart: 200 },
-  stopped_ready: { ...READS, resume: 200, close: 200 },
-  done: { ...READS, close: 200, external: 409, note: 409, "plan-change undo": 409 },
-  closed: { ...READS, close: 200, reopen: 200, external: 409, note: 409, "plan-change undo": 409 },
+  stopped_impl: { ...READS, resume: 200, ...END, restart: 200 },
+  stopped_ready: { ...READS, resume: 200, ...END },
+  done: { ...READS, ...END, external: 409, note: 409, "plan-change undo": 409 },
+  closed: { ...READS, ...END, reopen: 200, external: 409, note: 409, "plan-change undo": 409 },
 };
 
 type S = Awaited<ReturnType<typeof setup>>;

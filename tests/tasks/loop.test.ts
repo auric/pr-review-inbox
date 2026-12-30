@@ -1460,7 +1460,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       });
       await s.build();
       const b = s.blocked();
-      expect(b).toMatchObject({ kind: "spec_change", text: "Needs you: Claude proposes a change to the spec." });
+      expect(b).toMatchObject({ kind: "spec_change", text: "Needs you: Claude proposes a change to the plan." });
       const row = s.steps().find((x) => x.id === b?.step) as Step;
       expect(row.kind).toBe("spec_change");
       expect(JSON.parse(row.detail_json)).toMatchObject({

@@ -81,7 +81,7 @@ describe("reason exits in implementing", () => {
       // Form reasons: their own action comes first.
       const forms: [TaskBlocked, string][] = [
         [
-          { kind: "spec_change", step: row, text: "Needs you: Claude proposes a change to the spec." },
+          { kind: "spec_change", step: row, text: "Needs you: Claude proposes a change to the plan." },
           "Accept or reject the change to the spec first.",
         ],
         [{ kind: "allow", step: row, text: "Needs you: Claude asks to allow a command." }, "Pick a choice for each command first."],

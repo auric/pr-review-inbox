@@ -352,7 +352,7 @@ describe("Tell Claude (spec.md section 6.18.2)", () => {
           expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add the flag." }).status).toBe(202);
           await s.loop.idle(s.task);
           const b = s.blocked();
-          expect(b).toMatchObject({ kind: "spec_change", text: "Needs you: Claude proposes a change to the spec." });
+          expect(b).toMatchObject({ kind: "spec_change", text: "Needs you: Claude proposes a change to the plan." });
           const r = await s.loop.specChange(s.db, s.task, b?.step as number, { version: s.t().version, accept });
           expect(r.status).toBe(200);
           await s.loop.idle(s.task);

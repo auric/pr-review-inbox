@@ -93,7 +93,7 @@ describe("noteTaskWaits", () => {
       h.db.query("UPDATE task_part SET blocked_json = $b WHERE id = $id").run({ id, b: b === null ? null : JSON.stringify(b) });
     const q1 = { kind: "question", step: 4, text: "Needs you: Claude asks: one?" };
     const q2 = { kind: "question", step: 5, text: "Needs you: Claude asks: two?" };
-    const c3 = { kind: "spec_change", step: 6, text: "Needs you: Claude proposes a change to the spec." };
+    const c3 = { kind: "spec_change", step: 6, text: "Needs you: Claude proposes a change to the plan." };
     h.set("implementing", q1);
     expect(noteTaskWaits(h.db, [h.id], 10)).toBe(true);
     wait(p2, q2);

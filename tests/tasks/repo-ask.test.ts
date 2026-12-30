@@ -822,7 +822,7 @@ describe("a request while the PR is open", () => {
     async () => {
       const s = await (await opened({ "implement:instruct": [ASK, THEN] })).tell();
       const tasks = createTaskService({ review: s.jobs, settings: s.settings, live: s.live });
-      expect(tasks.close(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      expect(tasks.close(s.db, s.task, { version: s.t().version, as: "finished" }).status).toBe(200);
       expect(said(await add(s))).toEqual([409, NO_REPO_ASK]);
       expect(tasks.reopen(s.db, s.task, { version: s.t().version }).status).toBe(200);
       untouched(s);

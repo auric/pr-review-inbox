@@ -277,7 +277,7 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
       expect(again.body.steps.filter((x) => x.kind === "push")).toHaveLength(1);
 
       // Close ends a ready task. The branch and the PR stay.
-      const closed = await s.post("/close");
+      const closed = await s.post("/close", { as: "finished" });
       expect([closed.status, closed.body.state, typeof closed.body.closedAt]).toEqual([200, "done", "number"]);
       expect(await s.remoteHead(part.branch)).toBe(part.head as string);
     },
@@ -356,17 +356,17 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
 
   test("a version that the page did not see gets 409 with the current task", async () => {
     const s = await setup();
-    const r = await s.json<TaskConflict>(`/api/tasks/${s.task}/close`, { body: { version: 999 } });
+    const r = await s.json<TaskConflict>(`/api/tasks/${s.task}/close`, { body: { version: 999, as: "finished" } });
     expect([r.status, r.body.task.id]).toEqual([409, s.task]);
   });
 });
 
 describe("close (spec.md section 6.12)", () => {
-  test("a stopped task closes; a building task needs Stop first", async () => {
+  test("a stopped task closes, and a second Close of it answers 200", async () => {
     const s = await setup();
-    const closed = await s.post("/close");
+    const closed = await s.post("/close", { as: "finished" });
     expect([closed.status, closed.body.state, closed.body.closedAt !== null]).toEqual([200, "done", true]);
-    expect((await s.post("/close")).status).toBe(200);
+    expect((await s.post("/close", { as: "finished" })).status).toBe(200);
   });
 
   // spec.md section 6.35: Undo of Close and "Reopen the task" use the same route.
@@ -377,8 +377,8 @@ describe("close (spec.md section 6.12)", () => {
       const reason: TaskBlocked = { kind: "error", step: null, text: "The app restarted.", cause: "restart" };
       s.db.query("UPDATE task SET blocked_json = $b WHERE id = $id").run({ b: JSON.stringify(reason), id: s.task });
       // A second Close of the closed task keeps the reason and closed_from.
-      expect((await s.post("/close")).status).toBe(200);
-      const closed = await s.post("/close");
+      expect((await s.post("/close", { as: "finished" })).status).toBe(200);
+      const closed = await s.post("/close", { as: "finished" });
       expect([closed.status, closed.body.state, closed.body.closedFrom, closed.body.stoppedFrom]).toEqual([
         200,
         "done",
@@ -404,15 +404,14 @@ describe("close (spec.md section 6.12)", () => {
     SLOW,
   );
 
-  // ux-audit-2026-12-22.md finding 10: the web sends Stop and then Close for a finished task in implementing.
+  // task-stops.md section 4: Close of a build at rest sends STOP itself.
   test(
-    "Stop and Close of a finished task keep its commits: after Reopen and Continue, its PR opens with the same head",
+    "Close of a finished build keeps its commits: after Reopen and Continue, its PR opens with the same head",
     async () => {
       const s = await setup();
       const part = (await s.build()).parts[0] as TaskDto["parts"][number];
       expect([part.state, part.pushed]).toEqual(["self_reviewed", null]);
-      expect((await s.post("/stop")).body.state).toBe("stopped");
-      const closed = await s.post("/close");
+      const closed = await s.post("/close", { as: "finished" });
       expect([closed.status, closed.body.state, closed.body.closedFrom]).toEqual([200, "done", "stopped"]);
       expect((await s.post("/reopen")).body.state).toBe("stopped");
       const again = (await s.build()).parts[0] as TaskDto["parts"][number];
@@ -429,7 +428,7 @@ describe("close (spec.md section 6.12)", () => {
       const s = await setup();
       const part = (await s.build()).parts[0] as TaskDto["parts"][number];
       expect((await s.post(`/parts/${part.id}/pr`, { reviewers: [] })).body.state).toBe("ready");
-      const closed = await s.post("/close");
+      const closed = await s.post("/close", { as: "finished" });
       expect([closed.body.state, closed.body.closedFrom]).toEqual(["done", "ready"]);
       // The sync skips a done task, so only the pull_request row knows of the merge.
       s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: closed.body.parts[0]?.pr ?? 0 });
@@ -454,7 +453,7 @@ describe("close (spec.md section 6.12)", () => {
       const merged = await s.post<TaskConflict>("/reopen");
       expect([merged.status, merged.body.error]).toEqual([409, REOPEN_MERGED]);
       // A Close of a merged task keeps closed_from null.
-      expect((await s.post("/close")).body.closedFrom).toBeNull();
+      expect((await s.post("/close", { as: "finished" })).body.closedFrom).toBeNull();
       expect((await s.post<TaskConflict>("/reopen")).body.error).toBe(REOPEN_MERGED);
     },
     SLOW,
@@ -464,24 +463,13 @@ describe("close (spec.md section 6.12)", () => {
     "AC-B473: Reopen refuses a task whose key has another open task",
     async () => {
       const t = await setup();
-      expect((await t.post("/close")).status).toBe(200);
+      expect((await t.post("/close", { as: "finished" })).status).toBe(200);
       t.db
         .query(`INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
         VALUES ('PROJ', 'repo', $key, 'Again', 'interview', 'main', 'specs/x/', 1, 1)`)
         .run({ key: KEY });
       const other = await t.post<TaskConflict>("/reopen");
       expect([other.status, other.body.error, other.body.task.state]).toEqual([409, REOPEN_OTHER(KEY), "done"]);
-    },
-    SLOW,
-  );
-
-  test(
-    "a building task refuses Close with the reason",
-    async () => {
-      const s = await setup({ budget: 5 });
-      await s.build();
-      const r = await s.post<TaskConflict>("/close");
-      expect([r.status, r.body.error]).toEqual([409, "Stop the build first, then close the task."]);
     },
     SLOW,
   );

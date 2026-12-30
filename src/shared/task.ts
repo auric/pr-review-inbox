@@ -9,6 +9,9 @@ import { coverage, MAX_FINDINGS, MAX_QUESTION } from "./review";
 
 export const TASK_STATES = ["interview", "spec_draft", "implementing", "ready", "done", "failed", "stopped"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
+// task-stops.md section 3.2: how the user ends a task.
+export const TASK_ENDS = ["finished", "abandoned"] as const;
+export type TaskEnd = (typeof TASK_ENDS)[number];
 
 export const PART_STATES = [
   "planned",

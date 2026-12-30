@@ -2508,7 +2508,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
     expect(h.t().version).toBe(v + 1);
     // A part holds at most one reason.
     expect(holdBlocked(h.db, h.t(), { kind: "red", step: h.step(p2), text: "Needs you: red." })).toBe(false);
-    const c3: B = { kind: "spec_change", step: h.step(p3), text: "Needs you: Claude proposes a change to the spec." };
+    const c3: B = { kind: "spec_change", step: h.step(p3), text: "Needs you: Claude proposes a change to the plan." };
     expect(holdBlocked(h.db, h.t(), c3)).toBe(true);
     expect([h.first(), ...h.rows()]).toEqual([q1, null, q2, c3]);
     expect(rowDto(h.db, h.t(), null).queued).toBe(2);

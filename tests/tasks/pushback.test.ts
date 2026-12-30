@@ -275,7 +275,7 @@ describe("judge the review points (pushback.md section 6.23)", () => {
       expect([forced().map((x) => x.state), s.loop.running(s.task)]).toEqual([["waiting"], false]);
       expect(s.loop.stop(s.db, s.task, v()).status).toBe(200);
       const service = createTaskService({ review: s.jobs, settings: s.settings, live: s.live } as Parameters<typeof createTaskService>[0]);
-      expect(service.close(s.db, s.task, v())).toMatchObject({ status: 200 });
+      expect(service.close(s.db, s.task, { ...v(), as: "finished" })).toMatchObject({ status: 200 });
       expect(forced().map((x) => [x.state, JSON.parse(x.detail_json).notes])).toEqual([["cancelled", [FIX_STOPPED]]]);
       // The choice of the user is not lost.
       expect(service.reopen(s.db, s.task, v()).status).toBe(200);
