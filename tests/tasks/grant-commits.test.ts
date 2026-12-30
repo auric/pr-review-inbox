@@ -522,4 +522,30 @@ describe("the PR grant (spec.md section 6.38)", () => {
     },
     SLOW,
   );
+
+  test(
+    "the points of a repository go when its PR merged, and come back with new commits there (AC-PRG298)",
+    async () => {
+      const lib = { ...point("minor"), path: "lib.c", body: "Name the lib value.", anchorText: "int lib = 2;" };
+      const app = { ...point("minor"), path: "src/feature.ts", body: "Name the value." };
+      const s = await multiTask({ forge: true, seq: { review: [{ review: review([app]) }, { review: review([lib]) }] } });
+      await reviewed(s);
+      const shown = () => taskDto(s.db, s.t()).parts[0]?.points.map((p) => p.text);
+      expect(shown()).toEqual(["Name the value.", "Name the lib value."]);
+      const w = wire(s);
+      setGrant(s, true);
+      poke(s);
+      await w.rest(() => s.part().state === "pr_open" || held(s) !== undefined);
+      expect([s.part().state, shown()]).toEqual(["pr_open", ["Name the value.", "Name the lib value."]]);
+
+      s.db.query("UPDATE task_pr SET state = 'merged'").run();
+      expect(shown()).toEqual(["Name the value."]);
+      // The row has new commits after the merge (TaskPrDto.again), then the PR of the next round.
+      s.db.query("UPDATE task_pr SET head = $head").run({ head: "e".repeat(40) });
+      expect(shown()).toEqual(["Name the value.", "Name the lib value."]);
+      s.db.query("UPDATE task_pr SET state = 'pr_open', earlier_json = '[{\"pr\":1,\"remotePr\":1}]'").run();
+      expect(shown()).toEqual(["Name the value.", "Name the lib value."]);
+    },
+    SLOW,
+  );
 });

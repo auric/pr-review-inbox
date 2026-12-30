@@ -169,6 +169,7 @@ test("the key opens the PR on the server, the author name opens the user page, a
   await page.locator("#more-btn").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("j");
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -211,6 +212,7 @@ test("motion: keyboard opens and jumps do not animate, chevrons turn at once, an
     await page.keyboard.press(key);
     await expect(menu).toBeVisible();
     expect(await motion(menu), key).toEqual({ name: "none", running: 0 });
+    await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(page.locator("#more-btn")).toBeFocused();
@@ -218,6 +220,7 @@ test("motion: keyboard opens and jumps do not animate, chevrons turn at once, an
   await page.locator("#more-btn").click();
   await expect(menu).toBeVisible();
   expect((await motion(menu)).name).toBe("enter");
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
@@ -371,6 +374,7 @@ test("Review and Draft replies are plain buttons; a zero count explains itself; 
   await expect(copy).not.toContainText("Planned");
   await expect(copy).not.toHaveAttribute("aria-disabled", "true");
   await expect(page.getByRole("menu").getByRole("menuitem", { name: /Paste/ })).toHaveCount(0);
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   // Two reviewer comments have no verdict, so Judge comments leads. The one pane layout still keeps the action bar on one row.
   await expect(page.locator("[data-pr-primary]")).toHaveAttribute("id", "fix-btn");

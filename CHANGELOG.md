@@ -15,6 +15,7 @@
 - Build a Jira task: "Push and open the PR" in the list of parts now also opens the dialog when another part is on the page.
 - Build a Jira task: Claude no longer reviews a repository of the task that has no change. Each changed repository still gets its own review.
 - Build a Jira task: the points of Claude's own review that nobody fixed now stay on the page while the pull request is open, in a closed fold. Before, they went away when the pull request opened.
+- Build a Jira task: when a part has several pull requests and one of them merged, the page no longer counts the points of Claude's own review of that repository.
 - Build a Jira task: when a pull request merges into the branch of the part below and not into the target branch, the page says so and gives the next click. Before, it said "Merged" or "In review", and the task could end without that change in the target branch.
 - Build a Jira task: the page says when somebody reverted a part in the branch of the part below, and when two parts merged into each other. It names the commit or the branch, and "Move <part> to <target>" ends the wait.
 - Build a Jira task: the page says when a part merged with commits that were never pushed, also in a finished task. It names the branch and the folder that have them.

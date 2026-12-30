@@ -115,7 +115,7 @@ import {
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
-import { otherOpen, type PartFacts, partWaits, repoHold, sortRuns } from "../../shared/task-status";
+import { otherOpen, otherState, type PartFacts, partWaits, repoHold, sortRuns } from "../../shared/task-status";
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
@@ -1239,11 +1239,10 @@ export const workCommit = (db: Database, part: number) =>
 
 // ps4-plan.md section 1 item 4: a critic row is a review row with item critic. It is no own review.
 const POINTS = {
-  part: "SELECT task, state, head FROM task_part WHERE id = $part",
+  part: "SELECT * FROM task_part WHERE id = $part",
   reviews: `SELECT s.id, s.run, r.idem_key FROM task_step s JOIN review_run r ON r.id = s.run
     WHERE s.part = $part AND s.kind = 'review' AND s.item = 'review' AND s.state = 'ok' AND s.id > ${MARK} ORDER BY s.id DESC`,
   fixed: "SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'points' AND state = 'ok'",
-  heads: "SELECT task_repo, head FROM task_pr WHERE part = $part",
   key: "SELECT task, idem_key FROM review_run WHERE id = $run",
   items: "SELECT id, payload_json FROM review_item WHERE run = $run AND kind = 'finding' AND status <> 'discarded' ORDER BY id",
 };
@@ -1278,21 +1277,23 @@ export function fromRoot(db: Database, run: number, p: FindingPayload): FindingP
 // (AC-PRG295). The list is without the points that the verify phase
 // discarded or demoted, or that the user discarded. Each repository of the part gives its own review after the newest commit of Claude's
 // work. A review at the head that the repository still has counts too, because an unchanged head gets no new review (loop.ts reviewRun).
-// Empty after the commit of their fix.
+// Empty after the commit of their fix. The points of a repository go when its PR merged (AC-PRG298), until it has new commits.
 export function openPoints(db: Database, part: number): (TaskPointDto & { payload: FindingPayload })[] {
-  const p = db.query(POINTS.part).get({ part }) as { task: number; state: PartState; head: string | null } | null;
-  if (!p || !BUILT_PARTS.has(p.state)) return [];
+  const p = db.query(POINTS.part).get({ part }) as (PartRow & { task: number }) | null;
+  const t = p && taskRow(db, p.task);
+  if (!t || !BUILT_PARTS.has(p.state)) return [];
   const work = workCommit(db, part);
   const fixed = (db.query(POINTS.fixed).get({ part }) as { id: number | null }).id ?? 0;
-  const heads = new Map(
-    (db.query(POINTS.heads).all({ part }) as { task_repo: number; head: string | null }[]).map((r) => [r.task_repo, r.head]),
-  );
+  const rows = prRows(db, t, p);
+  const heads = new Map(rows.map((r) => [r.taskRepo, r.head]));
+  const merged = new Set(rows.flatMap((r) => (otherState(r) === "merged" ? [r.taskRepo] : [])));
   heads.set(0, p.head);
   const reviews = (db.query(POINTS.reviews).all({ part }) as { id: number; run: number; idem_key: string }[]).map((r) => ({
     ...r,
     ...reviewedOf(r.idem_key),
   }));
   const runs = [...new Set(reviews.map((r) => r.repo))].flatMap((repo) => {
+    if (merged.has(repo)) return [];
     const own = reviews.filter((r) => r.repo === repo && r.id > fixed);
     return own.find((r) => r.head !== null && r.head === heads.get(repo)) ?? own.find((r) => r.id > work) ?? [];
   });

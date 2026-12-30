@@ -251,6 +251,7 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   await expect(box).toBeVisible();
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Go to the PR" })).toBeVisible();
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   expect((await taskRemote()).heads[branch]).toBe(pushed.heads[branch]);
 

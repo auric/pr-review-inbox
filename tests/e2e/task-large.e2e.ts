@@ -174,6 +174,7 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
     .click();
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Drop this part" })).toBeVisible();
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   expect((await taskRemote()).creates).toEqual([]);
   expect(UX2.exec(await screenText(page))).toBeNull();

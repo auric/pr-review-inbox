@@ -444,6 +444,7 @@ test("the thread footer: Draft reply only on a your-turn thread without a draft,
     "href",
     `${FAKE_URL}/projects/PROJ1/repos/sample-repo-2/pull-requests/1001/overview?commentId=1000101`,
   );
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 

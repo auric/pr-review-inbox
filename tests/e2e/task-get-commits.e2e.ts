@@ -173,6 +173,7 @@ test("a refused push shows the commits of a colleague; one click gets them, and 
   await expect(list).toHaveCount(0);
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Stop" })).toBeVisible();
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(primary(page)).toHaveText(`Push to ${branch}`, { timeout: 180_000 });
   await page.getByRole("tab", { name: "Log" }).click();

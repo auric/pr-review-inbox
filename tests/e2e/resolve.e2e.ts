@@ -241,6 +241,7 @@ test("manual Reopen and Resolve: my thread goes at once, another person's thread
   await openThread(page, ONLY);
   await thread(page, ONLY).getByRole("button", { name: "More for this thread" }).click();
   await expect(page.getByRole("menuitem", { name: "Resolve thread" })).toHaveCount(0);
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(button(page, ONLY, "Resolve thread")).toHaveText("Resolve");
   await button(page, ONLY, "Resolve thread").click();

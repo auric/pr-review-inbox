@@ -306,6 +306,7 @@ test("the answer of your session: the preview, Apply makes reply drafts, discard
   // No paste of an answer exists anywhere.
   await page.locator("#more-btn").click();
   await expect(page.getByRole("menuitem", { name: /Paste/ })).toHaveCount(0);
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator("#fix-btn").click();
   await expect(fixList(page).getByRole("button", { name: /Paste/ })).toHaveCount(0);
@@ -392,6 +393,7 @@ test("Ask your session: off hides it; on lists the branch session with its cost,
   await page.locator("#more-btn").click();
   await expect(page.getByRole("menuitem", { name: "Copy for your session…" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Ask your session…" })).toHaveCount(0);
+  await expect(page.locator("[role='menu']:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await more(page, "Copy for your session…");
   await expect(copyDialog(page).getByRole("button", { name: "Ask your session instead…" })).toHaveCount(0);
