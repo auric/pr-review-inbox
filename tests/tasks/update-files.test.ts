@@ -924,6 +924,26 @@ test(
 );
 
 test(
+  "AC-PRG148: Skip moves the part folder with the files that git ignores, and removes a folder without such a file",
+  async () => {
+    for (const ignored of [true, false]) {
+      const s = await builtTask();
+      await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+      expect((await update(s))?.detail.update?.result).toBe("green");
+      const w = await s.wt();
+      if (ignored) await write(w, { "mine/.gitignore": "*\n", "mine/notes.txt": "my notes\n" });
+      s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
+      expect((await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      expect([existsSync(w.dir), existsSync(w.admin)]).toEqual([false, false]);
+      const to = /The app moved the folder part-1 to (\S+) in the patches folder, because git ignores files in it\./.exec(detail(s))?.[1];
+      expect(to !== undefined).toBe(ignored);
+      if (to) expect(readFileSync(join(patchesOf(w), to, "repo", "mine", "notes.txt"), "utf8")).toBe("my notes\n");
+    }
+  },
+  SLOW * 2,
+);
+
+test(
   "AC-PRG148: a submodule without access that the user checked out stays a repository when its files move and when the whole part folder moves",
   async () => {
     const s = await multiTask();

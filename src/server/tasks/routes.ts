@@ -4,6 +4,7 @@
 // The task API of docs/plans/review-v2/spec.md sections 6.11 and 6.20.12: create, list, read, answers, docs, plan, size, the build
 // actions, the PR, the push, and the move of a part, close, and the repository task settings. Every input passes its zod schema. Every mutation checks task.version and gives 409
 // with the current task on a mismatch.
+import { existsSync } from "node:fs";
 import { type Context, Hono } from "hono";
 import { validator } from "hono/validator";
 import type { z } from "zod";
@@ -22,6 +23,7 @@ import {
   repoTaskSettingsInput,
   specChangeInput,
   type TaskConflict,
+  type TaskCopiesDto,
   type TaskDto,
   type TaskIssueDto,
   type TaskJiraMoveDto,
@@ -79,7 +81,7 @@ import { noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
 import { decideFound, type FinderDeps, startFind } from "./find-commands";
-import { partFolders } from "./folders";
+import { partFolders, taskCopies } from "./folders";
 import { endsDue, lowerUnread, repoWaits, roundsDue, startable, syncParts } from "./gates";
 import { createGrant } from "./grant";
 import { outFile } from "./implement";
@@ -102,6 +104,7 @@ import {
   taskDto,
   taskRow,
 } from "./tasks";
+import { copiesDir } from "./worktree";
 
 const unconfigured = { error: "Configure the Bitbucket URL and token first." } satisfies ApiError;
 const FINDER_ROW = "SELECT 1 FROM task_step WHERE id = $step AND task = $id AND kind = 'spec' AND item = 'commands'";
@@ -256,6 +259,7 @@ export function createTaskRoutes(opts: {
       ...(progress && { progress }),
       parts,
       working,
+      ...(db && existsSync(copiesDir(review.dataDir, db, t.id)) && { copies: true as const }),
       canInstruct: t.canInstruct && !working,
       canSetup: t.canSetup && !working,
       canChecks: t.canChecks && !working,
@@ -831,6 +835,19 @@ export function createTaskRoutes(opts: {
         if (!folder) return c.json<ApiError>({ error: "This folder is not on disk now." }, 409);
         if (!(await opener(folder.path))) return c.json<ApiError>({ error: "No file manager opened the folder. Copy the path." }, 501);
         return c.body(null, 204);
+      })
+      // The old copies of the task, for the fold "Folders on this computer".
+      .get("/tasks/:id/copies", idParam, async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id } = c.req.valid("param");
+        if (!taskRow(db, id)) return c.json<ApiError>({ error: "Task not found." }, 404);
+        return c.json<TaskCopiesDto>(await taskCopies(review.dataDir, db, id), 200);
+      })
+      .delete("/tasks/:id/copies", idParam, body(taskVersionInput, "Give the task version."), async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        return answer(c, await loop.dropCopies(db, c.req.valid("param").id, c.req.valid("json")));
       })
       // spec.md section 6.18.5: the base check before the PR dialog. It reads the remote only.
       .post("/tasks/:id/base-check", idParam, async (c) => {

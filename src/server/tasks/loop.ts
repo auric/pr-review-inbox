@@ -365,11 +365,13 @@ import {
   copyFailed,
   copyNotes,
   deepestFirst,
+  deleteCopies,
   dropLinks,
   dropSetupMark,
   firstFree,
   freeBranch,
   gitlinkAt,
+  hasIgnored,
   headOf,
   keepHead,
   keepLocked,
@@ -378,6 +380,7 @@ import {
   madeNote,
   matchEol,
   mergeBase,
+  moveWorktree,
   noneDirty,
   OffBranch,
   offCopies,
@@ -6778,6 +6781,13 @@ export function createLoop(opts: LoopOptions) {
             const file = patchFile(dataDir, db, id, last);
             await saveOutside(c.wt, file, own, sayOn(db, last));
             await saveSubs(c.trees, file, sayOn(db, last));
+            // No patch holds the files that git ignores, and the app cannot tell a file of the user from build output.
+            const trees = c.trees.flatMap((x) => x.wt ?? []);
+            for (const x of trees)
+              if (await hasIgnored(x)) {
+                await moveWorktree(c.wt, trees, file, sayOn(db, last), "git ignores files in it.");
+                break;
+              }
           } catch (e) {
             stays(e);
             return null;
@@ -7856,7 +7866,9 @@ export function createLoop(opts: LoopOptions) {
           const aside = stepDetailOf(db, u.step).aside.filter((a) => !isVersionNote(a));
           patchStep(db, u.step, { update: { ...u.detail, undone: true }, aside });
           const cur = taskRow(db, id) as TaskRow;
-          setBlocked(db, { task: id, version: cur.version }, null, now());
+          // AC-WAR44: the Undo does not bring back a missing base branch, so the reason of a PR click stays.
+          const b = blockedOf(cur);
+          setBlocked(db, { task: id, version: cur.version }, clickReason(b) ? b : null, now());
         })();
         await countLines(await context(db, taskRow(db, id) as TaskRow, part, "update"));
         return null;
@@ -7878,6 +7890,29 @@ export function createLoop(opts: LoopOptions) {
       }
       // AC-PRG109: the commits that the Undo took out are new again. The answer does not wait for the server.
       if (!closing && !checking.has(id)) void check(db, id);
+      return { status: 200, task: dto(db, id) };
+    },
+
+    // DELETE /api/tasks/:id/copies: the user deletes the patches folder. The claim keeps each driver away, so no new copy goes too.
+    async dropCopies(db: Database, id: number, input: { version: number }): Promise<TaskResult> {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      if (drivers.has(id)) return conflict(db, id, WORKING);
+      const work = deleteCopies(dataDir, db, id);
+      const held = work.catch(() => undefined);
+      drivers.set(id, held);
+      try {
+        await work;
+      } catch (e) {
+        return conflict(
+          db,
+          id,
+          `The app could not delete every old copy. Close each program that uses them, then try again. ${noUrl((e as Error).message)}`,
+        );
+      } finally {
+        if (drivers.get(id) === held) drivers.delete(id);
+        changed(id);
+      }
       return { status: 200, task: dto(db, id) };
     },
 

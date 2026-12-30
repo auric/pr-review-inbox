@@ -2284,7 +2284,7 @@ export function undoTarget(
   const none = { error: "No update of this part waits for Undo." };
   if (t.state !== "implementing" && t.state !== "ready") return { error: TASK_STATE_TEXT[t.state] };
   const b = blockedOf(t);
-  if (b && b.kind !== "red") return { error: b.text };
+  if (b && b.kind !== "red" && (!clickReason(b) || waitingOf(db, t.id))) return { error: b.text };
   const part = currentPart(db, t, partId);
   if (!part) return none;
   const u = db

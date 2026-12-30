@@ -273,6 +273,51 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
     SLOW,
   );
 
+  test(
+    "AC-B40: after a refused parent push, the base check still reads both repositories, and the second click repeats nothing of the submodule",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const hooks = join(s.m.app.remote, "hooks");
+      mkdirSync(hooks, { recursive: true });
+      writeFileSync(join(hooks, "pre-receive"), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(hooks, "pre-receive"), 0o755);
+      const click = async () => {
+        const t = dto(s);
+        expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) })).status).toBe(202);
+        await op.idle(s.task);
+        return dto(s);
+      };
+      const bases = () => dto(s).parts[0]?.bases.map((b) => b.newCommits);
+      const failed = await click();
+      const lib = rowOf(failed, "lib");
+      expect(lib).toMatchObject({ state: "pr_open", remotePr: 101, pushed: lib.head, error: null });
+      expect(rowOf(failed, "app")).toMatchObject({ pushed: null, remotePr: null });
+      expect(rowOf(failed, "app").error).toStartWith(`The push of ${BRANCH} failed.`);
+
+      await remoteCommit(s.m.lib, "main", { "other.c": "int other = 1;\n" });
+      await remoteCommit(s.m.app, "main", { "src/other.ts": "export const other = 1;\n" });
+      await s.loop.checkBases(s.db, s.task);
+      expect(bases()).toEqual([1, 1]);
+
+      rmSync(join(hooks, "pre-receive"));
+      const done = await click();
+      expect(done.prs.map((r) => [r.repo, r.state, r.remotePr, r.pushed === r.head, r.error])).toEqual([
+        ["lib", "pr_open", 101, true, null],
+        ["app", "pr_open", 101, true, null],
+      ]);
+      expect(s.flow().filter((x) => /^(push|pr):/.test(x))).toEqual([
+        "push:PROJ/lib:ok",
+        "push:PROJ/app:failed",
+        "pr:PROJ/lib:ok",
+        "push:PROJ/app:ok",
+        "pr:PROJ/app:ok",
+      ]);
+      expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
   // pr-grant.md package G1 (AC-PRG23): the app stopped after the server took the push and before the app stored it.
   test(
     "a branch that is on the server at our own commit counts as pushed, and another commit or a PR that the app did not create refuses",

@@ -40,6 +40,8 @@
 - Build a Jira task: `git stash` in a task folder no longer breaks the folder on Windows. Before, git removed its `.git` link.
 - Build a Jira task: when you run `git stash` more than once while Claude works, the app keeps every stash and names it. Before, it kept only the newest one.
 - Build a Jira task: "Skip this part" keeps the edits and commits that you made in a submodule folder, and the page names their new place. Before, the app deleted them.
+- Build a Jira task: "Skip this part" also keeps the files that git ignores, such as your notes or a local configuration. The app moves the whole folder of the part to the patches folder. Before, the app deleted them.
+- Build a Jira task: "Folders on this computer" now shows the size of the old copies in the patches folder of the task, and "Delete old copies…" deletes them. The app still never deletes them by itself.
 - Build a Jira task: when the first checkout of a task folder ends early, Continue makes the folder again. Before, Claude worked in a folder with missing files, and the part could not go on.
 - Build a Jira task: "Update from <base>" no longer drops a change of the base branch without a word. When both sides changed an image or renamed a file, the update stops and names the file. When a text file has only the version of one side, the page says so before you push.
 - Build a Jira task: "Update from <base>" keeps a merge that you made by hand in the task folder before the first push. Before, it dropped the merge and your edits in it.

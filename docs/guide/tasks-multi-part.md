@@ -138,6 +138,7 @@ The pull request of ABC-13 goes into the branch of ABC-12 at first. When somebod
 - While the pull request of ABC-13 is in the branch of ABC-12, Claude does no work on ABC-13. The page then offers no "Tell Claude", update, checks, setup, or build fix for it.
 - When a part merged before the app pushed all its commits, the page names the commits, the branch, and the folder. They exist only on your computer.
 - "Skip this part" in More ends a part whose branch is on the server and that has no pull request. It does not show while a started part builds on that part.
+- "Skip this part" removes the folder of the part. When the folder has files that git ignores, such as build output or your notes, the app moves the folder to the patches folder of the task instead.
 
 ### Jira status
 

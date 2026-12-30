@@ -341,6 +341,9 @@ test(
     expect((await s.loop().update(s.db, s.id, three, { version: s.t().version })).status).toBe(202);
     await s.loop().idle(s.id);
     expect([s.part(three).base_commit, blockedOf(s)]).toEqual([app, reason]);
+    // Undo changes only the other part, so the reason of the click stays.
+    expect(await s.loop().undoUpdate(s.db, s.id, three, { version: s.t().version })).toMatchObject({ status: 200 });
+    expect([s.part(three).base_commit === app, blockedOf(s)]).toEqual([false, reason]);
     expect(await openAll(s, three)).toEqual([202, null]);
     expect([s.part(three).state, blockedOf(s)]).toEqual(["pr_open", reason]);
     expect((await s.loop().skip(s.db, s.id, two, { version: s.t().version })).status).toBe(200);

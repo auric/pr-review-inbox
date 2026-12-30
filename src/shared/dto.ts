@@ -2598,6 +2598,9 @@ export type UncommittedDto = { repos: string[] };
 // The worktree of one repository of a part. taskRepo: TaskRepoDto.id. branch: null for a repository on no branch, as a read-only one is.
 export type TaskFolderDto = { taskRepo: number; project: string; repo: string; branch: string | null; access: RepoAccess; path: string };
 
+// GET /api/tasks/:id/copies: the patches folder of a task, with the only backup of the work that the app moved out of the worktrees.
+export type TaskCopiesDto = { path: string; files: number; bytes: number };
+
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a
 // submodule that maps to no Bitbucket repository. reason: why the task cannot change it. proposal: a repository of role added that a
 // spec run proposed ("Add" and "Skip"), with Claude's reason; only proposal added is in the task.
@@ -2919,6 +2922,8 @@ export type TaskDto = TaskRowDto & {
   reviewers: string[];
   // The build loop works on the task now, also between two steps.
   working: boolean;
+  // The patches folder of the task exists (TaskCopiesDto). The routes set it.
+  copies?: true;
   // spec.md section 6.17: the attachments that the issue of the task lists, and the files that the task downloaded. A file with
   // include true goes to ./context/attachments/ of each Claude step.
   attachments: AttachmentMeta[];

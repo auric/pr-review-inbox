@@ -3,6 +3,7 @@
 
 // The fold "Folders on this computer" of the Task view. tests/e2e/task-repos.e2e.ts tests the clicks.
 import { expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskFolderDto, TaskPartDto } from "../../src/shared/dto";
 import { part, task } from "../support/task-samples";
@@ -11,7 +12,7 @@ import { part, task } from "../support/task-samples";
 const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
-const { Folders } = await import("../../src/web/tasks/Folders");
+const { Copies, Folders } = await import("../../src/web/tasks/Folders");
 if (stub) delete g.document;
 
 const folder = (o: Partial<TaskFolderDto> = {}): TaskFolderDto => ({
@@ -50,4 +51,18 @@ test("with several parts, each part with a folder has its heading, and the butto
   expect(names[0]).toContain("(1 of 3)");
   expect(names[1]).toContain("(2 of 3)");
   expect(out).not.toContain("(3 of 3)");
+});
+
+test("the old copies: the fold shows for them alone, and the section has the size, the folder, and the delete", () => {
+  expect(renderToStaticMarkup(<Folders t={task({ parts: [part()], copies: true })} runner="Claude" />)).toContain(
+    "Folders on this computer",
+  );
+  const qc = new QueryClient();
+  qc.setQueryData(["task", 1, "copies"], { path: "C:/data/1/patches", files: 1, bytes: 2048 });
+  const out = renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <Copies t={{ id: 1, version: 1 }} runner="Claude" />
+    </QueryClientProvider>,
+  );
+  for (const x of ["1 file, 2\u00a0KB", "C:/data/1/patches", "Delete old copies…"]) expect(out).toContain(x);
 });

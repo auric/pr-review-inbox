@@ -6,13 +6,13 @@
 // no driver. Every fake CLI run hangs, so a driver that a 2xx starts does nothing until the Stop of its cell. The forge URL is a closed
 // local port, and Jira has no settings. No test starts the real CLI, reaches a forge, or touches the user's clone or data folder.
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { storeTalk } from "../../src/server/tasks/plan-changes";
 import { repoSettings, TASK_CHANGED } from "../../src/server/tasks/tasks";
-import { openWorktree } from "../../src/server/tasks/worktree";
+import { copiesDir, openWorktree, resetWorktree, savePatch } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { repoAskText, type TaskBlocked, type TaskCommand } from "../../src/shared/task";
 import { cleanupAll, setup } from "./loop-fixture";
@@ -105,6 +105,8 @@ const ROUTES: Route[] = [
   // The seeded task has no row with ID 1 in task_repo, and no worktree. In spec_draft, plan-again writes that row first.
   // "the folders of a part" below tests the other answers.
   { name: "open folder", method: "POST", pattern: "parts/:part/folders/:taskRepo/open", versioned: false },
+  // The seeded task has no patches folder, so nothing goes. A driver refuses it.
+  { name: "copies", method: "DELETE", pattern: "copies", body: {} },
   { name: "base-check", method: "POST", pattern: "base-check", versioned: false },
   { name: "instructions", method: "POST", pattern: "instructions", body: { text: "Name the flag." } },
   { name: "update", method: "POST", pattern: "parts/:part/update", body: {} },
@@ -153,6 +155,7 @@ const READS = {
   cancel: 404,
   "plan-change undo": 200,
   "auto-open end": 200,
+  copies: 200,
   "open folder": 404,
 };
 const LIST = { "task commands": 200 };
@@ -163,7 +166,17 @@ const NOT_409: Record<State, Record<string, number>> = {
   spec_draft: { ...READS, abandon: 200, "open folder": 409, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
   building: { ...READS, ...LIST, ...END, ...FIND, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
-  running: { ...READS, ...FIND, abandon: 200, stop: 200, hold: 200, instructions: 202, "ask change": 202, "plan-change undo": 409 },
+  running: {
+    ...READS,
+    ...FIND,
+    abandon: 200,
+    stop: 200,
+    hold: 200,
+    instructions: 202,
+    "ask change": 202,
+    "plan-change undo": 409,
+    copies: 409,
+  },
   red: { ...READS, ...LIST, ...END, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
   // part-session.md section 9.4: a held part goes on by Continue with part only, so a plain Continue builds nothing and answers 409.
   held: { ...READS, ...LIST, ...END, ...FIND, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
@@ -623,3 +636,36 @@ describe("the folders of a part (spec.md section 6.12)", () => {
     expect(opened).toHaveLength(2);
   }, 120_000);
 });
+
+test("the old copies of a task: the size, and a delete on the version that the page shows; the next reset saves the work again", async () => {
+  const { s, send } = await grid();
+  seed(s, "ready");
+  const path = `/api/tasks/${s.task}`;
+  const task = async () => (await send("GET", path)).body;
+  const copies = async () => (await send("GET", `${path}/copies`)).body as unknown;
+  const dir = copiesDir(s.dataDir, s.db, s.task);
+  expect([(await task()).copies, await copies()]).toEqual([undefined, { path: dir, files: 0, bytes: 0 }]);
+  const wt = await openWorktree({
+    dataDir: s.dataDir,
+    db: s.db,
+    project: "PROJ",
+    repo: "repo",
+    task: s.task,
+    ord: 1,
+    branch: "feature/K-1-add-the-feature",
+    base: s.base,
+  });
+  writeFileSync(join(wt.repo, "mine.txt"), "mine\n");
+  const patch = await savePatch(wt, join(dir, "1.patch"), ["mine.txt"]);
+  mkdirSync(join(dir, "1.files", "sub"), { recursive: true });
+  writeFileSync(join(dir, "1.files", "sub", "a.bin"), "12345");
+  expect([(await task()).copies, await copies()]).toEqual([true, { path: dir, files: 2, bytes: 5 + statSync(patch as string).size }]);
+
+  const { version } = await task();
+  expect((await send("DELETE", `${path}/copies`, { version: version + 1 })).body.error).toBe(TASK_CHANGED);
+  expect(existsSync(patch as string)).toBe(true);
+  expect((await send("DELETE", `${path}/copies`, { version })).status).toBe(200);
+  expect([existsSync(dir), (await task()).copies, existsSync(join(wt.repo, "mine.txt"))]).toEqual([false, undefined, true]);
+  await resetWorktree(wt, s.base);
+  expect(readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8").includes("+mine"))).toEqual([true]);
+}, 120_000);

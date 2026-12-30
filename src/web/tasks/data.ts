@@ -31,6 +31,7 @@ import type {
   TaskAnswersInput,
   TaskCommandsInput,
   TaskContextDto,
+  TaskCopiesDto,
   TaskCreateInput,
   TaskDiffDto,
   TaskDto,
@@ -93,6 +94,21 @@ export async function openTaskFolder(id: number, part: number, taskRepo: number)
     param: { id: String(id), part: String(part), taskRepo: String(taskRepo) },
   });
   if (!res.ok) await read(res);
+}
+
+// Each step can add a copy, so each mount reads the size again.
+export const useCopies = (id: number) =>
+  useQuery({
+    queryKey: ["task", id, "copies"],
+    staleTime: 0,
+    queryFn: async () => read<TaskCopiesDto>(await api.api.tasks[":id"].copies.$get({ param: id$(id) })),
+  });
+export function useDeleteCopies(t: Pick<TaskDto, "id" | "version">) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => read<TaskDto>(await api.api.tasks[":id"].copies.$delete({ param: id$(t.id), json: { version: t.version } })),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
+  });
 }
 
 // spec.md section 6.12, the PR text of the open-PR dialog. Reading starts no run. taskRepo: the repository of one PR row

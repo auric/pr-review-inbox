@@ -239,7 +239,8 @@ You can check out a submodule in `repo` yourself and commit in it. When the app 
 
 - "Copy path" copies the path. "Open folder" opens the folder in the file manager.
 - These folders belong to the app. You can read the files there at any time. Do not commit in them while Claude works.
-- A part that did not start, or whose folder is gone, has no row. The line shows only when at least one folder exists.
+- A part that did not start, or whose folder is gone, has no row. The line shows only when at least one folder or old copy exists.
+- "Old copies in the patches folder" shows how many files and how much space the copies of this task take. The app saves uncommitted work there before it resets or removes a folder, and it never deletes these copies by itself. "Delete old copies…" deletes them all after a confirm. They are the only backup of that work. You cannot delete them while Claude or the checks work.
 - A pull request can merge or be declined while Claude waits for your answer. Your answer then starts no new run. When the folder holds changes that are not committed, the page says so under the status. It also says so when the merge ends the task.
 
 ### The Log tab

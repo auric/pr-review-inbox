@@ -69,10 +69,10 @@ import {
   explainResult,
   fixJsonSchema,
   fixResult,
+  proofReplyResult,
   recheckJsonSchema,
   recheckResult,
   replyJsonSchema,
-  replyResult,
   reviewJsonSchema,
   reviewResult,
   verifyResult,
@@ -1696,19 +1696,21 @@ async function b11() {
       "replies = two entries:",
       '1. thread 1, action "none", body "", reason "no change asked", evidenceStatus "unverified", judgement null (JSON null, not a string).',
       '2. thread 2, action "reply", body "Thanks, done.", reason "the point is right", evidenceStatus "code", judgement "valid".',
+      'Both entries also have: resolve false, resolveEvidence "", cites empty, group null, proof null.',
+      "notes = an empty list.",
       empty,
     ].join("\n");
     const fixPrompt = [
       "This is a format test. Read no files. Return this result exactly:",
       'summary = "gate b11".',
-      'threads = one entry: thread 1, fixed true, reason "adds the lines".',
+      'threads = one entry: thread 1, fixed true, reason "adds the lines", why null, reply "Adds the lines.".',
       'edits = one entry: thread 1, path "src/gate.ts", old "" (empty), new = all text between the BEGIN and END lines below, copied verbatim with every line break.',
       empty,
       "BEGIN",
       `${B11_NEW}END`,
     ].join("\n");
     const runs = [
-      { tag: "reply", schema: replyJsonSchema(), prompt: replyPrompt },
+      { tag: "reply", schema: replyJsonSchema(true), prompt: replyPrompt },
       { tag: "fix", schema: fixJsonSchema(), prompt: fixPrompt },
     ];
     const got: Record<string, Run> = {};
@@ -1721,7 +1723,7 @@ async function b11() {
     const so = (r: Run | undefined) => r?.results.find((e) => e.structured_output !== undefined)?.structured_output;
     const desc = (r: Run | undefined) =>
       `exit=${r?.exit} results=${r?.results.map((e) => `${e.subtype}${e.is_error ? "!" : ""}${e.structured_output !== undefined ? "+so" : ""}`).join(",") || "none"}`;
-    const reply = replyResult.safeParse(so(got.reply));
+    const reply = proofReplyResult.safeParse(so(got.reply));
     const fix = fixResult.safeParse(so(got.fix));
     const nullJudgement = reply.success && reply.data.replies.some((d) => d.judgement === null);
     const newBytes = fix.success ? Math.max(0, ...fix.data.edits.map((e) => Buffer.byteLength(e.new))) : 0;

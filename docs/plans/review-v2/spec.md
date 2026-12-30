@@ -2424,6 +2424,8 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 | POST /api/tasks/:id/parts/:part/their-commits | `{version}` | "Get their commits" (get-commits.md): 202; 409 "The server has no commit of this branch that the task can get."; 409 "The app could not read the branches on the server. Try again." |
 | POST /api/tasks/:id/parts/:part/update/undo | `{version}` | 200; 409 after a push. Then a base check runs in the background |
 | POST /api/tasks/:id/parts/:part/folders/:taskRepo/open | none | 204 after the file manager opened the worktree of this repository; 404 for an ID of another task; 409 without the folder; 501 without a file manager. The request holds no path |
+| GET /api/tasks/:id/copies | none | 200 {path, files, bytes}: the patches folder of the task |
+| DELETE /api/tasks/:id/copies | version | 200 after the app deleted the patches folder; 409 while a driver or a PR click works |
 | POST /api/tasks/:id/base-check | none | 200 TaskDto after the base check of section 6.18.5; no check while a driver works; 404 for an unknown task |
 
 - POST /api/tasks/:id/parts/:part/update replaces POST /api/tasks/:id/parts/:part/rebase of section 6.16.11. Every mutation keeps the version check of section 6.11.
@@ -3527,7 +3529,7 @@ What the reason of a PR click stops (AC-WAR44). A reason of a start names no par
 | Update, Get their commits | works. An update that needs the missing branch names it |
 | Run the checks again, Run setup again, on a built part | works |
 | Open a PR, push, move a PR, move the pointer | works. Its own pre-flight decides |
-| Undo the update | stops |
+| Undo the update | works, and the reason stays. It stops while another reason waits |
 | Start or go on with the build of a part | stops, because a start needs each base branch |
 | The PR grant | stops |
 
@@ -4436,7 +4438,7 @@ Files of the user in and beside the worktree. The app cannot tell who made a fil
 145. AC-PRG145. The undo of a link in the place of tracked files brings back every tracked file there. So the next commit deletes none of them.
 146. AC-PRG146. A worktree without an index comes from a first checkout that ended early. The next open makes it again. When it holds a file that the branch does not have, also one that git ignores, or something in the folder of a submodule, the whole folder first moves to the patches folder.
 147. AC-PRG147. `git stash` of the user in a part folder keeps the link `repo/.git`. On Windows git ends a stash with rmdir(".git"), and that removes a junction. So the junction is read-only, and its target is not. git asks no question then, because the target is not empty (compat/mingw.c mingw_rmdir). When the link of a part is gone and its folder holds files, each prune of the cache makes the link again first. The folder then keeps its git data and its files. Limit: Remove-Item of PowerShell 5.1 refuses such a link, so a delete of a part folder by hand needs another way, such as `rd /s /q`.
-148. AC-PRG148. The repository of a submodule that the user checked out in a part folder is in `<git folder>/modules`, and it goes with the worktree. So each move of such a folder takes that repository along as its .git folder, and git works in the moved copy. "Skip this part" moves each submodule folder with files that is no worktree of the app. A repository without its folder moves to `<name>.files/modules` before the worktree goes, and the step names the git command that shows its commits.
+148. AC-PRG148. The repository of a submodule that the user checked out in a part folder is in `<git folder>/modules`, and it goes with the worktree. So each move of such a folder takes that repository along as its .git folder, and git works in the moved copy. "Skip this part" moves each submodule folder with files that is no worktree of the app. A repository without its folder moves to `<name>.files/modules` before the worktree goes, and the step names the git command that shows its commits. When a folder of the part has files that git ignores, "Skip this part" moves the whole part folder to `<name>.files`, because no patch holds those files.
 149. AC-PRG149. A put-back of a repair run never writes over a patch of an earlier try. The note and the error name every patch of the step.
 150. AC-PRG150. When the app moves files at the end of a Claude step, the step row gets each sentence as soon as that move ends. So an app end before the end of the step loses no sentence. After the step, the row holds each sentence once.
 191. AC-PRG191. When the copy of one repository fails, the reason also names each move that already ended in another repository of the part.

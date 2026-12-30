@@ -109,8 +109,8 @@ export function inside(root: string, p: string) {
 export const tasksRoot = (dataDir: string) => join(longPath(dataDir), "tasks");
 export const taskDir = (dataDir: string, db: Database, task: number) => join(tasksRoot(dataDir), dbStem(db), String(task));
 export const partDir = (dataDir: string, db: Database, task: number, ord: number) => join(taskDir(dataDir, db, task), `part-${ord}`);
-export const patchFile = (dataDir: string, db: Database, task: number, step: number) =>
-  join(taskDir(dataDir, db, task), "patches", `${step}.patch`);
+export const copiesDir = (dataDir: string, db: Database, task: number) => join(taskDir(dataDir, db, task), "patches");
+export const patchFile = (dataDir: string, db: Database, task: number, step: number) => join(copiesDir(dataDir, db, task), `${step}.patch`);
 
 // The Task view shows the same name before the build (PlanTab.tsx).
 export { branchName, slug } from "../../shared/task";
@@ -120,6 +120,16 @@ const lsError = (e: unknown, remote: BranchRemote) => {
   for (const [, v] of remote.config) if (v) m = m.replaceAll(v, "[redacted]");
   return new WorkspaceError(m, e instanceof GitError && e.stopped);
 };
+
+// The answer depends only on the name, so git checks each valid name one time per process.
+const validNames = new Set<string>();
+async function checkBranchName(name: string, env: Record<string, string>) {
+  if (validNames.has(name)) return;
+  await git(["check-ref-format", "--branch", name], { env }).catch(() => {
+    throw new WorkspaceError(`${name} is not a valid branch name.`);
+  });
+  validNames.add(name);
+}
 
 // The remote branches name and name-* of each name with their heads (`git ls-remote --heads`). paths: also the branches whose path
 // blocks a name (pathBlock), in the same call.
@@ -132,10 +142,7 @@ export async function remoteBranches(
 ): Promise<Map<string, string>> {
   const { empty, env } = gitSetup(longPath(dataDir));
   const list = typeof names === "string" ? [names] : names;
-  for (const name of list)
-    await git(["check-ref-format", "--branch", name], { env }).catch(() => {
-      throw new WorkspaceError(`${name} is not a valid branch name.`);
-    });
+  for (const name of list) await checkBranchName(name, env);
   let out: string;
   try {
     const refs = list.flatMap((name) => {
@@ -471,10 +478,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
   if (!HEAD.test(i.base)) throw new WorkspaceError(`Invalid commit hash: ${i.base}`);
   const { dir: gitDir, empty, env: plain } = gitSetup(dataDir);
   const branch = i.detach ? "" : i.branch;
-  if (!i.detach)
-    await git(["check-ref-format", "--branch", branch], { env: plain }).catch(() => {
-      throw new WorkspaceError(`${branch} is not a valid branch name.`);
-    });
+  if (!i.detach) await checkBranchName(branch, plain);
   if (!i.look) retireNoHooks(gitDir);
   // gitEnv sets its own core.hooksPath, so commits and checkouts of the app run no hook (spec.md section 6.7).
   const env = gitEnv(empty);
@@ -669,6 +673,7 @@ export type IgnoredSnapshot = Map<string, string>;
 const IGNORED = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"];
 
 export const ignoredSnapshot = async (wt: Worktree) => ignoredOf(wt, await wtGit(wt, IGNORED));
+export const hasIgnored = async (wt: Worktree) => (await wtGit(wt, [...IGNORED, "--directory", "--no-empty-directory"])) !== "";
 export const ignoredSnapshotSync = (wt: Worktree) => ignoredOf(wt, wtGitSync(wt, IGNORED));
 
 function ignoredOf(wt: Worktree, text: string): IgnoredSnapshot {
@@ -798,6 +803,11 @@ const keptOf = (wt: Worktree) => kept.get(wt.repo) ?? (kept.set(wt.repo, new Map
 const keep = (wt: Worktree, hashes: readonly (readonly [string, string])[]) => {
   for (const [p, h] of hashes) if (h !== "unread") keptOf(wt).set(p, h);
 };
+// kept goes first: a reset must not skip a copy that is gone.
+export async function deleteCopies(dataDir: string, db: Database, task: number) {
+  for (const repo of kept.keys()) if (inside(taskDir(dataDir, db, task), repo)) kept.delete(repo);
+  await removePath(copiesDir(dataDir, db, task));
+}
 
 // git writes the patch file itself: a decoded string loses each byte that is not UTF-8.
 const diffTo = (file: string) => [
@@ -1541,17 +1551,21 @@ export async function removeWorktree(wt: Worktree) {
 }
 
 // removeWorktree, but the part folder moves to the patches folder with the ignored files that no patch holds. trees: the worktrees in it,
-// whose git links would show the git data of the next worktrees.
-export async function moveWorktree(wt: Worktree, trees: readonly Worktree[], patch: string, say: Say) {
+// whose git links would show the git data of the next worktrees. why: the reason in the sentence.
+export async function moveWorktree(
+  wt: Worktree,
+  trees: readonly Worktree[],
+  patch: string,
+  say: Say,
+  why = "a file that git ignores changed. The app makes the folder again.",
+) {
   for (const t of trees) await keepModules(t, say);
   const to = filesOf(freePatch(patch));
   for (const t of trees) if (linksOn(t.repo, ".git").length) await rm(join(t.repo, ".git"), { force: true });
   await moveAside(wt.dir, to).catch((e) => {
     throw copyFailed(e, wt.dir);
   });
-  say(
-    `The app moved the folder ${basename(wt.dir)} to ${basename(to)} in the patches folder, because a file that git ignores changed. The app makes the folder again.`,
-  );
+  say(`The app moved the folder ${basename(wt.dir)} to ${basename(to)} in the patches folder, because ${why}`);
   await removeWorktree(wt);
 }
 

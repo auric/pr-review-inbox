@@ -7,6 +7,8 @@
 // pushes and creates the lib PR first. A refused create shows "Try again" on its row only, and the retry opens only that PR. The merged
 // lib PR offers "Point PROJ1/app at the merged commit". Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and
 // temp git remotes.
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { APP_PORT, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, JIRA_URL, openApp, openFolder, taskRepos } from "./control";
 
@@ -193,6 +195,24 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await page.setViewportSize({ width: 390, height: 800 });
   expect(await folds.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize(size);
+  await folds.getByText("Folders on this computer").click();
+
+  // The old copies: the size, and the delete after a confirm. Cancel deletes nothing.
+  const patches = join(libPath as string, "..", "..", "..", "patches");
+  mkdirSync(patches, { recursive: true });
+  writeFileSync(join(patches, "1.patch"), "12345");
+  await page.reload();
+  await folds.getByText("Folders on this computer").click();
+  const copies = folds.getByRole("region", { name: "Old copies" });
+  await expect(copies).toContainText("1 file, 5");
+  await copies.getByRole("button", { name: "Delete old copies…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(existsSync(patches)).toBe(true);
+  await copies.getByRole("button", { name: "Delete old copies…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete old copies" }).click();
+  await expect(copies).toHaveCount(0);
+  expect(existsSync(patches)).toBe(false);
   await folds.getByText("Folders on this computer").click();
 
   // 3. AC-B38, AC-B39: one dialog with a row per repository, the submodule first. The create of lib is refused once: its row says why
