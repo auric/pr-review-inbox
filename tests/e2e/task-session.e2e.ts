@@ -447,8 +447,12 @@ test("Abandon while Claude works: the keyboard cancels first, a refusal keeps th
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   const abandon = dialog.getByRole("button", { name: "Abandon the task" });
   const open = async () => {
+    // toBeHidden passes while the last dialog still fades out. The end of the fade gives the focus to More, also from an open menu.
+    await expect(page.locator("[data-slot=dialog-content]")).toHaveCount(0);
     await more.focus();
     await page.keyboard.press("Enter");
+    // The menu takes the focus a frame after it opens. An End before that goes to More, and Abandon never gets the focus.
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
     await expect(page.getByRole("menuitem", { name: "Finish the task" })).toHaveCount(0);
     await page.keyboard.press("End");
     await expect(page.getByRole("menuitem", { name: "Abandon the task" })).toBeFocused();
@@ -466,6 +470,14 @@ test("Abandon while Claude works: the keyboard cancels first, a refusal keeps th
     await expect(dialog).toBeHidden();
     await expect(more).toBeFocused();
   }
+  // After a click the menu fades out behind the dialog. Its end leaves the focus in the dialog.
+  await more.click();
+  await page.getByRole("menuitem", { name: "Abandon the task" }).click();
+  await expect(cancel).toBeVisible();
+  await expect(page.locator("[data-slot=dropdown-menu-content]")).toHaveCount(0);
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
   await expect(status(page)).toHaveText(BUILDING);
 
   // 2. The server still waits for the work after 30 s: its text shows, and the task takes the next click.

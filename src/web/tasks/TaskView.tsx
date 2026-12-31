@@ -1291,6 +1291,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                       menuFocus.current = null;
                       // AC-UX10: a state change while the menu closes moved the focus to the new primary. Keep it there.
                       const now = document.activeElement;
+                      // The item opened a dialog. Its first focus can come before the end of the menu close, and it stays there.
+                      if (now?.closest(OPEN_DIALOG)) return false;
                       if (!el) return !now || (now !== primaryRef.current && now.id !== "task-status");
                       // A mouse click shows no :focus-visible, so data-jump marks the target ([data-jump]:focus in index.css).
                       el.setAttribute("data-jump", "");
