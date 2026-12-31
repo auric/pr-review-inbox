@@ -148,6 +148,7 @@
     "tests/tasks/grant-commits.test.ts": 389000,
     "tests/tasks/grant-guards.test.ts": 516000,
     "tests/tasks/grant-remote.test.ts": 516000,
+    "tests/tasks/grant-skips.test.ts": 230000,
     "tests/tasks/grant-stops.test.ts": 490000,
     "tests/tasks/grant-texts.test.ts": 82000,
     "tests/tasks/hand-commits.test.ts": 108000,
@@ -190,6 +191,8 @@
     "tests/tasks/schedule.test.ts": 1,
     "tests/tasks/session.test.ts": 385000,
     "tests/tasks/shell.test.ts": 1,
+    "tests/tasks/skip-lines.test.ts": 1000,
+    "tests/tasks/skips.test.ts": 380000,
     "tests/tasks/spec-edit.test.ts": 180000,
     "tests/tasks/spec-pr.test.ts": 212000,
     "tests/tasks/stack.test.ts": 373000,
@@ -210,6 +213,7 @@
     "tests/tasks/update-lost.test.ts": 900000,
     "tests/tasks/update.test.ts": 289000,
     "tests/tasks/worktree.test.ts": 69011,
-    "tests/web/own-test-pass.test.tsx": 1000
+    "tests/web/own-test-pass.test.tsx": 1000,
+    "tests/web/skip-checks.test.tsx": 1000
   }
 }
