@@ -26,13 +26,14 @@ export function poolPlace(q: ReviewQueueDto, w: Waiting): { place: number; of: n
   return { place: pool.findIndex((x) => x.id === w.id) + 1, of: pool.length };
 }
 
-// One line of the page for one start. spoken: the words for a screen reader, without the place, so a new place gives no announcement.
+// One line of the page for one start. short: the state at the box or the button of the start, while the note of the PR has the text. spoken: the words for a screen reader, without the place, so a new place gives no announcement.
 // ended: the words after Cancel. said: the text that the user typed.
 export type WaitLine = {
   id: number;
   kind: RunKind;
   state: "waits" | "left";
   text: string;
+  short: string;
   spoken: string;
   ended: string;
   said: string | null;
@@ -55,7 +56,14 @@ export function waitLine(slots: RunSlotsDto, w: Waiting, runner: string): WaitLi
     ),
   );
   const first = before.findLast((x) => x.pr === w.pr && !sharesPr(w.kind, x.kind)) as Waiting | undefined;
-  const line = { id: w.id, kind: w.kind, state: "waits" as const, ended: `The ${name} no longer wait${end}.`, said: said(w) };
+  const line = {
+    id: w.id,
+    kind: w.kind,
+    state: "waits" as const,
+    short: `${lead}.`,
+    ended: `The ${name} no longer wait${end}.`,
+    said: said(w),
+  };
   if (first || w.holds) {
     const after = [w.holds && RUN_TEXT[w.holds].cancelled, first && `the ${noun(first.kind, first.judge)}`].filter(Boolean).join(" and ");
     const text = `${lead}. ${it} ${first || !w.holds ? `after ${after}` : `when ${ends(w.holds)}`}.`;
@@ -73,7 +81,8 @@ export function waitLine(slots: RunSlotsDto, w: Waiting, runner: string): WaitLi
 function leftLine(l: Left): WaitLine {
   const name = noun(l.kind, l.judge);
   const text = l.run === undefined ? `The ${name} did not start: ${l.why}` : `The ${name} started, but not for each point: ${l.why}`;
-  return { id: l.id, kind: l.kind, state: "left", text, spoken: text, ended: "", said: said(l) };
+  const short = `The ${name} ${l.run === undefined ? "did not start" : "started, but not for each point"}. The reason stands at the top.`;
+  return { id: l.id, kind: l.kind, state: "left", text, short, spoken: text, ended: "", said: said(l) };
 }
 
 // The lines of one PR: the starts that wait, in start order, then the starts that did not start.

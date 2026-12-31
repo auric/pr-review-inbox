@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import type { CommitDto, MetaDto, PrRow, RunConflict, RunDto, RunSetup } from "../../shared/dto";
+import type { CommitDto, MetaDto, PrRow, RunConflict, RunDto, RunSetup, RunWaitDto } from "../../shared/dto";
 import type { LeadAttrs } from "../pr/lead";
 import type { ThreadModel } from "../pr/threads";
 import { Hint } from "../shell/Hint";
@@ -89,8 +89,14 @@ export function useStart(
     setComposer(null);
     toNote(focusReview);
   };
+  // What the last click left out of its waiting start. The note shows it under the line of the start.
+  const [without, setWithout] = useState<{ id: number; text: string } | null>(null);
   // The start of another run waits. The note says so.
-  const runWaits = () => toNote(() => focusAfter({ id: "runline-log", block: "nearest", flash: false }));
+  const runWaits = ({ id, without: text }: RunWaitDto["waiting"]) => {
+    setWithout(text ? { id, text } : null);
+    if (text) o.announce(text);
+    toNote(() => focusAfter({ id: "runline-log", block: "nearest", flash: false }));
+  };
 
   // A review runs the stored brief. Its profile becomes the last used one (decision D2).
   // sent: a double click comes before the render that shows isPending.
@@ -141,7 +147,7 @@ export function useStart(
       {
         onSuccess: (r) => {
           if ("conflict" in r) return slotTaken(r.conflict);
-          if ("waiting" in r) return runWaits();
+          if ("waiting" in r) return runWaits(r.waiting);
           setAsked({ run: r.run.id, threads: ids });
           o.announce(threads && !bulk && ids.length === 1 ? "Drafting a reply." : `Drafting replies for ${plural(ids.length, "thread")}.`);
           if (profile) focusAfter({ id: "runline-log", block: "nearest", flash: false });
@@ -191,6 +197,7 @@ export function useStart(
     state,
     slotTaken,
     runWaits,
+    without,
     refused,
     refusal,
     starting: start.isPending || startRereview.isPending,

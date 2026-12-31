@@ -67,6 +67,11 @@ describe("waitLines", () => {
     ]);
     expect(waitLines(slots([], left), 2, "Claude")[0]).toMatchObject({ state: "left", said: "Why?" });
   });
+  test("a box and a button beside the note show the state only", () => {
+    const [waits, left] = waitLines(slots([wait(1, "fix")], [{ id: 5, pr: 1, kind: "discuss", why: "it merged." }]), 1, "Claude");
+    expect(waits?.short).toBe("The fix waits.");
+    expect(left?.short).toBe("The message did not start. The reason stands at the top.");
+  });
   test("a new place gives no announcement (A18)", () => {
     const [far, near] = [slots([wait(1, "review", { pr: 2 }), wait(2, "fix")]), slots([wait(2, "fix")])];
     expect(texts(far)).not.toEqual(texts(near));
@@ -174,6 +179,22 @@ describe("the record of a click in the browser", () => {
     moveDraft("rl:talk:1", "rl:talk:2");
     expect([loadDraft("rl:talk:1"), loadDraft("rl:talk:2")]).toEqual(["Old", "Why?"]);
   });
+});
+
+test("what a start leaves out stands under its own line", () => {
+  const s = slots([wait(1, "review", { pr: 1 }), wait(2, "fix", { holds: "review" })]);
+  const text = "Finding 3 is already in the fix that waits.";
+  const note = (id: number) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <WaitNote lines={waitLines(s, 1, "Claude")} without={{ id, text }} onDone={() => {}} />
+      </QueryClientProvider>,
+    );
+  const row = note(2).split("<li ")[2] ?? "";
+  expect(row).toContain(`<p class="m-0 text-sm text-ink-2">${text}</p>`);
+  expect(note(2).split(text)).toHaveLength(2);
+  // The start went, so its sentence goes with it.
+  expect(note(9)).not.toContain(text);
 });
 
 test("the note has one line and one named button for each start, and the typed text (A18)", () => {

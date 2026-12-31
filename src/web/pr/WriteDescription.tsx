@@ -16,7 +16,7 @@ import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
 import { loadFields, saveDraft } from "../ask/data";
 import { useCancelRun } from "../review/data";
 import { useSlots } from "../review/useSlots";
-import { EndWait, useWaitLines } from "../review/Waits";
+import { useWaitLines } from "../review/Waits";
 import { failText } from "../shell/model";
 import {
   type DescribeDraft,
@@ -95,9 +95,8 @@ export function DescribePanel({ pr, runner, forge, announce }: DescribeProps) {
   const line = useWaitLines(pr, runner).find((l) => l.kind === "describe");
   if (line)
     return (
-      <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span id="describe-wait">{line.text}</span>
-        <EndWait line={line} about="describe-wait" />
+      <p id="describe-wait" className="m-0 text-sm text-muted-foreground">
+        {line.short}
       </p>
     );
   if (!d) return null;

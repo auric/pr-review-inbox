@@ -937,6 +937,8 @@ describe("the entry and screen 1", () => {
         view="pick"
         body={<p>The rows.</p>}
         footer={null}
+        note="The fix waits. Finding 3 is already in the fix that waits."
+        onAct={() => {}}
         initialFocus={{ current: null }}
         onPrimary={() => {}}
         onClose={() => {}}
@@ -947,6 +949,7 @@ describe("the entry and screen 1", () => {
     expect(html).toContain('aria-labelledby="judge-panel-title"');
     expect(html).toContain('id="judge-panel-title"');
     expect(html).toContain("The rows.");
+    expect(html).toContain("Finding 3 is already in the fix that waits.");
     expect(html).not.toContain("dialog-overlay");
     expect(html).not.toContain("backdrop");
   });

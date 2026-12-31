@@ -90,7 +90,7 @@ export const confirmText = (runner: string, forge: string, limit: number) =>
   `${
     limit > 1
       ? `${runner} reviews them from top to bottom, ${limit > 2 ? `at most ${atOnce(limit)} at a time` : "one at a time"}. They leave one run slot free for your fixes. Questions have their own slots. A review that you start yourself can take that slot.`
-      : `${runner} reviews them one after the other. Runs at once is 1, so your fixes cannot start until the reviews end. Cancel all ends the wait of the reviews that did not start.`
+      : `${runner} reviews them one after the other. Runs at once is 1, so a fix that you start waits for the running review, then it goes before the others. Cancel all ends the wait of the reviews that did not start.`
   } Nothing posts to ${forge}.`;
 
 const median = (ns: number[]) => {

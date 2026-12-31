@@ -552,7 +552,7 @@ export function useReview(
       {
         onSuccess: (x) => {
           if ("conflict" in x) return st.slotTaken(x.conflict);
-          if ("waiting" in x) return st.runWaits();
+          if ("waiting" in x) return st.runWaits(x.waiting);
           announce(`Asked again. ${short} is answering.`);
           focusAfter({ id: "runline-log", block: "nearest", flash: false });
         },
@@ -658,6 +658,7 @@ export function useReview(
       <>
         <WaitNote
           lines={waitLines}
+          without={st.without}
           onDone={(line, rest) => {
             if (line?.state === "waits") announce(line.ended);
             if (!rest) st.focusReview();

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import type { RunWaitDto } from "../../shared/dto";
 import { MAX_QUESTION } from "../../shared/review";
 import type { DraftStore } from "../ask/data";
 import { Inline } from "../review/Drafts";
@@ -19,8 +20,8 @@ import { EndWait, useWaitLines } from "../review/Waits";
 import { useFixes } from "./data";
 import { type FixTarget, kb, outputTail, type TellTurn } from "./model";
 
-// null: the run started. waits: the start waits since this time. A text: the reason why it did not start.
-export type TellSent = string | { waits: number } | null;
+// null: the run started. RunWaitDto: the start waits. A text: the reason why it did not start.
+export type TellSent = string | RunWaitDto | null;
 export type TellActs = {
   pr: number;
   short: string;
@@ -68,7 +69,7 @@ function TellField(props: {
   const lines = useWaitLines(acts.pr, acts.short);
   const line = box.held ? lines.find((l) => l.id === box.wait?.id) : undefined;
   const left = queue?.left.find((l) => l.kind === "fix" && l.pr === acts.pr && l.text !== undefined && l.text === box.text.trim());
-  const reason = error ?? lines.find((l) => l.id === left?.id)?.text;
+  const reason = error ?? lines.find((l) => l.id === left?.id)?.short;
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
     ref.current?.scrollIntoView({ block: "nearest" });
@@ -85,7 +86,7 @@ function TellField(props: {
     setSending(false);
     setError(typeof why === "string" ? why : null);
     if (why !== null) {
-      if (typeof why !== "string") box.hold(why.waits, text);
+      if (typeof why !== "string") box.hold(why.waiting.at, text);
       return ref.current?.focus();
     }
     box.started(text);
@@ -163,7 +164,7 @@ function TellField(props: {
           Close
         </Button>
         <span id={`${id}-foot`} className="ml-1 text-xs text-muted-foreground">
-          {line?.text ?? waits ?? "Ctrl+Enter sends. Esc closes the field and keeps the text."}
+          {line?.short ?? waits ?? "Ctrl+Enter sends. Esc closes the field and keeps the text."}
         </span>
       </div>
     </Field>

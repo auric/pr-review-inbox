@@ -13,7 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
 import { useFocusBack } from "@/lib/focus";
 import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
-import type { FixCommitDto, FixDto, FixTellInput, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto } from "../../shared/dto";
+import type { FixCommitDto, FixDto, FixTellInput, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto, RunWaitDto } from "../../shared/dto";
 import { type Choice, tells } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { draftStore } from "../ask/data";
@@ -207,7 +207,7 @@ export function useFix(
     onLog: (run: number) => void;
     slotTaken: (c: RunConflict) => void;
     // The start waits: the focus goes to its line above the first section.
-    runWaits: () => void;
+    runWaits: (w: RunWaitDto["waiting"]) => void;
     // The words of slotTaken. "Tell …" shows them under its field.
     refused: (c: RunConflict) => string;
     // Opens these threads, so their fix cards mount.
@@ -383,10 +383,13 @@ export function useFix(
     else if (entry === "none") toast.add({ title: OWN_ONLY });
     return entry === "sheet";
   };
+  // What the last start of the sheet left out. The next act in the sheet removes it.
+  const [leftOut, setLeftOut] = useState<string | null>(null);
   const showSheet = (ticks: Iterable<string>, key: boolean, view: "pick" | "verdicts" = "pick") => {
     const at = document.activeElement;
     if (at instanceof HTMLElement && !at.closest("#judge-panel")) opener.current = at;
     setKeyed(key);
+    setLeftOut(null);
     setSheet((p) => ({ view, ticks: new Set(ticks), n: (p?.n ?? 0) + 1 }));
   };
   // A close that leaves the focus in the page keeps it there. Show in the thread and the run starts set their own focus after this.
@@ -437,6 +440,17 @@ export function useFix(
     if (enter()) showSheet([], false, "verdicts");
   };
 
+  // The start of the open sheet waits. A start that leaves some picks out keeps the sheet open, so its sentence stands at the button.
+  const waitsNow = (w: RunWaitDto["waiting"], lead: string) => {
+    if (w.without && document.getElementById("judge-panel")) {
+      const text = `${lead} ${w.without}`;
+      setLeftOut(text);
+      return announce(text);
+    }
+    closeSheet();
+    o.runWaits(w);
+  };
+
   // Step 1 of the chain, or a session run with the ticked items. The sheet stays open on the Verdicts screen for an app run.
   const judge = () => {
     if (judgeWhy.kind !== "ok" || startJudge.isPending || startSession.isPending) return;
@@ -473,10 +487,7 @@ export function useFix(
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
           // The ticks stay: a start that does not come needs them again.
-          if ("waiting" in r) {
-            closeSheet();
-            return o.runWaits();
-          }
+          if ("waiting" in r) return waitsNow(r.waiting, "The judge run waits.");
           setStarted(r.run);
           dropTicks(threads.map((t) => tick("thread", t)));
           // The new verdicts bring their own default choices.
@@ -512,10 +523,7 @@ export function useFix(
           if (tell) unpick(ts);
           else pick(ts, "fix");
           // The ticks stay while the start waits: a start that does not come needs them again.
-          if (waiting) {
-            closeSheet();
-            return o.runWaits();
-          }
+          if (waiting) return waitsNow(r.waiting, "The fix waits.");
           dropTicks([...ts.map((t) => tick("thread", t)), ...fs.map((f) => tick("finding", f))]);
           closeSheet();
           o.show(ts);
@@ -569,7 +577,7 @@ export function useFix(
       if ("conflict" in r) return o.refused(r.conflict);
       // The new edits bring their own default choices.
       unpick(threads);
-      if ("waiting" in r) return { waits: r.waiting.at };
+      if ("waiting" in r) return { waiting: r.waiting };
       setAsked({ run: r.run.id, threads, findings, tell: true });
       void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
       announce(`Reworking ${plural(at.length, "fix", "fixes")}.`);
@@ -591,7 +599,7 @@ export function useFix(
     const at = old.status === "failed" || old.status === "cancelled" ? all : [t];
     const why = await tellRun(at, tell, anyway, focus);
     if (typeof why === "string") toast.add({ title: "The follow-up did not start", description: why });
-    else if (why) o.runWaits();
+    else if (why) o.runWaits(why.waiting);
   };
 
   const refresh = () => {
@@ -1026,6 +1034,8 @@ export function useFix(
         initialFocus={view === "pick" ? primary : verdictFocus}
         onPrimary={onPrimary}
         onClose={closeSheet}
+        note={leftOut}
+        onAct={() => setLeftOut(null)}
         body={
           view === "pick" ? (
             <PickBody targets={targets} ticks={sheetTicks} need={need} over={over} verdicts={verdicts} onTick={toggle} />

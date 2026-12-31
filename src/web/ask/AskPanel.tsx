@@ -313,7 +313,7 @@ export function AskPanel(props: {
             Close
           </Button>
           <span id="ask-foot" className="ml-1.5 text-xs text-muted-foreground">
-            {(waiting ?? notStarted)?.text ?? busy ?? waits ?? "Ctrl+Enter asks. Esc closes Ask."}
+            {(waiting ?? notStarted)?.short ?? busy ?? waits ?? "Ctrl+Enter asks. Esc closes Ask."}
           </span>
         </div>
       </form>

@@ -9,6 +9,7 @@ import { buildTask, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_URL, make
 
 const OWN = "Release the write lock after each entry";
 const THREAD = 5000003;
+const LOCK = 5000001;
 const RUN_MS = 60_000;
 const QUESTION = "Which callers of flush() are not updated?";
 
@@ -60,15 +61,23 @@ async function startReview(page: Page) {
   await page.locator("#brief").getByRole("button", { name: "Start review" }).click();
   await expect(runRow(page, "review")).toHaveAttribute("data-run-state", "running", { timeout: RUN_MS });
 }
-// Fix in the thread of the own comment, then Propose in the sheet.
-async function proposeFix(page: Page) {
-  const head = page.locator(`#th-${THREAD}`);
+const sheetOf = (page: Page) => page.getByRole("dialog", { name: "Judge comments", exact: true });
+async function openThread(page: Page, id: number) {
+  const head = page.locator(`#th-${id}`);
   await expect(async () => {
     if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
     await expect(head).toHaveAttribute("aria-expanded", "true", { timeout: 1000 });
   }).toPass();
-  await page.locator(`#t-${THREAD}`).getByRole("button", { name: "Fix", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Judge comments", exact: true });
+}
+// Fix in a thread opens the sheet with its tick.
+async function fixThread(page: Page, id: number) {
+  await openThread(page, id);
+  await page.locator(`#t-${id}`).getByRole("button", { name: "Fix", exact: true }).click();
+}
+// Fix in the thread of the own comment, then Propose in the sheet.
+async function proposeFix(page: Page) {
+  await fixThread(page, THREAD);
+  const sheet = sheetOf(page);
   await sheet.getByRole("button", { name: "Propose fixes for 1" }).click();
   await expect(sheet).toBeHidden();
 }
@@ -178,7 +187,7 @@ async function fourth(page: Page) {
   await page.locator("#ask").getByRole("button", { name: "New question" }).click();
   await box(page).fill(QUESTION);
   await box(page).press("Control+Enter");
-  await expect(foot(page)).toContainText(LINE);
+  await expect(foot(page)).toHaveText("The question waits.");
 }
 
 test("A15: a waiting question keeps its text after a reload and after a restart, and nothing starts by itself", async ({ page }) => {
@@ -192,7 +201,7 @@ test("A15: a waiting question keeps its text after a reload and after a restart,
   await expect(waiting(page)).toContainText(QUESTION);
   if (!(await box(page).isVisible())) await page.keyboard.press("q");
   await expect(box(page)).toHaveValue(QUESTION);
-  await expect(foot(page)).toContainText(LINE);
+  await expect(foot(page)).toHaveText("The question waits.");
 
   await control("restart");
   await page.reload();
@@ -248,7 +257,8 @@ test("a message about a finding waits for a fix run: Cancel opens its box with t
   const text = page.locator(`#talk-${id}-box`);
   await text.fill(QUESTION);
   await text.press("Control+Enter");
-  await expect(talk).toContainText("The message waits. It starts when the fix run ends.");
+  await expect(talk).toContainText("The message waits.");
+  await expect(waiting(page)).toContainText("The message waits. It starts when the fix run ends.");
   await expect(text).toHaveAttribute("readonly", "");
   await expect(text).toHaveValue(QUESTION);
 
@@ -264,4 +274,44 @@ test("a message about a finding waits for a fix run: Cancel opens its box with t
   await expect(talk.locator("[data-turn]")).toHaveCount(1, { timeout: RUN_MS });
   await expect(text).toHaveValue("");
   await expect(waiting(page)).toHaveCount(0);
+});
+
+test("a start that leaves out a comment of another waiting start says so at its button, until the next act there", async ({ page }) => {
+  await connect(page, { author: true });
+  await openOwn(page);
+  await startReview(page);
+  const sheet = sheetOf(page);
+  const left = sheet.locator("#judge-left-out");
+  await fixThread(page, LOCK);
+  await sheet.getByRole("button", { name: "Judge 1 comment" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(waiting(page)).toHaveCount(1);
+
+  await page.locator("#fix-btn").click();
+  await sheet.getByRole("button", { name: "Judge 2 comments" }).click();
+  await expect(left).toHaveText(/^The judge run waits\. .+ is already in /);
+  await expect(waiting(page)).toHaveCount(2);
+  await sheet.getByRole("checkbox", { name: /Then propose fixes/ }).click();
+  await expect(left).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Every thread is taken, so the next start is refused with the same sentence.
+  await page.locator("#replies-btn").click();
+  await expect(page.locator("[data-slot=toast-content]", { hasText: "The reply drafts did not start" })).toContainText("already in");
+  await expect(waiting(page)).toHaveCount(2);
+  expect(await runs(page, "reply")).toEqual([]);
+});
+
+test("Draft replies in the header says under its line which thread another start has", async ({ page }) => {
+  await connect(page, { author: true });
+  await openOwn(page);
+  await startReview(page);
+  await openThread(page, LOCK);
+  await page.locator(`#t-${LOCK}`).getByRole("button", { name: "Draft reply" }).click();
+  await expect(waiting(page)).toHaveCount(1);
+  await page.locator("#replies-btn").click();
+  await expect(waiting(page)).toHaveCount(2);
+  await expect(waiting(page).nth(1)).toContainText(/ is already in /);
+  await expect(waiting(page).nth(0)).not.toContainText("already in");
+  await expect(note(page)).toBeFocused();
 });

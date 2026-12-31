@@ -135,7 +135,9 @@ test("at 390 px, the keyboard alone opens the confirm, unticks, starts, and canc
   await expect(line(page)).toContainText("1 pull request waits for your review. 1 of yours has");
   await btn.focus();
   await page.keyboard.press("Enter");
-  await expect(dialog(page)).toContainText("Runs at once is 1, so your fixes cannot start until the reviews end.");
+  await expect(dialog(page)).toContainText(
+    "Runs at once is 1, so a fix that you start waits for the running review, then it goes before the others.",
+  );
   const inside = () => page.evaluate(() => !!document.activeElement?.closest("[role='dialog']"));
   await expect.poll(inside).toBe(true);
   for (let i = 0; i < 12; i++) {

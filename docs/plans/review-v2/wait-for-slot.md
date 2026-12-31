@@ -1,6 +1,6 @@
 # Wait instead of refuse, and slots for questions (design, 2026-12-30)
 
-Status: designed against main a66f76df. The user approved the idea on 2026-12-30. Nothing is built. No paid run and no probe ran.
+Status: designed against main a66f76df. The user approved the idea on 2026-12-30. WS-0 to WS-3 are built (spec.md sections 6.26.2 to 6.26.4). No paid run and no probe ran.
 
 ## 1. Summary
 

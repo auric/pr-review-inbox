@@ -363,6 +363,9 @@ export function JudgeSheet(props: {
   view: "pick" | "verdicts";
   body: ReactNode;
   footer: ReactNode;
+  // What the last start left out. onAct: the user did something else in the panel, so the note goes.
+  note: string | null;
+  onAct: () => void;
   initialFocus: RefObject<HTMLButtonElement | null>;
   onPrimary: () => void;
   onClose: () => void;
@@ -384,9 +387,13 @@ export function JudgeSheet(props: {
       tabIndex={-1}
       data-instant={props.instant || undefined}
       className="rl-sheet flex flex-col gap-4 border-l border-rule-strong bg-pane p-4 text-sm outline-none animate-in fade-in-0 slide-in-from-right-4 duration-150 ease-(--ease-out) data-instant:animate-none motion-reduce:animate-none"
+      onClickCapture={(e) => {
+        if ((e.target as Element).closest("button, input, label, a, summary")) props.onAct();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
           e.preventDefault();
+          props.onAct();
           props.onPrimary();
         }
         // Esc goes on to the shell, which closes the layers in their order. Other keys stay in the panel.
@@ -418,6 +425,11 @@ export function JudgeSheet(props: {
       <div data-dialog-body className="relative -m-1 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto overscroll-contain p-1">
         {props.body}
       </div>
+      {props.note && (
+        <p id="judge-left-out" className="m-0 text-sm">
+          {props.note}
+        </p>
+      )}
       {props.footer}
     </aside>
   );

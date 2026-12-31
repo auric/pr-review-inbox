@@ -70,7 +70,13 @@ function useLeaving(lines: WaitLine[]): { line: WaitLine; gone: boolean }[] {
 
 // The note above the first section of a PR: one line and one button for each start. onDone: the user ended the wait of a line, or a line
 // left with the focus on its button (null). rest: other lines stay, so the note keeps the focus.
-export function WaitNote({ lines, onDone }: { lines: WaitLine[]; onDone: (line: WaitLine | null, rest: boolean) => void }) {
+// without: what the click left out of the start with this ID.
+export function WaitNote(props: {
+  lines: WaitLine[];
+  without?: { id: number; text: string } | null;
+  onDone: (line: WaitLine | null, rest: boolean) => void;
+}) {
+  const { lines, without, onDone } = props;
   const steady = useSettled(useRunSlots().isSuccess);
   const rows = useLeaving(lines);
   const box = useRef<HTMLDivElement>(null);
@@ -116,6 +122,7 @@ export function WaitNote({ lines, onDone }: { lines: WaitLine[]; onDone: (line: 
                             <p id={`wait-${line.id}`} className="m-0 text-sm font-medium">
                               {line.text}
                             </p>
+                            {without?.id === line.id && <p className="m-0 text-sm text-ink-2">{without.text}</p>}
                             {line.said && (
                               <details className="text-sm text-ink-2">
                                 <summary className="flex w-fit cursor-pointer items-center gap-1 rounded">

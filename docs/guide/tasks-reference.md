@@ -33,28 +33,29 @@ About "Runs at once":
 
 ### Runs on one pull request
 
-Questions, Explain, and Write description run beside every other run of the pull request. So you can ask while Claude reviews. Only a second Explain, or a second description, of the same pull request waits for the first one.
+Questions, Explain, and Write description run beside every other run of the pull request. So you can ask while Claude reviews. Only a second Explain, or a second description, of the same pull request has to wait for the first one.
 
 A review, Fix, reply drafts, a talk, or "Ask the session" needs the pull request for itself, because one of them can change what the other one reads. Talks on different items run at the same time.
 
-While one of them runs, these buttons of that pull request are off and say why:
+A start that cannot begin now waits. Its button stays on, and the note at the button says what happens: "Claude is reviewing this pull request. Your fix starts when the review ends."
 
-- Start review, and the start buttons of Judge comments.
-- Ask in a talk, and "Ask the session".
+After the click, a box above the first section of the pull request has one line for each start that waits:
 
-An example: "Claude is reviewing this pull request."
+- "The fix waits. It starts when the review ends." Another run needs the pull request.
+- "The fix waits, place 2 of 3. It starts when a run ends. Claude runs 3 runs at once, your limit." Every run slot is in use.
+- "Cancel" ends the wait.
+- "The fix did not start: finding 12 is fixed." The line gives the reason until you click OK.
 
-When every slot is in use, the buttons of the other pull requests are off too, except Start review and the questions. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Explain of PROJ/repo #14, and Build step of ABC-7."
+A question or a message that waits stays in its box. You can read it there, and "Cancel" opens the box for a change. The text also stays after a reload. A restart of the app ends every wait, and nothing starts by itself. Your text is then still in its box.
 
-When 3 questions run, Ask is off everywhere until one ends. Its note begins with "Claude answers 3 questions at once."
+- Up to 3 questions and talks run at the same time. They have their own slots, so they never wait for a review or a build. A fourth question waits.
+- Your own starts go in the order of your clicks. They go before the reviews of "Review all waiting", and they can take the last slot.
+- The reviews of "Review all waiting" leave one slot free for your fixes. With "Runs at once" 1, a fix waits for the running review, then it goes before the others. See [Review all waiting pull requests](reviews.md#review-all-waiting-pull-requests).
+- Two starts of the same kind never work on the same comment or finding. When you pick one that another start already has, the second start leaves it out, and the page says so. When nothing is left, the start is refused with the reason.
+- A task step that finds every slot in use waits with "Waiting for a free run slot". It goes before the reviews of "Review all waiting" and before each start that you clicked later.
+- A usage limit or a lost login ends every wait. The line gives the reason.
 
-- The buttons come back when a run ends.
-- A review waits instead: the page says "The review waits, place 1 of 1. It starts when a run ends." "Cancel" ends the wait. See [Review all waiting pull requests](reviews.md#review-all-waiting-pull-requests).
-- The reviews of "Review all waiting" leave one slot free for your fixes. With "Runs at once" 1, fixes cannot start until these reviews end.
-- A review that you start yourself goes before them, and it can take the last slot.
-- A task step that waits for a slot goes before the reviews of "Review all waiting" and before each review that you started later.
-- Another start, such as Draft replies, that finds no free slot says so in a message.
-- A task step that finds every slot in use waits with "Waiting for a free run slot". It starts when a run ends.
+Two cases do not wait. A button is off while the same review, Explain, or description already runs on the pull request. "Ask the session" is off while another run needs the pull request, or while every run slot is in use.
 
 ## Commands that the app runs
 

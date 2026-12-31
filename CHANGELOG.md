@@ -7,6 +7,8 @@
 - Review profiles: the Experimental switch "What else?" is gone, because our measurements showed no clear gain. A profile that had it on loses it and keeps all its other settings. Old reviews still open.
 - Review profiles: "Extra pass over changed tests" now says when it is on but blocked: "In a PR review, this does not run while Thorough review is on. It still runs in Build tasks." "Details" on the run line of a new review also says why no test pass ran.
 - Pull requests: you can now ask a question, open Explain, or write a description while Claude reviews or fixes the same pull request. Before, you had to wait for the end of that run.
+- Pull requests: Fix, Draft replies, Judge comments, talks, and the other starts now wait when they cannot begin. The button stays on, and the page says what the start waits for, with "Cancel". Before, the button was off or the app refused the start.
+- Pull requests: a question or a message that waits keeps its text, also after a reload or a restart of the app.
 - Questions: Ask and the talks about findings now have 3 places of their own. A question no longer waits because reviews or a build use every run of "Runs at once", and it takes no place from them.
 - Reviews: a review that you start yourself no longer waits behind the reviews of "Review all waiting". It starts before them, and it can take the last free run.
 - Windows: the git work of the app takes less time, because the app starts Git directly and makes fewer git calls. In our measurement, the git calls of one small build took 12 seconds instead of 21, and those around one check step took 0.3 seconds instead of 1.2. The time of Claude and of your own commands stays the same.

@@ -222,11 +222,12 @@ export function Talk(props: {
   });
   const { text, held: sent } = waitBox;
   // sent: the message waits. The box shows it, and it is read-only.
-  // The message waits, or it did not start. The note of the PR page says the same. The Task view has no such note.
+  // The message waits, or it did not start. The note of the PR page has the full text. The Task view has no such note.
   const lines = useWaitLines(ctx.pr, runner);
   const waiting = lines.find((l) => l.id === waitBox.wait?.id);
   const left = queue?.left.find((l) => l.kind === "discuss" && l.pr === ctx.pr && l.text === text.trim());
   const notStarted = text.trim() ? lines.find((l) => l.id === left?.id) : undefined;
+  const state = waiting ?? notStarted;
   const cap = useBoxCap(text);
   // A start that the server refused. run: the run of the PR, or the oldest run of a full pool.
   const [refused, setRefused] = useState<{ text: string; run: number | null } | null>(null);
@@ -428,12 +429,12 @@ export function Talk(props: {
               Close
             </Button>
             <span id={`${id}-help`} className="ml-1 text-xs text-muted-foreground">
-              {(waiting ?? notStarted)?.text ?? talkHint(list, busy ?? waits)}
+              {(ctx.onBrief === null ? state?.text : state?.short) ?? talkHint(list, busy ?? waits)}
             </span>
           </div>
         </form>
       )}
-      {ctx.onBrief === null && <WaitStatus lines={waiting ? [waiting] : notStarted ? [notStarted] : []} />}
+      {ctx.onBrief === null && <WaitStatus lines={state ? [state] : []} />}
       {refused && (
         <p role="alert" data-talk-refused className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <Err>{refused.text}</Err>

@@ -82,8 +82,8 @@ No run starts twice:
 | T1 | Line above the list | "3 pull requests wait for your review. 5 of yours have no review of the newest commit." Button: "Review them…" |
 | T2 | The same line while reviews wait | "2 reviews run, 6 wait." Button: "Cancel all" |
 | T3 | The same line after a stop | "6 reviews did not start: your <runner> usage limit is reached." or "PROJ/repo #12 did not start: it merged." Button: "OK" |
-| T4 | Confirm, title and note | "Review pull requests". "<runner> reviews them from top to bottom, at most 2 at a time. They leave one run slot free for your questions and fixes. A review that you start yourself can take that slot. Nothing posts to <forge>." |
-| T5 | Confirm, limit 1 | "<runner> reviews them one after the other. Runs at once is 1, so your questions and fixes cannot start until the reviews end. Cancel all ends the wait of the reviews that did not start. Nothing posts to <forge>." |
+| T4 | Confirm, title and note | "Review pull requests". "<runner> reviews them from top to bottom, at most 2 at a time. They leave one run slot free for your fixes. Questions have their own slots. A review that you start yourself can take that slot. Nothing posts to <forge>." |
+| T5 | Confirm, limit 1 | "<runner> reviews them one after the other. Runs at once is 1, so a fix that you start waits for the running review, then it goes before the others. Cancel all ends the wait of the reviews that did not start. Nothing posts to <forge>." |
 | T6 | Confirm, group heads | "Wait for your review" and "Your pull requests" |
 | T7 | Confirm, row notes | "First review", "New commits", "Its task reviewed this commit", "You dismissed the hint" |
 | T8 | Confirm, usage | "Rough usage: about 11M tokens and 31 minutes. Your last 14 reviews with this profile used about 1.4M tokens and 8 minutes each." Without data: "No review with this profile in your last 50 runs, so there is no estimate." |
@@ -188,7 +188,7 @@ E2E: confirm, two runs, cancel one, and Cancel all. The hint starts a review wit
 
 ## 12. Risks
 
-- With the limit 1, questions and fixes get 409 while reviews wait. T5 says so, and Cancel all ends it. A second lane for questions is not worth its size.
+- With the limit 1, a fix waits for the running review and then goes before the reviews of the list. Questions have slots of their own (wait-for-slot.md, 2026-12-31). T5 says so.
 - When Bitbucket does not answer, each waiting review fails in its turn, without Claude usage. T1 then offers the same PRs again. If this happens often, hold the tick while the sync is offline.
 - A push that the app did not sync yet fails the run with "The source head moved" (workspace.ts:377), as today.
 - The first confirm can hold many old own PRs. The usage line and the ticks are the guard.

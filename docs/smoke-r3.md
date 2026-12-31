@@ -283,8 +283,8 @@ Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four p
 
 1. Open Settings, App, Run limits. Set "Runs at once" to 3. Expect "Saved. New runs use these limits." [ ] pass [ ] fail
 2. Start a review on A, B, and C within 10 s: open each one, press Shift+R, and click "Start review". Expect each run line to show a running review. (real CLI) [ ] pass [ ] fail
-3. Open D and press Shift+R. Expect "Start review" on with the note "Claude runs 3 runs at once, your limit. This review waits for a free slot." Press Esc. [ ] pass [ ] fail
-4. Open A and press q. Expect Ask off with the note "Claude is reviewing this pull request." Press Esc. [ ] pass [ ] fail
+3. Open D and press Shift+R. Expect "Start review" on with the note "Claude runs 3 runs at once, your limit. Your review starts when a run ends." Press Esc. [ ] pass [ ] fail
+4. Open A and press q. Expect Ask on, also while the review of A runs. Press Esc. [ ] pass [ ] fail
 5. Wait until the three runs end. Expect no `auth` and no `process` error on the run lines. [ ] pass [ ] fail
 6. Run `claude auth status`. Expect `"authMethod": "claude.ai"`. Start `claude` in a terminal, then exit it. Expect a normal start. [ ] pass [ ] fail
 7. Start a review on A, B, and C again. Cancel the review of C while A and B run. Expect only C to end as cancelled, and A and B to end as done. (real CLI) [ ] pass [ ] fail
@@ -347,15 +347,26 @@ Part S needs five open pull requests that the approval covers and that have no r
 
 1. Open Needs you. Expect the line above the list. Compare its two numbers with your open pull requests. Click "Review them…". Expect each pull request in the right group with the right note, "First review" or "New commits". [ ] pass [ ] fail
 2. Keep only the ticks of the five pull requests. Compare the usage text with your last runs, then click "Review 5 pull requests". Expect "2 reviews run, 3 wait." and the badges "Reviewing" and "Waits 1 of 3" on the rows. (real CLI) [ ] pass [ ] fail
-3. Ask a question on a sixth pull request. Expect it to start at once in the free slot. (real CLI) [ ] pass [ ] fail
+3. Ask a question on a sixth pull request. Expect it to start at once. (real CLI) [ ] pass [ ] fail
 4. Open the pull request "Waits 3 of 3". Click Cancel. Expect "2 reviews run, 2 wait." [ ] pass [ ] fail
 5. Open a waiting pull request of another person and click "Needs work". Expect "The review did not start: you marked it Needs work." Click OK. Then clear your status. [ ] pass [ ] fail
 6. Wait until a review ends. Expect the last waiting review to start without a click, and one notification per finished review. (real CLI) [ ] pass [ ] fail
 7. Merge or decline a designated test pull request in Bitbucket while its review waits, then click "Check now". Expect the reason "it merged." or "it was declined." Mark the step as not run when you have no such pull request. [ ] pass [ ] fail
 8. Click "Review them…" and start at least three reviews. Close the app while one waits, then start it again. Expect the open tab to say "The service restarted. Reload the page." with the number of waiting reviews that are gone. Reload. Expect no run that started by itself, and the line with the same pull requests. (real CLI) [ ] pass [ ] fail
-9. Set "Runs at once" to 1. Start two reviews. Expect Ask off until the reviews end. Click "Cancel all" and expect the running review to go on. Set the limit back. (real CLI) [ ] pass [ ] fail
+9. Set "Runs at once" to 1. Start two reviews with "Review them…". Ask a question on one of your own pull requests and expect it to start at once. Propose a fix there. Expect "The fix waits, place 1 of 2." and, after the running review, the fix before the second review. Click "Cancel all" and expect the running run to go on. Set the limit back. (real CLI) [ ] pass [ ] fail
 10. In your next real usage limit, look at the line. Expect "did not start: your Claude usage limit is reached." and no new run. Do not cause a limit for this step. [ ] pass [ ] fail
 11. Zero-post check. Open the pull requests in Bitbucket. Expect no new comment, reply, or task from you, and only the status of step 5. [ ] pass [ ] fail
+
+## T. Starts that wait
+
+Part T checks docs/plans/review-v2/wait-for-slot.md. It needs one of your own open pull requests with two reviewer comments. Nothing posts. "(real CLI)" marks a step that runs `claude`. Set "Runs at once" to 3.
+
+1. Start a review. While it runs, open "Judge comments" and start it with one comment. Expect the panel to close, the line "The judge run waits. It starts when the review ends.", and Cancel. (real CLI) [ ] pass [ ] fail
+2. Open "Judge comments" again and start it with both comments. Expect the panel to stay open and to say which comment another start already has. [ ] pass [ ] fail
+3. Ask three questions, then a fourth one. Expect "The question waits." below its box, and the box read-only with your text. Reload the page. Expect the same. (real CLI) [ ] pass [ ] fail
+4. Wait for the end of one question. Expect the fourth one to start without a click, and an empty box. (real CLI) [ ] pass [ ] fail
+5. Make a question wait again. Close the app and start it. Expect the text in the open box, no waiting line, and no run that started by itself. (real CLI) [ ] pass [ ] fail
+6. Wait for the end of the review. Expect the two judge runs one after the other, each with its own comments. (real CLI) [ ] pass [ ] fail
 
 ## H. Record
 

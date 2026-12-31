@@ -42,7 +42,7 @@ The reviews start from top to bottom. They leave one run slot free for your fixe
 
 - The line then says, for example, "2 reviews run, 6 wait." A row in the list says "Reviewing" or "Waits 3 of 6".
 - "Cancel" on the page of a pull request ends its wait. "Cancel all" ends the wait of all. A running review goes on.
-- "Start review", "Review now", and "Start again" use the same list when every run slot is in use. See [Runs on one pull request](tasks-reference.md#runs-on-one-pull-request).
+- "Start review", "Review now", and "Start again" wait too when they cannot begin now. They go before the reviews of this list. See [Runs on one pull request](tasks-reference.md#runs-on-one-pull-request).
 - At most 50 reviews can wait.
 - A pull request leaves the list when it merges or is declined, when you archive it, and when you set Approve or Needs work. The line gives the reason until you click OK.
 - A usage limit empties the list. Start the reviews again when the limit is over.
