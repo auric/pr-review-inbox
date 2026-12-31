@@ -686,7 +686,7 @@ function SessionPicker({
   const [choice, setChoice] = useState<string | null>(null);
   const [mode, setMode] = useState(loadMode);
   const start = useStartSession(pr.id);
-  const { note: busy, refused } = useSlots(pr.id, runner);
+  const { blocked: busy, refused } = useSlots(pr.id, runner, { kind: "session" });
   const t = useMemo(() => q.data && consultText(q.data, groups, "session"), [q.data, groups]);
   const sessions = list.data?.sessions ?? [];
   // The first session is the best match: in the clone, else the newest.

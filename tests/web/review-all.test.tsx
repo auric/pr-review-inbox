@@ -15,6 +15,7 @@ import {
   type RunSlotsDto,
   reviewQueueInput,
 } from "../../src/shared/dto";
+import { waitLines } from "../../src/web/review/wait-model";
 import {
   confirmText,
   firstProfile,
@@ -34,9 +35,9 @@ const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { ReviewAll } = await import("../../src/web/shell/ReviewAll");
 const { ListPane } = await import("../../src/web/shell/ListPane");
-const { QueueNote, queueNote } = await import("../../src/web/review/ReviewNote");
+const { WaitNote } = await import("../../src/web/review/Waits");
 const { BriefComposer } = await import("../../src/web/review/Brief");
-const { reviewStarted } = await import("../../src/web/review/data");
+const { waitStarted } = await import("../../src/web/review/data");
 if (stub) delete g.document;
 
 console.log(`review-all.test.tsx imported from ${Bun.resolveSync("../../src/web/shell/review-all", import.meta.dir)}`);
@@ -219,32 +220,51 @@ test("firstProfile: the last used profile, never an Explain profile", () => {
   expect(firstProfile([p("explain", true)], null)).toBeUndefined();
 });
 
+test("a fix that waits is no review: the line, the picks, and the badge leave it out, and the badge has the place of the PR page", () => {
+  const q = queue([3], [{ pr: 5, why: "finding 12 is fixed." }]);
+  const s = slots({
+    queue: {
+      waiting: [{ id: 9, pr: 1, kind: "fix", at: 1 }, { id: 8, pr: 1, kind: "ask", text: "Why?", at: 1 }, ...q.waiting],
+      left: q.left.map((l) => ({ ...l, kind: "fix" })),
+    },
+  });
+  expect(waitText(s)).toBe("1 review waits.");
+  expect(leftLines(s.queue, [])).toEqual([]);
+  expect([...rowMarks(s)]).toEqual([[3, "Waits 2 of 2"]]);
+  expect(waitLines(s, 3, "Claude")[0]?.text).toStartWith("The review waits, place 2 of 2.");
+  expect(reviewPicks([pr(1), pr(3)], s, never).others.map((p) => p.pr.id)).toEqual([1]);
+});
+
 test("goneText", () => {
-  expect(goneText(0)).toBe("");
-  expect(goneText(1)).toBe(" 1 waiting review is gone. Start it again.");
-  expect(goneText(6)).toBe(" 6 waiting reviews are gone. Start them again.");
+  expect(goneText([])).toBe("");
+  expect(goneText(["review"])).toBe(" 1 waiting review is gone. Start it again.");
+  expect(goneText(["review", "review"])).toBe(" 2 waiting reviews are gone. Start them again.");
+  expect(goneText(["review", "fix"])).toBe(" 2 waiting runs are gone. Start them again.");
 });
 
-test("queueNote: the place, the reason, or nothing", () => {
+test("waitLines: the place, the reason, or nothing", () => {
   const q = queue([3, 4], [{ pr: 5, why: "you approved it." }]);
-  expect(queueNote(q, 4)).toEqual({ waits: true, text: "The review waits, place 2 of 2. It starts when a run ends." });
-  expect(queueNote(q, 5)).toEqual({ waits: false, text: "The review did not start: you approved it." });
-  expect(queueNote(q, 6)).toBeNull();
-  expect(queueNote(undefined, 6)).toBeNull();
+  const lines = (id: number) => waitLines(slots({ queue: q }), id, "Claude").map((l) => [l.state, l.text]);
+  expect(lines(4)).toEqual([
+    ["waits", "The review waits, place 2 of 2. It starts when a run ends. Claude runs 3 runs at once, your limit."],
+  ]);
+  expect(lines(5)).toEqual([["left", "The review did not start: you approved it."]]);
+  expect(lines(6)).toEqual([]);
+  expect(waitLines(undefined, 6, "Claude")).toEqual([]);
 });
 
-describe("reviewStarted", () => {
+describe("waitStarted", () => {
   const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
   test("a 202 holds a run or a place in the waiting list", async () => {
     const waiting = { id: 4, place: 2, of: 3, at: 1 };
-    expect(await reviewStarted(res(202, { waiting }))).toEqual({ waiting });
-    expect(await reviewStarted(res(202, { id: 7 }))).toEqual({ run: { id: 7 } as RunDto });
-    expect(await reviewStarted(res(200, { id: 7 }))).toEqual({ run: { id: 7 } as RunDto });
+    expect(await waitStarted(res(202, { waiting }))).toEqual({ waiting });
+    expect(await waitStarted(res(202, { id: 7 }))).toEqual({ run: { id: 7 } as RunDto });
+    expect(await waitStarted(res(200, { id: 7 }))).toEqual({ run: { id: 7 } as RunDto });
   });
   test("a 409 names a run, or it is an error with the text of the server", async () => {
     const conflict = { error: "busy", running: { run: 1, pr: 2, kind: "ask" } };
-    expect(await reviewStarted(res(409, conflict))).toEqual({ conflict } as never);
-    expect(reviewStarted(res(409, { error: "50 reviews wait already. Start this one later." }))).rejects.toThrow(
+    expect(await waitStarted(res(409, conflict))).toEqual({ conflict } as never);
+    expect(waitStarted(res(409, { error: "50 reviews wait already. Start this one later." }))).rejects.toThrow(
       "50 reviews wait already. Start this one later.",
     );
   });
@@ -328,15 +348,18 @@ test("the row shows its state before the why-line, and a running row of Review r
 });
 
 test("the note of the PR page has one button: Cancel while the review waits, OK after a stop", () => {
-  const note = (q: RunSlotsDto["queue"]) => text(render(undefined, <QueueNote pr={3} note={queueNote(q, 3)} onDone={() => {}} />));
-  expect(note(queue([3]))).toBe("The review waits for a free run slot. The review waits, place 1 of 1. It starts when a run ends. Cancel");
+  const note = (q: RunSlotsDto["queue"]) =>
+    text(render(undefined, <WaitNote lines={waitLines(slots({ queue: q }), 3, "Claude")} onDone={() => {}} />));
+  expect(note(queue([3]))).toBe(
+    "The review waits for a free run slot. The review waits, place 1 of 1. It starts when a run ends. Claude runs 3 runs at once, your limit. Cancel",
+  );
   expect(note(queue([], [{ pr: 3, why: "you approved it." }]))).toEndWith("The review did not start: you approved it. OK");
   expect(note(undefined)).toBe("");
 });
 
 describe("the brief with every run slot in use", () => {
   const full = "Claude runs 3 runs at once, your limit.";
-  const brief = (chosen: string, o: { full?: string | null; blocked?: string; refusal?: string }) =>
+  const brief = (chosen: string, o: { waits?: string; note?: string; blocked?: string; refusal?: string }) =>
     render(
       undefined,
       <BriefComposer
@@ -354,8 +377,9 @@ describe("the brief with every run slot in use", () => {
     );
   const start = (html: string) => /<button[^>]*data-primary[^>]*>/.exec(html)?.[0] ?? "";
   test("a review can start: it waits", () => {
-    const html = brief("general", { full });
-    expect(text(html)).toEndWith(`${full} This review waits for a free slot.`);
+    const waits = `${full} Your review starts when a run ends.`;
+    const html = brief("general", { waits, note: full });
+    expect(text(html)).toEndWith(waits);
     expect(start(html)).toContain("data-primary");
     expect(start(html)).not.toContain('aria-disabled="true"');
   });
@@ -366,12 +390,12 @@ describe("the brief with every run slot in use", () => {
     expect(start(html)).toContain('aria-describedby="brief-refusal brief-foot"');
   });
   test("an Explain profile cannot start", () => {
-    const html = brief("explain", { full });
+    const html = brief("explain", { waits: `${full} Your review starts when a run ends.`, note: full });
     expect(text(html)).toEndWith(full);
     expect(start(html)).toContain('aria-disabled="true"');
   });
   test("a run on this PR still holds the start back", () => {
-    const html = brief("general", { full: null, blocked: "Claude is reviewing this pull request." });
+    const html = brief("general", { blocked: "Claude is reviewing this pull request." });
     expect(start(html)).toContain('aria-disabled="true"');
   });
 });

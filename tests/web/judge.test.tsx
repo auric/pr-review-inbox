@@ -519,6 +519,7 @@ describe("Tell Claude", () => {
       </ul>,
     );
   const ACTS = {
+    pr: 1,
     short: "Claude",
     drafts: new Map(),
     outputs: new Map(),
@@ -989,13 +990,21 @@ describe("the entry and screen 1", () => {
   });
 
   test("the reason under the Judge button: sync, Explain with the fix option, a busy slot, no tick, the cap, and ok", () => {
-    const base = { ticked: 2, synced: true, profile: { name: "Review", explain: false }, fix: true, busy: null as string | null };
+    const base = {
+      ticked: 2,
+      synced: true,
+      profile: { name: "Review", explain: false },
+      fix: true,
+      busy: null as string | null,
+      waits: null as string | null,
+    };
     const kind = (o: Partial<typeof base> & { max?: number }) => judgeReason({ ...base, ...o }).kind;
     expect(kind({ synced: false })).toBe("sync");
     expect(kind({ profile: { name: "Explain", explain: true } })).toBe("explain");
     // Without the fix option, the Explain profile only judges.
     expect(kind({ profile: { name: "Explain", explain: true }, fix: false })).toBe("ok");
     expect(kind({ busy: "A review runs on this pull request." })).toBe("busy");
+    expect(kind({ waits: "Your judge run starts when the review ends." })).toBe("ok");
     expect(kind({ ticked: 0 })).toBe("none");
     expect(kind({ ticked: 26 })).toBe("many");
     expect(kind({ ticked: 26, max: 500 })).toBe("ok");

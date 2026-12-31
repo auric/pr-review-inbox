@@ -40,7 +40,7 @@ import { proofState } from "../../shared/outcome";
 import { type DiscussVerdict, MAX_QUESTION, type PlanChange } from "../../shared/review";
 import { api } from "../api";
 import { BoxCap, useBoxCap } from "../ask/BoxCap";
-import { loadDraft, saveDraft, talkDraftKey } from "../ask/data";
+import { moveDraft, saveSent, talkDraftKey } from "../ask/data";
 import { ProofLine } from "../fix/Judged";
 import { Text } from "../pr/Thread";
 import { mdSnippet } from "../pr/threads";
@@ -48,7 +48,7 @@ import { ApiError, read } from "../shell/data";
 import { failText } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
 import { AiAvatar, Inline } from "./Drafts";
-import { replyKey, started, useCancelRun, useRun, useStart } from "./data";
+import { CAN_WAIT, replyKey, useCancelRun, useRun, useRunSlots, useStart, waitStarted } from "./data";
 import {
   askedText,
   outcomeLines,
@@ -69,6 +69,8 @@ import { draftTitle, replyOf } from "./model";
 import { Cites, DiffText, type ReplyCtx, Suggestions } from "./ReplyDraft";
 import { RunStatus } from "./RunLine";
 import { useSlots } from "./useSlots";
+import { useWaitBox } from "./useWaitBox";
+import { EndWait, useWaitLines, WaitStatus } from "./Waits";
 
 const icon = "size-[15px] shrink-0";
 // A text button in a line of text. rl-hit gives it a 24 px target (WCAG 2.5.8).
@@ -102,7 +104,7 @@ class ItemChanged extends Error {
 function useStartTalk(pr: number, it: ReviewItemDto) {
   const qc = useQueryClient();
   return useStart(pr, async ({ message, revision }: { message: string; revision: number }) => {
-    const res = await api.api.items[":id"].discuss.$post({ ...param(it.id), json: { message, revision } });
+    const res = await api.api.items[":id"].discuss.$post({ ...param(it.id), json: { message, revision, ...CAN_WAIT } });
     if (res.status === 409) {
       const body = (await res
         .clone()
@@ -110,7 +112,8 @@ function useStartTalk(pr: number, it: ReviewItemDto) {
         .catch(() => null)) as Partial<ItemConflict> | null;
       if (body?.item) throw new ItemChanged(body.item, body.error ?? `The ${SUBJECT[it.kind]} changed on another page. Check it again.`);
     }
-    const r = await started(res);
+    const r = await waitStarted(res);
+    if ("waiting" in r) saveSent(talkDraftKey(talkName(pr, it)), { at: r.waiting.at, text: message });
     if ("run" in r)
       qc.setQueryData<DiscussTurnDto[]>(talkKey(pr, talkName(pr, it)), (old) => [
         ...(old ?? []).filter((t) => t.run !== r.run.id),
@@ -207,7 +210,23 @@ export function Talk(props: {
   // spec.md section 2.21: the unsent text stays in this browser, also after a reload.
   const name = talkName(ctx.pr, it);
   const draftKey = talkDraftKey(name);
-  const [text, setText] = useState(() => loadDraft(draftKey));
+  // The item that a re-review copied to this one.
+  const from = it.kind === "reply" ? undefined : it.payload.carried?.from;
+  useState(() => from !== undefined && moveDraft(talkDraftKey(String(from)), draftKey));
+  const queue = useRunSlots().data?.queue;
+  const own = (x: { kind: string; item?: number }) => x.kind === "discuss" && (x.item === it.id || (from !== undefined && x.item === from));
+  const waitBox = useWaitBox(draftKey, {
+    // A used verdict is a new item of the same talk, so the time of the click also finds the entry.
+    wait: (click) => queue?.waiting.find((w) => own(w) || (w.kind === "discuss" && w.pr === ctx.pr && w.at === click?.at)),
+    runs: list.map((t) => ({ at: t.at, text: t.message })),
+  });
+  const { text, held: sent } = waitBox;
+  // sent: the message waits. The box shows it, and it is read-only.
+  // The message waits, or it did not start. The note of the PR page says the same. The Task view has no such note.
+  const lines = useWaitLines(ctx.pr, runner);
+  const waiting = lines.find((l) => l.id === waitBox.wait?.id);
+  const left = queue?.left.find((l) => l.kind === "discuss" && l.pr === ctx.pr && l.text === text.trim());
+  const notStarted = text.trim() ? lines.find((l) => l.id === left?.id) : undefined;
   const cap = useBoxCap(text);
   // A start that the server refused. run: the run of the PR, or the oldest run of a full pool.
   const [refused, setRefused] = useState<{ text: string; run: number | null } | null>(null);
@@ -236,13 +255,8 @@ export function Talk(props: {
   }, [full]);
 
   // spec.md section 6.26.1: talks on other items and asks run beside this talk. One turn of this talk runs at a time.
-  const { note: slot, where } = useSlots(ctx.pr, runner, { kind: "discuss" });
-  const busy = list.some((t) => t.status === "running") ? turnWaitsText(runner) : slot;
-
-  const change = (v: string) => {
-    setText(v);
-    saveDraft(draftKey, v);
-  };
+  const { waits, where } = useSlots(ctx.pr, runner, { kind: "discuss" });
+  const busy = !sent && list.some((t) => t.status === "running") ? turnWaitsText(runner) : null;
   const send = (message: string) => {
     toBox();
     const m = message.trim();
@@ -250,7 +264,7 @@ export function Talk(props: {
       toast.add({ title: "Type a message first." });
       return;
     }
-    if (start.isPending) return;
+    if (start.isPending || sent) return;
     if (busy) {
       toast.add({ title: busy });
       return;
@@ -264,12 +278,10 @@ export function Talk(props: {
             setRefused({ text: refusedLine(runner, r.conflict, where), run: r.conflict.running.run });
             return;
           }
+          // The message stays in the box until its run exists.
+          if ("waiting" in r) return waitBox.hold(r.waiting.at, m);
           // Text typed while the request was out stays in the box.
-          setText((t) => {
-            const next = t.trim() === m ? "" : t;
-            if (!next) saveDraft(draftKey, "");
-            return next;
-          });
+          waitBox.started(m);
           cap.clear();
           ctx.announce(askedText(runner));
         },
@@ -291,7 +303,7 @@ export function Talk(props: {
   };
   if (props.ask)
     props.ask.current = (message) => {
-      if (!text.trim()) change(message);
+      if (!text.trim()) waitBox.change(message);
       send(message);
     };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -387,11 +399,12 @@ export function Talk(props: {
             autoComplete="off"
             name="message"
             value={text}
+            readOnly={sent}
             aria-label={PLACEHOLDER}
             aria-describedby={`${id}-help`}
             placeholder={`${PLACEHOLDER}…`}
             className="field-sizing-fixed resize-y bg-pane leading-normal"
-            onChange={(e) => change(e.target.value)}
+            onChange={(e) => waitBox.change(e.target.value)}
             onPaste={cap.onPaste}
           />
           <BoxCap count={cap.count} cut={cap.cut} />
@@ -400,7 +413,7 @@ export function Talk(props: {
               type="submit"
               size="sm"
               data-primary
-              disabled={start.isPending || !!busy}
+              disabled={start.isPending || sent || !!busy}
               focusableWhenDisabled
               className="aria-disabled:cursor-default aria-disabled:opacity-50"
               aria-describedby={`${id}-help`}
@@ -410,15 +423,17 @@ export function Talk(props: {
               {start.isPending && <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />}
               Ask
             </Button>
+            {waiting && <EndWait line={waiting} about={`${id}-help`} onDone={toBox} />}
             <Button type="button" size="sm" variant="outline" title="Key: Esc" onClick={onClose}>
               Close
             </Button>
             <span id={`${id}-help`} className="ml-1 text-xs text-muted-foreground">
-              {talkHint(list, busy)}
+              {(waiting ?? notStarted)?.text ?? talkHint(list, busy ?? waits)}
             </span>
           </div>
         </form>
       )}
+      {ctx.onBrief === null && <WaitStatus lines={waiting ? [waiting] : notStarted ? [notStarted] : []} />}
       {refused && (
         <p role="alert" data-talk-refused className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <Err>{refused.text}</Err>

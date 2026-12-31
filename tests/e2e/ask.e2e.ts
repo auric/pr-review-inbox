@@ -15,6 +15,7 @@ const RUN_MS = 60_000;
 const QUESTION = "Which callers of flush() are not updated?";
 const SECOND = "Does the worker drop writes on shutdown?";
 const WAITS = "Claude is still answering. Follow up when the answer comes, or ask a new question.";
+const FULL = "Claude answers 3 questions at once. Your question starts when a question ends.";
 const COVERAGE = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
 // spec.md section 2.21: an answer about one changed line.
 const PLACED = "The lock moves into the loop. A writer can run between two entries.";
@@ -346,7 +347,7 @@ const questionSlotFree = (page: Page) =>
     return ((await res.json()) as { questions: { running: unknown[] } }).questions.running.length < 3;
   });
 
-test("AC-B558: a fourth question waits; after Cancel, Ask is ready in the render where the row shows the end, before the live update", async ({
+test("AC-B558: with three questions running, Ask says that the fourth waits; the note goes in the render where the row shows the end, before the live update", async ({
   page,
 }) => {
   await holdableLive(page);
@@ -362,12 +363,10 @@ test("AC-B558: a fourth question waits; after Cancel, Ask is ready in the render
   await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(3);
   await slot(page).getByRole("button", { name: "New question" }).click();
   const send = slot(page).locator("[data-primary]");
-  await expect(slot(page).locator("#ask-foot")).toContainText("Claude answers 3 questions at once. Running: Ask of this pull request");
-  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(slot(page).locator("#ask-foot")).toHaveText(FULL);
+  // docs/plans/review-v2/wait-for-slot.md section 7: the button stays on. waits.e2e.ts sends such a question.
+  await expect(send).not.toHaveAttribute("aria-disabled", "true");
   await box(page).fill(SECOND);
-  await box(page).press("Control+Enter");
-  await expect(page.getByText("The question was not sent")).toBeVisible();
-  await expect(box(page)).toHaveValue(SECOND);
 
   // The live stream holds the run end. The run detail read after Cancel goes out only after the server freed the slot. So the row
   // shows the end, and the slots in the page are still from before it.
@@ -382,11 +381,11 @@ test("AC-B558: a fourth question waits; after Cancel, Ask is ready in the render
   );
   await slot(page).getByRole("button", { name: "Cancel" }).first().click();
   await expect(runRow(page, "ask").filter({ hasText: /Cancelled after/ })).toHaveCount(1, { timeout: RUN_MS });
-  // No wait: the render that shows the end also frees Ask.
-  expect(await send.getAttribute("aria-disabled")).not.toBe("true");
+  // No wait: the render that shows the end also drops the note.
+  expect(await slot(page).locator("#ask-foot").textContent()).not.toContain("at once");
   const sent = asked(page);
   await box(page).press("Control+Enter");
-  expect((await sent).postDataJSON()).toEqual({ question: SECOND });
+  expect((await sent).postDataJSON()).toEqual({ question: SECOND, wait: true });
   await release(page);
   await expect(answers(page)).toHaveCount(4);
   await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(3, { timeout: RUN_MS });
@@ -442,7 +441,7 @@ test("q focuses the Follow up box under the newest answer, a follow-up carries i
   await box(page).fill(QUESTION);
   const first = asked(page);
   await box(page).press("Control+Enter");
-  expect((await first).postDataJSON()).toEqual({ question: QUESTION });
+  expect((await first).postDataJSON()).toEqual({ question: QUESTION, wait: true });
   const a1 = answers(page).first();
   await expect(a1.getByRole("status")).toContainText(/Claude answered on/, { timeout: RUN_MS });
   const parent = Number(await a1.getAttribute("data-ask"));
@@ -466,7 +465,7 @@ test("q focuses the Follow up box under the newest answer, a follow-up carries i
   await box(page).fill(FOLLOW);
   const second = asked(page);
   await box(page).press("Control+Enter");
-  expect((await second).postDataJSON()).toEqual({ question: FOLLOW, parent });
+  expect((await second).postDataJSON()).toEqual({ question: FOLLOW, parent, wait: true });
   await expect(page.getByText("Asked. Claude is answering.")).toBeAttached();
   await expect(box(page)).toBeFocused();
   await expect(conversations(page)).toHaveCount(1);
@@ -487,7 +486,7 @@ test("q focuses the Follow up box under the newest answer, a follow-up carries i
   await expect(slot(page).locator("[data-primary]")).toHaveCount(1);
   const third = asked(page);
   await slot(page).getByRole("button", { name: "Ask", exact: true }).click();
-  expect((await third).postDataJSON()).toEqual({ question: FRESH });
+  expect((await third).postDataJSON()).toEqual({ question: FRESH, wait: true });
   await expect(page.getByText("New question asked. Claude is answering.")).toBeAttached();
   // The new answer starts a conversation on top. The earlier one moves under "Earlier questions", read only.
   await expect(conversations(page)).toHaveCount(2);

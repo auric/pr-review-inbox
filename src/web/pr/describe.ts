@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DescribeDto, DescribeUpdateInput, DescriptionConflict, DescriptionStale } from "../../shared/dto";
 import { api } from "../api";
 import { saveDraft } from "../ask/data";
-import { started, useStart } from "../review/data";
+import { CAN_WAIT_QUERY, useStart, waitStarted } from "../review/data";
 import { ApiError, read } from "../shell/data";
 
 const param = (id: number) => ({ param: { id: String(id) } });
@@ -26,7 +26,7 @@ export const useDescribe = (pr: number) =>
 export function useStartDescribe(pr: number) {
   const qc = useQueryClient();
   return useStart(pr, async () => {
-    const r = await started(await api.api.prs[":id"].describe.$post({ ...param(pr), query: {} }));
+    const r = await waitStarted(await api.api.prs[":id"].describe.$post({ ...param(pr), query: CAN_WAIT_QUERY }));
     if ("run" in r) void qc.invalidateQueries({ queryKey: describeKey(pr) });
     return r;
   });

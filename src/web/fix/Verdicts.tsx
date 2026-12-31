@@ -413,10 +413,10 @@ export function VerdictsBody(props: {
   );
 }
 
-// The batch buttons. The first one with rows is the primary; Ctrl+Enter runs it. busy: the reason why no run can start, or null.
+// The batch buttons. The first one with rows is the primary; Ctrl+Enter runs it. waits: what a new fix run waits for, or null.
 export function VerdictsFooter(props: {
   batch: Batch;
-  busy: string | null;
+  waits: string | null;
   starting: boolean;
   onPropose: () => void;
   onApply: () => void;
@@ -432,7 +432,7 @@ export function VerdictsFooter(props: {
       id: "judge-propose",
       text: `Propose fixes for ${b.propose.length}`,
       run: props.onPropose,
-      off: !!props.busy || props.starting,
+      off: props.starting,
     },
     b.apply.length > 0 && { id: "judge-apply", text: `Apply ${plural(b.apply.length, "fix", "fixes")}…`, run: props.onApply, off: false },
     b.accept.length > 0 && {
@@ -444,9 +444,9 @@ export function VerdictsFooter(props: {
   ].filter((x): x is { id: string; text: string; run: () => void; off: boolean } => !!x);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {props.busy && b.propose.length > 0 && (
+      {props.waits && b.propose.length > 0 && (
         <p id="judge-busy" className="m-0 w-full text-sm text-muted-foreground">
-          {props.busy}
+          {props.waits}
         </p>
       )}
       {parts.map((p, i) => (
@@ -458,7 +458,7 @@ export function VerdictsFooter(props: {
           variant={i === 0 ? "default" : "outline"}
           disabled={p.off}
           focusableWhenDisabled
-          aria-describedby={p.id === "judge-propose" && props.busy ? "judge-busy" : undefined}
+          aria-describedby={p.id === "judge-propose" && props.waits ? "judge-busy" : undefined}
           className="aria-disabled:cursor-default aria-disabled:opacity-50"
           onClick={p.run}
         >

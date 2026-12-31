@@ -25,12 +25,12 @@ import { failText, prKey } from "../shell/model";
 import { BriefComposer, ReviewButton } from "./Brief";
 import { Talk, type TalkCtx, TalkMenu, ThreadTalk } from "./Discuss";
 import { type DraftCtx, Drafts } from "./Drafts";
-import { useCancelRun, usePrRuns, useReplyDrafts, useRun, useRunSlots } from "./data";
+import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
 import { kindRuns, latestExplain, latestReview, leadRun, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
 import { DraftRepliesButton, type Held, heldText, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
-import { QueueNote, queueNote, ReviewHint } from "./ReviewNote";
+import { ReviewHint } from "./ReviewNote";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
 import { TaskChips } from "./TaskChips";
@@ -39,6 +39,7 @@ import { useRunRecord } from "./useRunRecord";
 import { RereviewButton, useStart } from "./useStart";
 import { useThreadCards } from "./useThreadCards";
 import { NO_ITEMS, useTriage } from "./useTriage";
+import { useWaitLines, WaitNote } from "./Waits";
 // flash: mark the target as a jump target. It gets a static highlight while it holds the focus, with no animation.
 export type Focus = { id: string; block: ScrollLogicalPosition; flash: boolean };
 
@@ -295,12 +296,12 @@ export function useReview(
       name: st.state.name,
       explain: meta.profiles.find((p) => p.id === st.state.profile)?.explain ?? false,
     },
-    busy: st.busy,
     synced: pr.synced,
     announce: o.announce,
     focusAfter,
     onLog: (id) => openLog(null, false, id),
     slotTaken: st.slotTaken,
+    runWaits: st.runWaits,
     refused: st.refused,
     show: o.show,
     showFindings: tr.showFindings,
@@ -534,8 +535,9 @@ export function useReview(
     busy: triage.busy,
   });
   const { rr } = st;
-  const queued = queueNote(useRunSlots().data?.queue, pr.id);
-  const waits = queued?.waits ?? false;
+  const waitLines = useWaitLines(pr.id, short);
+  const queued = waitLines.find((l) => l.kind === "review");
+  const waits = queued?.state === "waits";
   const open = list.filter(undecided).length + openReplies.length;
   const loaded =
     runsSettled && (!latest || run.isError || (run.data?.run.id === latest.id && (run.isFetchedAfterMount || !run.isFetching)));
@@ -550,6 +552,7 @@ export function useReview(
       {
         onSuccess: (x) => {
           if ("conflict" in x) return st.slotTaken(x.conflict);
+          if ("waiting" in x) return st.runWaits();
           announce(`Asked again. ${short} is answering.`);
           focusAfter({ id: "runline-log", block: "nearest", flash: false });
         },
@@ -624,7 +627,8 @@ export function useReview(
           meta={meta}
           mode={st.mode}
           blocked={st.blocked}
-          full={st.full}
+          waits={st.waits}
+          note={st.note}
           starting={st.starting}
           refusal={st.refusal}
           onStart={st.startNow}
@@ -652,12 +656,11 @@ export function useReview(
     // The brief has its own Start, with a note that can still be unsaved.
     hint: (
       <>
-        <QueueNote
-          pr={pr.id}
-          note={queued}
-          onDone={(waited) => {
-            if (waited) announce("The review no longer waits.");
-            st.focusReview();
+        <WaitNote
+          lines={waitLines}
+          onDone={(line, rest) => {
+            if (line?.state === "waits") announce(line.ended);
+            if (!rest) st.focusReview();
           }}
         />
         {!queued && !st.composer && !st.brief.isLoadingError && (

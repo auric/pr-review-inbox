@@ -953,6 +953,23 @@ input[data-jump]:focus {
 .rl-fade {
   transition: opacity 150ms var(--ease-out);
 }
+/* A line of the waiting starts opens and closes its height, so the page below it moves without a jump. The clip margin keeps focus rings. */
+.rl-line {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+}
+.rl-line > * {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.rl-line[data-gone] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
 .rl-pop {
   transition:
     opacity 150ms var(--ease-out),
@@ -964,6 +981,10 @@ input[data-jump]:focus {
     transform: translateY(4px);
   }
   .rl-fade:not([data-mounting] *) {
+    opacity: 0;
+  }
+  .rl-line:not([data-mounting] *) {
+    grid-template-rows: 0fr;
     opacity: 0;
   }
   .rl-pop:not([data-mounting] *) {

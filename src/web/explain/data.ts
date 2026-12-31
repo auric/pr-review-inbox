@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ExplainDto, ReviewItemDto, RunDetail } from "../../shared/dto";
 import { api } from "../api";
-import { started, useStart } from "../review/data";
+import { CAN_WAIT_QUERY, useStart, waitStarted } from "../review/data";
 import { read } from "../shell/data";
 
 const param = (id: number) => ({ param: { id: String(id) } });
@@ -22,7 +22,8 @@ export const useExplain = (pr: number) =>
 export function useStartExplain(pr: number) {
   const qc = useQueryClient();
   return useStart(pr, async (profile: string | null) => {
-    const r = await started(await api.api.prs[":id"].explain.$post({ ...param(pr), query: profile ? { profile } : {} }));
+    const query = { ...CAN_WAIT_QUERY, ...(profile && { profile }) };
+    const r = await waitStarted(await api.api.prs[":id"].explain.$post({ ...param(pr), query }));
     if (!("run" in r)) return r;
     if (r.run.status === "running")
       qc.setQueryData<ExplainDto | null>(explainKey(pr), (old) => {

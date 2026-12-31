@@ -19,16 +19,18 @@ import { MAX_QUESTION, type Severity, severities } from "../../shared/review";
 import { fullTime, Text, useSettled } from "../pr/Thread";
 import { agoLong } from "../pr/threads";
 import { AiAvatar } from "../review/Drafts";
-import { useBrief, useCancelRun } from "../review/data";
+import { useBrief, useCancelRun, useRunSlots } from "../review/data";
 import { clockDur, profileOf, SEVERITY, shortHash, tokenText } from "../review/model";
 import { RunStatus } from "../review/RunLine";
 import { TaskChips } from "../review/TaskChips";
 import { useSlots } from "../review/useSlots";
+import { useWaitBox } from "../review/useWaitBox";
+import { EndWait, useWaitLines } from "../review/Waits";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
 import { BoxCap, useBoxCap } from "./BoxCap";
-import { askDraftKey, askKey, loadDraft, MovedOn, saveDraft, useAddAskDraft, useAsks, useStartAsk } from "./data";
+import { askDraftKey, askKey, MovedOn, useAddAskDraft, useAsks, useStartAsk } from "./data";
 import { askAgainOffered, askBox, askConversations, askView, askWaitsText, type BoxMode } from "./model";
 
 const icon = "size-[15px] shrink-0";
@@ -89,7 +91,18 @@ export function AskPanel(props: {
   const start = useStartAsk(pr.id);
   const cancel = useCancelRun();
   const addDraft = useAddAskDraft(pr.id);
-  const [text, setText] = useState(() => loadDraft(askDraftKey(pr.id)));
+  const queue = useRunSlots().data?.queue;
+  const own = (x: { kind: string; pr: number }) => x.kind === "ask" && x.pr === pr.id;
+  const waitBox = useWaitBox(askDraftKey(pr.id), {
+    wait: () => queue?.waiting.find(own),
+    runs: (asks.data ?? []).map((a) => ({ at: a.run.startedAt, text: a.run.question })),
+  });
+  const { text, held } = waitBox;
+  // The question waits, or it did not start. The line of the PR note says the same.
+  const lines = useWaitLines(pr.id, runner);
+  const waiting = lines.find((l) => l.id === waitBox.wait?.id);
+  const left = queue?.left.find((l) => own(l) && l.text === text.trim());
+  const notStarted = text.trim() ? lines.find((l) => l.id === left?.id) : undefined;
   const cap = useBoxCap(text);
   // true: "New question" switched the box to a fresh question.
   const [fresh, setFresh] = useState(false);
@@ -108,7 +121,7 @@ export function AskPanel(props: {
   const [refilled, setRefilled] = useState<number | null>(null);
   if (newest && (newest.run.status === "failed" || newest.run.status === "cancelled") && refilled !== newest.run.id) {
     setRefilled(newest.run.id);
-    if (!text.trim() && newest.run.question) setText(newest.run.question);
+    if (!text.trim() && newest.run.question) waitBox.fill(newest.run.question);
   }
 
   const briefName = profileOf(meta.profiles, brief?.profile ?? "general")?.name ?? "";
@@ -122,14 +135,9 @@ export function AskPanel(props: {
   });
 
   // Ask cannot start while busy is set. spec.md section 2.14: a follow-up needs the answer above it. A new question runs beside it
-  // (section 6.26.1).
-  const { note: slot, refused } = useSlots(pr.id, runner, { kind: "ask" });
-  const busy = slot ?? (mode === "follow" && newest?.run.status === "running" ? askWaitsText(runner) : null);
-
-  const change = (v: string) => {
-    setText(v);
-    saveDraft(askDraftKey(pr.id), v);
-  };
+  // (section 6.26.1), or it waits for a free question slot.
+  const { waits, refused } = useSlots(pr.id, runner, { kind: "ask" });
+  const busy = !held && mode === "follow" && newest?.run.status === "running" ? askWaitsText(runner) : null;
   // spoken: the first words of the live region text. parent: the newest turn of the conversation that the question follows.
   const send = (question: string, parent: number | undefined, spoken: string) =>
     start.mutate(
@@ -140,8 +148,10 @@ export function AskPanel(props: {
             toast.add({ title: "The question was not sent", description: refused(r.conflict) });
             return;
           }
+          // The question stays in the box until its run exists.
+          if ("waiting" in r) return waitBox.hold(r.waiting.at, question);
           // Text typed while the request was out stays in the box.
-          setText((t) => (t.trim() === question ? "" : t));
+          waitBox.started(question);
           cap.clear();
           setFresh(false);
           setTarget(null);
@@ -160,6 +170,7 @@ export function AskPanel(props: {
     );
   const ask = () => {
     focusBox();
+    if (held) return;
     const question = text.trim();
     if (!question) {
       toast.add({ title: "Type a question first." });
@@ -176,10 +187,6 @@ export function AskPanel(props: {
   // the server keeps its profile and the chain stays one line.
   const askAgain = (a: AskDto) => {
     if (start.isPending || !a.run.question) return;
-    if (slot) {
-      toast.add({ title: "The question was not sent", description: slot });
-      return;
-    }
     send(a.run.question, a.run.id, "Asked again");
   };
   // spec.md section 2.21: "Add as draft". The click makes the draft. It stays new until the user accepts it in Drafts.
@@ -264,10 +271,11 @@ export function AskPanel(props: {
             maxLength={MAX_QUESTION}
             spellCheck
             value={text}
-            aria-describedby="ask-help"
+            readOnly={held}
+            aria-describedby={held || notStarted ? "ask-help ask-foot" : "ask-help"}
             placeholder={box.placeholder}
             className="field-sizing-fixed resize-y bg-pane leading-normal"
-            onChange={(e) => change(e.target.value)}
+            onChange={(e) => waitBox.change(e.target.value)}
             onPaste={cap.onPaste}
             onKeyDown={onKeyDown}
           />
@@ -281,7 +289,7 @@ export function AskPanel(props: {
             type="submit"
             size="sm"
             data-primary
-            disabled={start.isPending || !!busy}
+            disabled={start.isPending || held || !!busy}
             focusableWhenDisabled
             className="aria-disabled:cursor-default aria-disabled:opacity-50"
             aria-describedby="ask-foot"
@@ -291,16 +299,21 @@ export function AskPanel(props: {
             {start.isPending && <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin" />}
             Ask
           </Button>
-          {mode !== "first" && (
-            <Button type="button" size="sm" variant="outline" onClick={switchBox}>
-              {mode === "new" ? "Back to follow up" : "New question"}
-            </Button>
+          {/* Cancel takes the place of New question, so the row keeps its height. */}
+          {waiting ? (
+            <EndWait line={waiting} about="ask-foot" onDone={focusBox} />
+          ) : (
+            mode !== "first" && (
+              <Button type="button" size="sm" variant="outline" onClick={switchBox}>
+                {mode === "new" ? "Back to follow up" : "New question"}
+              </Button>
+            )
           )}
           <Button type="button" size="sm" variant="outline" title="Key: Esc" onClick={props.onClose}>
             Close
           </Button>
           <span id="ask-foot" className="ml-1.5 text-xs text-muted-foreground">
-            {busy ?? "Ctrl+Enter asks. Esc closes Ask."}
+            {(waiting ?? notStarted)?.text ?? busy ?? waits ?? "Ctrl+Enter asks. Esc closes Ask."}
           </span>
         </div>
       </form>

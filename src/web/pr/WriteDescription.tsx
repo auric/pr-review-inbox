@@ -16,6 +16,7 @@ import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
 import { loadFields, saveDraft } from "../ask/data";
 import { useCancelRun } from "../review/data";
 import { useSlots } from "../review/useSlots";
+import { EndWait, useWaitLines } from "../review/Waits";
 import { failText } from "../shell/model";
 import {
   type DescribeDraft,
@@ -41,7 +42,7 @@ export function WriteDescriptionButton({ pr, runner, announce, stale }: Describe
   const keep = useKeepDescription(pr);
   const q = useDescribe(pr);
   const start = useStartDescribe(pr);
-  const { note: busy, refused } = useSlots(pr, runner, { kind: "describe", own: (run) => run === q.data?.run.id });
+  const { blocked: busy, refused } = useSlots(pr, runner, { kind: "describe", own: (run) => run === q.data?.run.id });
   const running = q.data?.run.status === "running";
   const fail = (description: string) => toast.add({ title: "Write description did not start", description });
   const begin = () => {
@@ -50,6 +51,8 @@ export function WriteDescriptionButton({ pr, runner, announce, stale }: Describe
     start.mutate(undefined, {
       onSuccess: (r) => {
         if ("conflict" in r) return void fail(refused(r.conflict));
+        // DescribePanel shows the line.
+        if ("waiting" in r) return;
         announce(`${runner} is writing the description.`);
       },
       onError: (e) => fail(failText(e)),
@@ -89,6 +92,14 @@ export function WriteDescriptionButton({ pr, runner, announce, stale }: Describe
 export function DescribePanel({ pr, runner, forge, announce }: DescribeProps) {
   const d = useDescribe(pr).data;
   const cancel = useCancelRun();
+  const line = useWaitLines(pr, runner).find((l) => l.kind === "describe");
+  if (line)
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <span id="describe-wait">{line.text}</span>
+        <EndWait line={line} about="describe-wait" />
+      </p>
+    );
   if (!d) return null;
   const { run } = d;
   if (run.status === "running")

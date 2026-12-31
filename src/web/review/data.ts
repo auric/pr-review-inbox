@@ -168,9 +168,13 @@ export const useReplyDrafts = (pr: number) =>
     queryFn: async () => read<ReviewItemDto[]>(await api.api.prs[":id"]["reply-drafts"].$get(param(pr))),
   });
 
-// waiting: a review or a re-review only. No run exists yet (docs/plans/review-v2/review-queue.md section 7).
+// waiting: every start but "Ask the session" can wait. No run exists yet (docs/plans/review-v2/wait-for-slot.md section 8).
 export type StartResult = { run: RunDto } | { conflict: RunConflict };
-export type ReviewStartResult = StartResult | RunWaitDto;
+export type WaitStartResult = StartResult | RunWaitDto;
+// The page shows a start that waits, so the server gives 202 with "waiting" instead of 409. The first one is for a body, the second one
+// for a query. A review always can wait.
+export const CAN_WAIT = { wait: true } as const;
+export const CAN_WAIT_QUERY: { wait: "true"; profile?: string } = { wait: "true" };
 
 // 409 with `running` names the run of the PR, or the oldest run of a full pool (A14, spec.md section 6.26). Any other 409 is an error.
 export async function started(res: {
@@ -202,14 +206,14 @@ export function showStarted(qc: QueryClient, pr: number, run: RunDto) {
   ]);
 }
 
-// A 202 of a review start holds the run, or its place in the waiting list.
-export async function reviewStarted(res: Parameters<typeof started>[0]): Promise<ReviewStartResult> {
+// A 202 holds the run, or the place of the start in the waiting list.
+export async function waitStarted(res: Parameters<typeof started>[0]): Promise<WaitStartResult> {
   if (res.status !== 202) return started(res);
   const body = await read<RunDto | RunWaitDto>(res);
   return "waiting" in body ? body : { run: body };
 }
 
-export function useStart<A, R extends ReviewStartResult = StartResult>(pr: number, post: (a: A) => Promise<R>) {
+export function useStart<A, R extends WaitStartResult = StartResult>(pr: number, post: (a: A) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation<R, Error, A>({
     mutationFn: post,
@@ -238,17 +242,17 @@ const reviewArgs = (pr: number, { profile, setup = {} }: ReviewStart) => ({
 
 // POST /api/prs/:id/review runs the stored brief.
 export const useStartReview = (pr: number) =>
-  useStart(pr, async (o: ReviewStart) => reviewStarted(await api.api.prs[":id"].review.$post(reviewArgs(pr, o))));
+  useStart(pr, async (o: ReviewStart) => waitStarted(await api.api.prs[":id"].review.$post(reviewArgs(pr, o))));
 
 // POST /api/prs/:id/rereview (plan r2 S-RR) reviews the commits since the newest review run and carries its open items.
 export const useStartRereview = (pr: number) =>
-  useStart(pr, async (o: ReviewStart) => reviewStarted(await api.api.prs[":id"].rereview.$post(reviewArgs(pr, o))));
+  useStart(pr, async (o: ReviewStart) => waitStarted(await api.api.prs[":id"].rereview.$post(reviewArgs(pr, o))));
 
 // POST /api/prs/:id/reply-run runs the stored brief as reply drafts. Absent threads: every thread where it is my turn.
 // bulk: threads holds the threads of Draft replies that need a reply draft, not a pick (dto.ts replyRunInput).
 export const useStartReplies = (pr: number) =>
   useStart(pr, async ({ bulk, ...o }: RunStart & { bulk?: boolean }) =>
-    started(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: { ...runBody(o), ...(bulk && { bulk }) } })),
+    waitStarted(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: { ...runBody(o), ...(bulk && { bulk }), ...CAN_WAIT } })),
   );
 
 export type ItemResult = { item: ReviewItemDto } | { conflict: ItemConflict };

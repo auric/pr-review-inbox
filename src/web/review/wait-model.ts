@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// Pure rules of the starts that wait (docs/plans/review-v2/wait-for-slot.md section 7): the lines, the notes of the start buttons, and
+// the text of a box whose start waits. No DOM access, so bun test runs them directly.
+import { isQuestion, type ReviewQueueDto, type RunKind, type RunSlotsDto, sharesPr } from "../../shared/dto";
+import { busyText, fullText } from "../ask/model";
+import { RUN_TEXT, type SlotBusy } from "./model";
+
+// judge: Judge comments, a run of the kind reply. output: the build output that the user pasted. run: this run started without the points
+// that why names.
+type More = { judge?: true; output?: string };
+export type Waiting = ReviewQueueDto["waiting"][number] & More;
+type Left = ReviewQueueDto["left"][number] & More & { run?: number };
+
+const OWN: Partial<Record<RunKind, string>> = { fix: "fix", discuss: "message" };
+const noun = (kind: RunKind, judge?: boolean) => (judge ? "judge run" : (OWN[kind] ?? RUN_TEXT[kind].cancelled.replace(/^the /, "")));
+const many = (kind: RunKind, judge?: boolean) => kind === "reply" && !judge;
+const s = (kind: RunKind, judge?: boolean) => (many(kind, judge) ? "" : "s");
+// The end of the run that holds the PR: "the review ends".
+const ends = (kind: RunKind) => `${RUN_TEXT[kind].cancelled} end${s(kind)}`;
+
+// The entries of the same slots, so a question does not count the reviews before it.
+export function poolPlace(q: ReviewQueueDto, w: Waiting): { place: number; of: number } {
+  const pool = q.waiting.filter((x) => isQuestion(x.kind) === isQuestion(w.kind));
+  return { place: pool.findIndex((x) => x.id === w.id) + 1, of: pool.length };
+}
+
+// One line of the page for one start. spoken: the words for a screen reader, without the place, so a new place gives no announcement.
+// ended: the words after Cancel. said: the text that the user typed.
+export type WaitLine = {
+  id: number;
+  kind: RunKind;
+  state: "waits" | "left";
+  text: string;
+  spoken: string;
+  ended: string;
+  said: string | null;
+};
+
+const said = (l: { text?: string; output?: string }) => [l.text, l.output].filter(Boolean).join("\n\n") || null;
+
+export function waitLine(slots: RunSlotsDto, w: Waiting, runner: string): WaitLine {
+  const q = slots.queue ?? { waiting: [], left: [] };
+  const name = noun(w.kind, w.judge);
+  const end = s(w.kind, w.judge);
+  const lead = `The ${name} wait${end}`;
+  const it = many(w.kind, w.judge) ? "They start" : "It starts";
+  // An older start on the same PR goes first.
+  const before = q.waiting.slice(
+    0,
+    Math.max(
+      0,
+      q.waiting.findIndex((x) => x.id === w.id),
+    ),
+  );
+  const first = before.findLast((x) => x.pr === w.pr && !sharesPr(w.kind, x.kind)) as Waiting | undefined;
+  const line = { id: w.id, kind: w.kind, state: "waits" as const, ended: `The ${name} no longer wait${end}.`, said: said(w) };
+  if (first || w.holds) {
+    const after = [w.holds && RUN_TEXT[w.holds].cancelled, first && `the ${noun(first.kind, first.judge)}`].filter(Boolean).join(" and ");
+    const text = `${lead}. ${it} ${first || !w.holds ? `after ${after}` : `when ${ends(w.holds)}`}.`;
+    return { ...line, text, spoken: text };
+  }
+  const { place, of } = poolPlace(q, w);
+  const question = isQuestion(w.kind);
+  return {
+    ...line,
+    text: `${lead}, place ${place} of ${of}. ${it} when a ${question ? "question" : "run"} ends. ${fullText(runner, question ? slots.questions.limit : slots.limit, w.kind)}`,
+    spoken: `${lead} for a free ${question ? "question" : "run"} slot.`,
+  };
+}
+
+function leftLine(l: Left): WaitLine {
+  const name = noun(l.kind, l.judge);
+  const text = l.run === undefined ? `The ${name} did not start: ${l.why}` : `The ${name} started, but not for each point: ${l.why}`;
+  return { id: l.id, kind: l.kind, state: "left", text, spoken: text, ended: "", said: said(l) };
+}
+
+// The lines of one PR: the starts that wait, in start order, then the starts that did not start.
+export function waitLines(slots: RunSlotsDto | undefined, pr: number, runner: string): WaitLine[] {
+  const q = slots?.queue;
+  if (!q) return [];
+  return [
+    ...q.waiting.filter((w) => w.pr === pr).map((w) => waitLine(slots, w, runner)),
+    ...q.left.filter((l) => l.pr === pr).map((l) => leftLine(l)),
+  ];
+}
+
+// The note of a start button while its start would wait. The button stays on.
+export function startsText(
+  runner: string,
+  b: SlotBusy,
+  o: { kind: RunKind; judge?: boolean; where: (pr: number | null, task?: string) => string },
+): string {
+  const own = `Your ${noun(o.kind, o.judge)} start${s(o.kind, o.judge)}`;
+  return b.kind === "pr"
+    ? `${busyText(runner, b.run.kind, o.where(b.run.pr, b.run.taskKey))} ${own} when ${ends(b.run.kind)}.`
+    : `${fullText(runner, b.limit, o.kind)} ${own} when a ${isQuestion(o.kind) ? "question" : "run"} ends.`;
+}
+
+// A second run of these kinds on one PR cannot start, and a session run never waits (section 3).
+export const startOff = (b: SlotBusy, kind: RunKind) =>
+  kind === "session" || (b.kind === "pr" && b.run.kind === kind && (kind === "review" || kind === "explain" || kind === "describe"));
+
+// ---------- The text of a box whose start waits ----------
+// The text of a click that waits, with the time of the click on the server.
+export type Sent = { at: number; text: string };
+export type BoxFacts = {
+  // The start of this box that waits now.
+  wait: Pick<Waiting, "at" | "text"> | undefined;
+  // The runs of this box, with their start on the server.
+  runs: readonly { at: number; text: string | null | undefined }[];
+};
+
+// text: the box. sent: the record of the click, or null. held: the box shows the text that waits, so it is read-only.
+// Only a run with the same text and a later start clears the box. The lists refetch apart, so a run wins over an old entry. Without a run,
+// the text stays: the start did not start, the user cancelled it, or the service restarted.
+export function settleBox(text: string, sent: Sent | null, f: BoxFacts): { text: string; sent: Sent | null; held: boolean } {
+  const ran = (x: Sent) => f.runs.some((r) => r.at >= x.at && r.text?.trim() === x.text);
+  const w = f.wait?.text === undefined ? null : { at: f.wait.at, text: f.wait.text.trim() };
+  if (w && !ran(w)) {
+    // Another page of the user can hold a text of its own. That text stays, and it can change.
+    const own = !!text.trim() && text.trim() !== w.text;
+    return { text: own ? text : text.trim() ? text : w.text, sent: w, held: !own };
+  }
+  const at = sent ?? w;
+  if (!at) return { text, sent: null, held: false };
+  if (ran(at)) return { text: sent && text.trim() === at.text ? "" : text, sent: null, held: false };
+  return { text: text.trim() ? text : at.text, sent: at, held: false };
+}

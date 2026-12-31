@@ -18,7 +18,7 @@ import type {
   FixUndeclineInput,
 } from "../../shared/dto";
 import { api } from "../api";
-import { type RunStart, runBody, started, useStart } from "../review/data";
+import { CAN_WAIT, type RunStart, runBody, useStart, waitStarted } from "../review/data";
 import { read } from "../shell/data";
 
 const param = (id: number) => ({ param: { id: String(id) } });
@@ -72,10 +72,10 @@ export async function openCloneFolder(pr: number, worktree?: boolean): Promise<{
 // tell: a follow-up on the earlier results of the named targets (docs/plans/judge-feedback.md).
 export const useStartFix = (pr: number) =>
   useStart(pr, async ({ findings, anyway, tell, ...o }: RunStart & { findings?: number[]; anyway?: boolean; tell?: FixTellInput }) =>
-    started(
+    waitStarted(
       await api.api.prs[":id"]["fix-run"].$post({
         ...param(pr),
-        json: { ...runBody(o), ...(findings && { findings }), ...(anyway && { anyway }), ...(tell && { tell }) },
+        json: { ...runBody(o), ...(findings && { findings }), ...(anyway && { anyway }), ...(tell && { tell }), ...CAN_WAIT },
       }),
     ),
   );
@@ -84,7 +84,7 @@ export const useStartFix = (pr: number) =>
 // option "Then propose fixes for the valid comments".
 export const useStartJudge = (pr: number) =>
   useStart(pr, async ({ fix, ...o }: RunStart & { threads: number[]; fix: boolean }) =>
-    started(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: { ...runBody(o), judge: { fix } } })),
+    waitStarted(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: { ...runBody(o), judge: { fix }, ...CAN_WAIT } })),
   );
 
 // 409 with problems: a clone check failed. 409 without problems: another refusal, such as a failed hook with the stderr tail;

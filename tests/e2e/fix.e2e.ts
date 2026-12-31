@@ -778,12 +778,12 @@ test("judged comments: F opens the Verdicts screen; the choices change the batch
   await expect(fixCard(page, LOOP)).toContainText("Claude is proposing a fix…");
   await expect.poll(runStdin, { timeout: RUN_MS }).toContain(`\nFix threads: ${LOCK} (comment ${LOCK}), ${LOOP} (comment ${LOOP})\n`);
 
-  // A busy slot: the sheet names the active run, and Propose waits. A click opens the panel with its fade and slide.
+  // A run holds the pull request: the sheet names it, and Propose stays on, because its start waits. A click opens the panel with its fade and slide.
   await page.locator("#fix-btn").click();
   await expect(list).not.toHaveAttribute("data-instant");
   expect((await motion(list)).name).toBe("enter");
-  await expect(list.locator("#judge-busy")).toContainText("Propose fixes when a run ends.");
-  await expect(list.getByRole("button", { name: /^Propose fixes for/ })).toHaveAttribute("aria-disabled", "true");
+  await expect(list.locator("#judge-busy")).toContainText("Your fix starts when the fix run ends.");
+  await expect(list.getByRole("button", { name: /^Propose fixes for/ })).not.toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
   await runRow(page, "fix").getByRole("button", { name: "Cancel" }).click();
@@ -1214,19 +1214,19 @@ test("a cancelled ask, reply, fix, and judge run starts again from its row with 
   await cancel("ask");
   await page.locator("#ask").getByRole("button", { name: "Close", exact: true }).click();
   const run = Number(await runRow(page, "ask").getAttribute("data-run-id"));
-  expect(await again("ask", "/ask")).toEqual({ question: "Which callers hold the lock?", parent: run, profile: "general" });
+  expect(await again("ask", "/ask")).toEqual({ question: "Which callers hold the lock?", parent: run, profile: "general", wait: true });
   await cancel("ask");
 
   await page.locator("#replies-btn").click();
   await cancel("reply");
-  expect(await again("reply", "/reply-run")).toEqual({ threads: [LOCK, LOOP], bulk: true, profile: "general" });
+  expect(await again("reply", "/reply-run")).toEqual({ threads: [LOCK, LOOP], bulk: true, profile: "general", wait: true });
   await openThread(page, LOCK);
   await expect(draft(page, LOCK)).toContainText("Claude is drafting a reply…");
   await cancel("reply");
 
   await startFix(page, [LOCK, LOOP]);
   await cancel("fix");
-  expect(await again("fix", "/fix-run")).toEqual({ threads: [LOCK, LOOP], profile: "general" });
+  expect(await again("fix", "/fix-run")).toEqual({ threads: [LOCK, LOOP], profile: "general", wait: true });
   await expect(fixCard(page, LOCK)).toContainText("Claude is proposing a fix…");
   await cancel("fix");
 
@@ -1236,7 +1236,7 @@ test("a cancelled ask, reply, fix, and judge run starts again from its row with 
     .click();
   await page.keyboard.press("Escape");
   await cancel("reply");
-  expect(await again("reply", "/reply-run")).toEqual({ threads: [LOCK, LOOP], profile: "general", judge: { fix: true } });
+  expect(await again("reply", "/reply-run")).toEqual({ threads: [LOCK, LOOP], profile: "general", judge: { fix: true }, wait: true });
   await cancel("reply");
   // Nothing posts.
   expect(await writes()).toEqual([]);

@@ -148,7 +148,7 @@ test("review drafts stay after a reply run (R14), and a per-thread draft replace
   const sent = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/reply-run"));
   await repliesButton(page).click();
   const body = (await sent).postDataJSON() as { threads: number[]; bulk: boolean };
-  expect({ ...body, threads: [...body.threads].sort() }).toEqual({ threads: [1000101, 1000102, 1000103], bulk: true });
+  expect({ ...body, threads: [...body.threads].sort() }).toEqual({ threads: [1000101, 1000102, 1000103], bulk: true, wait: true });
   await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   // The newest review run still drives the drafts, the summary, and the brief.
   await expect(drafts(page)).toHaveCount(2);

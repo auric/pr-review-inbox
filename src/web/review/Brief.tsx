@@ -126,7 +126,7 @@ export function ReviewButton(props: { state: BriefState; meta: MetaDto; at: Lead
     <>
       {note && (
         <Hint label={note.message}>
-          <span id="review-note" className="inline-flex items-center gap-1.5 text-xs text-destructive">
+          <span id="review-why" className="inline-flex items-center gap-1.5 text-xs text-destructive">
             <CircleAlert aria-hidden className={icon} />
             {note.short}
             <span className="sr-only">. {note.message}</span>
@@ -141,7 +141,7 @@ export function ReviewButton(props: { state: BriefState; meta: MetaDto; at: Lead
             size="sm"
             {...props.at}
             aria-keyshortcuts="r"
-            aria-describedby={note ? "review-note" : undefined}
+            aria-describedby={note ? "review-why" : undefined}
             onClick={() => props.onOpen()}
           >
             Review
@@ -687,8 +687,9 @@ export function BriefComposer(props: {
   mode: BriefMode;
   // Why Start cannot begin now, such as a running run. The server still decides (A14).
   blocked: string | null;
-  // Every run slot is in use, in words. A review then waits for a free one, and an Explain run cannot start.
-  full: string | null;
+  // The review can start, but it waits first. waits: what for. note: the same in the words for an Explain profile, which cannot wait.
+  waits: string | null;
+  note: string | null;
   starting: boolean;
   // Why the server refused the last start.
   refusal: string | null;
@@ -775,7 +776,7 @@ export function BriefComposer(props: {
   // The server check is the real guard. This shows a skill that GET /api/skills already misses.
   const skillList = useSkills(!!chosen?.alwaysSkills.length).data;
   const lost = skillList && chosen?.alwaysSkills.find((id) => !skillList.has(id));
-  const blocked = props.blocked ?? (chosen?.explain ? props.full : null) ?? (lost ? alwaysSkillError(lost) : null);
+  const blocked = props.blocked ?? (chosen?.explain ? props.note : null) ?? (lost ? alwaysSkillError(lost) : null);
   const start = async () => {
     if (props.starting) return;
     if (blocked) {
@@ -950,8 +951,7 @@ export function BriefComposer(props: {
           Cancel
         </Button>
         <span id="brief-foot" className="ml-1.5 text-xs text-muted-foreground">
-          {blocked ??
-            (props.full ? `${props.full} This review waits for a free slot.` : "Ctrl+Enter starts the review. Esc closes the brief.")}
+          {blocked ?? props.waits ?? "Ctrl+Enter starts the review. Esc closes the brief."}
         </span>
       </div>
     </section>

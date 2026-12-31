@@ -5,6 +5,7 @@
 import type { ProfileDto, PrRow, ReviewQueueDto, RunDto, RunSlotsDto } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import { tokenTotal } from "../review/model";
+import { poolPlace } from "../review/wait-model";
 import { prKey } from "./model";
 
 // The limit of the server (dto.ts reviewQueueInput).
@@ -13,6 +14,9 @@ export const MAX_PICKS = 50;
 export type Pick = { pr: PrRow; rereview: boolean; note: string; ticked: boolean };
 export type Picks = { others: Pick[]; own: Pick[] };
 
+// The list holds the starts of each kind. This line and the badge name only the reviews (docs/plans/review-v2/wait-for-slot.md section 7).
+const reviews = <T extends { kind: string }>(l: T[] | undefined) => l?.filter((x) => x.kind === "review") ?? [];
+
 const reviewingPrs = (s: RunSlotsDto | undefined) => s?.running.flatMap((r) => (r.kind === "review" && r.pr !== null ? [r.pr] : [])) ?? [];
 
 // The PRs of the confirm in inbox order, with the default ticks (D14, D15). dismissed: the user dismissed the hint of that own PR.
@@ -20,7 +24,7 @@ const reviewingPrs = (s: RunSlotsDto | undefined) => s?.running.flatMap((r) => (
 export function reviewPicks(prs: PrRow[], slots: RunSlotsDto | undefined, dismissed: (pr: number) => boolean): Picks {
   const out: Picks = { others: [], own: [] };
   // The slots refetch before the PR list does.
-  const skip = new Set([...reviewingPrs(slots), ...(slots?.queue?.waiting.map((w) => w.pr) ?? [])]);
+  const skip = new Set([...reviewingPrs(slots), ...reviews(slots?.queue?.waiting).map((w) => w.pr)]);
   for (const pr of prs) {
     const t = pr.toReview;
     if (!t || skip.has(pr.id)) continue;
@@ -48,7 +52,7 @@ export function offerText(p: Picks): string | null {
 
 // T2. null: no review waits.
 export function waitText(s: RunSlotsDto | undefined): string | null {
-  const wait = s?.queue?.waiting.length ?? 0;
+  const wait = reviews(s?.queue?.waiting).length;
   if (!wait) return null;
   const run = reviewingPrs(s).length;
   return run
@@ -59,18 +63,21 @@ export function waitText(s: RunSlotsDto | undefined): string | null {
 // T3: one line per reason. A PR that the list no longer holds has no name.
 export function leftLines(q: ReviewQueueDto | undefined, prs: PrRow[]): string[] {
   const by = new Map<string, number[]>();
-  for (const { pr, why } of q?.left ?? []) by.set(why, [...(by.get(why) ?? []), pr]);
+  for (const { pr, why } of reviews(q?.left)) by.set(why, [...(by.get(why) ?? []), pr]);
   return [...by].map(([why, ids]) => {
     const one = ids.length === 1 ? prs.find((p) => p.id === ids[0]) : undefined;
     return `${one ? prKey(one) : plural(ids.length, "review")} did not start: ${why}`;
   });
 }
 
-// T14: the badge of each row.
+// T14: the badge of each row, with the same place as the line of the PR page.
 export function rowMarks(s: RunSlotsDto | undefined): ReadonlyMap<number, string> {
-  const waiting = s?.queue?.waiting ?? [];
+  const q = s?.queue;
   return new Map([
-    ...waiting.map((w, i) => [w.pr, `Waits ${i + 1} of ${waiting.length}`] as const),
+    ...reviews(q?.waiting).map((w) => {
+      const { place, of } = poolPlace(q as ReviewQueueDto, w);
+      return [w.pr, `Waits ${place} of ${of}`] as const;
+    }),
     ...reviewingPrs(s).map((pr) => [pr, "Reviewing"] as const),
   ]);
 }
@@ -118,6 +125,10 @@ export function usageText(runs: RunDto[], profile: string, n: number, limit: num
 export const firstProfile = (profiles: ProfileDto[], last: string | null) =>
   profiles.find((p) => p.id === last && !p.explain) ?? profiles.find((p) => !p.explain);
 
-// T10. n: the reviews that waited when the service stopped.
-export const goneText = (n: number) =>
-  n ? ` ${plural(n, "waiting review")} ${n === 1 ? "is gone. Start it again." : "are gone. Start them again."}` : "";
+// T10. kinds: the starts that waited when the service stopped.
+export const goneText = (kinds: string[]) => {
+  const n = kinds.length;
+  return n
+    ? ` ${plural(n, kinds.every((k) => k === "review") ? "waiting review" : "waiting run")} ${n === 1 ? "is gone. Start it again." : "are gone. Start them again."}`
+    : "";
+};

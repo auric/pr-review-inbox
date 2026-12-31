@@ -53,8 +53,8 @@ export function useStart(
 ) {
   const { meta, latest, newest, focusAfter } = o;
   const brief = useBrief(pr.id);
-  // The brief cannot start while busy is set.
-  const { note: busy, full, refused } = useSlots(pr.id, meta.runner.short);
+  const slots = useSlots(pr.id, meta.runner.short);
+  const { refused } = slots;
   const qc = useQueryClient();
   const start = useStartReview(pr.id);
   const startReplies = useStartReplies(pr.id);
@@ -75,15 +75,22 @@ export function useStart(
       ? setRefusal(`${title}: ${text}`)
       : toast.add({ title, description: text });
 
-  // review-queue.md section 6: the focus goes to the waiting note. A tick can start the review, or leave it out, before the slots refetch.
-  const waits = () => {
+  // review-queue.md section 6: the focus goes to the waiting note. A tick can start the run, or leave it out, before the slots refetch.
+  // other: the element that takes the focus when the note has no line.
+  const toNote = (other: () => void) => {
     const q = slotsOf(qc)?.queue;
-    const mine = q?.waiting.find((w) => w.pr === pr.id);
+    if ([...(q?.waiting ?? []), ...(q?.left ?? [])].some((l) => l.pr === pr.id))
+      focusAfter({ id: "review-note", block: "nearest", flash: false });
+    else other();
+  };
+  const waits = () => {
+    const mine = slotsOf(qc)?.queue?.waiting.find((w) => w.pr === pr.id && w.kind === "review");
     if (mine?.profile) saveLastProfile(mine.profile);
     setComposer(null);
-    if (mine || q?.left.some((l) => l.pr === pr.id)) focusAfter({ id: "review-note", block: "nearest", flash: false });
-    else focusReview();
+    toNote(focusReview);
   };
+  // The start of another run waits. The note says so.
+  const runWaits = () => toNote(() => focusAfter({ id: "runline-log", block: "nearest", flash: false }));
 
   // A review runs the stored brief. Its profile becomes the last used one (decision D2).
   // sent: a double click comes before the render that shows isPending.
@@ -134,6 +141,7 @@ export function useStart(
       {
         onSuccess: (r) => {
           if ("conflict" in r) return slotTaken(r.conflict);
+          if ("waiting" in r) return runWaits();
           setAsked({ run: r.run.id, threads: ids });
           o.announce(threads && !bulk && ids.length === 1 ? "Drafting a reply." : `Drafting replies for ${plural(ids.length, "thread")}.`);
           if (profile) focusAfter({ id: "runline-log", block: "nearest", flash: false });
@@ -175,15 +183,14 @@ export function useStart(
     composer?.kind === "rereview" && latest
       ? { kind: "rereview", since: shortHash(latest.sourceHead), commits: newCommits(latest, o.commits) }
       : { kind: "review" };
-  // With a full pool, a review waits and an Explain run gets a refusal (Brief.tsx).
-  const blocked = (full ? null : busy) ?? (mode.kind === "rereview" && "why" in rr ? rr.why : null);
+  const blocked = slots.blocked ?? (mode.kind === "rereview" && "why" in rr ? rr.why : null);
   const pending = asked && newest?.id === asked.run && newest.status === "running" ? asked : null;
 
   return {
     brief,
     state,
-    busy,
     slotTaken,
+    runWaits,
     refused,
     refusal,
     starting: start.isPending || startRereview.isPending,
@@ -206,7 +213,8 @@ export function useStart(
     rereview,
     mode,
     blocked,
-    full,
+    waits: slots.waits,
+    note: slots.note,
     rr,
     pending,
   };

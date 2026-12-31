@@ -12,15 +12,22 @@ import { cn } from "@/lib/utils";
 import { MAX_QUESTION } from "../../shared/review";
 import type { DraftStore } from "../ask/data";
 import { Inline } from "../review/Drafts";
+import { useRunSlots } from "../review/data";
+import { useSlots } from "../review/useSlots";
+import { useWaitBox } from "../review/useWaitBox";
+import { EndWait, useWaitLines } from "../review/Waits";
+import { useFixes } from "./data";
 import { type FixTarget, kb, outputTail, type TellTurn } from "./model";
 
+// null: the run started. waits: the start waits since this time. A text: the reason why it did not start.
+export type TellSent = string | { waits: number } | null;
 export type TellActs = {
+  pr: number;
   short: string;
   // The typed text and the pasted output of each field, by its key. They outlive the closed panel, a failed start, and the page.
   drafts: DraftStore;
   outputs: DraftStore;
-  // Resolves to null when the run started, else to the reason.
-  send: (targets: FixTarget[], text: string, output: string) => Promise<string | null>;
+  send: (targets: FixTarget[], text: string, output: string) => Promise<TellSent>;
   // "Send again", or with anyway "Change it anyway": the same text and the same pasted output.
   resend: (target: FixTarget, turn: TellTurn, anyway: boolean) => void;
 };
@@ -37,13 +44,38 @@ function TellField(props: {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [output, setOutput] = useState(() => acts.outputs.get(k));
+  // The slots do not name the points of a fix, so only the record of the click finds the entry of this field.
+  const queue = useRunSlots().data?.queue;
+  const fixes = useFixes(acts.pr, true).data;
+  const { waits } = useSlots(acts.pr, acts.short, { kind: "fix" });
+  const waited = useRef(false);
+  const box = useWaitBox(`rl:tell:${acts.pr}:${k}`, {
+    wait: (sent) => (sent ? queue?.waiting.find((w) => w.kind === "fix" && w.pr === acts.pr && w.at === sent.at) : undefined),
+    runs: fixes?.map((f) => ({ at: f.run.startedAt, text: f.run.tell?.text })) ?? [],
+    get: () => acts.drafts.get(k),
+    set: (text) => acts.drafts.set(k, text),
+    onRan: () => {
+      acts.outputs.delete(k);
+      setOutput("");
+      // The run of the text on screen started. A field that opens after that start stays open and empty.
+      if (waited.current) props.onClose(!document.getElementById(id)?.contains(document.activeElement));
+    },
+  });
+  useLayoutEffect(() => {
+    if (box.held) waited.current = true;
+  });
+  const lines = useWaitLines(acts.pr, acts.short);
+  const line = box.held ? lines.find((l) => l.id === box.wait?.id) : undefined;
+  const left = queue?.left.find((l) => l.kind === "fix" && l.pr === acts.pr && l.text !== undefined && l.text === box.text.trim());
+  const reason = error ?? lines.find((l) => l.id === left?.id)?.text;
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
     ref.current?.scrollIntoView({ block: "nearest" });
   }, []);
   const submit = async () => {
-    if (sending) return;
-    const text = acts.drafts.get(k).trim();
+    if (sending || box.held) return;
+    const text = box.text.trim();
     if (!text) {
       setError("Type what does not work first.");
       return ref.current?.focus();
@@ -51,9 +83,12 @@ function TellField(props: {
     setSending(true);
     const why = await acts.send(props.targets, text, acts.outputs.get(k));
     setSending(false);
-    setError(why);
-    if (why !== null) return ref.current?.focus();
-    acts.drafts.delete(k);
+    setError(typeof why === "string" ? why : null);
+    if (why !== null) {
+      if (typeof why !== "string") box.hold(why.waits, text);
+      return ref.current?.focus();
+    }
+    box.started(text);
     acts.outputs.delete(k);
     props.onClose(true);
   };
@@ -68,26 +103,27 @@ function TellField(props: {
     }
   };
   return (
-    <Field id={id} data-invalid={!!error || undefined} className="w-full max-w-[60ch] basis-full gap-1.5" onKeyDown={onKeyDown}>
+    <Field id={id} data-invalid={!!reason || undefined} className="w-full max-w-[60ch] basis-full gap-1.5" onKeyDown={onKeyDown}>
       <FieldLabel htmlFor={`${id}-text`}>What does not work?</FieldLabel>
       <Textarea
         ref={ref}
         id={`${id}-text`}
         rows={2}
-        defaultValue={acts.drafts.get(k)}
+        value={box.text}
+        readOnly={box.held}
         maxLength={MAX_QUESTION}
-        aria-invalid={!!error || undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-invalid={!!reason || undefined}
+        aria-describedby={reason ? `${id}-error` : `${id}-foot`}
         spellCheck
         className="field-sizing-fixed min-h-[4.5em] resize-y bg-pane leading-normal"
         onChange={(e) => {
           if (error) setError(null);
-          acts.drafts.set(k, e.target.value);
+          box.change(e.target.value);
         }}
       />
-      {error && (
+      {reason && (
         <FieldError id={`${id}-error`} className="text-xs">
-          {error}
+          {reason}
         </FieldError>
       )}
       <details open={!!acts.outputs.get(k) || undefined} className="group text-sm">
@@ -98,17 +134,22 @@ function TellField(props: {
         <Textarea
           aria-label="Build or test output"
           rows={4}
-          defaultValue={acts.outputs.get(k)}
+          value={output}
+          readOnly={box.held}
           spellCheck={false}
           className="mt-1 field-sizing-fixed resize-y bg-pane font-mono text-xs leading-normal"
-          onChange={(e) => acts.outputs.set(k, outputTail(e.target.value))}
+          onChange={(e) => {
+            setOutput(e.target.value);
+            acts.outputs.set(k, outputTail(e.target.value));
+          }}
         />
         <p className="m-0 mt-1 text-xs text-muted-foreground">Build or test output. The app sends its last 32 KB.</p>
       </details>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button
           size="sm"
-          disabled={sending}
+          disabled={sending || box.held}
+          className="aria-disabled:cursor-default aria-disabled:opacity-50"
           focusableWhenDisabled
           aria-keyshortcuts="Control+Enter"
           title="Key: Ctrl+Enter"
@@ -117,10 +158,13 @@ function TellField(props: {
           {sending && <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />}
           {props.button}
         </Button>
+        {line && <EndWait line={line} about={`${id}-foot`} onDone={() => ref.current?.focus()} />}
         <Button size="sm" variant="outline" title="Key: Esc" onClick={() => props.onClose()}>
           Close
         </Button>
-        <span className="ml-1 text-xs text-muted-foreground">Ctrl+Enter sends. Esc closes the field and keeps the text.</span>
+        <span id={`${id}-foot`} className="ml-1 text-xs text-muted-foreground">
+          {line?.text ?? waits ?? "Ctrl+Enter sends. Esc closes the field and keeps the text."}
+        </span>
       </div>
     </Field>
   );

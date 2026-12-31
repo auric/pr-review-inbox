@@ -39,6 +39,8 @@ import { Inline } from "../review/Drafts";
 import { useBrief, useCancelRun, useRun } from "../review/data";
 import { notChecked } from "../review/model";
 import { useSlots } from "../review/useSlots";
+import { EndWait, useWaitLines, WaitStatus } from "../review/Waits";
+import type { WaitLine } from "../review/wait-model";
 import { Hint } from "../shell/Hint";
 import { failText, prKey } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
@@ -100,8 +102,9 @@ export function ExplainPage(props: {
   const { pr, meta, announce, onDiff } = props;
   const runner = meta.runner.short;
   const q = useExplain(pr.id);
-  // The start button waits while busy is set.
-  const { note: busy, refused } = useSlots(pr.id, runner, { kind: "explain" });
+  const { blocked: busy, waits, refused } = useSlots(pr.id, runner, { kind: "explain" });
+  // The PR page has the note of the starts that wait. This page shows its own line.
+  const line = useWaitLines(pr.id, runner).find((l) => l.kind === "explain");
   const brief = useBrief(pr.id).data;
   const start = useStartExplain(pr.id);
   const cancel = useCancelRun();
@@ -156,6 +159,8 @@ export function ExplainPage(props: {
           toast.add({ title: "The walkthrough did not start", description: refused(r.conflict) });
           return;
         }
+        // The line in the status box says so.
+        if ("waiting" in r) return;
         if (r.run.status === "running") announce(`${runner} is reading the change.`);
       },
       onError: (e) => toast.add({ title: "The walkthrough did not start", description: failText(e) }),
@@ -258,6 +263,8 @@ export function ExplainPage(props: {
                 primaryRef={primary}
                 starting={start.isPending}
                 busy={busy}
+                waits={waits}
+                line={line}
                 cancelling={cancel.isPending}
                 onStart={begin}
                 onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
@@ -323,8 +330,10 @@ function Status(props: {
   boxRef: RefObject<HTMLDivElement | null>;
   primaryRef: RefObject<HTMLButtonElement | null>;
   starting: boolean;
-  // The run-slot note (W1 or W2) of useSlots, or null.
+  // busy: why the start is off. waits: what a start waits for. line: the start that waits, or that did not start.
   busy: string | null;
+  waits: string | null;
+  line: WaitLine | undefined;
   cancelling: boolean;
   picker: ReactNode;
   onStart: () => void;
@@ -333,71 +342,80 @@ function Status(props: {
 }) {
   const { v } = props;
   const run = v.run;
+  const note = props.line?.text ?? props.busy ?? props.waits;
   return (
-    <div
-      ref={props.boxRef}
-      data-explain-state={v.kind}
-      className={cn("grid justify-items-start gap-2.5 rounded-lg border border-rule-strong px-4 py-3", measure)}
-    >
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <p
-          role="status"
-          className={cn("m-0 flex items-start gap-1.5 text-sm", v.kind === "failed" ? "text-destructive" : "text-foreground")}
-        >
-          {STATUS_ICON[v.kind]}
-          <span key={v.kind} className="rl-fade">
-            {v.sentence}
-          </span>
-        </p>
-        {v.kind === "running" && run && <SoFar from={run.startedAt} />}
-      </div>
-      {v.shown && v.kind !== "stale" && (
-        <p className="m-0 text-xs text-muted-foreground">The walkthrough below is from an earlier run. {headText(v.shown.run)}.</p>
-      )}
-      {(v.primary !== null || props.picker || run) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {v.primary !== null && (
-            <Button
-              ref={props.primaryRef}
-              id="explain-start"
-              size="sm"
-              data-primary
-              disabled={props.starting || !!props.busy}
-              focusableWhenDisabled
-              className="aria-disabled:cursor-default aria-disabled:opacity-50"
-              aria-describedby={props.busy ? "explain-busy" : undefined}
-              onClick={props.onStart}
-            >
-              {props.starting && <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />}
-              {v.primary}
-            </Button>
-          )}
-          {props.picker}
-          {run && v.kind === "running" && (
-            <button type="button" className={linkish} disabled={props.cancelling} onClick={() => props.onCancel(run.id)}>
-              {props.cancelling ? "Cancelling…" : "Cancel"}
-            </button>
-          )}
-          {run && v.kind === "failed" && run.hasRaw && (
-            <button type="button" className={linkish} onClick={() => props.onLog(run.id, true)}>
-              <Braces aria-hidden className={icon} />
-              Show raw output
-            </button>
-          )}
-          {run && (
-            <button type="button" className={linkish} onClick={() => props.onLog(run.id)}>
-              <ScrollText aria-hidden className={icon} />
-              Log
-            </button>
-          )}
+    <>
+      <WaitStatus lines={props.line ? [props.line] : []} />
+      <div
+        ref={props.boxRef}
+        data-explain-state={v.kind}
+        className={cn("grid justify-items-start gap-2.5 rounded-lg border border-rule-strong px-4 py-3", measure)}
+      >
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <p
+            role="status"
+            className={cn("m-0 flex items-start gap-1.5 text-sm", v.kind === "failed" ? "text-destructive" : "text-foreground")}
+          >
+            {STATUS_ICON[v.kind]}
+            <span key={v.kind} className="rl-fade">
+              {v.sentence}
+            </span>
+          </p>
+          {v.kind === "running" && run && <SoFar from={run.startedAt} />}
         </div>
-      )}
-      {v.primary !== null && props.busy && (
-        <p id="explain-busy" className="m-0 text-xs text-muted-foreground">
-          {props.busy}
-        </p>
-      )}
-    </div>
+        {v.shown && v.kind !== "stale" && (
+          <p className="m-0 text-xs text-muted-foreground">The walkthrough below is from an earlier run. {headText(v.shown.run)}.</p>
+        )}
+        {(v.primary !== null || props.picker || run) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {v.primary !== null && (
+              <Button
+                ref={props.primaryRef}
+                id="explain-start"
+                size="sm"
+                data-primary
+                disabled={props.starting || !!props.busy}
+                focusableWhenDisabled
+                className="aria-disabled:cursor-default aria-disabled:opacity-50"
+                aria-describedby={note ? "explain-busy" : undefined}
+                onClick={props.onStart}
+              >
+                {props.starting && (
+                  <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
+                )}
+                {v.primary}
+              </Button>
+            )}
+            {props.picker}
+            {run && v.kind === "running" && (
+              <button type="button" className={linkish} disabled={props.cancelling} onClick={() => props.onCancel(run.id)}>
+                {props.cancelling ? "Cancelling…" : "Cancel"}
+              </button>
+            )}
+            {run && v.kind === "failed" && run.hasRaw && (
+              <button type="button" className={linkish} onClick={() => props.onLog(run.id, true)}>
+                <Braces aria-hidden className={icon} />
+                Show raw output
+              </button>
+            )}
+            {run && (
+              <button type="button" className={linkish} onClick={() => props.onLog(run.id)}>
+                <ScrollText aria-hidden className={icon} />
+                Log
+              </button>
+            )}
+          </div>
+        )}
+        {v.primary !== null && note && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <p id="explain-busy" className="m-0 text-xs text-muted-foreground">
+              {note}
+            </p>
+            {props.line && <EndWait line={props.line} about="explain-busy" onDone={() => props.primaryRef.current?.focus()} />}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 

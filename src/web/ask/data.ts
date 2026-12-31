@@ -6,7 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AskDto, ItemConflict, MovedConflict, ReviewItemDto } from "../../shared/dto";
 import type { Severity } from "../../shared/review";
 import { api } from "../api";
-import { started, useStart } from "../review/data";
+import { CAN_WAIT, useStart, waitStarted } from "../review/data";
+import type { Sent } from "../review/wait-model";
 import { read } from "../shell/data";
 
 const param = (id: number) => ({ param: { id: String(id) } });
@@ -71,6 +72,25 @@ export function loadFields<T extends object>(key: string): Partial<T> | null {
   }
 }
 
+// The record of a text that waits for its run (review/useWaitBox.ts), beside its draft. null: none.
+const sentKey = (key: string) => key.replace(/^rl:/, "rl:sent:");
+export function loadSent(key: string): Sent | null {
+  const v = loadFields<Sent>(sentKey(key));
+  return typeof v?.at === "number" && typeof v.text === "string" ? { at: v.at, text: v.text } : null;
+}
+export const saveSent = (key: string, sent: Sent | null) => saveDraft(sentKey(key), sent ? JSON.stringify(sent) : "");
+
+// A re-review copies each item, so the text of a box moves to the box of the copy. The copy keeps a text of its own.
+export function moveDraft(from: string, to: string) {
+  if (loadDraft(to) || loadSent(to)) return;
+  const text = loadDraft(from);
+  const sent = loadSent(from);
+  if (text) saveDraft(to, text);
+  if (sent) saveSent(to, sent);
+  if (text) saveDraft(from, "");
+  if (sent) saveSent(from, null);
+}
+
 // The drafts of one kind of field, by the key of its object. The memory copy serves a storage that is blocked or full.
 export type DraftStore = { get: (k: string) => string; set: (k: string, text: string) => void; delete: (k: string) => void };
 export function draftStore(prefix: string): DraftStore {
@@ -95,13 +115,14 @@ export class MovedOn extends Error {
 
 // POST /api/prs/:id/ask. 202 starts a run. 200 gives the running run of the same question. The new run shows at once.
 // parent: the ask run that the question follows. Absent: a new conversation. profile: absent, a follow-up keeps the profile of its parent.
-// A sent question leaves the storage, also when the page left the PR before the answer came. A refused one stays.
+// A sent question leaves the storage, also when the page left the PR before the answer came. A refused one stays. One that waits stays
+// with its record.
 export function useStartAsk(pr: number) {
   const qc = useQueryClient();
   return useStart(pr, async ({ question, parent, profile }: { question: string; parent?: number; profile?: string }) => {
     const res = await api.api.prs[":id"].ask.$post({
       ...param(pr),
-      json: { question, ...(parent && { parent }), ...(profile && { profile }) },
+      json: { question, ...(parent && { parent }), ...(profile && { profile }), ...CAN_WAIT },
     });
     if (res.status === 409) {
       const body = (await res
@@ -110,7 +131,8 @@ export function useStartAsk(pr: number) {
         .catch(() => null)) as Partial<MovedConflict> | null;
       if (body?.moved) throw new MovedOn(body.moved.run);
     }
-    const r = await started(res);
+    const r = await waitStarted(res);
+    if ("waiting" in r) saveSent(askDraftKey(pr), { at: r.waiting.at, text: question });
     if (!("run" in r)) return r;
     qc.setQueryData<AskDto[]>(askKey(pr), (old) => [
       { run: r.run, answer: null, parent: parent ?? null, draft: null },

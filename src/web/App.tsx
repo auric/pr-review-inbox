@@ -110,14 +110,14 @@ const HelpSheet = helpView.Component;
 const TaskList = taskListView.Component;
 const TaskView = taskView.Component;
 
-const waitingCount = (qc: QueryClient) => slotsOf(qc)?.queue?.waiting.length ?? 0;
+const waitingKinds = (qc: QueryClient) => slotsOf(qc)?.queue?.waiting.map((w) => w.kind) ?? [];
 
 export function App() {
-  // The service restarted: the count of the reviews that waited before it (T10). null: it did not restart.
-  const [stale, setStale] = useState<number | null>(null);
-  // After a reconnect, the empty list of a new service can arrive before its refusal of this page. So the count is taken at the reconnect
+  // The service restarted: the kinds of the starts that waited before it (T10). null: it did not restart.
+  const [stale, setStale] = useState<string[] | null>(null);
+  // After a reconnect, the empty list of a new service can arrive before its refusal of this page. So the kinds are taken at the reconnect
   // and stays until the service takes a request.
-  const before = useRef<number | null>(null);
+  const before = useRef<string[] | null>(null);
   const [qc] = useState(
     () =>
       new QueryClient({
@@ -131,7 +131,7 @@ export function App() {
           },
           onError: (e) => {
             if (!isStale(e)) return;
-            const n = before.current ?? waitingCount(qc);
+            const n = before.current ?? waitingKinds(qc);
             setStale((old) => old ?? n);
           },
         }),
@@ -139,7 +139,7 @@ export function App() {
   );
   useEffect(() => {
     const note = () => {
-      before.current ??= waitingCount(qc);
+      before.current ??= waitingKinds(qc);
     };
     liveEvents.addEventListener("events", note);
     return () => liveEvents.removeEventListener("events", note);
@@ -220,7 +220,7 @@ const EMPTY: Record<Exclude<ListView, "post" | "tasks">, string> = {
   archive: "Nothing is archived.",
 };
 
-function Shell({ stale }: { stale: number | null }) {
+function Shell({ stale }: { stale: string[] | null }) {
   const meta = useMeta();
   const prs = usePrs();
   const status = useStatus();
@@ -1146,7 +1146,7 @@ function Banner({
   forge,
   onSettings,
 }: {
-  stale: number | null;
+  stale: string[] | null;
   status: Status | undefined;
   now: number;
   forge: string;

@@ -436,7 +436,9 @@ export function judgeReason(o: {
   synced: boolean;
   profile: { name: string; explain: boolean };
   fix: boolean;
-  busy: string | null;
+  // busy: why your session cannot start now. waits: what an app run waits for first (useSlots).
+  busy?: string | null;
+  waits?: string | null;
   // The cap of one run: MAX_REPLY_THREADS for the app run, the entry cap for a session run.
   max?: number;
 }): FixReason {
@@ -452,7 +454,7 @@ export function judgeReason(o: {
   if (o.ticked > max) return { kind: "many", text: `Tick at most ${max} comments for one run. Now ${o.ticked} are ticked.` };
   return {
     kind: "ok",
-    text: `A read-only run judges each comment${o.fix ? ", then proposes edits for the valid ones" : ""}. You pick what to do with each verdict. Nothing posts. Profile: ${o.profile.name}.`,
+    text: `${o.waits ? `${o.waits} ` : ""}A read-only run judges each comment${o.fix ? ", then proposes edits for the valid ones" : ""}. You pick what to do with each verdict. Nothing posts. Profile: ${o.profile.name}.`,
   };
 }
 

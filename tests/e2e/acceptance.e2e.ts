@@ -100,7 +100,7 @@ test("A10: a wrong login stops the review before it starts, the button says why,
       timeout: RUN_MS,
     },
   );
-  await expect(page.locator("#review-note")).toContainText("Review needs the subscription login");
+  await expect(page.locator("#review-why")).toContainText("Review needs the subscription login");
   await expect(page.locator("#review-btn")).toHaveAccessibleDescription(
     /Review needs the subscription login ?\. authMethod is console\. Review needs the claude\.ai login\. Run "claude auth login --claudeai" to sign in\.$/,
   );

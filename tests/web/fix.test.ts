@@ -280,7 +280,7 @@ describe("Fix list", () => {
     expect(fixTargets(t, undefined, undefined).rows).toMatchObject([{ thread: 50, who: "Alex Smith", text: "Still open." }]);
   });
 
-  const base = { rows: 3, ticked: 1, synced: true, profile: { name: "General", explain: false }, busy: null };
+  const base = { rows: 3, ticked: 1, synced: true, profile: { name: "General", explain: false }, waits: null };
   test("reasons: each block is text, and only ok lets Propose run", () => {
     expect(fixReason({ ...base, rows: 0 })).toEqual({
       kind: "nothing",
@@ -294,11 +294,10 @@ describe("Fix list", () => {
       kind: "explain",
       text: "The brief uses the Explain profile, which proposes no fixes. Press r and pick a review profile.",
     });
-    // W5 (docs/plans/review-v2/parallel-runs.md section 3.5).
-    expect(fixReason({ ...base, busy: "Claude is reviewing this pull request." })).toEqual({
-      kind: "busy",
-      text: "Claude is reviewing this pull request. Propose fixes when a run ends.",
-    });
+    // docs/plans/review-v2/wait-for-slot.md section 7: the button stays on, and the text says what the start waits for.
+    const waits = "Claude is reviewing this pull request. Your fix starts when the review ends.";
+    expect(fixReason({ ...base, waits })).toEqual({ kind: "ok", text: expect.stringMatching(/^Claude is reviewing .* A read-only run/) });
+    expect(fixReason({ ...base, waits, ticked: 0 }).kind).toBe("none");
     expect(fixReason({ ...base, ticked: 0 })).toEqual({ kind: "none", text: "Tick at least one thread or finding." });
     expect(fixReason({ ...base, rows: 120, ticked: 100 }).kind).toBe("ok");
     expect(fixReason({ ...base, rows: 120, ticked: 101 })).toEqual({

@@ -28,6 +28,7 @@ import { threadTalk } from "../review/discuss-model";
 import { againTell, lineText, plural, replyOf, shortHash } from "../review/model";
 import { sizeText } from "../review/tasks";
 import type { Focus } from "../review/useReview";
+import { useSlots } from "../review/useSlots";
 import { usePr, useSettings } from "../shell/data";
 import { Hint, type Hints } from "../shell/Hint";
 import { failText, prKey, repoOf } from "../shell/model";
@@ -73,7 +74,7 @@ import {
   threadFixWhy,
 } from "./model";
 import { livePicks, loadPicks, loadTicks, newestOf, type Pick as StoredPick, savePicks, saveTicks, type Tick, withTicks } from "./picks";
-import type { TellActs } from "./Tell";
+import type { TellActs, TellSent } from "./Tell";
 import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter } from "./Verdicts";
 
 const icon = "size-[15px] shrink-0";
@@ -199,14 +200,14 @@ export function useFix(
     findings: ReviewItemDto[];
     // The brief profile. Each fix run uses it, and a session run of the sheet records it.
     profile: { id: string; name: string; explain: boolean };
-    // The run-slot note (W1 or W2) of useSlots, or null.
-    busy: string | null;
     // The server has the source and target head of the PR.
     synced: boolean;
     announce: (text: string) => void;
     focusAfter: (f: Focus) => void;
     onLog: (run: number) => void;
     slotTaken: (c: RunConflict) => void;
+    // The start waits: the focus goes to its line above the first section.
+    runWaits: () => void;
     // The words of slotTaken. "Tell …" shows them under its field.
     refused: (c: RunConflict) => string;
     // Opens these threads, so their fix cards mount.
@@ -232,6 +233,9 @@ export function useFix(
   const qc = useQueryClient();
   const fixes = useFixes(pr.id, author);
   const start = useStartFix(pr.id);
+  const { waits } = useSlots(pr.id, o.meta.runner.short, { kind: "fix" });
+  const judgeWaits = useSlots(pr.id, o.meta.runner.short, { kind: "reply", judge: true }).waits;
+  const sessionBusy = useSlots(pr.id, o.meta.runner.short, { kind: "session" }).blocked;
   // The threads and findings of the fix run that this page started. They show a pending card while it runs.
   const [asked, setAsked] = useState<Asked | null>(null);
   const [ticks, setTicks] = useState<ReadonlyMap<number, boolean>>(new Map());
@@ -353,13 +357,14 @@ export function useFix(
   const judgeK = bySession ? reviewerTicks.length + ownTicks.length + tickedFindings.length : toJudge.length;
   const proposeM = bySession ? 0 : toFix.length + tickedFindings.length;
   const rowCount = targets.rows.length + targets.findings.length;
-  const reason = fixReason({ rows: rowCount, ticked: proposeM, synced: o.synced, profile: o.profile, busy: o.busy });
+  const reason = fixReason({ rows: rowCount, ticked: proposeM, synced: o.synced, profile: o.profile, waits });
   const why = judgeReason({
     ticked: judgeK,
     synced: o.synced,
     profile: o.profile,
     fix: fixAfter && !bySession,
-    busy: o.busy,
+    busy: bySession ? sessionBusy : null,
+    waits: bySession ? null : judgeWaits,
     max: bySession ? MAX_CONSULT_ENTRIES : undefined,
   });
   const judgeWhy =
@@ -467,6 +472,11 @@ export function useFix(
       {
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
+          // The ticks stay: a start that does not come needs them again.
+          if ("waiting" in r) {
+            closeSheet();
+            return o.runWaits();
+          }
           setStarted(r.run);
           dropTicks(threads.map((t) => tick("thread", t)));
           // The new verdicts bring their own default choices.
@@ -495,11 +505,17 @@ export function useFix(
       {
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
-          setAsked({ run: r.run.id, threads: ts, findings: fs, ...(tell && { tell: true }) });
+          const waiting = "waiting" in r;
+          if (!waiting) setAsked({ run: r.run.id, threads: ts, findings: fs, ...(tell && { tell: true }) });
           // The user asked for these edits, so an earlier Push back or Reply only does not hold them back. The new edits of a follow-up
           // bring their own default choices.
           if (tell) unpick(ts);
           else pick(ts, "fix");
+          // The ticks stay while the start waits: a start that does not come needs them again.
+          if (waiting) {
+            closeSheet();
+            return o.runWaits();
+          }
           dropTicks([...ts.map((t) => tick("thread", t)), ...fs.map((f) => tick("finding", f))]);
           closeSheet();
           o.show(ts);
@@ -521,7 +537,7 @@ export function useFix(
   // Fix again and Fix anyway on a card: the same checks as screen 1 with one ticked row.
   const again = (t: FixTarget, anyway = false) => {
     if (start.isPending) return;
-    const why = fixReason({ rows: rowCount, ticked: 1, synced: o.synced, profile: o.profile, busy: o.busy });
+    const why = fixReason({ rows: rowCount, ticked: 1, synced: o.synced, profile: o.profile, waits });
     if (why.kind !== "ok") return void toast.add({ title: why.text });
     // The button leaves with the card, so the focus goes to the running card.
     runFor(t.kind === "thread" ? [t.id] : [], t.kind === "finding" ? [t.id] : [], `fx-${cardKey(t)}`, anyway);
@@ -534,11 +550,11 @@ export function useFix(
     runFor(a.threads, a.findings, "runline-log", !!a.anyway, { profile: r.profile, tell: againTell(r) });
   };
 
-  // "Tell …": a follow-up on the earlier results of these targets. The panel stays open, and the cards keep the earlier result. Resolves
-  // to null when the run started, else to the reason, which shows under the field.
-  const tellRun = async (at: FixTarget[], tell: FixTellInput, anyway: boolean, focus: string): Promise<string | null> => {
+  // "Tell …": a follow-up on the earlier results of these targets. The panel stays open, and the cards keep the earlier result. The
+  // reason shows under the field.
+  const tellRun = async (at: FixTarget[], tell: FixTellInput, anyway: boolean, focus: string): Promise<TellSent> => {
     if (start.isPending) return "Another fix run starts now. Try again.";
-    const why = fixReason({ rows: at.length, ticked: at.length, synced: o.synced, profile: o.profile, busy: o.busy });
+    const why = fixReason({ rows: at.length, ticked: at.length, synced: o.synced, profile: o.profile, waits });
     if (why.kind !== "ok") return why.text;
     const ids = (kind: FixTarget["kind"]) => at.flatMap((t) => (t.kind === kind ? [t.id] : []));
     const threads = ids("thread");
@@ -551,9 +567,10 @@ export function useFix(
         tell,
       });
       if ("conflict" in r) return o.refused(r.conflict);
-      setAsked({ run: r.run.id, threads, findings, tell: true });
       // The new edits bring their own default choices.
       unpick(threads);
+      if ("waiting" in r) return { waits: r.waiting.at };
+      setAsked({ run: r.run.id, threads, findings, tell: true });
       void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
       announce(`Reworking ${plural(at.length, "fix", "fixes")}.`);
       focusAfter({ id: focus, block: "nearest", flash: false });
@@ -573,7 +590,8 @@ export function useFix(
     ];
     const at = old.status === "failed" || old.status === "cancelled" ? all : [t];
     const why = await tellRun(at, tell, anyway, focus);
-    if (why !== null) toast.add({ title: "The follow-up did not start", description: why });
+    if (typeof why === "string") toast.add({ title: "The follow-up did not start", description: why });
+    else if (why) o.runWaits();
   };
 
   const refresh = () => {
@@ -701,12 +719,13 @@ export function useFix(
   // focus: the element that takes the focus after the start, because the button leaves its place.
   const tellActs = useCallback(
     (focus: (t: FixTarget | undefined) => string): TellActs => ({
+      pr: pr.id,
       short: meta.runner.short,
       ...told.current,
       send: (at, text, output) => acts.current.tellRun(at, { text, ...(output && { output }) }, false, focus(at[0])),
       resend: (t, turn, anyway) => void acts.current.resend(t, turn.run, anyway, focus(t)),
     }),
-    [meta],
+    [meta, pr.id],
   );
   // Stable, so the memo cards render again only when their own data changes.
   const ctx = useMemo<FixCtx>(
@@ -862,7 +881,7 @@ export function useFix(
     );
 
   const proposeChosen = () => {
-    if (start.isPending || o.busy || !batch.propose.length) return;
+    if (start.isPending || !batch.propose.length) return;
     runFor(batch.propose, [], null, batch.anyway);
   };
   const applyChosen = () => {
@@ -1052,7 +1071,7 @@ export function useFix(
           ) : (
             <VerdictsFooter
               batch={shown}
-              busy={o.busy && `${o.busy} Propose fixes when a run ends.`}
+              waits={waits}
               starting={start.isPending}
               onPropose={proposeChosen}
               onApply={applyChosen}

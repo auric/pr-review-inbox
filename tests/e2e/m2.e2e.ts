@@ -368,7 +368,7 @@ test("with a full run pool, Start makes the review wait, Cancel ends the wait, a
   await page.reload();
   await openOther();
   await expect(start).not.toHaveAttribute("aria-disabled", "true");
-  await expect(start).toHaveAccessibleDescription("Claude runs 1 run at once, your limit. This review waits for a free slot.");
+  await expect(start).toHaveAccessibleDescription("Claude runs 1 run at once, your limit. Your review starts when a run ends.");
   const note = page.locator("#review-note");
   const started = async () => ((await call("GET", "/api/runs")).json as unknown[]).length;
   const other = page.locator("[data-row]", { hasText: OTHER }).first();
