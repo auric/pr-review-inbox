@@ -82,6 +82,13 @@ export function carryOver(db: Database, carry: Carry, checked: CheckedEarlier[])
   return out;
 }
 
+// The newest re-review copy of a finding or a question that a re-review closed, else the item itself. A source that the user opened again
+// is no longer closed.
+export function copyOf(db: Database, id: number): number {
+  const next = db.query(SQL.copyOf).get({ id }) as { id: number } | null;
+  return next ? copyOf(db, next.id) : id;
+}
+
 // The talk and the waiting text of a carried finding or question follow its copy, in the run-end transaction. No talk runs then:
 // a talk and a review never share a pull request (shared/dto.ts sharesPr). run: the run of the copy.
 export function carryTalk(db: Database, from: number, to: number, run: number) {

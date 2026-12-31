@@ -52,7 +52,6 @@ import type {
   McpConnectorDto,
   MetaDto,
   ProfileInput,
-  RunConflict,
   RunDetail,
   RunDto,
 } from "../../src/shared/dto";
@@ -761,7 +760,7 @@ describe("acceptance", () => {
   );
 
   test(
-    "A14: two starts give one run; another brief gets 409 with the running PR",
+    "A14: two starts give one run; another brief waits for the end of the run",
     async () => {
       const h = await setup();
       h.scenario({ fixture: subagentRun(), hang: true });
@@ -772,9 +771,9 @@ describe("acceptance", () => {
       expect((h.db.query("SELECT COUNT(*) AS n FROM review_run").get() as { n: number }).n).toBe(1);
 
       await h.brief("Another note", "general");
-      const other = await h.json<RunConflict>(`/api/prs/${h.pr}/review`, { method: "POST" });
-      expect(other.status).toBe(409);
-      expect(other.body.running).toEqual({ run: a.body.id, pr: h.pr, kind: "review" });
+      const other = await h.json(`/api/prs/${h.pr}/review`, { method: "POST" });
+      expect([other.status, other.body]).toMatchObject([202, { waiting: { place: 1 } }]);
+      await h.json("/api/runs/queue/cancel", { body: {} });
 
       await h.call(`/api/runs/${a.body.id}/cancel`, { method: "POST" });
       await h.finish(a.body.id);
@@ -1595,7 +1594,7 @@ describe("editable profiles (M4)", () => {
   );
 
   test(
-    "a run uses the edited profile and stores its name and revision; an edit during the run gives 409",
+    "a run uses the edited profile and stores its name and revision; a start after an edit during the run waits",
     async () => {
       const h = await setup();
       const edited = { ...general, name: "General v2", prompt: "EDITED-PROMPT-CANARY: check the flush.", maxTurns: 7 };
@@ -1628,9 +1627,9 @@ describe("editable profiles (M4)", () => {
       expect(same.body.id).toBe(a.body.id);
       // A new revision of the same profile does not join it.
       expect((await putProfiles(h, [{ ...edited, prompt: "Another prompt." }])).status).toBe(200);
-      const other = await h.json<RunConflict>(`/api/prs/${h.pr}/review`, { method: "POST" });
-      expect(other.status).toBe(409);
-      expect(other.body.running).toEqual({ run: a.body.id, pr: h.pr, kind: "review" });
+      const other = await h.json(`/api/prs/${h.pr}/review`, { method: "POST" });
+      expect([other.status, other.body]).toMatchObject([202, { waiting: { place: 1 } }]);
+      await h.json("/api/runs/queue/cancel", { body: {} });
 
       await h.call(`/api/runs/${a.body.id}/cancel`, { method: "POST" });
       expect((await h.finish(a.body.id)).run.profileName).toBe("General v2");

@@ -3637,7 +3637,7 @@ Acceptance criteria:
 
 1. AC-B187. Settings, Tasks, Run limits has "Runs at once" (default 3, 1 to 10). config.json keeps `runLimits.runsAtOnce` only when it changed. Out of bounds gets 400 "Type a whole number from 1 to 10."
 2. AC-B188. With limit N, N runs on N PRs run at the same time, each as its own CLI process. An Explain of another PR gets 409 with `full: N`, the oldest pool run, and the full-pool text. A review of another PR waits and starts after one run ends (section 6.39).
-3. AC-B189. While a run holds a PR, a start that `sharesPr` refuses gets 409 with no `full` and the PR text, also with free slots. An example is a review with another key beside a running review. The same key gets 200 and the running run (A14). Asks and talks do not hold a PR for each other (AC-B450, AC-B452).
+3. AC-B189. While a run holds a PR, a start that `sharesPr` refuses gets 409 with no `full` and the PR text, also with free slots. An example is a review with another key beside a running review. The same key gets 200 and the running run (A14). The route puts the start in the list instead when the start can wait (section 6.26.3). Asks and talks do not hold a PR for each other (AC-B450, AC-B452).
 4. AC-B190. Cancel of one run ends only that run. Task Stop ends every run of that task only. A connection change and app stop end every run. A connection change is a save of Settings that changes the Bitbucket base URL or the signed-in user. A new token for the same base URL and user keeps the runs.
 5. AC-B191. A lower limit applies at the next start and cancels no run. A higher limit lets the next start go at once.
 6. AC-B192. A step of a task with one part at a time takes a pool slot. While the pool is full, it waits with the step text above (limit 1 keeps today's texts) and starts when a pool run ends. Steps of a task with 2 or more parts at once never wait for the pool.
@@ -3675,17 +3675,42 @@ Acceptance criteria (asks and talks side by side):
 - Ask, Explain, and Write description run beside every other run of their pull request. The only exception: two Explains, or two descriptions, of one PR do not run together. Every pair of the other kinds keeps the rule of sections 6.26 and 6.26.1.
 - Ask and discuss runs take one of 3 question slots (`QUESTION_SLOTS`). They take no slot of `runsAtOnce`, and the other runs take no question slot.
 - The usage limit and the login check act on a question as on every run. A question that fails with them ends the waiting reviews (section 6.39).
-- `onRunEnd` of the review jobs calls its functions at the end of each run, before a task step gets the free slot. Package WS-1 uses it.
+- `onRunEnd` of the review jobs calls its functions at the end of each run, before a task step gets the free slot. The list of section 6.26.3 uses it.
 - Two runs of one PR that start in the same moment share the download of a Jira attachment, so no run misses the file.
-- `RunSlotsDto.queue` gives each entry an `id` and a `kind`. `POST /api/runs/queue/cancel` also takes `{ id }`. Only reviews and re-reviews wait until WS-1.
+- `RunSlotsDto.queue` gives each entry an `id` and a `kind`. `POST /api/runs/queue/cancel` also takes `{ id }`. Section 6.26.3 tells what waits.
 - Web: with several runs on one PR, a line that shows one run shows the run that holds the PR, then a run beside it, then the newest ended run (`leadRun`).
 
 Acceptance criteria (A1 to A4 of wait-for-slot.md section 10):
 
 1. AC-B556. An Ask, an Explain, and a description start beside a running review of the same PR. Each gets its own result, whatever run ends first. The review writes the same items as without them. A cancel of one of them ends only that run (tests/review/slots.test.ts, tests/e2e/ask.e2e.ts).
 2. AC-B557. A talk does not start while a review, a re-review, a Fix, or a reply run of its PR works, and none of them starts while a talk works. An Ask that runs beside a re-review keeps its answer, and its draft stays (tests/review/discuss.test.ts, tests/review/rereview.test.ts). Control mutation: let a talk share the PR, and both tests turn red.
-3. AC-B558. With "Runs at once" 1 and a run in that slot, an Ask starts. A fourth question gets 409 with `full: 3` (tests/review/slots.test.ts, tests/tasks/loop.test.ts, tests/e2e/ask.e2e.ts). From WS-1 on, it waits.
+3. AC-B558. With "Runs at once" 1 and a run in that slot, an Ask starts. A fourth question gets 409 with `full: 3` (tests/review/slots.test.ts, tests/tasks/loop.test.ts, tests/e2e/ask.e2e.ts). With `wait`, it waits (AC-B570).
 4. AC-B559. Three questions that run do not stop a review from starting (tests/review/slots.test.ts).
+
+#### 6.26.3 Every kind of start can wait (docs/plans/review-v2/wait-for-slot.md, package WS-1)
+
+- src/server/review/queue.ts holds one list in memory for all kinds. Each start goes through the function of its kind in jobs.ts. No `await` runs between the check, the start, and the end of the entry.
+- A review and a re-review wait while a run holds their pull request or the slots are full. Ask, Explain, Write description, reply drafts, Judge comments, Fix, and talks wait too, but only when the request asks for it: `wait: true` in the body, or `?wait=true` for Explain and Write description. Without it they get 409, because the page did not know the answer before package WS-2. "Ask your session" never waits.
+- One start waits for each button or text box: one review, Explain, description, and question for each pull request, and one message for each talk. Reply drafts, Judge comments, and Fix wait once for each pick of threads and findings. The same start again keeps its place and takes the new choices. Another text for the same box gets 409.
+- Order: the clicks first, in click order, then the reviews of "Review all waiting". Only these reviews leave one slot free. A task step that waits for a slot goes before each younger click and before all reviews of "Review all waiting". It gets 30 seconds to take the slot.
+- The start reads the head, the note, the profile, the findings, and the threads again. A finding or the item of a talk follows its re-review copies. A finding that is closed, posted, or discarded leaves the Fix. A thread that somebody resolved leaves the Fix or the reply run. `left` then gives a line with `why` and `run`, the run that started without them. With no target left, nothing starts.
+- A talk ends its wait when its item was discarded after the click. A merge or a decline ends the wait of a review, Fix, Judge comments, and Write description. An approval, "Needs work", and an archive end only the wait of a review. A usage limit, a lost login, and a missing CLI end every wait. A restart and another Bitbucket account empty the list.
+- `waiting` and `left` give the text that the user typed in `text`, and the build output that he pasted with it in `output`. `holds` is the kind of the run that holds the pull request.
+- `POST /api/runs/queue/cancel` with `{ id }` ends any wait or line. `{ pr }`, `{ left: true }`, and `{}` come from the notes about reviews, so they touch only reviews.
+
+Acceptance criteria (A5 to A14 of wait-for-slot.md section 10):
+
+1. AC-B560. A Fix during a review of its PR waits. It starts in the tick of the review end, and one run row exists (tests/review/queue.test.ts). Control mutation: without `onRunEnd`, the test turns red.
+2. AC-B561. The same start twice gives one entry and one run, also when the first one starts between the clicks (tests/review/queue.test.ts).
+3. AC-B562. A Fix that waited for a re-review runs on the copies. A closed finding leaves the Fix with a line. With no finding left, nothing starts (tests/review/rereview.test.ts). Control mutation: let `copyOf` give its argument, and the test turns red.
+4. AC-B563. A talk that waited for a re-review starts on the copy (tests/review/rereview.test.ts).
+5. AC-B564. After new commits during the wait, the run has the new head (tests/review/rereview.test.ts).
+6. AC-B565. Each end of the wait gives its reason and keeps the text in the answer (tests/review/queue.test.ts).
+7. AC-B566. A usage limit empties the list for every kind (tests/review/queue.test.ts).
+8. AC-B567. With the limit 1, an older Fix goes before a younger task step, and an older step goes before a younger Fix (tests/review/queue.test.ts).
+9. AC-B568. A Fix goes before 10 waiting reviews of the confirm (tests/review/queue.test.ts).
+10. AC-B569. No entry starts between two steps of a Judge comments chain (tests/review/judge-comments.test.ts).
+11. AC-B570. A fourth question with `wait` waits for a question slot. Another question for the same PR gets 409, and the first one keeps its place. Without `wait`, the start gets 409 as before (tests/review/queue.test.ts).
 
 ### 6.27 Advisor (docs/plans/review-v2/advisor.md)
 
@@ -4610,8 +4635,8 @@ The design file holds the states, the texts, and the API. Built: RQ1 (`PrRow.toR
 4. AC-B546. The hint names the profile that the brief preselects. An Explain profile gives way to the first review profile. "Review now" starts one review with that profile, also after a double click. Nothing starts without the click.
 5. AC-B547. "Dismiss for this pull request" hides the hint for that PR in this browser, also after new commits.
 6. AC-B548. The hint shows with the first data of the PR and keeps its height while the brief loads.
-7. AC-B549. With a full pool, the start of a review or a re-review gives 202 with `waiting: { place, of }` and makes no run row. The list is first in, first out, and a PR has one place. An Explain start and every other run kind keep their 409.
-8. AC-B550. Waiting reviews hold at most `max(1, limit - 1)` slots. A run on the PR of an entry keeps the entry in its place, and the next entry gets its turn. A task step that waited for a slot gets up to 30 seconds to take it first.
+7. AC-B549. With a full pool, the start of a review or a re-review gives 202 with `waiting: { place, of }` and makes no run row. The list is first in, first out, and a PR has one place. The other kinds wait only when the request asks for it (section 6.26.3).
+8. AC-B550. The reviews of the confirm hold at most `max(1, limit - 1)` slots. A run on the PR of an entry keeps the entry in its place, and the next entry gets its turn. A task step that waited for a slot gets up to 30 seconds to take it before them. A single click compares its age with the step (AC-B567).
 9. AC-B551. Two confirms, two tabs, and a direct Start never give two runs for one click on a PR. A confirm from an old page never repeats a finished review of the same commit.
 10. AC-B552. A waiting review leaves the list with a reason when its PR or its profile changed (D9). A run that ends with a usage limit, a lost login, or a missing CLI after the click ends every wait. Nothing retries.
 11. AC-B553. Cancel never ends a running review. A change of the Bitbucket URL or user, the app stop, and a restart empty the list (tests/review/queue.test.ts covers AC-B549 to AC-B553).

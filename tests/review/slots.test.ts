@@ -197,9 +197,11 @@ describe("several runs at once (spec.md section 6.26)", () => {
       const h = await setup();
       const [a] = h.prs as [number];
       const [ra] = (await h.fill([a])) as [number];
-      const other = await h.json<Start>(`/api/prs/${a}/review`, { body: { volume: "thorough" } });
-      expect(other.status).toBe(409);
-      expect(other.body).toEqual({ error: ON_PR, running: { run: ra, pr: a, kind: "review" } } as never);
+      const other = h.review.review(h.db, a, undefined, { volume: "thorough" });
+      expect(other).toEqual({ status: 409, conflict: { error: ON_PR, running: { run: ra, pr: a, kind: "review" } } });
+      // The route puts a review in the list instead (tests/review/queue.test.ts).
+      const waits = await h.json<Start>(`/api/prs/${a}/review`, { body: { volume: "thorough" } });
+      expect(waits).toMatchObject({ status: 202, body: { waiting: { place: 1, of: 1 } } });
       expect(h.review.busy()).toBeNull();
       const same = await h.start(a);
       expect([same.status, same.body.id]).toEqual([200, ra]);

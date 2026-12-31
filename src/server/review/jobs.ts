@@ -3421,7 +3421,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     return runs[0] && runs.length >= n ? busyConflict(runs[0], n) : null;
   }
 
-  // docs/plans/review-v2/design.md B12: a task step waits for a free slot. A user start gets 409. queue.ts keeps a refused review.
+  // docs/plans/review-v2/design.md B12: a task step waits for a free slot. A user start gets 409, and queue.ts keeps it when it can wait.
   const waiters = new Set<() => void>();
   // wait-for-slot.md D7: they run at the end of each run, before the task steps get a free slot.
   const enders = new Set<() => void>();
@@ -3695,6 +3695,25 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (r.path === null || r.side === null || r.line === null) return refuse("has no place in the code.");
     }
     return ids;
+  }
+
+  // wait-for-slot.md D9: the targets of a fix or a reply run that waited, checked one by one. why: a sentence for each one that cannot go
+  // on. resolved: the resolved threads of the list. was: those at the click, because reply drafts take a resolved thread that you picked.
+  function targets(db: Database, id: number, pick: { threads?: number[]; findings?: number[] }, tell: boolean, was: number[] = []) {
+    const pr = prRow(db, id);
+    if (!pr) return { ...pick, why: [], resolved: [] };
+    const all = turnThreads(db, pr);
+    const resolved = (pick.threads ?? []).filter((t) => all.get(t)?.some((m) => m.threadResolved));
+    const why: string[] = [];
+    const goes = (r: { error: string } | unknown[]) => Array.isArray(r) || !why.push(r.error);
+    return {
+      threads: pick.threads?.filter((t) =>
+        goes(resolved.includes(t) && !was.includes(t) ? { error: `Thread ${t} is resolved.` } : replyThreads(db, pr, [t])),
+      ),
+      findings: pick.findings?.filter((f) => goes(fixFindings(db, pr, [f], tell))),
+      why,
+      resolved,
+    };
   }
 
   // draftReplies. judge: the judge step of a new chain, or a later step of a chain. A chain key differs from a plain run key, so a plain
@@ -4278,6 +4297,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     draftReplies(db: Database, id: number, list?: number[], profileId?: string, bulk = false, judge?: { fix: boolean }): StartResult {
       return startReplies(db, id, list, profileId, bulk, judge);
     },
+
+    targets,
 
     // Plan r3 S-FIX: proposes edits for the review points on the user's own PR. It shares the run slot.
     // pick: the threads and the review findings to fix. Absent both: the threads with a valid or partly valid reply draft.

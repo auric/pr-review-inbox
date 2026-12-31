@@ -5,7 +5,7 @@
 // CLI or reaches a forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
@@ -164,6 +164,7 @@ async function setup() {
   const events = () => db.query("SELECT kind, ref FROM event ORDER BY id").all();
   const claim = async () => (await json<ClaimedEvent[]>("/api/notifications/claim", { method: "POST" })).body;
   return {
+    root,
     events,
     claim,
     db,
@@ -220,6 +221,33 @@ describe("the run chain (design section 5)", () => {
       expect((await h.run(c.runs.second as number)).summary?.judge).toEqual({ root: r.body.id, step: "second" });
       expect((await h.run(c.runs.fix as number)).summary?.judge).toEqual({ root: r.body.id, step: "fix" });
       expect(await h.verdicts()).toEqual({ 101: "valid", 201: "invalid" });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B569: a review of the PR and one for the only slot wait until the last step of the chain ends",
+    async () => {
+      const h = await setup();
+      const other = h.pr("REVIEWER");
+      const limits = { baseUrl: "http://127.0.0.1:9", runLimits: { runsAtOnce: 1 } };
+      expect((await h.json("/api/settings", { method: "PUT", body: limits })).status).toBe(200);
+      const verdict = { replies: replies([reply(101, { judgement: "valid" })]) };
+      h.scenario({ waitFile: "go", seq: { reply: [verdict, { replies: replies([]) }] } });
+      expect((await h.judge([101, 201])).status).toBe(202);
+      for (const id of [h.own, other]) expect((await h.json(`/api/prs/${id}/review`, { body: {} })).body).toHaveProperty("waiting");
+      writeFileSync(join(h.root, "go"), "");
+      const kinds = () =>
+        (h.db.query("SELECT kind, pr FROM review_run ORDER BY id").all() as { kind: string; pr: number }[]).map((r) => [r.kind, r.pr]);
+      expect(await waitFor(() => kinds().length === 5)).toBe(true);
+      // Control mutation: run the list in execute() of jobs.ts between the end write and advance(), and a review comes second.
+      expect(kinds()).toEqual([
+        ["reply", h.own],
+        ["reply", h.own],
+        ["fix", h.own],
+        ["review", h.own],
+        ["review", other],
+      ]);
     },
     SLOW,
   );

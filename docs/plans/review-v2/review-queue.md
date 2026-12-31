@@ -90,7 +90,7 @@ No run starts twice:
 | T9 | Confirm, Jira wait on | "This profile waits for the Jira task. A pull request without its task text gets no review." |
 | T10 | Banner after a restart | "The service restarted. Reload the page. 6 waiting reviews are gone. Start them again." |
 | T11 | PR page, waiting | "The review waits, place 3 of 6. It starts when a run ends." Button: "Cancel" |
-| T12 | 409 | "50 reviews wait already. Start this one later." |
+| T12 | 409 | "50 runs wait already. Start this one later." |
 | T13 | PR page, left out | "The review did not start: you approved this pull request." Button: "OK" |
 | T14 | List row | "Waits 3 of 6" and "Reviewing" |
 | T15 | Hint | "Review it before your colleagues do." After a comment or a status of another person: "<runner> has not reviewed this pull request." Second line: "Profile: Review." Buttons: "Review now" and "Dismiss for this pull request" |

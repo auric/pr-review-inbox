@@ -746,9 +746,11 @@ describe("discuss runs", () => {
       expect([second.status, second.body]).toEqual([409, { error: DISCUSS_TURN_RUNS }] as never);
       const same = await h.discuss(a, "Why A?");
       expect([same.status, same.body.id]).toEqual([200, ra.body.id]);
-      // A review start waits for both talks (spec.md section 6.26.1).
-      const reviewStart = await h.json<Start>(`/api/prs/${h.pr}/review`, { method: "POST" });
-      expect([reviewStart.status, reviewStart.body.running]).toEqual([409, { run: ra.body.id, pr: h.pr, kind: "discuss" }]);
+      // A review waits for both talks (spec.md sections 6.26.1 and 6.26.3).
+      expect((await h.json(`/api/prs/${h.pr}/review`, { method: "POST" })).body).toHaveProperty("waiting");
+      const { queue } = (await h.json<RunSlotsDto>("/api/runs/slots")).body;
+      expect(queue?.waiting).toMatchObject([{ kind: "review", holds: "discuss" }]);
+      await h.json("/api/runs/queue/cancel", { body: {} });
 
       writeFileSync(join(h.root, "go"), "");
       await h.review.wait();
@@ -780,9 +782,12 @@ describe("discuss runs", () => {
         await h.cancel(r.body.id);
       }
       const { run } = await h.hang(id, "Alone?");
-      for (const [, path, body] of starts) {
-        const r = await h.json<Start>(path, { body });
-        expect([r.status, r.body.full, r.body.running]).toEqual([409, undefined, { run, pr: h.pr, kind: "discuss" }]);
+      for (const [kind, path, body] of starts) {
+        const r = await h.json<Start>(path, { body: { ...body, ...(kind !== "review" && { wait: true }) } });
+        expect([r.status, r.body]).toMatchObject([202, { waiting: {} }]);
+        // Without the field, a Fix and a reply run get the 409.
+        const old = kind !== "review" && (await h.json<Start>(path, { body }));
+        if (old) expect([old.status, old.body.full, old.body.running]).toEqual([409, undefined, { run, pr: h.pr, kind: "discuss" }]);
       }
       // An Ask runs beside a talk.
       const ask = await h.json<Start>(`/api/prs/${h.pr}/ask`, { body: { question: "Who calls it?" } });

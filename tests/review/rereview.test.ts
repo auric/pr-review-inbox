@@ -22,7 +22,17 @@ import { CODE_GONE, NO_VERDICT, validateEarlier } from "../../src/server/review/
 import { cachePath, type GitRemote, prepareWorkspace, UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { AskDto, DiscussTurnDto, PostPlanDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import type {
+  AskDto,
+  DiscussTurnDto,
+  PostPlanDto,
+  ReviewItemDto,
+  RunConflict,
+  RunDetail,
+  RunDto,
+  RunSlotsDto,
+  RunWaitDto,
+} from "../../src/shared/dto";
 import { type Carried, type EarlierVerdict, type Finding, MAX_EARLIER, type ReplyPayload } from "../../src/shared/review";
 import type { PullRequest } from "../../src/shared/types";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
@@ -584,9 +594,10 @@ describe("re-review runs", () => {
       expect(a.body).toMatchObject({ kind: "review", status: "running", since: { head: h.s1, incremental: false } });
       const again = await h.post<RunDto>(`/api/prs/${h.pr}/rereview`);
       expect([again.status, again.body.id]).toEqual([200, a.body.id]);
-      const slot = await h.post<RunConflict>(`/api/prs/${h.pr}/review`);
-      expect(slot.status).toBe(409);
-      expect(slot.body.running).toEqual({ run: a.body.id, pr: h.pr, kind: "review" });
+      // Another review of the PR waits (wait-for-slot.md section 3).
+      const slot = await h.post<RunWaitDto>(`/api/prs/${h.pr}/review`);
+      expect([slot.status, slot.body.waiting.place]).toEqual([202, 1]);
+      await h.post("/api/runs/queue/cancel", { id: slot.body.waiting.id });
 
       expect(await waitFor(() => h.runCalls().length === 3)).toBe(true);
       const c = h.runCalls()[2] as Call;
@@ -1044,6 +1055,68 @@ describe("the talk about a carried item", () => {
         draft: f.revision,
       });
       expect([used.status, used.body.id, used.body.body]).toEqual([200, f.id, "NEW-FINDING."]);
+    },
+    SLOW,
+  );
+});
+
+describe("starts that waited for a re-review (wait-for-slot.md D8, D9)", () => {
+  test(
+    "AC-B562, AC-B563, AC-B564: a Fix and a talk go on with the copies at the newest commit; a closed finding leaves the Fix with a line, and with none left nothing starts",
+    async () => {
+      const h = await setup();
+      h.db.query("UPDATE pull_request SET my_role = 'AUTHOR' WHERE id = $pr").run({ pr: h.pr });
+      await h.brief("general");
+      const base = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/review`)).body.id);
+      const at = (line: number) => base.items.find((i) => i.kind === "finding" && i.anchor?.line === line) as ReviewItemDto;
+      await h.push(h.s2);
+      const verdict = (line: number, status: string) => ({ id: at(line).id, status, reason: "Read again.", path: null, line: null });
+      h.runner.write({
+        fixture: h.stream(BASE_RESULT),
+        waitFile: "go",
+        rereview: {
+          ...{ ...BASE_RESULT, findings: [], questions: [], answered: [] },
+          earlier: [verdict(3, "open"), verdict(10, "fixed"), verdict(20, "open"), verdict(30, "open"), verdict(35, "open")],
+        },
+      });
+      const again = await h.post<RunDto>(`/api/prs/${h.pr}/rereview`);
+      expect(again.status).toBe(202);
+      const fix = (findings: number[]) => h.post<RunWaitDto>(`/api/prs/${h.pr}/fix-run`, { findings, wait: true });
+      const one = await fix([at(3).id, at(10).id, at(30).id]);
+      expect([one.status, one.body.waiting.place]).toEqual([202, 1]);
+      expect((await fix([at(10).id, at(20).id])).body.waiting.place).toBe(2);
+      const said = await h.post<RunWaitDto>(`/api/items/${at(35).id}/discuss`, {
+        message: "Is it so?",
+        revision: at(35).revision,
+        wait: true,
+      });
+      expect(said.body.waiting.place).toBe(3);
+      // The re-review fetched its head.
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+      await h.push(h.s3);
+
+      writeFileSync(join(h.root, "go"), "");
+      const queue = async () => (await h.json<RunSlotsDto>("/api/runs/slots")).body.queue;
+      const end = Date.now() + 60_000;
+      while ((await queue())?.waiting.length && Date.now() < end) await Bun.sleep(25);
+      const d = await h.finish(again.body.id);
+      const copy = (line: number) => d.items.find((i) => carriedOf(i)?.from === at(line).id)?.id as number;
+      const after = h.db
+        .query("SELECT id, kind, idem_key AS key, item, source_head AS head, question FROM review_run WHERE id > $id ORDER BY id")
+        .all({ id: again.body.id }) as { id: number; key: string }[];
+      // Control mutation: let copyOf give its argument, and no Fix starts.
+      expect(after).toMatchObject([
+        { kind: "fix", head: h.s3 },
+        { kind: "discuss", item: copy(35), head: h.s3, question: "Is it so?" },
+      ]);
+      expect(after[0]?.key).toEndWith(`:finding${copy(3)}:finding${copy(30)}`);
+      const [some, none] = (await queue())?.left ?? [];
+      expect(some).toMatchObject({ kind: "fix", run: after[0]?.id, why: `finding ${copy(10)} is closed: a re-review found it fixed.` });
+      expect(none).toMatchObject({
+        kind: "fix",
+        why: `finding ${copy(10)} is closed: a re-review found it fixed. finding ${copy(20)} is closed: a re-review found it outdated.`,
+      });
+      expect(none).not.toHaveProperty("run");
     },
     SLOW,
   );

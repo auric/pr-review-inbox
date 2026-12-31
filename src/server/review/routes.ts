@@ -33,10 +33,12 @@ import {
   reviewStatsInput,
   riskDraftInput,
   runSetup,
+  waitRunInput,
 } from "../../shared/dto";
 import { MAX_QUESTION } from "../../shared/review";
 import type { Live } from "../live";
 import { keepDescription } from "./description-head";
+import { findingItem } from "./discuss";
 import { riskDraft } from "./explain-draft";
 import { threadHistory } from "./history";
 import { triage } from "./items";
@@ -73,6 +75,10 @@ const TELL_TEXT = `Write 1 to ${MAX_QUESTION.toLocaleString("en-US")} characters
 
 const runProfile = validator("query", (v, c) => {
   const r = reviewRunInput.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+});
+const waitRun = validator("query", (v, c) => {
+  const r = waitRunInput.safeParse(v);
   return r.success ? r.data : c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
 });
 // validator("json") refuses an empty body that has a JSON content type. Here an empty body means the choices of the profile.
@@ -130,7 +136,7 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
         if (!db) return c.json(unconfigured, 409);
         const { profile } = c.req.valid("query");
         if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = queue.start(db, c.req.valid("param").id, false, profile, c.req.valid("json"));
+        const r = queue.start(db, { kind: "review", pr: c.req.valid("param").id, rereview: false, profile, setup: c.req.valid("json") });
         if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
@@ -142,7 +148,7 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       if (!db) return c.json(unconfigured, 409);
       const { profile } = c.req.valid("query");
       if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-      const r = queue.start(db, c.req.valid("param").id, true, profile, c.req.valid("json"));
+      const r = queue.start(db, { kind: "review", pr: c.req.valid("param").id, rereview: true, profile, setup: c.req.valid("json") });
       if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
       if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
       if ("conflict" in r) return c.json(r.conflict, 409);
@@ -158,9 +164,10 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
-        const { question, profile, parent } = c.req.valid("json");
-        if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.ask(db, c.req.valid("param").id, question, profile, parent);
+        const { wait, ...ask } = c.req.valid("json");
+        if (ask.profile && !review.hasProfile(ask.profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+        const r = queue.start(db, { kind: "ask", pr: c.req.valid("param").id, ...ask }, !!wait);
+        if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         if (r.moved) return c.json<MovedConflict>({ error: r.error, moved: r.moved }, 409);
@@ -172,13 +179,14 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       "/prs/:id/explain",
       prParam,
       // docs/plans/review-v2/spec.md section 3.2. A query, as for the review start.
-      runProfile,
+      waitRun,
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
-        const { profile } = c.req.valid("query");
+        const { profile, wait } = c.req.valid("query");
         if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.explain(db, c.req.valid("param").id, profile);
+        const r = queue.start(db, { kind: "explain", pr: c.req.valid("param").id, profile }, !!wait);
+        if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
@@ -207,12 +215,13 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
         return r.status === 201 ? c.json(r.item, 201) : c.json(r.item, 200);
       },
     )
-    .post("/prs/:id/describe", prParam, runProfile, (c) => {
+    .post("/prs/:id/describe", prParam, waitRun, (c) => {
       const db = review.open();
       if (!db) return c.json(unconfigured, 409);
-      const { profile } = c.req.valid("query");
+      const { profile, wait } = c.req.valid("query");
       if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-      const r = review.describe(db, c.req.valid("param").id, profile);
+      const r = queue.start(db, { kind: "describe", pr: c.req.valid("param").id, profile }, !!wait);
+      if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
       if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
       if ("conflict" in r) return c.json(r.conflict, 409);
       return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 409);
@@ -310,9 +319,10 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
-        const { threads, bulk, profile, judge } = c.req.valid("json");
-        if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.draftReplies(db, c.req.valid("param").id, threads, profile, bulk, judge);
+        const { wait, ...pick } = c.req.valid("json");
+        if (pick.profile && !review.hasProfile(pick.profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+        const r = queue.start(db, { kind: "reply", pr: c.req.valid("param").id, ...pick }, !!wait);
+        if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         if (r.status === 400) return c.json({ error: r.error }, 400);
@@ -337,9 +347,10 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
-        const { threads, findings, profile, anyway, tell } = c.req.valid("json");
-        if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.fix(db, c.req.valid("param").id, { threads, findings, anyway, tell }, profile);
+        const { wait, ...pick } = c.req.valid("json");
+        if (pick.profile && !review.hasProfile(pick.profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
+        const r = queue.start(db, { kind: "fix", pr: c.req.valid("param").id, ...pick }, !!wait);
+        if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         if (r.status === 400) return c.json({ error: r.error }, 400);
@@ -437,8 +448,10 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
-        const { message, revision } = c.req.valid("json");
-        const r = review.discuss(db, c.req.valid("param").id, message, revision);
+        const { message, revision, wait } = c.req.valid("json");
+        const item = c.req.valid("param").id;
+        const r = queue.start(db, { kind: "discuss", pr: findingItem(db, item)?.pr ?? 0, item, message, revision }, !!wait);
+        if ("waiting" in r) return c.json({ waiting: r.waiting }, 202);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         if (r.item) return c.json<ItemConflict>({ error: r.error, item: r.item }, 409);

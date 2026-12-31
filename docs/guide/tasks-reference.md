@@ -50,8 +50,9 @@ When 3 questions run, Ask is off everywhere until one ends. Its note begins with
 
 - The buttons come back when a run ends.
 - A review waits instead: the page says "The review waits, place 1 of 1. It starts when a run ends." "Cancel" ends the wait. See [Review all waiting pull requests](reviews.md#review-all-waiting-pull-requests).
-- Waiting reviews leave one slot free for your fixes. With "Runs at once" 1, fixes cannot start until the waiting reviews end.
-- A task step that waits for a slot goes before the waiting reviews.
+- The reviews of "Review all waiting" leave one slot free for your fixes. With "Runs at once" 1, fixes cannot start until these reviews end.
+- A review that you start yourself goes before them, and it can take the last slot.
+- A task step that waits for a slot goes before the reviews of "Review all waiting" and before each review that you started later.
 - Another start, such as Draft replies, that finds no free slot says so in a message.
 - A task step that finds every slot in use waits with "Waiting for a free run slot". It starts when a run ends.
 

@@ -686,6 +686,11 @@ export const briefInput = z.object({ note: z.string().max(MAX_NOTE), profile: pr
 const runProfile = profileId.optional();
 // The query of POST /api/prs/:id/review.
 export const reviewRunInput = z.object({ profile: runProfile });
+// docs/plans/review-v2/wait-for-slot.md section 8: the page knows the 202 answer RunWaitDto, so the start can wait. Absent: 409 as before.
+// A review and a re-review always can.
+const waitField = z.literal(true).optional();
+// The query of the explain and describe starts.
+export const waitRunInput = reviewRunInput.extend({ wait: z.literal("true").optional() });
 export type BriefInput = z.infer<typeof briefInput>;
 // The body of the review and re-review starts: the checks and the volume that the user picked in the brief for this run only. An absent
 // field keeps the value of the profile. The profile does not change.
@@ -1198,6 +1203,7 @@ export const replyRunInput = z
     bulk: z.boolean().optional(),
     profile: runProfile,
     judge: z.object({ fix: z.boolean() }).optional(),
+    wait: waitField,
   })
   .refine((v) => !v.judge || (v.threads !== undefined && !v.bulk), { message: "Judge comments takes the ticked threads." });
 
@@ -1209,6 +1215,7 @@ export const askInput = z.object({
   question: z.string().trim().min(1).max(MAX_QUESTION),
   profile: runProfile,
   parent: positiveInt.optional(),
+  wait: waitField,
 });
 export type AskInput = z.infer<typeof askInput>;
 // answer: null until the run ends with a valid result. parent: the parent_run of the ask run.
@@ -1253,7 +1260,7 @@ export type ExplainDto = { run: RunDto; result: ShownExplain | null; previous?: 
 // POST /api/items/:id/discuss (spec.md sections 2.3 and 2.20, verdict-talk.md for a reply draft). revision: the item revision on screen. A mismatch gives 409 with
 // ItemConflict. 202 with the run. 200 with the running run of the same item and message. 409: a revision, a posted question, a reply
 // draft that takes no talk (review/discuss.ts verdictRefusal), MAX_DISCUSS_MESSAGES, a running turn of the same item (DISCUSS_TURN_RUNS), or no free run slot (RunConflict).
-export const discussInput = z.object({ message: z.string().trim().min(1).max(MAX_QUESTION), revision: version });
+export const discussInput = z.object({ message: z.string().trim().min(1).max(MAX_QUESTION), revision: version, wait: waitField });
 export type DiscussInput = z.infer<typeof discussInput>;
 export const DISCUSS_FULL = `This talk has reached ${MAX_DISCUSS_MESSAGES} messages. Start a new review for a fresh look.`;
 export const DISCUSS_TURN_RUNS = "Claude is still answering your last message in this talk. Send this one when the answer comes.";
@@ -1536,7 +1543,14 @@ export const fixTellInput = z.object({
   outputOf: positiveInt.optional(),
 });
 export const fixRunInput = z
-  .object({ threads: fixTargets, findings: fixTargets, profile: runProfile, anyway: z.boolean().optional(), tell: fixTellInput.optional() })
+  .object({
+    threads: fixTargets,
+    findings: fixTargets,
+    profile: runProfile,
+    anyway: z.boolean().optional(),
+    tell: fixTellInput.optional(),
+    wait: waitField,
+  })
   .refine((v) => (v.threads?.length ?? 0) + (v.findings?.length ?? 0) <= MAX_FIX_ITEMS, {
     message: `Pick at most ${MAX_FIX_ITEMS} threads and findings for one run.`,
   })
@@ -1806,22 +1820,15 @@ export type RunSlotsDto = {
 };
 
 // docs/plans/review-v2/review-queue.md: the starts that wait, in start order, and the starts that did not start. wait-for-slot.md
-// section 8: id names one entry. rereview and profile: a review. item: a talk. text: the text that the user typed. at: the click.
-// holds: the kind of the run that holds the PR, absent while only a slot is missing. Today only reviews wait.
-// why: the end of a sentence with its period, for example "it merged.". Absent queue: both lists are empty.
+// section 8: id names one entry. rereview and profile: a review. judge: Judge comments, a run of the kind reply. item: a talk. text: the
+// text that the user typed. output: the build output that he pasted with it. at: the click. holds: the kind of the run that holds the PR,
+// absent while only a slot is missing.
+// why: the end of a sentence with its period, for example "it merged.". run: this run started without the targets that why names. Absent:
+// nothing started. Absent queue: both lists are empty.
+type QueueLine = { id: number; pr: number; kind: RunKind; judge?: true; item?: number; text?: string; output?: string };
 export type ReviewQueueDto = {
-  waiting: {
-    id: number;
-    pr: number;
-    kind: RunKind;
-    rereview?: boolean;
-    profile?: ProfileId;
-    item?: number;
-    text?: string;
-    at: number;
-    holds?: RunKind;
-  }[];
-  left: { id: number; pr: number; kind: RunKind; item?: number; text?: string; why: string }[];
+  waiting: (QueueLine & { rereview?: boolean; profile?: ProfileId; at: number; holds?: RunKind })[];
+  left: (QueueLine & { why: string; run?: number })[];
 };
 // The 202 body of a start that waits. place: 1 is the next one. of: the count of the entries.
 export type RunWaitDto = { waiting: { id: number; place: number; of: number; at: number } };
@@ -1835,7 +1842,8 @@ export const reviewQueueInput = z.object({
     .refine((l) => new Set(l.map((x) => x.pr)).size === l.length),
 });
 export type ReviewQueueInput = z.infer<typeof reviewQueueInput>;
-// POST /api/runs/queue/cancel. id: one wait or one line. pr: those of one PR. left: every line. An empty object: every wait.
+// POST /api/runs/queue/cancel. id: one wait or one line of any kind. The others touch only reviews. pr: those of one PR. left: every line.
+// An empty object: every wait.
 export const queueCancelInput = z.union([
   z.strictObject({ id: z.number().int().positive() }),
   z.strictObject({ pr: z.number().int().positive() }),

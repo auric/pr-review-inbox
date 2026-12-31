@@ -46,6 +46,11 @@ async function waitFor(pred: () => boolean | Promise<boolean>, ms = 30_000) {
   return pred();
 }
 
+const FINDING = {
+  ...{ path: "src/lock.ts", side: "new", line: 1, lineEnd: null, anchorText: "lock", severity: "minor", category: "Correctness" },
+  ...{ evidence: "", evidenceStatus: "code", confidence: "high", agent: null, title: "", trigger: "", rule: "", module: "core" },
+};
+
 // count PRs of one repository. The remote has the refs of the first four, so only they can start. A run of the fake CLI hangs until a cancel.
 async function setup(runsAtOnce: number, count = 4) {
   const root = mkdtempSync(join(tmpdir(), "rl-queue-"));
@@ -141,7 +146,47 @@ async function setup(runsAtOnce: number, count = 4) {
     (db.query("SELECT COUNT(*) AS n FROM review_run WHERE $pr IS NULL OR pr = $pr").get({ pr: pr ?? null }) as { n: number }).n;
   const set = (pr: number, sql: string) => db.run(`UPDATE pull_request SET ${sql} WHERE id = ${pr}`);
   const saveProfiles = (profiles: ProfileInput[]) => json("/api/settings", { baseUrl: fake.url, profiles }, "PUT");
+  // An own PR with n open findings of an older review, for Fix.
+  const own = (pr: number, n = 1) => {
+    set(pr, "my_role = 'AUTHOR'");
+    const { id: run } = db
+      .query(
+        `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, merge_base, status, started_at, finished_at)
+        VALUES ($pr, 'review', 'general', '', 'old', $head, $head, $head, 'completed', 1, 2) RETURNING id`,
+      )
+      .get({ pr, head: remote.source }) as { id: number };
+    return Array.from({ length: n }, (_, i) => item(run, `Finding ${i}.`));
+  };
+  const item = (run: number, body: string) =>
+    (
+      db
+        .query(
+          `INSERT INTO review_item (run, kind, payload_json, body, path, side, line, anchor_state, excerpt_json, status)
+          VALUES ($run, 'finding', $p, $body, 'src/lock.ts', 'new', 1, 'valid', '[]', 'new') RETURNING id`,
+        )
+        .get({ run, body, p: JSON.stringify({ ...FINDING, body }) }) as { id: number }
+    ).id;
+  const comment = (pr: number, id: number) =>
+    db
+      .query(
+        `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at)
+        VALUES ($pr, $id, 0, NULL, $id, 'asmith', 'Alex Smith', 'Why?', 0, $id, $id)`,
+      )
+      .run({ pr, id });
+  const post = (path: string, body: object = {}) => json<Start & ApiError>(path, body);
+  const entries = async () => (await slots()).queue?.waiting ?? [];
+  // The runs of a PR after its old ones, oldest first.
+  const started = (pr: number) =>
+    db
+      .query("SELECT id, kind, status, idem_key AS key, item, question FROM review_run WHERE pr = $pr AND idem_key <> 'old' ORDER BY id")
+      .all({
+        pr,
+      }) as { id: number; kind: string; status: string; key: string; item: number | null; question: string | null }[];
+  // Each fake CLI reads its scenario at its start.
+  const hung = (n: number) =>
+    waitFor(() => readRecords<{ childPid?: number }>(join(root, "calls.jsonl")).filter((x) => x.childPid !== undefined).length >= n);
   return {
+    ...{ own, item, comment, post, entries, started, hung },
     ...{ db, root, remote, prs, review, settings, fake, scenario, limited, sent, json, start, ask, talk, confirm, cancel, slots },
     ...{ waiting, left, running, end, runs, set, saveProfiles },
   };
@@ -174,9 +219,10 @@ describe("a Start with every slot in use (review-queue.md section 4)", () => {
       });
       const explained = await h.start(d, "explain");
       expect([explained.status, explained.body.full]).toEqual([409, 1]);
-      // The run of the PR refuses, as before.
-      const same = await h.json<Start>(`/api/prs/${a}/review`, { volume: "thorough" });
-      expect([same.status, same.body.full]).toEqual([409, undefined]);
+      // A review with other choices waits for the running review of its PR. Cancel takes it off again.
+      expect((await h.json<Start>(`/api/prs/${a}/review`, { volume: "thorough" })).body.waiting).toMatchObject({ place: 3, of: 3 });
+      expect((await h.slots()).queue?.waiting[2]).toMatchObject({ pr: a, holds: "review" });
+      await h.cancel({ pr: a });
       await settle();
       expect([h.runs(), await h.waiting()]).toEqual([1, [b, c]]);
 
@@ -357,9 +403,12 @@ describe("the confirm (review-queue.md D3 to D7)", () => {
       await h.start(a);
       const [x, y] = rest.slice(50) as [number, number];
       expect((await h.confirm(rest.slice(0, 50))).body.queue?.waiting).toHaveLength(50);
-      const TEXT = "50 reviews wait already. Start this one later.";
+      const TEXT = "50 runs wait already. Start this one later.";
       expect(await h.start(x)).toEqual({ status: 409, body: { error: TEXT } } as never);
-      expect((await h.start(rest[7] as number)).body.waiting).toMatchObject({ place: 8, of: 50 });
+      // D2: a single click goes before the reviews of the confirm.
+      expect((await h.start(rest[7] as number)).body.waiting).toMatchObject({ place: 1, of: 50 });
+      // D16: the limit counts every kind.
+      expect(await h.post(`/api/prs/${x}/explain?wait=true`)).toEqual({ status: 409, body: { error: TEXT } } as never);
       const over = (await h.confirm([y, rest[0] as number])).body.queue;
       expect([over?.waiting.length, over?.left]).toMatchObject([50, [{ pr: y, why: TEXT }]]);
     },
@@ -389,7 +438,7 @@ describe("the end of a wait (review-queue.md D9, D10)", () => {
       await h.start(gone, "one");
       await h.start(explain, "two");
       await settle();
-      expect(await h.waiting()).toEqual([...list.slice(0, -1), gone, explain]);
+      expect(await h.waiting()).toEqual([gone, explain, ...list.slice(0, -1)]);
 
       h.set(merged, "state = 'MERGED'");
       h.set(declined, "state = 'DECLINED'");
@@ -538,6 +587,338 @@ describe("a task step goes first (review-queue.md D5)", () => {
       const freed = Date.now();
       expect(await waitFor(async () => (await h.running())[0] === c)).toBe(true);
       expect(Date.now() - freed).toBeGreaterThan(STEP / 2);
+    },
+    SLOW,
+  );
+});
+
+describe("each kind of start waits (wait-for-slot.md)", () => {
+  test(
+    "AC-B560, AC-B561: a Fix during a review waits once, also after a double click, and it starts once in the tick of the review end",
+    async () => {
+      const h = await setup(3);
+      const [a] = h.prs;
+      const [f] = h.own(a) as [number];
+      const fix = (o: object = {}) => h.post(`/api/prs/${a}/fix-run`, { findings: [f], ...o });
+      await h.start(a);
+      // The page of today does not know the answer.
+      const old = await fix();
+      expect([old.status, old.body.running?.kind]).toEqual([409, "review"]);
+      expect(await h.entries()).toEqual([]);
+
+      const [one, two] = await Promise.all([fix({ wait: true }), fix({ wait: true })]);
+      expect([one.status, one.body.waiting]).toMatchObject([202, { place: 1, of: 1 }]);
+      expect(two).toEqual(one);
+      expect(await h.entries()).toEqual([{ id: one.body.waiting.id, pr: a, kind: "fix", at: one.body.waiting.at, holds: "review" }]);
+      await settle();
+      expect(h.started(a).map((r) => r.kind)).toEqual(["review"]);
+
+      // This runs after the list in the same tick. Control mutation: without onRunEnd in queue.ts, it sees no fix run.
+      const seen: string[][] = [];
+      h.review.onRunEnd(() => seen.push(h.started(a).map((r) => r.kind)));
+      await h.end(a);
+      expect(await waitFor(() => seen.length > 0)).toBe(true);
+      expect(seen[0]).toEqual(["review", "fix"]);
+      // The run started between two clicks.
+      const late = await fix({ wait: true });
+      expect([late.status, late.body.id]).toEqual([200, h.started(a)[1]?.id as number]);
+      await settle();
+      expect(h.started(a)).toHaveLength(2);
+      expect(await h.slots()).not.toHaveProperty("queue");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B570: a fourth question waits for a question slot with its text; another text gets 409; Cancel by id ends it, and the next slot starts it once",
+    async () => {
+      const h = await setup(1);
+      const [a, b, c, d] = h.prs;
+      for (const pr of [a, b, c]) expect((await h.ask(pr)).status).toBe(202);
+      const ask = (question: string, o: object = {}) => h.post(`/api/prs/${d}/ask`, { question, wait: true, ...o });
+      expect((await h.ask(d)).status).toBe(409);
+      const first = await ask("Why?");
+      expect(first).toMatchObject({ status: 202, body: { waiting: { place: 1, of: 1 } } });
+      expect(await ask("Why?")).toEqual(first);
+      const other = await ask("How?");
+      expect([other.status, other.body.error]).toEqual([
+        409,
+        "Another question about this pull request waits already. Cancel it first, or send this one after it starts.",
+      ]);
+      expect(await h.entries()).toEqual([{ id: first.body.waiting.id, pr: d, kind: "ask", text: "Why?", at: first.body.waiting.at }]);
+      // The review slots are free, so a question that waits stops no review.
+      expect((await h.start(d)).body.status).toBe("running");
+      expect((await h.cancel({ pr: d })).body.queue?.waiting).toHaveLength(1);
+      expect((await h.cancel({ id: first.body.waiting.id })).body).not.toHaveProperty("queue");
+
+      await ask("How?");
+      const { questions } = await h.slots();
+      expect((await h.json(`/api/runs/${questions.running[0]?.run}/cancel`, {})).status).toBe(202);
+      expect(await waitFor(() => h.started(d).length === 2)).toBe(true);
+      await settle();
+      expect(h.started(d)).toMatchObject([{ kind: "review" }, { kind: "ask", question: "How?" }]);
+      expect(await h.entries()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B565: a waiting talk gives its text back when its item was discarded or posted meanwhile; else it starts with the revision of now",
+    async () => {
+      const h = await setup(3);
+      const [a, b, c] = h.prs;
+      const items = [a, b, c].map((pr) => (h.own(pr) as [number])[0]);
+      for (const pr of [a, b, c]) await h.start(pr);
+      const say = (item: number | undefined, message: string) => h.post(`/api/items/${item}/discuss`, { message, revision: 0, wait: true });
+      for (const [i, item] of items.entries()) expect((await say(item, `Message ${i}`)).body.waiting).toMatchObject({ place: i + 1 });
+      expect((await say(items[0], "Another one")).body.error).toStartWith("Another message in this talk waits already.");
+      expect((await h.entries())[0]).toMatchObject({ pr: a, kind: "discuss", item: items[0], text: "Message 0", holds: "review" });
+
+      h.db.run(`UPDATE review_item SET status = 'discarded', revision = 1 WHERE id = ${items[0]}`);
+      h.db.run(`UPDATE review_item SET body = 'Edited.', revision = 5 WHERE id = ${items[1]}`);
+      h.db.run(`UPDATE review_item SET kind = 'question', status = 'posted' WHERE id = ${items[2]}`);
+      for (const pr of [a, b, c]) await h.end(pr);
+      expect(await waitFor(async () => (await h.entries()).length === 0)).toBe(true);
+      expect(await h.left()).toMatchObject([
+        { pr: a, kind: "discuss", item: items[0], text: "Message 0", why: "it is discarded." },
+        { pr: c, kind: "discuss", item: items[2], text: "Message 2", why: "A posted question cannot change. Reply in its thread." },
+      ]);
+      expect(h.started(a).map((r) => r.kind)).toEqual(["review"]);
+      expect(h.started(b)[1]).toMatchObject({ kind: "discuss", status: "running", item: items[1] as number, question: "Message 1" });
+      // OK of one line keeps the text of the other. The buttons of the review notes touch no line of another kind.
+      expect((await h.cancel({ left: true })).body.queue?.left).toHaveLength(2);
+      const [line] = await h.left();
+      expect((await h.cancel({ id: line?.id })).body.queue?.left.map((l) => l.pr)).toEqual([c]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B565: a merge ends the wait of a Fix, Judge comments, and a description only; an approval and an archive end only a review; a gone profile ends its start",
+    async () => {
+      const h = await setup(1);
+      const [a, b, c, d] = h.prs;
+      const [f] = h.own(b) as [number];
+      h.own(c);
+      h.comment(b, 101);
+      const [stored] = h.settings.profiles().filter((p) => p.id === "general") as [ProfileInput];
+      const shipped = h.settings.profiles();
+      await h.saveProfiles([...shipped, { ...stored, id: "one", name: "One" }]);
+      await h.start(a);
+      const waits = async (path: string, body: object = {}) => expect((await h.post(path, body)).body).toHaveProperty("waiting");
+      await waits(`/api/prs/${b}/fix-run`, { findings: [f], wait: true });
+      await waits(`/api/prs/${b}/describe?wait=true`);
+      await waits(`/api/prs/${b}/reply-run`, { threads: [101], judge: { fix: false }, wait: true });
+      await waits(`/api/prs/${b}/reply-run`, { threads: [101], wait: true });
+      await waits(`/api/prs/${b}/explain?wait=true`);
+      await waits(`/api/prs/${b}/review`);
+      await waits(`/api/prs/${c}/describe?profile=one&wait=true`);
+      await waits(`/api/prs/${d}/review`);
+      expect((await h.entries())[2]).toMatchObject({ kind: "reply", judge: true });
+      // Only a review tells the page to wait without the field.
+      expect((await h.post(`/api/prs/${b}/explain`)).status).toBe(409);
+
+      h.set(b, "state = 'MERGED'");
+      h.set(d, "archived_at = 5, my_status = 'APPROVED'");
+      await h.saveProfiles(shipped);
+      expect(await waitFor(async () => (await h.entries()).length === 2)).toBe(true);
+      expect((await h.entries()).map((e) => [e.pr, e.kind, e.judge])).toEqual([
+        [b, "reply", undefined],
+        [b, "explain", undefined],
+      ]);
+      expect((await h.left()).map((l) => [l.pr, l.kind, l.why])).toEqual([
+        [b, "fix", "it merged."],
+        [b, "describe", "it merged."],
+        [b, "reply", "it merged."],
+        [b, "review", "it merged."],
+        [c, "describe", "the profile One no longer exists."],
+        [d, "review", "you archived it."],
+      ]);
+      // The OK of the review banner clears the lines of the reviews only.
+      expect((await h.cancel({ left: true })).body.queue?.left.map((l) => l.kind)).toEqual(["fix", "describe", "reply", "describe"]);
+      // "Cancel" of the review banner keeps the others too.
+      expect((await h.cancel({})).body.queue?.waiting).toHaveLength(2);
+      await h.end(a);
+      expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
+      expect(h.started(b)).toMatchObject([{ kind: "reply", status: "running" }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B566: a usage limit ends the wait of every kind, and each line keeps its text",
+    async () => {
+      const h = await setup(1);
+      const [a, b, c, d] = h.prs;
+      const [f] = h.own(a) as [number];
+      const [g] = h.own(b) as [number];
+      for (const pr of [b, c, d]) await h.ask(pr);
+      expect(await h.hung(3)).toBe(true);
+      h.scenario({ fixture: h.limited, exitCode: 1, waitFile: "go" });
+      await h.start(a);
+      await h.post(`/api/prs/${b}/fix-run`, { findings: [g], wait: true });
+      await h.post(`/api/prs/${a}/ask`, { question: "Why?", wait: true });
+      await h.post(`/api/items/${f}/discuss`, { message: "Is it so?", revision: 0, wait: true });
+      await h.start(c);
+      expect(await h.entries()).toHaveLength(4);
+      writeFileSync(join(h.root, "go"), "");
+      expect(await waitFor(async () => (await h.entries()).length === 0)).toBe(true);
+      const why = "your Claude usage limit is reached.";
+      expect(await h.left()).toMatchObject([
+        { pr: b, kind: "fix", why },
+        { pr: a, kind: "ask", text: "Why?", why },
+        { pr: a, kind: "discuss", item: f, text: "Is it so?", why },
+        { pr: c, kind: "review", why },
+      ]);
+      await settle();
+      expect([h.started(a).length, h.started(b).length, h.started(c).length]).toEqual([1, 1, 1]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B565: a thread that somebody resolved and a finding that was posted leave their start with a reason; with no target left, nothing starts",
+    async () => {
+      const h = await setup(3);
+      const [a, b, c] = h.prs;
+      const [f, posted, fixed] = h.own(a, 3) as [number, number, number];
+      for (const id of [201, 202, 203]) h.comment(b, id);
+      h.comment(c, 301);
+      // A resolved thread that you picked yourself keeps its reply run.
+      h.db.run("UPDATE comment SET thread_resolved = 1 WHERE comment_id = 203");
+      for (const pr of [a, b, c]) await h.start(pr);
+      await h.post(`/api/prs/${a}/fix-run`, { findings: [f, posted, fixed], wait: true });
+      await h.post(`/api/prs/${b}/reply-run`, { threads: [201, 202, 203], wait: true });
+      await h.post(`/api/prs/${c}/reply-run`, { threads: [301], wait: true });
+      h.db.run("UPDATE comment SET thread_resolved = 1 WHERE comment_id IN (202, 301)");
+      h.db.run(`UPDATE review_item SET status = 'posted' WHERE id = ${posted}`);
+      const mark = { fixed: { id: 1, commit: "ab".repeat(20), short: "abababab", was: "new" } };
+      h.db
+        .query("UPDATE review_item SET status = 'discarded', payload_json = $p WHERE id = $id")
+        .run({ p: JSON.stringify(mark), id: fixed });
+      for (const pr of [a, b, c]) await h.end(pr);
+      expect(await waitFor(async () => (await h.entries()).length === 0)).toBe(true);
+      const [fix, reply] = [h.started(a)[1], h.started(b)[1]];
+      expect([fix?.kind, fix?.key.endsWith(`:finding${f}`)]).toEqual(["fix", true]);
+      expect(reply?.key).toContain(":201@201:203@203");
+      expect(h.started(c).map((r) => r.kind)).toEqual(["review"]);
+      expect((await h.left()).sort((x, y) => x.pr - y.pr)).toMatchObject([
+        {
+          ...{ pr: a, kind: "fix", run: fix?.id },
+          why: `finding ${posted} is posted. Fix its thread instead. finding ${fixed} is closed: it is fixed in abababab.`,
+        },
+        { pr: b, kind: "reply", run: reply?.id, why: "thread 202 is resolved." },
+        { pr: c, kind: "reply", why: "thread 301 is resolved." },
+      ]);
+      expect((await h.left()).find((l) => l.pr === c)).not.toHaveProperty("run");
+    },
+    SLOW,
+  );
+
+  test(
+    "two different picks wait as two starts, and the same pick takes the new choices in its place; a PR that is gone gives the text back",
+    async () => {
+      const h = await setup(1);
+      const [a, b, c, d] = h.prs;
+      const [f, g] = h.own(b, 2) as [number, number];
+      for (const pr of [a, c, d]) await h.ask(pr);
+      await h.start(a);
+      const fix = (o: object) => h.post(`/api/prs/${b}/fix-run`, { wait: true, ...o });
+      const one = await fix({ findings: [g, f] });
+      expect((await fix({ findings: [g] })).body.waiting).toMatchObject({ place: 2, of: 2 });
+      expect((await fix({ findings: [f, g], anyway: true })).body.waiting).toEqual({ ...one.body.waiting, of: 2 });
+      await h.end(a);
+      expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
+      expect(h.started(b)[0]?.key).toEndWith(`:finding${f}:finding${g}:anyway`);
+
+      const { id: gone } = h.db.query("SELECT MAX(id) + 1 AS id FROM pull_request").get() as { id: number };
+      h.db.run(`INSERT INTO pull_request (id, project, repo, pr_id, title, state, source_head, target_head, updated_date, on_dashboard, followed)
+        SELECT ${gone}, project, repo, 99, title, state, source_head, target_head, updated_date, 1, 1 FROM pull_request WHERE id = ${a}`);
+      await h.post(`/api/prs/${gone}/ask`, { question: "Still there?", wait: true });
+      h.db.run(`DELETE FROM pull_request WHERE id = ${gone}`);
+      expect(await waitFor(async () => (await h.left()).length === 1)).toBe(true);
+      expect(await h.left()).toMatchObject([{ pr: gone, kind: "ask", text: "Still there?", why: "Pull request not found." }]);
+    },
+    SLOW,
+  );
+});
+
+test(
+  "a waiting message to Claude about a fix keeps its text and the pasted output, also when its start gives an error",
+  async () => {
+    const h = await setup(1);
+    const [a, b] = h.prs;
+    const [f] = h.own(b) as [number];
+    await h.start(a);
+    // fix() of jobs.ts checks an earlier fix result of the finding first (tests/review/fix.test.ts).
+    const running = { run: 1, pr: a, kind: "review" as const };
+    h.review.fix = () => ({ status: 409, conflict: { error: "Full.", running, full: 1 } });
+    const tell = (text: string) =>
+      h.post(`/api/prs/${b}/fix-run`, { findings: [f], tell: { text, output: "error: 1 test failed" }, wait: true });
+    const first = await tell("Keep the lock.");
+    expect(first.body.waiting).toMatchObject({ place: 1, of: 1 });
+    expect((await tell("Drop the lock.")).body.error).toStartWith("Another message for this fix waits already.");
+    const typed = { pr: b, kind: "fix", text: "Keep the lock.", output: "error: 1 test failed" } as const;
+    expect(await h.entries()).toMatchObject([typed]);
+    h.review.fix = () => ({ status: 409, error: "Undo the staged fix first." });
+    await h.end(a);
+    expect(await waitFor(async () => (await h.entries()).length === 0)).toBe(true);
+    expect(await h.left()).toMatchObject([{ ...typed, why: "Undo the staged fix first." }]);
+  },
+  SLOW,
+);
+
+describe("the order against task steps and the confirm (wait-for-slot.md D2, D5)", () => {
+  test(
+    "AC-B567, AC-B568: a Fix goes before ten reviews of the confirm; it goes before a younger step and after an older one",
+    async () => {
+      const h = await setup(1, 14);
+      const [a, b, c, d, ...rest] = h.prs;
+      const [f] = h.own(b) as [number];
+      const [g] = h.own(c) as [number];
+      await h.start(a);
+      await h.confirm([d, ...rest.slice(0, 9)]);
+      const fix = (pr: number, id: number) => h.post(`/api/prs/${pr}/fix-run`, { findings: [id], wait: true });
+      expect((await fix(b, f)).body.waiting).toMatchObject({ place: 1, of: 11 });
+      const { id: task } = h.db
+        .query(`INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+          VALUES ('PROJ', 'repo', 'ABC-1', 'Add a flag', 'implementing', 'main', 'specs/ABC-1/', 1, 1) RETURNING id`)
+        .get() as { id: number };
+      // loop.ts waitSlot: the row of the step and its wait in the pool.
+      // look: a step that asks for the cause of a red build writes no reason.
+      const step = (at: number, look = false) => {
+        const { id } = h.db
+          .query(
+            `INSERT INTO task_step (task, ord, kind, item, state, started_at) VALUES ($task, $at, $kind, $item, 'waiting', $at) RETURNING id`,
+          )
+          .get({ task, at, kind: look ? "question" : "implement", item: look ? "ci" : null }) as { id: number };
+        const b = JSON.stringify({ kind: "slot", step: id, text: "" });
+        if (!look) h.db.query("UPDATE task SET blocked_json = $b WHERE id = $task").run({ task, b });
+        const s = { woke: false };
+        h.review.onFree(() => {
+          s.woke = true;
+          h.db.query("UPDATE task SET blocked_json = NULL WHERE id = $task").run({ task });
+        });
+        return { id, s };
+      };
+      // The step came after the Fix.
+      const young = step(Date.now() + 60_000);
+      await h.end(a);
+      expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
+      await settle();
+      expect([young.s.woke, await h.running()]).toEqual([false, [b]]);
+      h.db.run(`UPDATE task_step SET state = 'ok' WHERE id = ${young.id}`);
+
+      // The next Fix is younger than its step.
+      const old = step(Date.now() - 60_000, true);
+      expect((await fix(c, g)).body.waiting).toMatchObject({ place: 1, of: 11 });
+      await h.end(b);
+      expect(await waitFor(() => old.s.woke)).toBe(true);
+      await settle();
+      expect([await h.running(), h.started(c)]).toEqual([[], []]);
+      h.db.run(`UPDATE task_step SET state = 'running' WHERE id = ${old.id}`);
+      expect(await waitFor(async () => (await h.running())[0] === c, STEP / 2)).toBe(true);
+      expect(await h.entries()).toHaveLength(10);
     },
     SLOW,
   );

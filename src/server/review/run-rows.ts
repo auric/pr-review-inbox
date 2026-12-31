@@ -257,6 +257,10 @@ export const SQL = {
       AND json_extract(p.items_json, '$[0].id') = i.id
     JOIN comment c ON c.pr = r.pr AND c.comment_id = p.remote_id AND c.parent_id IS NULL AND c.tombstoned_at IS NULL AND c.thread_resolved = 0
     WHERE r.pr = $pr AND i.kind = 'finding' AND i.status = 'posted' ORDER BY i.id DESC LIMIT $limit`,
+  // A copy has a higher ID than its source, so rereview.ts copyOf ends.
+  copyOf: `SELECT c.id FROM review_item i JOIN review_item c ON c.kind = i.kind AND c.id > i.id
+    AND json_extract(c.payload_json, '$.carried.from') = i.id WHERE i.id = $id AND i.kind IN ('finding', 'question') AND i.status = 'discarded'
+    ORDER BY c.id DESC LIMIT 1`,
   // The copy in the re-review replaces the source.
   carried: "UPDATE review_item SET status = 'discarded', revision = revision + 1 WHERE id = $id",
   // Deleted messages too: the turn rule reads them.

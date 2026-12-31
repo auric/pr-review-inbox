@@ -719,11 +719,11 @@ describe("session routes and runs", () => {
       const body = { session: "11111111-2222-4333-8444-555555555555", groups: ["reviewers"] };
       const first = await h.call<Start>(`/api/prs/${h.pr}/consult/session`, { body });
       expect(first.status).toBe(202);
-      // The same start returns the running run. A review waits for the slot.
+      // The same start returns the running run. A review waits.
       expect((await h.call<Start>(`/api/prs/${h.pr}/consult/session`, { body })).status).toBe(200);
-      const review = await h.call<Start>(`/api/prs/${h.pr}/review`, { body: undefined, method: "POST" });
-      expect(review.status).toBe(409);
-      expect(review.body.running).toEqual({ run: first.body.id, pr: h.pr, kind: "session" });
+      const review = await h.call(`/api/prs/${h.pr}/review`, { body: undefined, method: "POST" });
+      expect([review.status, review.body]).toMatchObject([202, { waiting: { place: 1 } }]);
+      await h.call("/api/runs/queue/cancel", { body: {} });
       expect(await waitFor(h.hung)).toBe(true);
       expect((await h.call(`/api/runs/${first.body.id}/cancel`, { method: "POST" })).status).toBe(202);
       const d = await h.finish(first.body.id);
