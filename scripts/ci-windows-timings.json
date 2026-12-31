@@ -165,6 +165,7 @@
     "tests/tasks/multi-pr.test.ts": 503000,
     "tests/tasks/notify.test.ts": 8000,
     "tests/tasks/out-files.test.ts": 13000,
+    "tests/tasks/own-test-pass.test.ts": 200000,
     "tests/tasks/part-own.test.ts": 110000,
     "tests/tasks/plan-check.test.ts": 71000,
     "tests/tasks/plan.test.ts": 1000,
@@ -208,6 +209,7 @@
     "tests/tasks/update-lost-deleted.test.ts": 585000,
     "tests/tasks/update-lost.test.ts": 900000,
     "tests/tasks/update.test.ts": 289000,
-    "tests/tasks/worktree.test.ts": 69011
+    "tests/tasks/worktree.test.ts": 69011,
+    "tests/web/own-test-pass.test.tsx": 1000
   }
 }
