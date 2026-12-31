@@ -95,7 +95,8 @@ export function AskPanel(props: {
   const own = (x: { kind: string; pr: number }) => x.kind === "ask" && x.pr === pr.id;
   const waitBox = useWaitBox(askDraftKey(pr.id), {
     wait: () => queue?.waiting.find(own),
-    runs: (asks.data ?? []).map((a) => ({ at: a.run.startedAt, text: a.run.question })),
+    // One question of a PR waits at a time, so each ask run of the PR is a run of this box.
+    runs: () => (asks.data ?? []).map((a) => ({ at: a.run.startedAt, text: a.run.question })),
   });
   const { text, held } = waitBox;
   // The question waits, or it did not start. The line of the PR note says the same.
@@ -119,7 +120,7 @@ export function AskPanel(props: {
 
   // spec.md section 2.14: a failed or cancelled newest turn puts its question into an empty box, once per turn.
   const [refilled, setRefilled] = useState<number | null>(null);
-  if (newest && (newest.run.status === "failed" || newest.run.status === "cancelled") && refilled !== newest.run.id) {
+  if (newest && (newest.run.status === "failed" || newest.run.status === "cancelled") && refilled !== newest.run.id && !waitBox.clearing) {
     setRefilled(newest.run.id);
     if (!text.trim() && newest.run.question) waitBox.fill(newest.run.question);
   }
@@ -149,7 +150,7 @@ export function AskPanel(props: {
             return;
           }
           // The question stays in the box until its run exists.
-          if ("waiting" in r) return waitBox.hold(r.waiting.at, question);
+          if ("waiting" in r) return waitBox.hold(r.waiting, question);
           // Text typed while the request was out stays in the box.
           waitBox.started(question);
           cap.clear();

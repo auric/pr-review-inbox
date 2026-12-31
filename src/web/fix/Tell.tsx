@@ -11,14 +11,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { RunWaitDto } from "../../shared/dto";
 import { MAX_QUESTION } from "../../shared/review";
-import type { DraftStore } from "../ask/data";
+import { type DraftStore, moveDraft } from "../ask/data";
 import { Inline } from "../review/Drafts";
 import { useRunSlots } from "../review/data";
 import { useSlots } from "../review/useSlots";
 import { useWaitBox } from "../review/useWaitBox";
 import { EndWait, useWaitLines } from "../review/Waits";
 import { useFixes } from "./data";
-import { type FixTarget, kb, outputTail, type TellTurn } from "./model";
+import { cardKey, type FixTarget, kb, outputTail, type TellTurn, tellRuns } from "./model";
 
 // null: the run started. RunWaitDto: the start waits. A text: the reason why it did not start.
 export type TellSent = string | RunWaitDto | null;
@@ -36,6 +36,7 @@ export type TellActs = {
 function TellField(props: {
   id: string;
   k: string;
+  from?: number;
   targets: FixTarget[];
   button: string;
   acts: TellActs;
@@ -45,6 +46,11 @@ function TellField(props: {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  useState(() => {
+    const key = (store: string, x: string) => `rl:${store}:${acts.pr}:${x}`;
+    const old = props.from === undefined ? null : cardKey({ kind: "finding", id: props.from });
+    if (old && moveDraft(key("tell", old), key("tell", k))) moveDraft(key("tell-output", old), key("tell-output", k));
+  });
   const [output, setOutput] = useState(() => acts.outputs.get(k));
   // The slots do not name the points of a fix, so only the record of the click finds the entry of this field.
   const queue = useRunSlots().data?.queue;
@@ -53,7 +59,7 @@ function TellField(props: {
   const waited = useRef(false);
   const box = useWaitBox(`rl:tell:${acts.pr}:${k}`, {
     wait: (sent) => (sent ? queue?.waiting.find((w) => w.kind === "fix" && w.pr === acts.pr && w.at === sent.at) : undefined),
-    runs: fixes?.map((f) => ({ at: f.run.startedAt, text: f.run.tell?.text })) ?? [],
+    runs: (sent) => tellRuns(fixes, [...(sent?.targets ?? []), ...props.targets.map(cardKey)]),
     get: () => acts.drafts.get(k),
     set: (text) => acts.drafts.set(k, text),
     onRan: () => {
@@ -68,7 +74,7 @@ function TellField(props: {
   });
   const lines = useWaitLines(acts.pr, acts.short);
   const line = box.held ? lines.find((l) => l.id === box.wait?.id) : undefined;
-  const left = queue?.left.find((l) => l.kind === "fix" && l.pr === acts.pr && l.text !== undefined && l.text === box.text.trim());
+  const left = queue?.left.find((l) => l.kind === "fix" && l.id === box.sent?.id && l.text === box.text.trim());
   const reason = error ?? lines.find((l) => l.id === left?.id)?.short;
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
@@ -86,7 +92,7 @@ function TellField(props: {
     setSending(false);
     setError(typeof why === "string" ? why : null);
     if (why !== null) {
-      if (typeof why !== "string") box.hold(why.waiting.at, text);
+      if (typeof why !== "string") box.hold(why.waiting, text, props.targets.map(cardKey));
       return ref.current?.focus();
     }
     box.started(text);
@@ -171,8 +177,8 @@ function TellField(props: {
   );
 }
 
-// The button and its field, for a wrapping flex row. k: the key of the kept text. label: the button that opens the field.
-export function Tell(props: { id: string; k: string; targets: FixTarget[]; label: string; button: string; acts: TellActs }) {
+// The button and its field, for a wrapping flex row. k: the key of the kept text. from: the finding that a re-review copied to this one. label: the button that opens the field.
+export function Tell(props: { id: string; k: string; from?: number; targets: FixTarget[]; label: string; button: string; acts: TellActs }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   return (
@@ -192,6 +198,7 @@ export function Tell(props: { id: string; k: string; targets: FixTarget[]; label
         <TellField
           id={props.id}
           k={props.k}
+          from={props.from}
           targets={props.targets}
           button={props.button}
           acts={props.acts}

@@ -43,6 +43,7 @@ After the click, a box above the first section of the pull request has one line 
 
 - "The fix waits. It starts when the review ends." Another run needs the pull request.
 - "The fix waits, place 2 of 3. It starts when a run ends. Claude runs 3 runs at once, your limit." Every run slot is in use.
+- "The fix waits, place 2 of 2. It starts after the review. Claude runs 1 run at once, your limit." Another run needs the pull request, and a start of another pull request goes first.
 - "Cancel" ends the wait.
 - "The fix did not start: finding 12 is fixed." The line gives the reason until you click OK.
 

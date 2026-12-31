@@ -5,8 +5,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ReviewQueueDto, RunKind, RunSlotsDto } from "../../src/shared/dto";
-import { type BoxFacts, type Sent, settleBox, startOff, startsText, waitLines } from "../../src/web/review/wait-model";
+import type { FixDto, ReviewQueueDto, RunKind, RunSlotsDto } from "../../src/shared/dto";
+import { type BoxFacts, othersWaiting, type Sent, settleBox, startOff, startsText, waitLines } from "../../src/web/review/wait-model";
 
 // src/web/api.ts reads the session token from the page when it loads, so the modules load under this stub.
 const g = globalThis as { document?: unknown; localStorage?: unknown };
@@ -14,6 +14,7 @@ const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { WaitNote } = await import("../../src/web/review/Waits");
 const { loadDraft, loadSent, moveDraft, saveDraft, saveSent } = await import("../../src/web/ask/data");
+const { tellRuns } = await import("../../src/web/fix/model");
 if (stub) delete g.document;
 
 console.log(`waits.test.tsx imported from ${Bun.resolveSync("../../src/web/review/wait-model", import.meta.dir)}`);
@@ -55,6 +56,18 @@ describe("waitLines", () => {
     // Beside it: Explain does not wait for the fix.
     expect(texts(slots([wait(1, "fix"), wait(2, "explain")]))[1]).toStartWith("The walkthrough waits, place 2 of 2.");
   });
+  test("behind a start of another PR for the same full slots, the line names the place and does not promise the end of the run", () => {
+    const at = (limit: number, w: Waiting[]): RunSlotsDto => ({ ...slots(w), limit, running: [{ run: 9, pr: 1, kind: "review" }] });
+    const list = [wait(1, "review", { pr: 2 }), wait(2, "fix", { holds: "review" })];
+    expect(texts(at(1, list))).toEqual(["The fix waits, place 2 of 2. It starts after the review. Claude runs 1 run at once, your limit."]);
+    // A free slot, a question before it, and the first place: the end of the review starts it.
+    const next = ["The fix waits. It starts when the review ends."];
+    expect(texts(at(2, list))).toEqual(next);
+    expect(texts(at(1, [wait(1, "ask", { pr: 2 }), wait(2, "fix", { holds: "review" })]))).toEqual(next);
+    expect(texts(at(1, [wait(2, "fix", { holds: "review" }), wait(3, "review", { pr: 2 })]))).toEqual(next);
+    // The place changes, and a screen reader hears nothing new.
+    expect(spoken(at(1, list))).toEqual(spoken(at(1, list.slice(1))));
+  });
   test("a start that did not start gives the reason, and a start without some of its points says so", () => {
     const left = [
       { id: 5, pr: 1, kind: "fix" as const, why: "finding 12 is fixed." },
@@ -91,6 +104,22 @@ describe("the note of a start button", () => {
     );
     expect(startsText("Claude", { kind: "full", limit: 3, running: [] }, { kind: "ask", where })).toBe(
       "Claude answers 3 questions at once. Your question starts when a question ends.",
+    );
+  });
+  test("it says how many starts wait before the click, and then it does not promise the next end", () => {
+    const full: RunSlotsDto = {
+      ...slots([wait(1, "review", { pr: 2 }), wait(2, "ask", { pr: 2 })]),
+      limit: 1,
+      running: [{ run: 9, pr: 1, kind: "review" }],
+    };
+    expect(othersWaiting(full, 1, "fix")).toBe(1);
+    expect(othersWaiting({ ...full, limit: 2 }, 1, "fix")).toBe(0);
+    expect(othersWaiting({ ...full, limit: 2, queue: { waiting: [wait(1, "reply")], left: [] } }, 1, "fix")).toBe(1);
+    expect(startsText("Claude", run("review"), { kind: "fix", others: 1, where })).toBe(
+      "Claude is reviewing this pull request. Your fix starts after the review. 1 other start waits too.",
+    );
+    expect(startsText("Claude", { kind: "full", limit: 1, running: [] }, { kind: "fix", others: 2, where })).toBe(
+      "Claude runs 1 run at once, your limit. Your fix starts when a run ends. 2 other starts wait too.",
     );
   });
   test("a button is off only for a second review, walkthrough, or description of the PR, and for a session", () => {
@@ -138,9 +167,26 @@ describe("the text of a box whose start waits", () => {
     const own = "And the tests?";
     expect(settleBox(own, sent, facts({ wait: waits }))).toEqual({ text: own, sent, held: false });
     expect(settleBox(own, sent, facts({ runs: [asked(120)] }))).toEqual({ text: own, sent: null, held: false });
-    expect(settleBox(own, sent, facts())).toEqual({ text: own, sent, held: false });
-    // The first text comes back when the box is empty: no run took it.
+    // Another browser had an empty box: no run took the text, so it comes back.
     expect(settleBox("", sent, facts())).toEqual({ text: T, sent, held: false });
+  });
+  test("a cancelled question does not come back after the user sent another text from the box", () => {
+    const own = "And the tests?";
+    const after = settleBox(own, sent, facts());
+    expect(after).toEqual({ text: own, sent: null, held: false });
+    expect(settleBox("", after.sent, facts({ runs: [asked(140, own)] })).text).toBe("");
+  });
+  test("the same message on two fix cards: the fix of one card leaves the text of the other", () => {
+    const tell = (at: number, threads: number[], findings: number[] = []) =>
+      ({ run: { startedAt: at, tell: { text: T, output: 0, threads, findings, anyway: false } } }) as unknown as FixDto;
+    const box = (fixes: FixDto[], points: string[]) => settleBox(T, sent, facts({ wait: waits, runs: tellRuns(fixes, points) }));
+    expect(box([tell(120, [1])], ["2"])).toMatchObject({ text: T, held: true });
+    // The field for all fixes is a box of its own. Its run can leave out a point that closed.
+    expect(box([tell(120, [1, 2])], ["2"]).text).toBe(T);
+    expect(box([tell(120, [2])], ["1", "2"]).text).toBe("");
+    // A re-review copied finding 2 to 7, and the entry followed it.
+    expect(box([tell(120, [], [7])], ["2"]).text).toBe(T);
+    expect(box([tell(120, [], [7])], ["f2", "f7"]).text).toBe("");
   });
   test("another text of the list does not hold the box", () => {
     expect(settleBox("", null, facts({ runs: [asked(1, "Other")] }))).toEqual({ text: "", sent: null, held: false });
@@ -172,7 +218,7 @@ describe("the record of a click in the browser", () => {
   test("the text of a finding follows it to its re-review copy, and the copy keeps its own text", () => {
     saveDraft("rl:talk:1", "Why?");
     saveSent("rl:talk:1", { at: 5, text: "Why?" });
-    moveDraft("rl:talk:1", "rl:talk:2");
+    expect(moveDraft("rl:talk:1", "rl:talk:2")).toBe(true);
     expect([loadDraft("rl:talk:1"), loadSent("rl:talk:1")]).toEqual(["", null]);
     expect([loadDraft("rl:talk:2"), loadSent("rl:talk:2")]).toEqual(["Why?", { at: 5, text: "Why?" }]);
     saveDraft("rl:talk:1", "Old");

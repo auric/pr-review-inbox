@@ -236,6 +236,7 @@ test("A16, A17: a question that started while the page was closed leaves an empt
   await expect(box(page)).toHaveValue("");
   await box(page).fill(QUESTION);
   await page.reload();
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(OWN);
   if (!(await box(page).isVisible())) await page.keyboard.press("q");
   await expect(box(page)).toHaveValue(QUESTION);
 });
@@ -314,4 +315,104 @@ test("Draft replies in the header says under its line which thread another start
   await expect(waiting(page).nth(1)).toContainText(/ is already in /);
   await expect(waiting(page).nth(0)).not.toContainText("already in");
   await expect(note(page)).toBeFocused();
+});
+
+test("the same message on two fix cards: the fix of one card leaves the text and the pasted output of the other", async ({ page }) => {
+  const [A, B] = [LOCK, 5000002];
+  const SAME = "It does not compile.";
+  const OUTPUT = "flush.ts:3: error";
+  await connect(page, { author: true });
+  await openOwn(page);
+  await control("claude", {
+    stream: "tree",
+    fix: {
+      summary: "Two fixes.",
+      threads: [A, B].map((thread) => ({ thread, fixed: true, reason: "Release the lock.", proof: null })),
+      edits: [
+        { thread: A, path: "src/cache/flush.ts", old: "    lock.release();\n", new: "    lock.free();\n" },
+        { thread: B, path: "src/new.ts", old: "", new: "export const a = 1;\n" },
+      ],
+      coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+    },
+  });
+  const pr = (await call<{ id: number; prId: number }[]>(page, "GET", "/api/prs")).find((p) => p.prId === 1004)?.id;
+  await call(page, "POST", `/api/prs/${pr}/fix-run`, { threads: [A, B] });
+  const card = (t: number) => page.locator(`#t-${t} [data-fix]`);
+  const field = (t: number) => card(t).getByLabel("What does not work?");
+  const output = (t: number) => card(t).getByLabel("Build or test output");
+  const open = async (t: number) => {
+    await openThread(page, t);
+    if (!(await field(t).count())) await card(t).getByRole("button", { name: "Tell Claude…" }).click();
+  };
+  for (const t of [A, B]) {
+    await openThread(page, t);
+    await expect(card(t).getByRole("button", { name: "Tell Claude…" })).toBeVisible({ timeout: RUN_MS });
+  }
+  await control("claude", { stream: "tree", hang: true });
+  await startReview(page);
+  for (const t of [A, B]) {
+    await open(t);
+    await card(t).getByText("Paste output").click();
+    await output(t).fill(OUTPUT);
+    await field(t).fill(SAME);
+    await field(t).press("Control+Enter");
+    await expect(field(t)).toHaveAttribute("readonly", "");
+  }
+  await expect(waiting(page)).toHaveCount(2);
+  await runRow(page, "review").getByRole("button", { name: "Cancel" }).click();
+  // The field of A closes when the page knows its run.
+  await expect(field(A)).toHaveCount(0, { timeout: RUN_MS });
+  await expect(waiting(page)).toHaveCount(1);
+  const kept = async () => {
+    await open(B);
+    await expect(field(B)).toHaveValue(SAME);
+    await expect(output(B)).toHaveValue(OUTPUT);
+  };
+  await kept();
+  await expect(field(B)).toHaveAttribute("readonly", "");
+  await page.reload();
+  await expect(waiting(page)).toHaveCount(1);
+  await kept();
+  await waiting(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(waiting(page)).toHaveCount(0);
+  await expect(field(B)).not.toHaveAttribute("readonly");
+  await kept();
+  await page.reload();
+  await kept();
+});
+
+test("a question that waited, started, and was cancelled while the page was closed is in the box again", async ({ page }) => {
+  await fourth(page);
+  const url = page.url();
+  await page.goto("about:blank");
+  const other = await page.context().newPage();
+  await openApp(other);
+  const ids = async () => (await runs(other, "ask")).map((r) => r.id).sort((a, b) => a - b);
+  await call(other, "POST", `/api/runs/${(await ids())[0]}/cancel`);
+  await expect.poll(async () => (await ids()).length, { timeout: RUN_MS }).toBe(4);
+  const last = (await ids())[3];
+  await call(other, "POST", `/api/runs/${last}/cancel`);
+  await expect
+    .poll(async () => (await call<{ run: { status: string } }>(other, "GET", `/api/runs/${last}`)).run.status, { timeout: RUN_MS })
+    .toBe("cancelled");
+  await other.close();
+  await page.goto(url);
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(OWN);
+  if (!(await box(page).isVisible())) await page.keyboard.press("q");
+  await expect(box(page)).toHaveValue(QUESTION);
+  await expect(box(page)).not.toHaveAttribute("readonly");
+});
+
+test("with the limit 1, a start behind the review of another pull request names its place", async ({ page }) => {
+  await connect(page, { author: true }, 1);
+  await openOwn(page);
+  await startReview(page);
+  const other = (await call<{ id: number; prId: number }[]>(page, "GET", "/api/prs")).find((p) => p.prId === 1001)?.id;
+  await call(page, "POST", `/api/prs/${other}/review`, {});
+  await expect
+    .poll(async () => (await call<{ queue?: { waiting: unknown[] } }>(page, "GET", "/api/runs/slots")).queue?.waiting.length)
+    .toBe(1);
+  await openThread(page, LOCK);
+  await page.locator(`#t-${LOCK}`).getByRole("button", { name: "Draft reply" }).click();
+  await expect(waiting(page)).toContainText("place 2 of 2. They start after the review. Claude runs 1 run at once, your limit.");
 });

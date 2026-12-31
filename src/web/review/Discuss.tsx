@@ -113,7 +113,7 @@ function useStartTalk(pr: number, it: ReviewItemDto) {
       if (body?.item) throw new ItemChanged(body.item, body.error ?? `The ${SUBJECT[it.kind]} changed on another page. Check it again.`);
     }
     const r = await waitStarted(res);
-    if ("waiting" in r) saveSent(talkDraftKey(talkName(pr, it)), { at: r.waiting.at, text: message });
+    if ("waiting" in r) saveSent(talkDraftKey(talkName(pr, it)), { at: r.waiting.at, id: r.waiting.id, text: message });
     if ("run" in r)
       qc.setQueryData<DiscussTurnDto[]>(talkKey(pr, talkName(pr, it)), (old) => [
         ...(old ?? []).filter((t) => t.run !== r.run.id),
@@ -218,14 +218,14 @@ export function Talk(props: {
   const waitBox = useWaitBox(draftKey, {
     // A used verdict is a new item of the same talk, so the time of the click also finds the entry.
     wait: (click) => queue?.waiting.find((w) => own(w) || (w.kind === "discuss" && w.pr === ctx.pr && w.at === click?.at)),
-    runs: list.map((t) => ({ at: t.at, text: t.message })),
+    runs: () => list.map((t) => ({ at: t.at, text: t.message })),
   });
   const { text, held: sent } = waitBox;
   // sent: the message waits. The box shows it, and it is read-only.
   // The message waits, or it did not start. The note of the PR page has the full text. The Task view has no such note.
   const lines = useWaitLines(ctx.pr, runner);
   const waiting = lines.find((l) => l.id === waitBox.wait?.id);
-  const left = queue?.left.find((l) => l.kind === "discuss" && l.pr === ctx.pr && l.text === text.trim());
+  const left = queue?.left.find((l) => (own(l) || (l.kind === "discuss" && l.id === waitBox.sent?.id)) && l.text === text.trim());
   const notStarted = text.trim() ? lines.find((l) => l.id === left?.id) : undefined;
   const state = waiting ?? notStarted;
   const cap = useBoxCap(text);
@@ -280,7 +280,7 @@ export function Talk(props: {
             return;
           }
           // The message stays in the box until its run exists.
-          if ("waiting" in r) return waitBox.hold(r.waiting.at, m);
+          if ("waiting" in r) return waitBox.hold(r.waiting, m);
           // Text typed while the request was out stays in the box.
           waitBox.started(m);
           cap.clear();

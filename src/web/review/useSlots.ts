@@ -8,7 +8,7 @@ import { refusedText, slotNote } from "../ask/model";
 import { prKey } from "../shell/model";
 import { usePrRuns, useRunSlots } from "./data";
 import { slotBusy } from "./model";
-import { startOff, startsText } from "./wait-model";
+import { othersWaiting, startOff, startsText } from "./wait-model";
 
 // own: a run whose state the caller shows itself. It gives no note. kind: the kind of the start (slotBusy). judge: Judge comments.
 // note: W1 or W2 while the start cannot begin now, else null. blocked: the same note while the server refuses the start, so its button is
@@ -17,7 +17,8 @@ import { startOff, startsText } from "./wait-model";
 export function useSlots(pr: number, runner: string, o: { own?: (run: number) => boolean; kind?: RunKind; judge?: boolean } = {}) {
   const { own, kind = "review", judge } = o;
   const qc = useQueryClient();
-  const busy = slotBusy(useRunSlots().data, usePrRuns(pr).data, pr, kind);
+  const slots = useRunSlots().data;
+  const busy = slotBusy(slots, usePrRuns(pr).data, pr, kind);
   const where = (id: number | null, task?: string) => {
     if (id === null) return task ?? "a task";
     if (id === pr) return "this pull request";
@@ -30,7 +31,7 @@ export function useSlots(pr: number, runner: string, o: { own?: (run: number) =>
   return {
     note,
     blocked: off ? note : null,
-    waits: shown && !off ? startsText(runner, shown, { kind, judge, where }) : null,
+    waits: shown && !off ? startsText(runner, shown, { kind, judge, others: othersWaiting(slots, pr, kind), where }) : null,
     where,
     refused: (c: RunConflict) => refusedText(runner, c, where),
   };

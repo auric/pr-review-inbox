@@ -401,6 +401,14 @@ export type TellTurn = {
   answer: string;
 };
 
+// The follow-up runs of one "Tell …" field. points: its targets by cardKey. A run can leave out a target that closed, but it has no target of
+// another field, so the same text on two cards stays apart.
+export const tellRuns = (fixes: FixDto[] | undefined, points: string[]) =>
+  (fixes ?? []).flatMap(({ run: { tell, startedAt } }) => {
+    const of = tell ? [...tell.threads.map(String), ...tell.findings.map((f) => `f${f}`)] : [];
+    return tell && of.every((p) => points.includes(p)) ? [{ at: startedAt, text: tell.text }] : [];
+  });
+
 // The turns of one target, oldest first. fixes: GET /api/prs/:id/fixes, newest first.
 export function conversation(fixes: FixDto[] | undefined, target: FixTarget): TellTurn[] {
   const turns = (fixes ?? []).flatMap((f): TellTurn[] => {

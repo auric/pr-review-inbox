@@ -76,19 +76,21 @@ export function loadFields<T extends object>(key: string): Partial<T> | null {
 const sentKey = (key: string) => key.replace(/^rl:/, "rl:sent:");
 export function loadSent(key: string): Sent | null {
   const v = loadFields<Sent>(sentKey(key));
-  return typeof v?.at === "number" && typeof v.text === "string" ? { at: v.at, text: v.text } : null;
+  return typeof v?.at === "number" && typeof v.text === "string" ? { ...v, at: v.at, text: v.text } : null;
 }
 export const saveSent = (key: string, sent: Sent | null) => saveDraft(sentKey(key), sent ? JSON.stringify(sent) : "");
 
 // A re-review copies each item, so the text of a box moves to the box of the copy. The copy keeps a text of its own.
-export function moveDraft(from: string, to: string) {
-  if (loadDraft(to) || loadSent(to)) return;
+// true: the text moved.
+export function moveDraft(from: string, to: string): boolean {
+  if (loadDraft(to) || loadSent(to)) return false;
   const text = loadDraft(from);
   const sent = loadSent(from);
   if (text) saveDraft(to, text);
   if (sent) saveSent(to, sent);
   if (text) saveDraft(from, "");
   if (sent) saveSent(from, null);
+  return !!text;
 }
 
 // The drafts of one kind of field, by the key of its object. The memory copy serves a storage that is blocked or full.
@@ -132,7 +134,7 @@ export function useStartAsk(pr: number) {
       if (body?.moved) throw new MovedOn(body.moved.run);
     }
     const r = await waitStarted(res);
-    if ("waiting" in r) saveSent(askDraftKey(pr), { at: r.waiting.at, text: question });
+    if ("waiting" in r) saveSent(askDraftKey(pr), { at: r.waiting.at, id: r.waiting.id, text: question });
     if (!("run" in r)) return r;
     qc.setQueryData<AskDto[]>(askKey(pr), (old) => [
       { run: r.run, answer: null, parent: parent ?? null, draft: null },

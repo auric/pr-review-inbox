@@ -315,6 +315,8 @@ export function DeclineField(props: {
 export const FixCard = memo(function FixCard(props: {
   state: FixState;
   target: FixTarget;
+  // The finding that a re-review copied to this one.
+  from?: number;
   ticks: ReadonlyMap<number, boolean>;
   busy: boolean;
   draft: ReviewItemDto | null;
@@ -446,7 +448,16 @@ export const FixCard = memo(function FixCard(props: {
       </Button>
     ),
     can && (
-      <Tell key="tell" id={`fxt-${key}`} k={key} targets={[target]} label={`Tell ${short}…`} button={`Tell ${short}`} acts={ctx.tell} />
+      <Tell
+        key="tell"
+        id={`fxt-${key}`}
+        k={key}
+        from={props.from}
+        targets={[target]}
+        label={`Tell ${short}…`}
+        button={`Tell ${short}`}
+        acts={ctx.tell}
+      />
     ),
   ].filter(Boolean);
   return (

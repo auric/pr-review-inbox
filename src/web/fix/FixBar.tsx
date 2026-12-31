@@ -148,7 +148,7 @@ const NO_TICKS: ReadonlySet<string> = new Set();
 // tellable: the server takes a follow-up for the point. rework: the follow-up run that runs now.
 function fixCards(
   kind: FixTarget["kind"],
-  of: { id: number; tellable: boolean; status?: ReviewItemDto["status"] }[],
+  of: { id: number; tellable: boolean; status?: ReviewItemDto["status"]; from?: number }[],
   list: FixDto[] | undefined,
   asked: Asked | null,
   ticks: ReadonlyMap<number, boolean>,
@@ -159,7 +159,7 @@ function fixCards(
   ctx: FixCtx,
 ) {
   const out = new Map<number, ReactNode>();
-  for (const { id, status, tellable } of of) {
+  for (const { id, status, tellable, from } of of) {
     const target = { kind, id };
     const s = fixState(list, target, asked);
     if (!s) continue;
@@ -175,6 +175,7 @@ function fixCards(
       <FixCard
         state={s}
         target={target}
+        from={from}
         ticks={ticks}
         busy={busy}
         draft={draft}
@@ -768,6 +769,7 @@ export function useFix(
     const of = o.findings.map((f) => ({
       id: f.id,
       status: f.status,
+      from: f.payload.carried?.from,
       tellable: fixable(f) || (f.status === "discarded" && !!f.payload.fixed && f.anchor !== null),
     }));
     return fixCards("finding", of, list, asked, ticks, undoing, replies, declining, rework, ctx);

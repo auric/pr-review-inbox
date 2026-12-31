@@ -3723,9 +3723,10 @@ Acceptance criteria (A5 to A14 of wait-for-slot.md section 10):
 #### 6.26.4 The starts that wait on the page (docs/plans/review-v2/wait-for-slot.md section 7, package WS-2)
 
 - The model is src/web/review/wait-model.ts. A note above the first section of the PR page has one line and one Cancel for each start of the PR that waits, and one line with OK for each start that did not start. The place counts only the starts for the same slots: questions and talks apart from the other runs.
-- The note of a start button: "Claude is reviewing this pull request. Your fix starts when the review ends." or "Claude runs 3 runs at once, your limit. Your fix starts when a run ends."
+- The note of a start button: "Claude is reviewing this pull request. Your fix starts when the review ends." or "Claude runs 3 runs at once, your limit. Your fix starts when a run ends." When others can start before it: "Your fix starts after the review. 1 other start waits too." The button gives no place, because the list does not mark the reviews of "Review all waiting", which stay behind a click.
+- A line of a start whose PR is held names its place when the slots are full and a start of another PR stands before it: "The fix waits, place 2 of 2. It starts after the review. Claude runs 1 run at once, your limit."
 - The full line stands once, in the note. The box of a question, a message, or "Tell Claude", and the section Description show only the state, for example "The question waits.". The boxes also have Cancel, because Cancel opens them again. The Explain page and a talk in the Task view have no such note, so they show the full line.
-- The box of a text that waits is read-only. The browser stores the text with the server time of the click. When the entry is gone, a run with the same text and the same or a later start clears the box. Without such a run, the text stays and the box opens again.
+- The box of a text that waits is read-only. The browser stores the text with the server time of the click. When the entry is gone, a run with the same text and the same or a later start clears the box. Without such a run, the text stays and the box opens again. Only a run of the box counts: the talk of the item, or a message about fixes whose points all belong to the box. A re-review copy keeps the box of its source. A question that failed or was cancelled comes back to the empty box, also when it waited before. A box with a newer text drops the record of the old one.
 - `waiting.without`: the Judge comments panel stays open and shows the sentence above its buttons until the next act in the panel. Every other start shows it under its line in the note while the start waits. A screen reader gets it once. A 409 shows as an error, and the text and the ticks stay.
 
 Acceptance criteria (A15 to A18 of wait-for-slot.md section 10):
@@ -3739,6 +3740,7 @@ Acceptance criteria (A15 to A18 of wait-for-slot.md section 10):
 7. AC-B581. A start that waited leaves out the threads that you settled by hand since the click, each with its reason. What was already so at the click stays (tests/review/queue.test.ts).
 8. AC-B582. A Fix for all threads with a resolved thread starts with the others (tests/review/queue.test.ts).
 9. AC-B583. A Fix that waited behind Judge comments leaves out the threads that the chain gave a fix result, and starts with the rest (tests/review/judge-comments.test.ts).
+10. AC-B584. The same message on two fix cards: the start of one card leaves the text and the pasted output of the other, also after Cancel and a reload (tests/web/waits.test.tsx, tests/e2e/waits.e2e.ts).
 
 ### 6.27 Advisor (docs/plans/review-v2/advisor.md)
 
