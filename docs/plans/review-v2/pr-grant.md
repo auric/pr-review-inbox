@@ -78,6 +78,7 @@ Two points of the old row are out of date:
 | G15 | The PR of the part below is not declined, while its branch is the target of this part | `task_part.state` |
 | G16 | Only the app changed the commits of each editable repository of the part since its start or the last "Start again" | `StepDetail.foreign` of the commit and update rows |
 | G17 | No update of this part since the last "Start again" kept only one side of a conflict (AC-PRG282) | `StepDetail.aside` of the good update rows, `isVersionNote` in `shared/task.ts` |
+| G18 | No skip of a check counts in this part, or in a part below it whose commits the branch holds (AC-PRG360, skip-check.md) | `partSkips` in `src/server/tasks/skips.ts` |
 
 - **G8** keeps the grant away from "Continue on <branch>", where a push could update an open PR.
 - **G10** decides per PR row (`prRows`), from stored rows only:

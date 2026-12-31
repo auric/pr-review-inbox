@@ -136,6 +136,16 @@ Time limits:
 
 Each stop with red checks has "Run the checks again" in More. It starts no fix run.
 
+Skip for this part:
+
+- Each red check of a stop has this button. A setup command has none. The next part stops once for the same failure.
+- The same failure means the same command, the same exit code or time limit, and no new error line. The same error line one more time is a new failure.
+- When the app cannot compare the output, the skip holds only until the next change by Claude or the next update. The row says so.
+- A skip ends when you click Undo, when the check passes, when you change its command, or when you click "Start this part again".
+- After a skipped build, its tests and lints still do not run. The row names them.
+- A skipped check that reaches its time limit still runs for the full time. You can lower the limit.
+- Claude cannot skip a check.
+
 When the part base run is old:
 
 - When the app version or the setup commands changed since that run, the app does not compare with it.

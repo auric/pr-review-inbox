@@ -49,6 +49,7 @@ import {
   GRANT_BASE_HERE,
   isVersionNote,
   LEFT_CHANGES,
+  limitText,
   PART_STATE_TEXT,
   PATCH_LOST,
   type PlanProblem,
@@ -58,6 +59,7 @@ import {
   REPAIR_REASONS,
   type RepoAccess,
   ruledBranch,
+  SKIP_STOPS,
   START_MODES,
   type StartMode,
   type StepDetail,
@@ -616,6 +618,7 @@ export function repairsOf(t: Pick<TaskDto, "steps">, part: number): number {
 }
 const REPAIR_KEYS = new Set<string>(REPAIR_REASONS);
 const CHECK_STOP_KEYS = new Set<string>(CHECK_STOPS);
+const SKIP_STOP_KEYS = new Set<string>(SKIP_STOPS);
 // The detail line of a reason at REPAIR_MAX.
 export const REPAIR_CAP_LINE = "Change the commands in More, Commands of this task.";
 
@@ -978,7 +981,8 @@ function sendEnd(g: SendGroup, runner: string): string {
     case "done": {
       const files = g.steps.find((s) => s.kind === "commit")?.detail.diffStat?.files ?? g.send.detail.diffStat?.files ?? 0;
       const checked = g.steps.some((s) => s.kind === "review" && s.state === "ok") ? ` Checked by ${runner}.` : "";
-      return `Done: ${plural(files, "file")} changed. Checks green.${checked}`;
+      const green = greenText(rowSkips(g.steps.find((s) => s.kind === "check" && s.item !== "setup" && s.item !== "base")));
+      return `Done: ${plural(files, "file")} changed. ${upper(green)}.${checked}`;
     }
     case "no_change":
       return g.send.detail.summary ? `${runner} changed no file: ${g.send.detail.summary}` : `${runner} changed no file.`;
@@ -1087,6 +1091,9 @@ function workText(
       return `${runner} builds ${ref ?? "it"}${done}.`;
     }
     case "checking":
+      // skip-check.md S7: the skip of the last red check marks its row with rerun until these checks end.
+      if (t.steps.some((x) => x.part === s.part && x.kind === "check" && x.id < s.id && x.detail.rerun && x.detail.skips.length > 0))
+        return "Running the checks once more.";
       return `The app runs the checks${of}.`;
     case "fixing":
       return `${runner} fixes the checks${of}${tries ? ` (try ${tries.n} of ${tries.of})` : ""}.`;
@@ -1183,12 +1190,127 @@ export function plannedTasks(
 function readyText(t: TaskDto, p: TaskPartDto, who: string): string {
   const n = plannedTasks(t, p).length;
   const check = t.steps.find((s) => s.part === p.id && s.kind === "check" && s.item !== "setup" && s.item !== "base");
+  // skip-check.md C15: the skips of the part also count when their check row is older than the listed steps. After Undo, the row keeps its
+  // red command without a skip, so it is not green.
+  const skips = partSkips(p);
+  const green = check?.state === "ok" && check.detail.commands.every((c) => c.exit === 0 || c.skipped || c.userSkip);
   const facts = [
     ...(n ? [plural(n, "task")] : []),
     ...(p.lines === null ? [] : [plural(p.lines, "line")]),
-    ...(check?.state === "ok" ? ["checks green"] : []),
+    ...(green || skips.names.length ? [greenText(skips)] : []),
   ];
   return `${who} is ready${facts.length ? `: ${facts.join(", ")}` : ""}.`;
+}
+
+// ---------- "Skip for this part" of a red check (skip-check.md section 5) ----------
+
+type StepCommand = StepDetail["commands"][number];
+// names: the skipped checks. notRun: the tests and lints that a skipped build keeps from running.
+type SkipNames = { names: string[]; notRun: string[] };
+export const partSkips = (p: Pick<TaskPartDto, "skips">): SkipNames => ({
+  names: (p.skips ?? []).map((s) => s.name),
+  notRun: [...new Set((p.skips ?? []).flatMap((s) => s.notRun))],
+});
+const rowSkips = (s: Pick<TaskStepDto, "detail"> | undefined): SkipNames => {
+  const names = (s?.detail.commands ?? []).filter((c) => c.userSkip).map((c) => c.name);
+  return { names, notRun: names.length ? (s?.detail.commands ?? []).filter((c) => c.skipped).map((c) => c.name) : [] };
+};
+const greenText = (s: SkipNames) =>
+  s.names.length
+    ? `checks green except ${listText([...s.names.map((n) => `${n} (skipped)`), ...s.notRun.map((n) => `${n} (not run)`)])}`
+    : "checks green";
+
+// How a command ended, for its row in the Log tab and in the card.
+export const commandEnd = (c: StepCommand): string =>
+  c.notRun ??
+  (c.timedOut && c.timeoutSec !== null ? `time limit ${limitText(c.timeoutSec)}` : c.exit === null ? "stopped" : `exit ${c.exit}`);
+
+// act null: the server refuses the click now, so the row has no button.
+export type CheckRow = { key: string; command: string; name: string; lines: string[]; act: "skip" | "undo" | null };
+// red: the rows are the red checks of the stop that the card shows. Else they are the skips of the part. step: the step of the reason.
+export type CheckList = { part: number; step: number | null; red: boolean; rows: CheckRow[] };
+
+const sameArgv = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// tasks.ts Q.steps: TaskDto.steps holds at most this many.
+const STEPS_LISTED = 50;
+// The result of the command before the first runner step of the part (StepDetail.baseline). The list holds only the newest steps, so a
+// full list without that row says nothing. The app compared the error lines only when it stopped at redBefore.
+function beforeText(t: Pick<TaskDto, "steps">, row: TaskStepDto, c: StepCommand): string | null {
+  if (c.before === "other")
+    return c.unsure ? "The app cannot compare it with the failure that you skipped." : "This is not the failure that you skipped.";
+  if (row.detail.redBefore) return "It failed in the same way before this part.";
+  const base = t.steps.find((s) => s.part === row.part && s.detail.baseline && (s.state === "ok" || s.state === "failed"));
+  if (!base && t.steps.length >= STEPS_LISTED) return null;
+  const was = base?.detail.commands.find(
+    (x) => !x.skipped && (x.id === null ? x.name === c.name : x.id === c.id) && sameArgv(x.argv, c.argv),
+  );
+  if (!was) return "The app has no result from before this part.";
+  if (was.exit === 0) return "It passed before this part, so the change can be the cause.";
+  const end = commandEnd(was);
+  if (c.notRun !== null && end === c.notRun) return "It failed in the same way before this part.";
+  return end === commandEnd(c) ? "It also failed before this part." : `It also failed before this part, but in another way: ${end}.`;
+}
+
+// The check row of a reason. A reason of a fix run names the fix row, so the check row before it counts (server loop.ts checkOfReason).
+function redCheckOf(t: Pick<TaskDto, "steps">, step: number | null): TaskStepDto | undefined {
+  const s = t.steps.find((x) => x.id === step);
+  if (s?.kind !== "fix" || s.item === null || s.item === "repair") return s?.kind === "check" ? s : undefined;
+  return t.steps.find((x) => x.kind === "check" && x.part === s.part && x.item === s.item && x.id < s.id);
+}
+
+export function checkList(
+  t: Pick<TaskDto, "state" | "working" | "blocked" | "steps" | "parts" | "commands">,
+  part: TaskPartDto | null,
+  v: Pick<TaskView, "running" | "needsYou" | "status">,
+): CheckList | null {
+  const b = t.blocked;
+  const at = b && v.needsYou && v.status.endsWith(b.text) && SKIP_STOP_KEYS.has(reasonKey(b)) ? redCheckOf(t, b.step) : undefined;
+  const p = at ? t.parts.find((x) => x.id === at.part) : part;
+  if (!p || p.adopted || !HAS_WORKTREE.has(p.state)) return null;
+  const free = !v.running && !t.working && !inLower(p) && (t.state === "implementing" || t.state === "ready");
+  const skips = p.skips ?? [];
+  const skipped = (s: NonNullable<TaskPartDto["skips"]>[number], unsure: boolean): CheckRow => ({
+    key: s.command,
+    command: s.command,
+    name: s.name,
+    lines: [
+      "skipped for this part.",
+      ...(s.notRun.length ? [`Did not run: ${listText(s.notRun)}.`] : []),
+      ...(unsure ? ["The app cannot compare its output, so the skip holds only until the next change."] : []),
+    ],
+    act: free ? "undo" : null,
+  });
+  if (!at) {
+    const newest = t.steps.find((s) => s.part === p.id && s.kind === "check" && s.item !== "setup" && s.item !== "base");
+    const unsure = (id: string) => !!newest?.detail.commands.some((c) => c.id === id && c.userSkip && c.unsure);
+    return skips.length ? { part: p.id, step: null, red: false, rows: skips.map((s) => skipped(s, unsure(s.command))) } : null;
+  }
+  const list = at.detail.commands;
+  const rows = list
+    .filter((c) => c.exit !== 0 && !c.skipped)
+    .map((c, i): CheckRow => {
+      const skip = c.userSkip && skips.find((s) => s.command === c.id);
+      if (skip) return skipped(skip, !!c.unsure);
+      const now = t.commands.find((x) => x.id === c.id);
+      const same = !!now && sameArgv(now.argv, c.argv);
+      const waits = now?.kind === "build" ? list.filter((x) => x.skipped).map((x) => x.name) : [];
+      const before = beforeText(t, at, c);
+      return {
+        key: c.id ?? `${i}`,
+        command: c.id ?? "",
+        name: c.name,
+        lines: [
+          `${commandEnd(c)}.`,
+          ...(before ? [before] : []),
+          ...(waits.length ? [`After a red build, the app does not run ${listText(waits)}.`] : []),
+          ...(c.timedOut && c.timeoutSec !== null ? [`The app still runs it each time, up to ${limitText(c.timeoutSec)}.`] : []),
+          ...(same ? [] : ["The command changed after this failure. Run the checks again."]),
+        ],
+        act: free && same ? "skip" : null,
+      };
+    });
+  return rows.length ? { part: p.id, step: b?.step ?? null, red: true, rows } : null;
 }
 
 // ps5-plan.md section 4.6: the Build box shows the notes of the newest commit of the part, such as the size note. The restart mark is no

@@ -466,3 +466,89 @@ test("a check that cannot run here stops the part with Run the checks again, and
   await expect(status(page)).toHaveText(stop, { timeout: 240_000 });
   await expect(primary(page)).toHaveText("Run the checks again");
 });
+
+// skip-check.md section 5: "Skip for this part" of one red check, Undo, the last skip that lets the part go on, the traces of the skip, and
+// Undo on the ready part. The PR opens by a click.
+test("the user skips the red checks of a part, takes a skip back, and opens the PR", async ({ page }) => {
+  test.setTimeout(600_000);
+  const commands = [
+    { name: "Unit tests", kind: "test", argv: ["./rl-no-tests"] },
+    { name: "Style", kind: "lint", argv: ["./rl-no-style"] },
+  ];
+  await control("claude", { ...CLAUDE, spec: { ...SPEC, testing: { ...SPEC.testing, commands } } });
+  await openApp(page);
+  await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
+  await page.getByLabel("Access token").fill(E2E_TOKEN);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Access token")).toBeHidden();
+  await control("state", { task: true });
+  expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
+  const prs = (await api(page, "GET", "/api/prs")).json as { id: number; prId: number }[];
+  const prA = prs.find((p) => p.prId === 1001)?.id as number;
+  expect((await api(page, "PUT", `/api/prs/${prA}/clone`, { path: await makeClone(1001) })).status).toBe(200);
+  await page.reload();
+
+  await buildTask(page, REPO);
+  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
+  await page.locator("[data-task-stop]").getByRole("button", { name: "Send answers" }).click();
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await taskPrefix(page);
+  await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
+
+  // The stop lists both checks in the card. The main button stays.
+  const stop = page.locator("[data-task-stop]");
+  const red = stop.getByRole("list", { name: "Red checks" }).getByRole("listitem");
+  const skip = (name: string) => stop.getByRole("button", { name: `Skip for this part: ${name}`, exact: true });
+  const undo = (name: string) => page.getByRole("button", { name: `Undo the skip of ${name}`, exact: true });
+  const needs = /^Needs you: the checks "Unit tests" and "Style" of part 1 cannot run on this computer:/;
+  await expect(status(page)).toHaveText(needs, { timeout: 240_000 });
+  await expect(red).toHaveCount(2);
+  await expect(red.nth(0)).toContainText("Unit tests: Not found: ./rl-no-tests.");
+  await expect(red.nth(1)).toContainText("Style: Not found: ./rl-no-style.");
+  await expect(primary(page)).toHaveText("Run the checks again");
+
+  // One skip starts nothing. C16: the keyboard does it, and the focus stays in the row.
+  await skip("Unit tests").focus();
+  await page.keyboard.press("Enter");
+  await expect(red.nth(0)).toContainText("Unit tests: skipped for this part.");
+  await expect(undo("Unit tests")).toBeFocused();
+  await expect(status(page)).toHaveText(needs);
+  await page.keyboard.press("Enter");
+  await expect(skip("Unit tests")).toBeFocused();
+  await expect(red.nth(0)).toContainText("Unit tests: Not found: ./rl-no-tests.");
+  // The card fits a narrow window.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect(skip("Style")).toBeVisible();
+  const over = await stop.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(over).toBeLessThanOrEqual(0);
+  if (wide) await page.setViewportSize(wide);
+
+  // The last skip runs the checks once more, and the part goes on without a fix run.
+  await skip("Unit tests").click();
+  await expect(undo("Unit tests")).toBeFocused();
+  await skip("Style").click();
+  const ready = "checks green except Unit tests (skipped) and Style (skipped).";
+  await expect(status(page)).toContainText(ready, { timeout: 240_000 });
+  await page.getByRole("tab", { name: "Log" }).click();
+  await expect(page.locator("[data-task-item]").filter({ hasText: /^Fix/ })).toHaveCount(0);
+  await expect(page.locator("[data-task-item] details", { hasText: "./rl-no-style" }).first()).toContainText("skipped by you");
+  await expect(page.getByText("You ended the skip of Unit tests.", { exact: true })).toBeVisible();
+
+  // Undo on the ready part runs the checks, and the red check stops the part again. The other skip stays.
+  await undo("Style").click();
+  await expect(status(page)).toHaveText(/^Needs you: the check "Style" of part 1/, { timeout: 240_000 });
+  await expect(red.nth(0)).toContainText("Unit tests: skipped for this part.");
+  await skip("Style").click();
+  await expect(status(page)).toContainText(ready, { timeout: 240_000 });
+
+  // The dialog names the skips before the click.
+  await primary(page).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Skipped for this part: Unit tests and Style.", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Push and open PR" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.", { timeout: 60_000 });
+  await expect(undo("Style")).toBeVisible();
+});

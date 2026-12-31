@@ -62,7 +62,9 @@ import {
   type Action,
   type ActionKind,
   blockedPart,
+  type CheckRow,
   type CommentPicks,
+  checkList,
   checklistInCard,
   closeConfirm,
   closed as closedPart,
@@ -149,6 +151,7 @@ import { AnsweredList, QuestionsForm } from "./Questions";
 import { RedList, RedProof } from "./RedBuilds";
 import { RepoAskForm, type RepoPick } from "./RepoAsk";
 import { useRowFocus } from "./RowTalk";
+import { SkipChecks, skipId } from "./SkipChecks";
 import { SortLine, TalkLine } from "./SortLine";
 import { SpecChange } from "./SpecChange";
 import { SpecDocs } from "./SpecDocs";
@@ -969,6 +972,27 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // After Stop, the request is gone and its add still ends on the server. The new main button takes the focus, so it is on.
   const busy = act.isPending || stepAct.pending || (repoAct.pending && t.repoAsk !== null) || posting;
   const primary = view.primary;
+  const checks = checkList(t, part, view);
+  // skip-check.md C16: the row stays with the other button, or it goes away and the status takes the focus. The disabled button lost the
+  // focus, so it moves after the answer, and a focus that the user moved stays.
+  const skipFocus = useRef<string | null>(null);
+  const actOnCheck = (row: CheckRow, skip: boolean) => {
+    if (!checks) return;
+    const { part: id, step } = checks;
+    const settled = () => {
+      skipFocus.current = skipId(id, row.command);
+    };
+    const a: TaskAction = { kind: "skip-check", part: id, command: row.command, skip, ...(skip && step !== null && { step }) };
+    send(a, undefined, settled);
+  };
+  useEffect(() => {
+    if (busy || skipFocus.current === null) return;
+    const el = document.getElementById(skipFocus.current);
+    skipFocus.current = null;
+    const at = document.activeElement;
+    const status = document.getElementById("task-status");
+    if (!at || at === document.body || at === status) (el ?? status)?.focus({ preventScroll: true });
+  });
   const gone = goneBase(t);
   // An action with a part acts on that part, else on the part that the view shows.
   const partFor = (a: Action) => (a.part === undefined ? part : (t.parts.find((x) => x.id === a.part) ?? null));
@@ -1205,6 +1229,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               </ul>
             )}
           </div>
+          {checks && <SkipChecks list={checks} disabled={busy} onAct={actOnCheck} />}
           <div className="contents" {...rowFocus}>
             {showsGroups &&
               comments.map(

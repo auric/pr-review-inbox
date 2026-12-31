@@ -24,6 +24,7 @@ import { ArgvLine } from "./CommandProposal";
 import {
   CAUSED_TEXT,
   CI_CAUSE_TEXT,
+  commandEnd,
   commentPr,
   isCi,
   isComments,
@@ -466,8 +467,9 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
           {patch.tail}
         </p>
       )}
-      {d.notes.map((n) => (
-        <p key={n} className="m-0 text-xs whitespace-pre-wrap text-ink-2">
+      {d.notes.map((n, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: notes only grow, and a second skip repeats the text of the first one.
+        <p key={i} className="m-0 text-xs whitespace-pre-wrap text-ink-2">
           {n}
         </p>
       ))}
@@ -552,15 +554,8 @@ function CommandRow({ c, look }: { c: StepDetail["commands"][number]; look: Step
         <code translate="no" className="font-mono [overflow-wrap:anywhere] text-ink-2">
           {c.argv.join(" ")}
         </code>
-        <span className={cn(!live && c.exit !== 0 && look !== "expected" && "font-semibold text-destructive")}>
-          {live
-            ? "running"
-            : (c.notRun ??
-              (c.timedOut && c.timeoutSec !== null
-                ? `time limit ${limitText(c.timeoutSec)}`
-                : c.exit === null
-                  ? "stopped"
-                  : `exit ${c.exit}`))}
+        <span className={cn(!live && c.exit !== 0 && !c.userSkip && look !== "expected" && "font-semibold text-destructive")}>
+          {live ? "running" : `${commandEnd(c)}${c.userSkip ? ", skipped by you" : ""}`}
         </span>
         <span className="text-muted-foreground">{seconds(c.ms)}</span>
         <CopyButton

@@ -1,6 +1,6 @@
 # A failing check and the Fix step
 
-Status: analysis of 2026-11-04 by the investigator against main 42b254c. Items 1 to 3 are code complete (user decisions of 2026-11-04 and 2026-11-05; spec.md sections 6.6, 6.7, and 6.21.1, AC-B104.10 to AC-B104.16). Item 4 ("Skip this check for this part") is not built. Gate B30 (integration-check.md SU14 to SU17) ran on 2026-11-06.
+Status: analysis of 2026-11-04 by the investigator against main 42b254c. Items 1 to 3 are code complete (user decisions of 2026-11-04 and 2026-11-05; spec.md sections 6.6, 6.7, and 6.21.1, AC-B104.10 to AC-B104.16). Item 4 ("Skip this check for this part") is built as skip-check.md with the button "Skip for this part". Gate B30 (integration-check.md SU14 to SU17) ran on 2026-11-06.
 
 User report: a check command fails, and Claude tries to fix it in the Fix step. Claude cannot ask for commands there.
 
@@ -50,7 +50,7 @@ None for Fix. Only the tests step runs `expectRed` and blocks when its tests alr
 1. **Let Fix name a non-code failure.** Add a Fix-mode prompt line: when the output shows a broken command, a missing tool, or a network or environment fault, change no file and set `question` with the reason. In `greenOrFix`, block with kind `question` at once when a fix try has no question and no change (`!r.fresh.length`). Do not count another try. Spec: 6.7 (Fix mode lines) and section 0 (TEST_FIX_TRIES). Tests: tests/tasks/loop.test.ts with a fake-CLI Fix that returns no edits gives one Fix run and a question block; a prompt snapshot test. Effort: `implementer`.
 2. **Build 6.21.10 ("Claude may run the approved checks").** This is the fix for "Claude cannot ask for commands", so it is part of the fix. Add the per-repository setting, then add `checkPatterns(commands)` to the rules in `shellOf` when it is on. Bash is then on in allowlist mode even with no saved entries, and Claude can reproduce the failure. A command that is not plain words, or that the deny list blocks (powershell, git, ssh with no entry), still gets no pattern. Show it in Log notes or Settings. Spec: 6.21.1 D1, remove 6.21.10, new AC-B104.x. Tests: tests/tasks/shell.test.ts (`checkPatterns`), loop.test.ts (Fix shell rules hold the check pattern), tasks.test.ts (the setting with the shell warning). Effort: `implementer-xhigh` (settings, migration, UI, warning gate).
 3. **Baseline for the part checks.** Run `CHECK_KINDS` once on the part base before the first part step and store which commands were red. failure.md then marks each failing command "also red before this task" or "new". Fix stops with a question for a pre-existing failure. Spec: 6.4/6.7 plus a new AC. Tests: loop.test.ts with a fake check that is red on base. Effort: `implementer-xhigh`.
-4. **"Skip this check for this part"** next to See why on a `red` block, with a Log note. Spec: 6.7. Effort: `implementer`. Do this only if the user wants it after 1 to 3.
+4. **"Skip this check for this part"** next to See why on a `red` block, with a Log note. Spec: 6.7. Effort: `implementer`. Do this only if the user wants it after 1 to 3. The user wanted it on 2026-12-30, and skip-check.md replaces this item.
 
 Also fix the misleading prompt line at implement.ts:402 when Bash is on (part of item 2).
 

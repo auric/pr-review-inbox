@@ -36,6 +36,7 @@ import {
   noPrText,
   noReviewText,
   partRows,
+  partSkips,
   prName,
   prRowLook,
   prTarget,
@@ -216,6 +217,17 @@ function PrTextFields({
   );
 }
 
+// skip-check.md section 5: the PR text does not name a skipped check, so the user sees it here before the click.
+function SkippedNote({ part }: { part: TaskPartDto }) {
+  const { names, notRun } = partSkips(part);
+  if (!names.length) return null;
+  return (
+    <p data-skipped-checks className="m-0 text-ink-2 [overflow-wrap:anywhere]">
+      Skipped for this part: {listText(names)}.{notRun.length > 0 && ` Did not run: ${listText(notRun)}.`}
+    </p>
+  );
+}
+
 // The changes that no commit holds, with what the next click does with them, or nothing.
 export function UncommittedNote({
   task,
@@ -277,6 +289,7 @@ export function OpenPrDialog(props: {
             {part.lines === null ? "the line count is not known yet" : `${part.lines} changed lines`}
           </p>
           {partRows(t, part).some((r) => r.noReview) && <p className="m-0 text-ink-2">{NO_REVIEW}</p>}
+          <SkippedNote part={part} />
           <UncommittedNote task={t.id} parts={[part.id]} />
           <div className="grid gap-1.5">
             <span id="pr-reviewers" className="text-ink-2">
@@ -563,6 +576,7 @@ export function OpenPrsDialog(props: {
           <p id={hintId} className="m-0 text-xs text-ink-2">
             Below each description, the app adds the plan link or task list, and the links to the other PRs.
           </p>
+          <SkippedNote part={props.part} />
           {unsent && <UncommittedNote task={t.id} parts={[props.part.id]} />}
           <ol aria-label="Pull requests" className="m-0 grid list-none gap-2 p-0">
             {rows.map((r, i) => {

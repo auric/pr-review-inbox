@@ -1,6 +1,6 @@
 # Skip a check for one part (design, 2026-12-30)
 
-Status: designed against 8e836e88 (the card of task-stops.md). The user approved the idea on 2026-12-30. Nothing is built. It replaces item 4 of check-fix.md.
+Status: designed against 8e836e88 (the card of task-stops.md). The user approved the idea on 2026-12-30. SC-0 to SC-3 are built. It replaces item 4 of check-fix.md. The criteria C1 to C16 are AC-PRG350 to AC-PRG365 in spec.md. Section 13 lists where the build differs.
 
 ## 1. Summary
 
@@ -160,3 +160,12 @@ A skip for all parts, a skip for the repository, a real "do not run", a skip of 
 
 1. A skip counts for one part only. Each later part stops once for the same failure, and one click answers it.
 2. The PR text does not name the skipped check. The PR dialog shows it before the click.
+
+## 13. Where the build differs
+
+- `userSkip`, `before`, and `unsure` are absent when they are not used. `before` compares with the skipped failure, not with the part base. `unsure` marks a check whose outputs the app cannot compare. `skipAt` holds the newest step at the click.
+- A new failure does not erase the skip. When Claude fixed the new failure, the skipped one counts as skipped again.
+- The page reads the result from before the part in the listed steps. It says "in the same way" only for a `redBefore` row or for the same reason of a command that did not start. Else it says "It also failed before this part.", with the other end when the ends differ. When the base row is older than the listed steps, the row says nothing about it.
+- A red check with an older skip says "This is not the failure that you skipped." or "The app cannot compare it with the failure that you skipped."
+- The page knows only after the checks ran again that an output cannot be compared. The skipped row then says that the skip holds only until the next change.
+- The build row says "After a red build, the app does not run Unit tests and Lint.", so one name and several names read correctly.

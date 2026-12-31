@@ -414,6 +414,8 @@ export type TaskAction =
   | { kind: "resume"; option?: "leave" | "disarm" | "without" | "setup" | "repair" | "checks"; part?: number }
   // ps4-plan.md section 4: Hold, Skip, and Start again of one part.
   | { kind: "hold" | "skip" | "restart"; part: number }
+  // skip-check.md section 7: "Skip for this part" of a red check with the step of the reason, and its Undo with skip false.
+  | { kind: "skip-check"; part: number; command: string; skip: boolean; step?: number }
   // ps5-plan.md D1: "Change the limit" sets the line limit of the task.
   | { kind: "limit"; lineBudget: number }
   // The note of the next runner steps. An empty text removes the note.
@@ -529,6 +531,13 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.parts[":part"].hold.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "skip":
       return read(await tasks.parts[":part"].skip.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
+    case "skip-check":
+      return read(
+        await tasks.parts[":part"]["skip-check"].$post({
+          param: { ...param, part: String(a.part) },
+          json: { version, command: a.command, skip: a.skip, ...(a.step !== undefined && { step: a.step }) },
+        }),
+      );
     case "restart":
       return read(await tasks.parts[":part"].restart.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     // task-stops.md section 3.5: Abandon stops the work on the server and waits for its end, at most 30 s.

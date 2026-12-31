@@ -310,6 +310,19 @@ Claude can decline to fix a point of its own review. It gives a reason and a pro
 - "Run log" next to the button shows what Claude read, while it runs and after it ends.
 - You can send your decisions while it runs. The Log tab lists each second opinion with its run log and usage.
 
+### Skip a red check
+
+When checks are red, the box at the top lists each red check. The row says how the check ended. When the app knows it, the row also says how the check ended before this part. Click "Skip for this part" when the failure is not about your change, for example because of a tool that your computer does not have.
+
+- The skip accepts this one failure in this one part. The app still runs the check each time.
+- When the check fails with a new error, the part stops again.
+- After you skip the last red check of the list, the app runs the checks once more, and the part goes on. No fix run starts.
+- "Undo" in the same row takes the skip back. On a finished part, the app then runs the checks again.
+- The status, the pull request dialog, and the Log tab name each skipped check, for example "checks green except Unit tests (skipped)". The text of the pull request does not name it.
+- The app opens no pull request by itself for a part with a skipped check, or for a part that builds on it. You open it with a click.
+
+"Skip this part" is another button. It leaves out the whole part. More rules: [Red checks](tasks-reference.md#checks-and-commits).
+
 ### Let Claude find a fix
 
 When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. It is in More of a failed setup or failed checks. When the failing checks also failed on the part base, it is the main button until its run ended. Then the main button is "Continue: fix the checks", which lets Claude change the code.
@@ -408,6 +421,7 @@ While the app works on the pull request, the Tasks list says "Opening the PR", a
 - Claude moved a planned step to your checklist.
 - You changed the commits in the folder of the part, for example with a commit, a merge, or a rebase by hand. A check command that commits counts too. Look at these commits, then open the pull request.
 - An update kept only one side of a conflict in a file. The task page and the Log name the file. Read that note, then open the pull request.
+- You skipped a check in the part, or in a part below it. Look at the change, then open the pull request.
 - The folder of the part is not on its branch, for example during a rebase by hand. End that work first.
 - You changed a file in the folder, and no commit has the change. If it belongs to the pull request, click "Run the checks again" in More.
 - The app's own review did not finish.
