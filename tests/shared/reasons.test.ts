@@ -6,8 +6,17 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { taskRepoAskInput, taskResumeInput } from "../../src/shared/dto";
-import { BLOCKED_CAUSES, BLOCKED_KINDS, REASON_EXITS, type ReasonExit, repoAskText, stepDetail, taskBlocked } from "../../src/shared/task";
+import { taskRepoAskInput, taskResumeInput, taskSkipCheckInput } from "../../src/shared/dto";
+import {
+  BLOCKED_CAUSES,
+  BLOCKED_KINDS,
+  REASON_EXITS,
+  type ReasonExit,
+  repoAskText,
+  SKIP_STOPS,
+  stepDetail,
+  taskBlocked,
+} from "../../src/shared/task";
 
 console.log(`reasons.test.ts imported from ${Bun.resolveSync("../../src/shared/task", import.meta.dir)}`);
 
@@ -101,6 +110,22 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     }
     // fix-setup-checks.md section 5.3: option repair needs a part too.
     expect([ok({ option: "repair", part: 2 }), ok({ option: "repair" })]).toEqual([true, false]);
+  });
+
+  test("skip-check.md section 5: exactly the reasons of SKIP_STOPS have the exit Skip for this part", () => {
+    const has = entries.filter(([, e]) => e.other.some((x) => x.label === "Skip for this part")).map(([key]) => key);
+    expect(has.sort()).toEqual([...SKIP_STOPS].sort());
+    const input = { version: 1, command: "u" };
+    const parses = (o: object) => taskSkipCheckInput.safeParse({ ...input, ...o }).success;
+    expect([parses({ skip: true, step: 2 }), parses({ skip: false }), parses({ skip: true }), parses({ step: 2 })]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    // A row from before the skips.
+    const old = stepDetail.parse({ commands: [{ name: "test", argv: ["t"], exit: 1, ms: 1, tail: "" }] });
+    expect([old.skips, old.commands[0]?.userSkip, old.commands[0]?.before]).toEqual([[], undefined, undefined]);
   });
 
   test("Stop is an exit of every reason but red/update and held; a driver takes the primary exit only of slot and armed usage", () => {

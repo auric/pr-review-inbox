@@ -216,6 +216,28 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
   );
 
   test(
+    "skip-check.md C13: Skip for this part on red update checks runs the checks once more, and the next update uses the skip too",
+    async () => {
+      const s = await builtTask();
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "base", state: "running" }), "ok", {});
+      await remoteCommit(s.r, "main", { "README.md": "new readme\n" });
+      s.mode("red");
+      expect((await update(s)).status).toBe(202);
+      const b = s.blocked();
+      expect(b).toMatchObject({ kind: "red", cause: "update" });
+      const input = { version: s.t().version, step: b?.step ?? 0, command: "t", skip: true };
+      expect(s.loop.skipCheck(s.db, s.task, s.part().id, input).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.blocked(), s.flow().filter((f) => f.startsWith("check:checks"))]).toEqual([null, ["check:checks:ok"]]);
+      expect(s.runCalls().filter((c) => c.stdin.includes("- Mode: fix"))).toEqual([]);
+      await remoteCommit(s.r, "main", { "README.md": "newer readme\n" });
+      expect((await update(s)).status).toBe(202);
+      expect([s.blocked(), s.flow().at(-1)]).toEqual([null, "check:U2:ok"]);
+    },
+    SLOW,
+  );
+
+  test(
     "Run setup again on a red update check with a command that setup makes and that is not found: setup runs, then the checks, no Claude run",
     async () => {
       const { s, w, setups } = await venvStop();

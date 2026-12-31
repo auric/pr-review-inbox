@@ -96,6 +96,13 @@ const ROUTES: Route[] = [
   { name: "drop", method: "POST", pattern: "parts/:part/drop", body: {} },
   { name: "hold", method: "POST", pattern: "parts/:part/hold", body: {} },
   { name: "skip", method: "POST", pattern: "parts/:part/skip", body: {} },
+  // skip-check.md: no seeded check row has a red command or a skip, so each state answers 409. skips.test.ts tests its 202.
+  {
+    name: "skip-check",
+    method: "POST",
+    pattern: "parts/:part/skip-check",
+    body: { step: ":step", command: "u", skip: true },
+  },
   { name: "restart", method: "POST", pattern: "parts/:part/restart", body: {} },
   { name: "jira-check", method: "POST", pattern: "jira-check", versioned: false },
   { name: "jira-read", method: "POST", pattern: "jira-read", body: {} },

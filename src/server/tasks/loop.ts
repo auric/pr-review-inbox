@@ -30,6 +30,7 @@ import type {
   TaskPlanChangeInput,
   TaskRepoAskInput,
   TaskResumeInput,
+  TaskSkipCheckInput,
   TheirCommitsDto,
 } from "../../shared/dto";
 import { plural, replyVerdict, shortHash } from "../../shared/outcome";
@@ -74,6 +75,7 @@ import {
   runLimitsOf,
   type SessionPurpose,
   SHELL_WARNING_FIRST,
+  SKIP_STOPS,
   type StartMode,
   type StepDetail,
   type StepMode,
@@ -233,6 +235,7 @@ import {
   usesRow,
 } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
+import { endSkip, partSkips, type SkipCheck, setSkip, skipCheck } from "./skips";
 import { groupsOf, liveTaskPart, NO_TASK_PR, type PartPr, partPrs, placeOf, sendable, sentRuns } from "./task-pr";
 import {
   advance,
@@ -454,6 +457,13 @@ const NO_REPAIR = "No failed setup or check of this part waits for a fix.";
 // The 409 of "Run the checks again" (resume option checks) without a reason in CHECK_STOPS.
 const NO_RERUN = "No red check waits for you.";
 const NO_CHECK_STEP = "The reason names no failed setup or check step.";
+// skip-check.md section 5: the 409 texts of "Skip for this part" of a check and of its Undo, and the Log notes.
+const NO_SKIP = "This failed check no longer waits for you.";
+const NO_SKIP_END = "This check has no skip in this part.";
+const SKIP_CHANGED = "The command changed after this failure. Run the checks again.";
+const SKIP_SET = (name: string) => `You skipped ${oneLine(name)} for this part.`;
+const SKIP_ENDED = (name: string) => `You ended the skip of ${oneLine(name)}.`;
+const SKIP_PASSED = (name: string) => `${oneLine(name)} passed, so its skip ended.`;
 // task-commands.md section 3.3: the 409 texts of "Run the checks again" of a part.
 const NO_BUILD = "This part has no finished build.";
 const NO_CHECK_COMMAND = "This task has no check command.";
@@ -747,8 +757,9 @@ const madeOf = (before: ReadonlySet<string>, after: Seen) =>
 export function checkFailure(
   r: Extract<ChecksResult, { status: "ran" }> | { commands: StepDetail["commands"] },
   base: readonly BaseRun[] | null = null,
+  skips: SkipCheck | null = null,
 ): ContextFile {
-  const failed = r.commands.filter((c) => c.exit !== 0 && !c.skipped);
+  const failed = redOf(r.commands);
   const skipped = r.commands.filter((c) => c.skipped).map((c) => oneLine(c.name));
   const each = Math.floor(FAILURE_TAIL / Math.max(1, failed.length));
   const out = [
@@ -759,16 +770,39 @@ export function checkFailure(
     "",
   ];
   for (const c of failed) {
+    // skip-check.md section 4: a new failure of a check whose earlier failure the user skipped.
+    const v = skips?.(c);
+    const only = v && !v.unsure && v.news.length > 0;
+    const mark = v
+      ? [
+          `- The user skipped an earlier failure of this check. Do not change code for that failure. ${only ? "Only the new lines are here." : "The app cannot tell which lines are new."}`,
+        ]
+      : [];
     const room = Math.min(EXCERPT_MAX, Math.floor(each / 4));
     const tail = tailText(c.tail, each - room);
     const rest = c.tail.slice(0, c.tail.length - tail.length);
     const head = Buffer.byteLength(c.tail) > each || c.excerpt ? excerptOf(keptOutput({ excerpt: c.excerpt, tail: rest }), room) : null;
-    const text = head ? `${head}\n${EXCERPT_CUT}\n${tailText(c.tail, each - Buffer.byteLength(head))}` : tailText(c.tail, each);
+    const text = only
+      ? tailText(v.news.join("\n"), each)
+      : head
+        ? `${head}\n${EXCERPT_CUT}\n${tailText(c.tail, each - Buffer.byteLength(head))}`
+        : tailText(c.tail, each);
     out.push(`## ${oneLine(c.name)}: ${c.exit === null ? "no exit code" : `exit ${c.exit}`} after ${c.ms} ms`, "");
-    out.push(`- Command: ${oneLine(c.argv.join(" "))}`, ...beforeLine(c, base), "", indentBlock(text.trimEnd() || "(no output)"), "");
+    out.push(
+      `- Command: ${oneLine(c.argv.join(" "))}`,
+      ...beforeLine(c, base),
+      ...mark,
+      "",
+      indentBlock(text.trimEnd() || "(no output)"),
+      "",
+    );
   }
   return { name: "failure.md", text: out.join("\n") };
 }
+
+// The failed commands that wait for a fix: the user did not skip the failure, and the command ran.
+const redOf = <T extends StepDetail["commands"][number]>(list: readonly T[]) =>
+  list.filter((c) => c.exit !== 0 && !c.skipped && !c.userSkip);
 
 // The checks of a reason text: the check "a", or the checks "a", "b" and "c".
 const checkList = (list: readonly { name: string }[]) => {
@@ -1952,7 +1986,12 @@ export function createLoop(opts: LoopOptions) {
             "A failure with other error lines is new.",
           ]
         : ["No check failed on the part base."];
-    return { name: "baseline.md", text: ["# Checks that fail on the part base", "", ...lines, ""].join("\n") };
+    // skip-check.md section 4.
+    const skips = [...partSkips(c.db, c.id, c.part.id).values()].map(
+      (s) => `- ${oneLine(s.name)}: \`${oneLine(s.result.argv.join(" "))}\`. Do not change code for this failure.`,
+    );
+    const skipped = skips.length ? ["", "# Checks whose failure the user skipped", "", ...skips] : [];
+    return { name: "baseline.md", text: ["# Checks that fail on the part base", "", ...lines, ...skipped, ""].join("\n") };
   }
 
   // One Claude run in the run slot (implement.ts), with its outcome. row: the step row that the route wrote (an instruct or a resolve
@@ -2443,6 +2482,8 @@ export function createLoop(opts: LoopOptions) {
       const own = appFiles(c);
       const newFiles = newOf(start).filter((p) => !own.has(p));
       const rewritten = rewrittenFiles(c, seenOf(start));
+      const skip = item === "setup" || baseline ? null : skipCheck(c.db, c.id, c.part.id);
+      const ended: string[] = [];
       const r = await checkStep({
         db: c.db,
         dataDir,
@@ -2458,6 +2499,14 @@ export function createLoop(opts: LoopOptions) {
         baseline,
         now,
         onChange: () => changed(c.id),
+        passes: (x) => {
+          const v = skip?.(x);
+          if (!v) return null;
+          if (x.exit === 0) ended.push(SKIP_PASSED(x.name));
+          return x.exit === 0
+            ? { before: "passed" }
+            : { before: v.same ? "same" : "other", ...(v.same && { userSkip: true }), ...(v.unsure && { unsure: true }) };
+        },
       });
       const end = r.status === "ran" ? await changes(c.trees) : [];
       const made = madeOf(before, seenOf(end.filter((e) => e.xy !== "??")));
@@ -2469,6 +2518,7 @@ export function createLoop(opts: LoopOptions) {
           made,
           madeNew,
           newFiles,
+          ...(ended.length > 0 && { notes: [...stepDetailOf(c.db, r.step).notes, ...ended] }),
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
       if (r.status === "ran") markMade(c, rewritten, seenOf(end));
@@ -2535,6 +2585,11 @@ export function createLoop(opts: LoopOptions) {
     const r = c.db.query(Q.lastGate).get({ part: c.part.id }) as { id: number; state: string; detail_json: string } | null;
     if (r?.state !== "ok") return false;
     const d = stepDetail.parse(JSON.parse(r.detail_json));
+    // skip-check.md S6: "Start this part again" and Undo end a skip, so its row no longer counts as green.
+    if (d.commands.some((x) => x.userSkip)) {
+      const skips = partSkips(c.db, c.id, c.part.id);
+      if (d.commands.some((x) => x.userSkip && !skips.has(x.id ?? ""))) return false;
+    }
     if (d.head !== (await headOf(c.wt)) || d.commandsHash !== checksHash(c, CHECK_KINDS)) return false;
     if (!c.db.query(Q.claudeAfter).get({ part: c.part.id, id: r.id })) return true;
     const own = appFiles(c);
@@ -3156,9 +3211,9 @@ export function createLoop(opts: LoopOptions) {
 
   // task-builder-v2.md section 6.3 (app facts only): a check that did not start is a fault of this computer. spec.md section 6.7: a check
   // that reached its time limit stops for "Change the time limit". The part waits on each pass and starts no fix run.
-  function envStop(c: Ctx, k: Extract<ChecksResult, { status: "ran" }> & { step: number }, base: readonly BaseRun[] | null) {
-    const lost = k.commands.filter(envFault);
-    const late = k.commands.filter((x) => x.timedOut);
+  function envStop(c: Ctx, k: { step: number }, failed: StepDetail["commands"], base: readonly BaseRun[] | null) {
+    const lost = failed.filter(envFault);
+    const late = failed.filter((x) => x.timedOut);
     if (!lost.length && !late.length) return;
     send(c, { type: "CHECKS_RED" });
     if (lost.length)
@@ -3198,9 +3253,8 @@ export function createLoop(opts: LoopOptions) {
     for (const m of marks) patchStep(c.db, m.id, { rerun: false });
     const fixTries = runLimitsOf(settings.config()?.runLimits).testFixTries;
     for (let tries = 0; !k.green; tries++) {
-      envStop(c, k, base);
-      // A skipped command follows its build.
-      const failed = k.commands.filter((x) => x.exit !== 0 && !x.skipped);
+      const failed = redOf(k.commands);
+      envStop(c, k, failed, base);
       if (marks.length) {
         send(c, { type: "CHECKS_RED" });
         block(c, {
@@ -3238,7 +3292,7 @@ export function createLoop(opts: LoopOptions) {
       const r = await claude(c, "fix", item, {
         allow,
         step,
-        failure: checkFailure(k, base),
+        failure: checkFailure(k, base, skipCheck(c.db, c.id, c.part.id)),
         purpose,
         tries: { n: tries + 1, of: fixTries },
       });
@@ -4121,7 +4175,7 @@ export function createLoop(opts: LoopOptions) {
             cause: "setup",
             step: r.step,
             text: `Needs you: the setup commands of part ${c.part.ord} failed. See why.${fileLockHint(
-              r.commands.filter((x) => x.exit !== 0 && !x.skipped),
+              redOf(r.commands),
               platform,
               "Run setup again",
             )}`,
@@ -4465,7 +4519,7 @@ export function createLoop(opts: LoopOptions) {
     const rep = stepDetailOf(c.db, row).repair as NonNullable<StepDetail["repair"]>;
     const check = c.db.query(Q.step).get({ id: rep.step, task: c.id }) as StepRow;
     const commands = stepDetail.parse(JSON.parse(check.detail_json)).commands;
-    const failed = commands.filter((x) => x.exit !== 0 && !x.skipped);
+    const failed = redOf(commands);
     const setup = check.item === "setup";
     const base = setup ? null : baselineOf(c);
     // spec.md section 6.7, Fix stops: the red_before stop of an old base row. Only step.md gets that row, marked as such.
@@ -4474,7 +4528,7 @@ export function createLoop(opts: LoopOptions) {
     const r = await claude(c, "fix", "repair", {
       allow: allFiles(c),
       step: () => text,
-      failure: checkFailure({ commands }, base),
+      failure: checkFailure({ commands }, base, setup ? null : skipCheck(c.db, c.id, c.part.id)),
       row,
       purpose: "repair",
     });
@@ -6548,9 +6602,73 @@ export function createLoop(opts: LoopOptions) {
     return { status: 202, task: dto(db, id) };
   }
 
+  // The check row of a reason. A reason of a fix run names the fix row, so the check row before it counts.
+  function checkOfReason(db: Database, id: number, partId: number, b: TaskBlocked): number | null {
+    const row = b.step === null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null);
+    if (row?.kind === "check") return row.id;
+    if (row?.kind !== "fix" || row.item === null || row.item === "repair") return null;
+    return (db.query(Q.checkBefore).get({ part: partId, item: row.item, id: row.id }) as { id: number } | null)?.id ?? null;
+  }
+
+  // skip-check.md section 6: "Skip for this part" of one red check, and its Undo with skip false. The skip of the last red check of the
+  // stop clears the reason, and the checks run once more with the rerun mark, so no fix run starts. Undo makes the check red again: at a
+  // stop the stop stays, and a green gate row gets the rerun mark. A part that waits for nothing then runs its checks at once.
+  function skipCheckOf(db: Database, t: TaskRow, partId: number, input: TaskSkipCheckInput): TaskResult {
+    const id = t.id;
+    if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
+    if (drivers.has(id) || closing) return conflict(db, id, BUSY);
+    const part = parts(db, id).find((p) => p.id === partId);
+    if (!part) return { status: 404, error: "Part not found." };
+    if (!WORKTREE.has(part.state) || part.adopted) return conflict(db, id, "This part has no worktree.");
+    const inside = inLower(db, t, part);
+    if (inside) return conflict(db, id, inside);
+    const b = blockedOf(t);
+    const note = (row: number, text: string) => patchStep(db, row, { notes: [...stepDetailOf(db, row).notes, text] });
+    if (input.skip) {
+      const from = b && (b.cause ? `${b.kind}/${b.cause}` : b.kind);
+      const stop = b && SKIP_STOPS.some((k) => k === from) && partOf(db, b) === partId && b.step === input.step;
+      const check = stop ? checkOfReason(db, id, partId, b) : null;
+      const red = check === null ? [] : redOf(stepDetailOf(db, check).commands);
+      const c = red.find((x) => x.id === input.command);
+      if (check === null || !c) return conflict(db, id, NO_SKIP);
+      if (!taskCommands(db, id).some((x) => x.id === c.id && Bun.deepEquals(x.argv, c.argv))) return conflict(db, id, SKIP_CHANGED);
+      const write = () => {
+        setSkip(db, partId, check, input.command);
+        note(check, SKIP_SET(c.name));
+      };
+      if (red.length === 1)
+        goOnReason(db, t, b, true, () => {
+          write();
+          patchStep(db, check, { rerun: true });
+        });
+      else {
+        db.transaction(() => {
+          write();
+          bump(db, id, t.version);
+        })();
+        changed(id);
+      }
+      return { status: 202, task: dto(db, id) };
+    }
+    const s = partSkips(db, id, partId).get(input.command);
+    if (!s) return conflict(db, id, NO_SKIP_END);
+    const gate = db.query(Q.lastGate).get({ part: partId }) as { id: number; state: string };
+    const click = clickFree(db, t, part) ? b : null;
+    const goes = gate.state === "ok" && part.blocked_json === null && (!b || !!click) && !onHold(db, partId);
+    db.transaction(() => {
+      endSkip(db, partId, input.command);
+      note(gate.id, SKIP_ENDED(s.name));
+      if (gate.state === "ok") patchStep(db, gate.id, { rerun: true });
+      if (goes && click) setBlocked(db, { task: id, version: t.version }, null, now());
+      else bump(db, id, t.version);
+    })();
+    if (goes) goOn(db, id, partId, false, click);
+    changed(id);
+    return { status: 202, task: dto(db, id) };
+  }
+
   // fix-setup-checks.md sections 5.3 and 6.4: option repair is "Let Claude find a fix" of a part. The reason of the part must be one of
-  // REPAIR_REASONS and name its failed check row. A reason of a fix run names the fix row, so the check row before it counts. The
-  // reason clears in the transaction that writes the waiting repair row, and the part runs on (GO takes the repair guard first). A reason
+  // REPAIR_REASONS and name its failed check row. The reason clears in the transaction that writes the waiting repair row, and the part runs on (GO takes the repair guard first). A reason
   // that an earlier repair run left keeps the reason before that run, so the texts of the runs do not pile up.
   function repairOf(db: Database, t: TaskRow, partId: number): TaskResult {
     const id = t.id;
@@ -6562,15 +6680,9 @@ export function createLoop(opts: LoopOptions) {
     const part = parts(db, id).find((p) => p.id === partId);
     const inside = part ? inLower(db, t, part) : null;
     if (inside) return conflict(db, id, inside);
-    const row = b.step === null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null);
-    const check =
-      row?.kind === "check"
-        ? row.id
-        : row?.kind === "fix" && row.item !== null && row.item !== "repair"
-          ? ((db.query(Q.checkBefore).get({ part: partId, item: row.item, id: row.id }) as { id: number } | null)?.id ?? null)
-          : null;
+    const check = checkOfReason(db, id, partId, b);
     const commands = check === null ? [] : stepDetailOf(db, check).commands;
-    if (check === null || !commands.some((x) => x.exit !== 0 && !x.skipped)) return conflict(db, id, NO_CHECK_STEP);
+    if (check === null || !redOf(commands).length) return conflict(db, id, NO_CHECK_STEP);
     if ((db.query(Q.repairs).get({ part: partId }) as { n: number }).n >= REPAIR_MAX) return conflict(db, id, REPAIR_CAP);
     const last = db.query(Q.lastRepair).get({ part: partId }) as { detail_json: string } | null;
     const prior = last ? stepDetail.parse(JSON.parse(last.detail_json)).repair : null;
@@ -7289,6 +7401,12 @@ export function createLoop(opts: LoopOptions) {
       const step = rerun ? (b?.step ?? null) : null;
       goOnReason(db, t, b, true, step === null ? undefined : () => patchStep(db, step, { rerun: true }));
       return { status: 200, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/parts/:part/skip-check.
+    skipCheck(db: Database, id: number, partId: number, input: TaskSkipCheckInput): TaskResult {
+      const t = load(db, id, input.version);
+      return "status" in t ? t : skipCheckOf(db, t, partId, input);
     },
 
     // POST /api/tasks/:id/answers while the build waits for a question of Claude. The step starts again from the last commit with the

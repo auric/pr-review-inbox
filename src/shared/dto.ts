@@ -2244,6 +2244,12 @@ export const taskResumeInput = z
     message: "Give a part or an option, not both.",
   });
 export type TaskResumeInput = z.infer<typeof taskResumeInput>;
+// POST /api/tasks/:id/parts/:part/skip-check (skip-check.md section 7). skip true: "Skip for this part" of a red check. step: the step of
+// the reason (TaskBlocked.step). skip false: Undo. command: the ID of the command.
+export const taskSkipCheckInput = z
+  .object({ version, step: z.number().int().positive().optional(), command: z.string().min(1).max(200), skip: z.boolean() })
+  .refine((v) => !v.skip || v.step !== undefined, { message: "Give the step of the reason." });
+export type TaskSkipCheckInput = z.infer<typeof taskSkipCheckInput>;
 // spec.md section 6.20.12: "Start <key> now" overrides the review of the lower part. "Move" with push pushes first.
 export const taskStartInput = z.object({ version, override: z.literal(true) });
 export const taskMoveInput = z.object({ version, push: z.literal(true).optional() });
@@ -2608,6 +2614,9 @@ export type TaskPartDto = {
   // user must look at the folder or the branch of the part. theirs: a task branch on the server has commits that the part does not have.
   // unread: the app could not read a repository, and it tries again.
   hold?: PartHold;
+  // skip-check.md section 7: the checks whose failure the user skipped for this part. notRun: the names of the tests and lints that do not
+  // run after a skipped build. Absent: no skip.
+  skips?: { command: string; name: string; notRun: string[] }[];
 };
 // record: "Run the checks again" ends this hold, or "Run setup again" for a task without a check command.
 export type PartHold = { kind: "uncommitted" | "theirs" | "unread"; text: string; record?: true };

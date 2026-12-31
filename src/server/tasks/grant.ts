@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The PR grant (docs/plans/review-v2/pr-grant.md, spec.md section 6.38): "Open the PRs when they are ready" of the plan approval. After
-// each task change, the app pushes and opens the first PRs of a part once, when the guards G1 to G17 hold. Every state follows from the
+// each task change, the app pushes and opens the first PRs of a part once, when the guards of guards() hold. Every state follows from the
 // stored rows, so a restart needs no recovery of its own. pr.ts openRows is the only path to a push, with its pre-flight and leases.
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -23,6 +23,7 @@ import { noteOpened, noteTaskWaits, noteUnopened, openingFailed } from "./notify
 import { EOL_AFTER_CHECKS, type OwnText, type PrOpener, STOPPED_OPENING } from "./pr";
 import { prTextOf, startPrText } from "./pr-text";
 import { type PrRow, prRows } from "./repos";
+import { partSkips } from "./skips";
 import { defaultReviewers, hasGrant, ownReviewKey, rowDto, setGrantHold, type TaskRow, taskRow } from "./tasks";
 import { OffBranch, partDir } from "./worktree";
 
@@ -54,6 +55,8 @@ const Q = {
   // The part below, whose branch is the target of the PR.
   lower: `SELECT 1 FROM task_part p JOIN task_part l ON l.id = p.after_part WHERE p.id = $part AND p.base_branch = l.branch
     AND l.state IN ('declined', 'abandoned')`,
+  below: `SELECT l.id, l.ord FROM task_part p JOIN task_part l ON l.id = p.after_part WHERE p.id = $part AND p.base_branch = l.branch
+    AND l.state <> 'merged'`,
   // The plan tasks of the part that a build run moved to the checklist (loop.ts moveOutside).
   moved: `SELECT 1 FROM task_external e JOIN task_part p ON p.task = e.task AND p.ord = e.part WHERE p.id = $part
     AND e.plan_task IS NOT NULL`,
@@ -174,6 +177,18 @@ export function createGrant(deps: GrantDeps) {
   const stopped = (t: TaskRow | null) => !t || t.closed_at !== null || t.state === "stopped";
   const me = () => deps.settings.config()?.userSlug ?? null;
 
+  // skip-check.md section 4: a check that the user skipped, in this part or in a part below it whose commits the branch holds.
+  function skipHold(db: Database, id: number, partId: number): string | null {
+    let at: { id: number; ord: number } | null = { id: partId, ord: 0 };
+    for (const seen = new Set<number>(); at && !seen.has(at.id); at = db.query(Q.below).get({ part: at.id }) as typeof at) {
+      seen.add(at.id);
+      const list = [...partSkips(db, id, at.id).values()].map((s) => oneLine(s.name));
+      if (list.length)
+        return `You skipped ${names(list, "checks")} in ${at.id === partId ? "this part" : `part ${at.ord}, which this part builds on`}. ${LOOK}`;
+    }
+    return null;
+  }
+
   // The guards that the rows answer. "wait": the part has no wait for its PR now, or work runs whose end sends a change notice.
   function guards(db: Database, id: number, partId: number): Ready | "wait" | Hold {
     const t = taskRow(db, id);
@@ -218,6 +233,8 @@ export function createGrant(deps: GrantDeps) {
       };
     // G17
     if ((db.query(Q.asides).all({ part: partId }) as { note: string }[]).some((a) => isVersionNote(a.note))) return { text: HOLD.oneSide };
+    const skip = skipHold(db, id, partId);
+    if (skip) return { text: skip };
     // G8
     if (rows.some((r) => r.pushed !== null)) return { text: HOLD.pushed };
     if (rows.some((r) => !r.head || r.same)) return { text: HOLD.same };
@@ -415,7 +432,12 @@ export function createGrant(deps: GrantDeps) {
     if (moved()) return "again";
     if (!own) return "text";
     const { version } = g.t;
-    const holds = () => !closing && taskRow(db, id)?.version === version && !loop.running(id) && !db.query(Q.busy).get({ task: id });
+    const holds = () =>
+      !closing &&
+      taskRow(db, id)?.version === version &&
+      !loop.running(id) &&
+      !db.query(Q.busy).get({ task: id }) &&
+      skipHold(db, id, partId) === null;
     stops.delete(id);
     const r = await prs.openRows(
       db,

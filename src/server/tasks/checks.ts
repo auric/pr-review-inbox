@@ -378,6 +378,8 @@ export type ChecksInput = {
   task: number;
   // The commands so far: the ended ones, then the running one with its output so far.
   onProgress?: (commands: StepCommand[]) => void;
+  // skip-check.md section 7: the marks of an ended command that the user skipped for the part. userSkip counts a red command as green.
+  passes?: (c: CommandResult) => Pick<StepCommand, "userSkip" | "before" | "unsure"> | null;
 };
 
 const detailOf = ({ stopped: _, ...c }: CommandResult): StepCommand => c;
@@ -388,8 +390,9 @@ export type ChecksResult =
 
 // Runs the approved commands of the kinds in the order of taskCommands: by kind, and in the order of commands_json inside a kind
 // (task-builder-v2.md section 6.2). After a build that did not exit with 0, each later test and lint command is skipped. Green: every
-// command exited with 0, so a skipped command is red. The run stops at a stopped command. The commands come only from the stored list of
-// the task, never from a caller. The warning, home, cache, and shell settings stay those of the repository (task-commands.md R6).
+// command exited with 0, or has userSkip, or was skipped after a build with userSkip. The run stops at a stopped command. The commands
+// come only from the stored list of the task, never from a caller. The warning, home, cache, and shell settings stay those of the
+// repository (task-commands.md R6).
 export async function runChecks(i: ChecksInput): Promise<ChecksResult> {
   const s = repoSettings(i.db, i.project, i.repo);
   if (s.warnedAt === null) return { status: "refused", reason: "Accept the warning about app-run commands first." };
@@ -431,7 +434,7 @@ export async function runChecks(i: ChecksInput): Promise<ChecksResult> {
       log(
         `Task check ${name}: ${r.notRun ?? `exit ${r.exit ?? "none"}`} in ${r.ms} ms${r.timedOut ? " (timed out)" : r.stopped ? " (stopped)" : ""}.`,
       );
-      commands.push(r);
+      commands.push(r.stopped ? r : { ...r, ...i.passes?.(r) });
       if (r.stopped) break;
       if (c.kind === "build" && r.exit !== 0) failedBuild ??= name;
     }
@@ -440,7 +443,7 @@ export async function runChecks(i: ChecksInput): Promise<ChecksResult> {
   }
   return {
     status: "ran",
-    green: commands.length === list.length && commands.every((c) => c.exit === 0),
+    green: commands.length === list.length && commands.every((c) => c.exit === 0 || c.userSkip || c.skipped),
     commands,
     notes: [],
   };

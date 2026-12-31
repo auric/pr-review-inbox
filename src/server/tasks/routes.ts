@@ -67,6 +67,7 @@ import {
   taskRepoListInput,
   taskResumeInput,
   taskSizeInput,
+  taskSkipCheckInput,
   taskStartInput,
   taskTransitionInput,
   taskVersionInput,
@@ -752,6 +753,19 @@ export function createTaskRoutes(opts: {
             checkLower(db, id);
           }
           return answer(c, r);
+        },
+      )
+      // skip-check.md section 7: "Skip for this part" of a red check, and its Undo. /skip below is "Skip this part".
+      .post(
+        "/tasks/:id/parts/:part/skip-check",
+        partParam,
+        body(taskSkipCheckInput, "Give the task version, the command, and skip. A skip needs the step of the reason."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, loop.skipCheck(db, id, part, c.req.valid("json")));
         },
       )
       // spec.md section 6.20.6: "Start <key> now". section 6.20.7: "Drop this sub-task".

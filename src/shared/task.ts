@@ -248,6 +248,8 @@ export const REPAIR_REASONS = [
 // The reasons of red checks of a part. Each one offers "Run the checks again", which runs the checks and starts no fix run (StepDetail
 // rerun). A check row of such a reason with a command that setup can make and that was not found offers "Run setup again" too.
 export const CHECK_STOPS = ["red/checks", "red/check_env", "red/check_time", "red/update", "question/red_before"] as const;
+// skip-check.md section 5: the reasons that offer "Skip for this part" on a red check.
+export const SKIP_STOPS = [...CHECK_STOPS, "question/no_change"] as const;
 // checks.ts program(): the reason of a command that it did not find.
 export const notFound = (argv0: string) => `Not found: ${argv0}`;
 // checks.ts hostProgram: an argv[0] path relative to the worktree can name a file that setup makes. Returns the first such argv[0] of a
@@ -618,6 +620,8 @@ const REPAIR = exit("Let Claude find a fix", "POST /tasks/:id/resume", { option:
 const CONTINUE_COMMANDS = exit("Continue", "POST /tasks/:id/commands/:step");
 // CHECK_STOPS: the resume option checks runs the checks and starts no fix run.
 const RERUN = exit("Run the checks again", "POST /tasks/:id/resume", { option: "checks" });
+// skip-check.md section 5: SKIP_STOPS. It skips one red check. "Skip this part" is another exit.
+const SKIP_CHECK = exit("Skip for this part", "POST /tasks/:id/parts/:part/skip-check");
 
 // Key: "<kind>/<cause>", or "<kind>" for a kind without a cause. "usage/armed" is the usage reason with armed true.
 export const REASON_EXITS = {
@@ -625,17 +629,17 @@ export const REASON_EXITS = {
     primary: exit("Answer", "POST /tasks/:id/answers"),
     other: [exit("Use the recommended answers", "POST /tasks/:id/answers"), STOP],
   },
-  "question/red_before": { primary: REPAIR, other: [CONTINUE, RERUN, SEE_WHY, STOP, LEAVE] },
-  "question/no_change": RUN_ENDS,
+  "question/red_before": { primary: REPAIR, other: [CONTINUE, RERUN, SKIP_CHECK, SEE_WHY, STOP, LEAVE] },
+  "question/no_change": { primary: CONTINUE, other: [AGAIN, SKIP_CHECK, SEE_WHY, STOP, LEAVE] },
   "question/task_done": PLAIN,
   "question/paused": PLAIN,
-  "red/checks": { primary: CONTINUE, other: [RERUN, REPAIR, AGAIN, SEE_WHY, STOP, LEAVE] },
+  "red/checks": { primary: CONTINUE, other: [RERUN, REPAIR, SKIP_CHECK, AGAIN, SEE_WHY, STOP, LEAVE] },
   // task-builder-v2.md section 6.3: Continue runs the checks again and starts no fix run.
-  "red/check_env": { primary: exit("Run the checks again", "POST /tasks/:id/resume"), other: [REPAIR, SEE_WHY, STOP, LEAVE] },
+  "red/check_env": { primary: exit("Run the checks again", "POST /tasks/:id/resume"), other: [REPAIR, SKIP_CHECK, SEE_WHY, STOP, LEAVE] },
   // spec.md section 6.7: "Run the checks again" runs the checks and starts no fix run.
   "red/check_time": {
     primary: exit("Change the time limit", "PUT /repos/:project/:repo/task-settings"),
-    other: [exit("Run the checks again", "POST /tasks/:id/resume"), REPAIR, SEE_WHY, STOP, LEAVE],
+    other: [exit("Run the checks again", "POST /tasks/:id/resume"), REPAIR, SKIP_CHECK, SEE_WHY, STOP, LEAVE],
   },
   "red/setup": { primary: CONTINUE, other: [REPAIR, SEE_WHY, STOP] },
   "red/setup_time": {
@@ -646,6 +650,7 @@ export const REASON_EXITS = {
     primary: CONTINUE,
     other: [
       RERUN,
+      SKIP_CHECK,
       exit("Undo the update", "POST /tasks/:id/parts/:part/update/undo"),
       SEE_WHY,
       exit("Tell Claude", "POST /tasks/:id/instructions"),
@@ -1069,9 +1074,20 @@ export const stepDetail = z.object({
         running: z.boolean().default(false),
         timedOut: z.boolean().default(false),
         timeoutSec: z.number().int().nullable().default(null),
+        // skip-check.md section 7. Not skipped above, which the app sets after a red build. userSkip: the command is red, and a skip of the
+        // user accepts its failure. before: a command with a skip, compared with the failure of the skip when the checks ended: the same
+        // failure, another failure, or a green run, which ends the skip. unsure: the app cannot compare the outputs, because one shows no
+        // failure or is cut, so the skip holds only until the next Claude step or update. Absent: the command had no skip.
+        userSkip: z.boolean().optional(),
+        before: z.enum(["same", "other", "passed"]).optional(),
+        unsure: z.boolean().optional(),
+        // The newest step of the part when the user skipped this failure. StepDetail.skips holds the mark.
+        skipAt: z.number().int().optional(),
       }),
     )
     .default([]),
+  // skip-check.md section 7: the IDs of the commands of this row whose failure the user skipped for the part. Undo takes an ID out.
+  skips: z.array(z.string()).default([]),
   diffStat: z
     .object({ files: z.number().int(), added: z.number().int(), removed: z.number().int(), lines: z.number().int() })
     .nullable()

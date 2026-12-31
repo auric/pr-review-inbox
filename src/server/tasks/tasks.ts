@@ -236,6 +236,7 @@ import {
 } from "./repos";
 import { nextPart, type Schedule } from "./schedule";
 import { checkRules, hostsOf, mergeAllow, originsOf } from "./shell";
+import { partSkips } from "./skips";
 import {
   approveSubtasks,
   checkSubtaskPlan,
@@ -2501,6 +2502,13 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
   const schedule = scheduleOf(db, t, partRows);
   const names = partNames(t.key, partRows);
   const approvals = approvalsOf(db, t);
+  // After a red build, checks.ts runs no test and no lint.
+  const notRunOf = (command: string) => {
+    const list = taskCommands(db, t.id);
+    return list.find((c) => c.id === command)?.kind === "build"
+      ? list.filter((c) => c.kind === "test" || c.kind === "lint").map((c) => c.name)
+      : [];
+  };
   const parts = partRows.map((p): TaskPartDto => {
     const lower = lowerOf(db, t, p, partRows);
     const how = lower && lowerHowOf(db, p.id);
@@ -2510,6 +2518,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     const lists = p.pr === null ? partPrs(db, p.id).map((r) => db.query(Q.partPr).get({ id: r.pr }) as typeof synced) : [synced];
     const reviewers = lists.flatMap((r) => (r?.reviewers_json ? (JSON.parse(r.reviewers_json) as { name: string; status: string }[]) : []));
     const away = awayOf(db, p.id);
+    const skips = partSkips(db, t.id, p.id);
     const unsent = p.state === "merged" ? (db.query(Q.unsent).get({ part: p.id, head: p.head }) as { text: string | null } | null) : null;
     return {
       id: p.id,
@@ -2556,6 +2565,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       ...(canSettle(t, p) && { canSettle: true as const }),
       ...(unsent?.text && { unsent: unsent.text }),
       ...(partHoldOf(db, p.id) && { hold: partHoldOf(db, p.id) as PartHold }),
+      ...(skips.size > 0 && { skips: [...skips.values()].map((s) => ({ command: s.command, name: s.name, notRun: notRunOf(s.command) })) }),
     };
   });
   const docs = docsOf(t);
