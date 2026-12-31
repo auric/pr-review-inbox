@@ -367,6 +367,7 @@ import {
   branchName,
   cardPath,
   contentHash,
+  contentOf,
   copyFailed,
   copyNotes,
   deepestFirst,
@@ -2483,7 +2484,11 @@ export function createLoop(opts: LoopOptions) {
       const newFiles = newOf(start).filter((p) => !own.has(p));
       const rewritten = rewrittenFiles(c, seenOf(start));
       const gate = item !== "setup" && !baseline;
-      const skip = gate ? skipCheck(c.db, c.id, c.part.id) : null;
+      // Only a skip of an output that the app cannot compare needs the files. git writes the new content into its object store.
+      const content = () => contentOf(c.trees).catch(() => null);
+      const loose = !baseline && [...partSkips(c.db, c.id, c.part.id).values()].some((s) => noCompare(s.result));
+      const from = loose ? await content() : null;
+      const skip = gate ? skipCheck(c.db, c.id, c.part.id, from) : null;
       const br = gate ? baseRow(c) : null;
       const base = br && !br.stale ? br.detail.commands.filter((x) => !x.skipped) : [];
       const ended: string[] = [];
@@ -2527,6 +2532,7 @@ export function createLoop(opts: LoopOptions) {
           made,
           madeNew,
           newFiles,
+          ...((loose || r.commands.some((x) => "noCompare" in x && x.noCompare)) && { content: { start: from, end: await content() } }),
           ...(ended.length > 0 && { notes: [...stepDetailOf(c.db, r.step).notes, ...ended] }),
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });

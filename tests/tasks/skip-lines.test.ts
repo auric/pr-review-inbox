@@ -4,7 +4,7 @@
 // skip-check.md S3 to S5 (C3 to C6, C8): the comparison of a red check with the failure that the user skipped, on outputs in the format
 // of real tools. A new failure must never count as the skipped one.
 import { describe, expect, test } from "bun:test";
-import { errorLines } from "../../src/server/tasks/checks";
+import { errorLines, excerptOf } from "../../src/server/tasks/checks";
 import { againstBase, compareSkip, failuresOf, noCompare } from "../../src/server/tasks/skips";
 import { OUTPUT_TAIL } from "../../src/shared/task";
 
@@ -127,6 +127,7 @@ const eslint = (names: string[], file: string, warnings: number) =>
   `
 /work/src/${file}
 ${names.map((n) => `  1:25  error  '${n}' is not defined  no-undef`).join("\n")}
+${Array.from({ length: warnings }, (_, i) => `  ${i + 9}:1  warning  Unexpected console statement  no-console`).join("\n")}
 
 ✖ ${names.length + warnings} problem${names.length + warnings > 1 ? "s" : ""} (${names.length} error${names.length > 1 ? "s" : ""}, ${warnings} warnings)
   ${names.length} error${names.length > 1 ? "s" : ""} and 0 warnings potentially fixable with the \`--fix\` option.
@@ -155,6 +156,63 @@ const biome = (names: string[], ms: number, _pass: number) =>
 Checked 3 files in ${ms}ms. No fixes applied.
 Found ${names.length} error${names.length > 1 ? "s" : ""}.
 error: script "lint" exited with code 1`;
+// Vitest 5.1.2, default reporter.
+const vitest = (names: string[], time: string, pass: number) => {
+  const ms = time.includes(".") ? `${time}s` : `${time}ms`;
+  return `
+ RUN  v5.1.2 /work
+
+ ❯ a.test.js (${pass + names.length} tests | ${names.length} failed) ${ms}
+${names.map((n) => `   × ${n} ${ms}`).join("\n")}
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests ${names.length} ⎯⎯⎯⎯⎯⎯⎯
+
+${names.map((n, i) => ` FAIL  a.test.js > ${n}\nAssertionError: expected 1 to be 2 // Object.is equality\n\n⎯⎯⎯⎯⎯⎯⎯⎯[${i + 1}/${names.length}]⎯`).join("\n\n")}
+
+ Test Files  1 failed (1)
+      Tests  ${names.length} failed | ${pass} passed (${pass + names.length})
+   Start at  16:39:0${pass}
+   Duration  52${pass}ms (transform 33%, tests 29%, import 28%, worker 9%)`;
+};
+const gradle = (names: string[], time: string, pass: number) =>
+  `> Task :test FAILED
+
+${names.map((n) => `FeatureTest > ${n}() FAILED\n    java.net.ConnectException at FeatureTest.java:9`).join("\n\n")}
+
+${pass + names.length} tests completed, ${names.length} failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':test'.
+
+BUILD FAILED in ${time}s`;
+const surefire = (names: string[], sec: string, pass: number) => {
+  const counts = `Tests run: ${pass + names.length}, Failures: ${names.length}, Errors: 0, Skipped: 0`;
+  return `[ERROR] ${counts}, Time elapsed: ${sec} s <<< FAILURE! -- in a.FeatureTest
+${names.map((n) => `[ERROR] a.FeatureTest.${n} -- Time elapsed: ${sec} s <<< FAILURE!\norg.opentest4j.AssertionFailedError: expected: <1> but was: <2>`).join("\n")}
+[ERROR] Failures:
+${names.map((n) => `[ERROR]   FeatureTest.${n}:9 expected: <1> but was: <2>`).join("\n")}
+[ERROR] ${counts}
+[INFO] BUILD FAILURE
+[INFO] Total time:  ${sec} s`;
+};
+const nextest = (names: string[], sec: string, pass: number) =>
+  `    Starting ${pass + names.length} tests across 1 binary
+        PASS [   ${sec}s] (1/${pass + names.length}) app tests::reads_error
+${names.map((n, i) => `        FAIL [   ${sec}s] (${i + 2}/${pass + names.length}) app tests::${n}`).join("\n")}
+  Cancelling due to test failure: ${pass} tests still running
+     Summary [   ${sec}s] ${pass + names.length} tests run: ${pass} passed, ${names.length} failed, 0 skipped
+error: test run failed`;
+const rspec = (names: string[], sec: string, pass: number) =>
+  `${names.map((n, i) => `  ${i + 1}) App ${n} the file\n     Failure/Error: expect(1).to eq(2)`).join("\n\n")}
+
+Finished in ${sec} seconds
+${pass + names.length} examples, ${names.length} failure${names.length > 1 ? "s" : ""}
+
+Failed examples:
+
+${names.map((n) => `rspec ./spec/a_spec.rb:3 # App ${n} the file`).join("\n")}`;
 
 function tool<A, B>(f: (names: string[], a: A, b: B) => string, first: [A, B], next: [A, B]): Tool {
   return {
@@ -176,7 +234,12 @@ const TOOLS: Record<string, Tool> = {
   ctest: tool(ctest, ["0.01", 1], ["1.20", 3]),
   "go test": tool(go, ["0.00", 1], ["0.21", 2]),
   Biome: tool(biome, [5, 0], [78, 0]),
-  ESLint: tool((n: string[], a: string, w: number) => eslint(n, a, w), ["a.js", 1], ["a.js", 2]),
+  ESLint: tool((n: string[], a: string, w: number) => eslint(n, a, w), ["a.js", 1], ["a.js", 1]),
+  Vitest: tool(vitest, ["37", 1], ["1.24", 3]),
+  Gradle: tool(gradle, ["3", 1], ["1m 4", 3]),
+  "Maven Surefire": tool(surefire, ["0.048", 1], ["1.051", 3]),
+  "cargo nextest": tool(nextest, ["0.006", 1], ["1.107", 3]),
+  RSpec: tool(rspec, ["0.01", 1], ["0.32", 3]),
 };
 
 describe("the comparison with the skipped failure", () => {
@@ -285,6 +348,58 @@ describe("the comparison with the skipped failure", () => {
       [out("", lost), out("error: a"), "other", undefined],
     ] as [Result, Result | null, string, string | undefined][])
       expect([now, base, againstBase(now, base), noCompare(now)]).toEqual([now, base, says, compare] as never);
+  });
+
+  test("a new ESLint warning and a new coverage gap are new; an incremental compiler warning is not", () => {
+    // ESLint 9 with --max-warnings 0, Jest 30 with a coverageThreshold.
+    const list = (rows: string) => `\n/work/a.js\n${rows}\n\n✖ 2 problems`;
+    const bad = "  1:1   error    'missing' is not defined  no-undef";
+    const warn = "  1:18  warning  'unused' is assigned a value but never used  no-unused-vars";
+    expect(same(list(`${bad}\n${warn}`), list(bad))).toBe(false);
+    expect(same(list(bad), list(`${bad}\n${warn}`))).toBe(true);
+    expect(compareSkip(out(list(warn)), out(list(warn)), true)).toEqual({ same: true, unsure: false, news: [] });
+    const fail = "FAIL jt/sum.test.js\n  ● loads the file\nTests:       1 failed, 1 passed, 2 total";
+    for (const gap of [
+      'Jest: Coverage for statements (77.77%) does not meet "global" threshold (100%)',
+      'Jest: "global" coverage threshold for statements (100%) not met: 77.77%',
+      "Jest: Uncovered count for lines (12) exceeds global threshold (10)",
+      "ERROR: Coverage for lines (50%) does not meet global threshold (100%)",
+    ]) {
+      expect({ gap, same: same(`${fail}\n${gap}`, fail) }).toEqual({ gap, same: false });
+      expect({ gap, ...compareSkip(out(gap), out(gap), true) }).toEqual({ gap, same: true, unsure: false, news: [] });
+    }
+    const gcc = "a.c:2:15: error: 'x' undeclared";
+    expect(same(`b.c:3:1: warning: unused variable 'y'\n${gcc}`, gcc)).toBe(true);
+  });
+
+  test("the times in a cut output move its cut, which alone is no new failure", () => {
+    // Every line of the output, as runCommand keeps it.
+    const run = (time: (i: number) => string, o: { more?: number[]; less?: number } = {}) => {
+      const names = Array.from({ length: 3000 - (o.less ?? 0) }, (_, i) => i);
+      const lines = names.flatMap((i) => [`(fail) case ${i} [${time(i)}ms]`, ...(o.more?.includes(i) ? [`(fail) new ${i} [1.00ms]`] : [])]);
+      const text = `${lines.join("\n")}\n ${lines.length} fail\n`;
+      const tail = text.slice(-OUTPUT_TAIL);
+      return out(tail, { excerpt: excerptOf(text.slice(0, -OUTPUT_TAIL)) ?? undefined });
+    };
+    const was = run((i) => `${(i % 3) + 9}.00`);
+    for (const time of [(i: number) => `${(i % 3) + 8}.00`, (i: number) => `${(i % 3) + 98}.00`, () => "1.00"])
+      expect(compareSkip(run(time), was, false)).toEqual({ same: true, unsure: true, news: [] });
+    expect(
+      compareSkip(
+        run(() => "1.00"),
+        was,
+        true,
+      ).same,
+    ).toBe(false);
+    // A new failure that the tail shows, and one that only the total shows.
+    for (const at of [2990, 200])
+      expect(
+        compareSkip(
+          run(() => "1.00", { more: [at] }),
+          was,
+          false,
+        ).same,
+      ).toBe(false);
   });
 
   test("a time, a port, a temp folder, a duration in the text, and a moved line give a new line, so the check is red", () => {

@@ -30,6 +30,7 @@ import {
 } from "../../src/server/tasks/repos";
 import {
   clearHooks,
+  contentOf,
   gitLinkOk,
   headOf,
   hooksDir,
@@ -713,6 +714,7 @@ describe("commits and the line budget (AC-B36, AC-B37)", () => {
     }
     const step = insertStep(s.db, { task: s.id, part: partId, kind: "implement", item: "T1.1" });
     endStep(s.db, step, "ok", { written: ["repo/lib/new.c", "repo/src/new.ts"] });
+    const content = await contentOf(p.trees);
     const r = await commitTask({
       db: s.db,
       task: s.id,
@@ -734,6 +736,15 @@ describe("commits and the line budget (AC-B36, AC-B37)", () => {
       (s.db.query("SELECT detail_json FROM task_step WHERE id = $id").get({ id: r.step }) as { detail_json: string }).detail_json,
     );
     expect(detail.notes.at(-1)).toBe("Not committed: 2 new files that Claude did not write (tmp.txt, lib/build/).");
+    // The commit in both repositories moves the pointer of lib and keeps the files. A change of any file gives other content.
+    expect(await contentOf(p.trees)).toBe(content);
+    for (const f of ["lib/new.c", "lib/build/out.o", "src/new.ts", "tmp.txt"]) {
+      const text = readFileSync(p.at(f), "utf8");
+      writeFileSync(p.at(f), `${text}more\n`);
+      expect({ f, same: (await contentOf(p.trees)) === content }).toEqual({ f, same: false });
+      writeFileSync(p.at(f), text);
+    }
+    expect(await contentOf(p.trees)).toBe(content);
   });
 
   test("a parent diff with only a gitlink change counts no line", async () => {

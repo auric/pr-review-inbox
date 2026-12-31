@@ -1077,7 +1077,7 @@ export const stepDetail = z.object({
         // skip-check.md section 7. Not skipped above, which the app sets after a red build. userSkip: the command is red, and a skip of the
         // user accepts its failure. before: a command with a skip, compared with the failure of the skip when the checks ended: the same
         // failure, another failure, or a green run, which ends the skip. unsure: the app cannot compare the outputs, because one shows no
-        // failure or is cut, so the skip holds only until the next Claude step or update. Absent: the command had no skip.
+        // failure or is cut, so the skip holds only until the next change of the files. Absent: the command had no skip.
         userSkip: z.boolean().optional(),
         before: z.enum(["same", "other", "passed"]).optional(),
         unsure: z.boolean().optional(),
@@ -1087,7 +1087,7 @@ export const stepDetail = z.object({
         // differ. red: it also failed there, and the app cannot compare the outputs. none: the app has no result of this command from
         // before the part. Absent: a green command, or an old row. It does not decide the stop red_before.
         base: z.enum(["same", "other", "red", "passed", "none"]).optional(),
-        // The output of this red command cannot be compared, so a skip of it holds only until the next Claude step or update. no_line: it
+        // The output of this red command cannot be compared, so a skip of it holds only until the next change of the files. no_line: it
         // names no failure. cut: the app kept only a part of it.
         noCompare: z.enum(["no_line", "cut"]).optional(),
       }),
@@ -1095,6 +1095,9 @@ export const stepDetail = z.object({
     .default([]),
   // skip-check.md section 7: the IDs of the commands of this row whose failure the user skipped for the part. Undo takes an ID out.
   skips: z.array(z.string()).default([]),
+  // skip-check.md section 7: the files of the part before and after the commands of this row (worktree.ts contentOf). null: git could not
+  // tell. Absent: no failure of the row or skip of the part needs it.
+  content: z.object({ start: z.string().nullable(), end: z.string().nullable() }).optional(),
   diffStat: z
     .object({ files: z.number().int(), added: z.number().int(), removed: z.number().int(), lines: z.number().int() })
     .nullable()

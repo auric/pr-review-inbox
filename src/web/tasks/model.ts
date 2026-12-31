@@ -981,8 +981,9 @@ function sendEnd(g: SendGroup, runner: string): string {
     case "done": {
       const files = g.steps.find((s) => s.kind === "commit")?.detail.diffStat?.files ?? g.send.detail.diffStat?.files ?? 0;
       const checked = g.steps.some((s) => s.kind === "review" && s.state === "ok") ? ` Checked by ${runner}.` : "";
-      const green = greenText(rowSkips(g.steps.find((s) => s.kind === "check" && s.item !== "setup" && s.item !== "base")));
-      return `Done: ${plural(files, "file")} changed. ${upper(green)}.${checked}`;
+      const row = g.steps.find(isGate);
+      const green = row && gateGreen(row) ? ` ${upper(greenText(rowSkips(row)))}.` : "";
+      return `Done: ${plural(files, "file")} changed.${green}${checked}`;
     }
     case "no_change":
       return g.send.detail.summary ? `${runner} changed no file: ${g.send.detail.summary}` : `${runner} changed no file.`;
@@ -1189,15 +1190,14 @@ export function plannedTasks(
 // checks gate leaves the newest check row of a ready part green; a repository without checks has no check row.
 function readyText(t: TaskDto, p: TaskPartDto, who: string): string {
   const n = plannedTasks(t, p).length;
-  const check = t.steps.find((s) => s.part === p.id && s.kind === "check" && s.item !== "setup" && s.item !== "base");
-  // skip-check.md C15: the skips of the part also count when their check row is older than the listed steps. After Undo, the row keeps its
-  // red command without a skip, so it is not green.
   const skips = partSkips(p);
-  const green = check?.state === "ok" && check.detail.commands.every((c) => c.exit === 0 || c.skipped || c.userSkip);
+  const row = gateRow(t, p.id);
+  // skip-check.md C15: the skips of the part also count when their check row is older than the listed steps.
+  const green = row ? gateGreen(row, p.skips ?? []) : skips.names.length > 0 && !t.steps.some((s) => s.part === p.id && isGate(s));
   const facts = [
     ...(n ? [plural(n, "task")] : []),
     ...(p.lines === null ? [] : [plural(p.lines, "line")]),
-    ...(green || skips.names.length ? [greenText(skips)] : []),
+    ...(green ? [greenText(skips)] : []),
   ];
   return `${who} is ready${facts.length ? `: ${facts.join(", ")}` : ""}.`;
 }
@@ -1211,10 +1211,24 @@ export const partSkips = (p: Pick<TaskPartDto, "skips">): SkipNames => ({
   names: (p.skips ?? []).map((s) => s.name),
   notRun: [...new Set((p.skips ?? []).flatMap((s) => s.notRun))],
 });
-const rowSkips = (s: Pick<TaskStepDto, "detail"> | undefined): SkipNames => {
-  const names = (s?.detail.commands ?? []).filter((c) => c.userSkip).map((c) => c.name);
-  return { names, notRun: names.length ? (s?.detail.commands ?? []).filter((c) => c.skipped).map((c) => c.name) : [] };
+const rowSkips = (s: Pick<TaskStepDto, "detail">): SkipNames => {
+  const names = s.detail.commands.filter((c) => c.userSkip).map((c) => c.name);
+  return { names, notRun: names.length ? s.detail.commands.filter((c) => c.skipped).map((c) => c.name) : [] };
 };
+const isGate = (s: Pick<TaskStepDto, "kind" | "item">) => s.kind === "check" && s.item !== "setup" && s.item !== "base";
+// The newest checks of the part. The checks of an update have the item of its step, and "Undo the update" takes them back.
+const gateRow = (t: Pick<TaskDto, "steps">, part: number) =>
+  t.steps.find(
+    (s) =>
+      s.part === part &&
+      isGate(s) &&
+      !t.steps.some((u) => u.kind === "update" && u.part === part && u.item === s.item && u.detail.update?.undone),
+  );
+// skip-check.md C15: true when a text can call these checks green. Undo of a skip leaves its red command in an "ok" row. alive: the skips
+// that count now. A changed command ends its skip and leaves the mark in the row.
+const gateGreen = (s: Pick<TaskStepDto, "state" | "detail">, alive?: readonly { command: string }[]) =>
+  s.state === "ok" &&
+  s.detail.commands.every((c) => c.exit === 0 || c.skipped || (!!c.userSkip && (!alive || alive.some((x) => x.command === c.id))));
 const greenText = (s: SkipNames) =>
   s.names.length
     ? `checks green except ${listText([...s.names.map((n) => `${n} (skipped)`), ...s.notRun.map((n) => `${n} (not run)`)])}`
@@ -1240,6 +1254,7 @@ const BEFORE_PART: Record<NonNullable<StepCommand["base"]>, string> = {
   passed: "It passed before this part, so the change can be the cause.",
   none: "The app has no result from before this part.",
 };
+const PASSED_BEFORE_UPDATE = "It passed before this part, so the change or the update of the branch can be the cause.";
 const HOLDS = "so the skip holds only until the next change.";
 const NO_COMPARE: Record<NonNullable<StepCommand["noCompare"]>, string> = {
   no_line: `The output has no error line, ${HOLDS}`,
@@ -1276,11 +1291,16 @@ export function checkList(
     act: free ? "undo" : null,
   });
   if (!at) {
-    const newest = t.steps.find((s) => s.part === p.id && s.kind === "check" && s.item !== "setup" && s.item !== "base");
-    const of = (id: string) => newest?.detail.commands.find((c) => c.id === id && c.userSkip);
+    const of = (id: string) => gateRow(t, p.id)?.detail.commands.find((c) => c.id === id && c.userSkip);
     return skips.length ? { part: p.id, step: null, red: false, rows: skips.map((s) => skipped(s, of(s.command))) } : null;
   }
   const list = at.detail.commands;
+  // An update after the run on the part base also changed the files.
+  const base = t.steps.find((s) => s.part === p.id && s.detail.baseline)?.id ?? 0;
+  const updated = t.steps.some((s) => {
+    const u = s.kind === "update" && s.part === p.id && s.id > base && s.id < at.id ? s.detail.update : null;
+    return !u?.undone && (u?.result === "green" || u?.result === "red");
+  });
   const rows = list
     .filter((c) => c.exit !== 0 && !c.skipped)
     .map((c, i): CheckRow => {
@@ -1298,7 +1318,7 @@ export function checkList(
           ...(c.before !== "other"
             ? []
             : [c.unsure ? "The app cannot compare it with the failure that you skipped." : "This is not the failure that you skipped."]),
-          ...(c.base ? [BEFORE_PART[c.base]] : []),
+          ...(c.base ? [c.base === "passed" && updated ? PASSED_BEFORE_UPDATE : BEFORE_PART[c.base]] : []),
           ...(waits.length ? [`After a red build, the app does not run ${listText(waits)}.`] : []),
           ...(c.timedOut && c.timeoutSec !== null ? [`The app still runs it each time, up to ${limitText(c.timeoutSec)}.`] : []),
           ...(same ? (c.noCompare ? [NO_COMPARE[c.noCompare]] : []) : ["The command changed after this failure. Run the checks again."]),

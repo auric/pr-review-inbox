@@ -13,8 +13,8 @@ import { taskCommands } from "./tasks";
 
 type StepCommand = StepDetail["commands"][number];
 type Result = Pick<StepCommand, "argv" | "exit" | "timedOut" | "notRun" | "tail" | "excerpt">;
-// result: the failure that the user skipped. at: the newest step of the part at the click.
-export type Skip = { command: string; name: string; at: number; result: StepCommand };
+// result: the failure that the user skipped. row: its check row. at: the newest step of the part at the click.
+export type Skip = { command: string; name: string; row: number; at: number; result: StepCommand };
 
 // ---------- The failure lines of an output ----------
 
@@ -24,7 +24,9 @@ const FAILURE_WORD =
 // The documented lines that name a failure and that ERROR_LINES of checks.ts does not have: "(fail) <test>" of bun test, "Failed <test>"
 // and "[FAIL]" of dotnet test, "ERROR <test>" of pytest, the text of a linker, TAP "not ok", the marks of Playwright, Jest, Vitest,
 // Mocha, and node:test, "N) <title>" of Playwright and Mocha, "***" of ctest, the underlined title of pytest, "<file>:<line>:<col>
-// lint/<rule>" of Biome, "<file>:<line>:<col>: <CODE> <text>" of flake8 and Ruff, and "[warn] <file>" of Prettier.
+// lint/<rule>" of Biome, "<file>:<line>:<col>: <CODE> <text>" of flake8 and Ruff, "[warn] <file>" of Prettier, "<line>:<col> warning" of
+// ESLint, which --max-warnings counts, and a missed coverage threshold of Jest, Vitest, and c8. The warning of a compiler is no failure:
+// an incremental build prints other warnings on each run.
 const FAILURE_TITLES = [
   /^\(fail\) /,
   /^Failed \S/,
@@ -40,6 +42,12 @@ const FAILURE_TITLES = [
   /^\S+ (?:format|organizeImports|assist|lint|parse)\b.*━{3}/,
   /^.+:\d+:\d+: [A-Z]+\d+ /,
   /^\[warn\] /,
+  /^\d+:\d+ warning /,
+  // Maven Surefire, the Maven compiler, and cargo-nextest.
+  /<<< (?:FAILURE|ERROR)!/,
+  /^\[ERROR\] .+:\[\d+,\d+\] /,
+  /^(?:TRY \d+ )?(?:SIG[A-Z]+|ABORT|TIMEOUT) \[/,
+  /\bCoverage for .+ does not meet .*threshold|\bcoverage threshold for .+ not met\b|\bUncovered count for .+ exceeds .*threshold/i,
 ];
 // The documented lines of a test that passed or did not run, whose name can hold a word such as "error", and the help of rustc.
 const NO_FAILURE = [
@@ -58,7 +66,7 @@ const NO_FAILURE = [
 ];
 // The lines that only count the results. Documented formats: the counts alone (pytest, Playwright, bun test, Mocha, Clang, MSBuild), Jest
 // and Vitest "Tests: 1 failed, 2 total", cargo, tsc and Biome "Found 2 errors", ESLint, dotnet, unittest, Surefire, ctest, GoogleTest,
-// and node:test.
+// node:test, Vitest, Gradle, RSpec, and cargo-nextest.
 const WORDS =
   "failed|failing|fail|failures?|errors?|error\\(s\\)|warnings?|warning\\(s\\)|passed|passing|pass|skipped|skip|pending|todo|flaky|interrupted|did not run|total|deselected|xfailed|xpassed|rerun|expect\\(\\) calls|FAILED TESTS?";
 const TOTALS = [
@@ -78,6 +86,10 @@ const TOTALS = [
   /^\d+% tests passed, \d+ tests? failed out of \d+$/,
   /^\[ FAILED \] \d+ tests?, listed below:$/,
   /^[#ℹ] (?:fail|pass|tests|suites|cancelled|skipped|todo) \d+$/,
+  /^⎯+ Failed (?:Tests|Suites) \d+ ⎯+$/,
+  /^\d+ tests? completed, \d+ failed(?:, \d+ skipped)?$/,
+  /^\d+ examples?, \d+ failures?(?:, \d+ pending)?(?:, \d+ errors? occurred outside of examples)?$/,
+  /^Summary \[ *[\d.]+s\] [\d/]+ tests? run: \d+ passed/,
 ];
 // Each number of failures of such a line: "2 failed", "Failed: 2", "failures=2", "fail 2", and "[ FAILED ] 2 tests".
 const COUNTS = [/(\d+) (?:previous |tests? )?(fail|error)/gi, /\b(fail|error)[a-z]*(?:: *|=| )(\d+)/gi, /\[ (FAILED) \] (\d+)/g];
@@ -88,9 +100,10 @@ const WRAPPERS = [
   /\bexit(?:ed with)? (?:code|status)\b|\bcommand failed\b/i,
   /^error: (?:script|Recipe) /,
   /^error: test failed, to rerun/,
+  /^error: test run failed$/,
   /^(?:npm (?:ERR!|error)|ERR_PNPM)/,
   /\bELIFECYCLE\b/,
-  /^Build FAILED\.?$/i,
+  /^Build FAILED(?:\.| in [\dhms. ]+)?$/i,
   /^g?make(?:\[\d+\])?: \*\*\* /,
   /^ninja: build stopped/,
   /^collect2: error: ld returned/,
@@ -125,6 +138,17 @@ const VARIES: [RegExp, string][] = [
   // Playwright: the number is the place in the run.
   [/^✘ \d+ (.+:\d+:\d+ › .+) \([\d.]+(?:ms|s|m|h)\)$/, "✘ $1"],
   [/^([✖✕×✗] .+) \((?:\d+ ms|[\d.]+ s|\d+\.\d+ms)\)$/, "$1"],
+  // Vitest. Each failed test of the file has its own lines, so the counts of the file add nothing.
+  [/^(× .+) \d[\d.]*m?s$/, "$1"],
+  [/^(❯ \S.*) \(\d+ tests?(?: \| \d+ (?:failed|skipped|todo|expected fail))+\)(?: \d[\d.]*m?s)?$/, "$1"],
+  // Gradle.
+  [/^(BUILD FAILED) in [\dhms. ]+$/, "$1"],
+  // Maven Surefire: the line of a class, and the line of a test.
+  [/^((?:\[ERROR\] )?)Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+, Time elapsed: [\d.,]+ s(?:ec)? <<< /, "$1<<< "],
+  [/ Time elapsed: [\d.,]+ s(?:ec)? <<< /, " <<< "],
+  // cargo-nextest: the time and the place in the run.
+  [/^((?:TRY \d+ )?[A-Z][A-Z-]+) \[ *>? *[\d.]+s\] (?:\( *\d+\/\d+\) )?/, "$1 "],
+  [/^(Cancell?ing due to .+): \d+ tests? still running$/, "$1"],
   [/^thread '(.*)' \(\d+\) panicked/, "thread '$1' panicked"],
   [/ [─━═=]{3,}$|[─━═]{3,}$/, ""],
   [/\S+-debug(?:-\d+)?\.log$/, "<npm log>"],
@@ -186,13 +210,21 @@ const isCut = (r: Result) => r.excerpt !== undefined || Buffer.byteLength(r.tail
 export const noCompare = (r: Result, now = failuresOf(keptOutput(r))): StepCommand["noCompare"] =>
   isCut(r) ? "cut" : now.named || r.notRun !== null || r.timedOut ? undefined : "no_line";
 
+// The output of r for the comparison with like. The first line of a cut tail and the last line of an excerpt can be a part of a line. The
+// times in an output move the cut, so the lines of r above the kept tail of like, or below its excerpt, are no news.
+function shownOf(r: Result, like: Result): string {
+  const tailOf = (x: Result) => x.tail.split("\n").slice(isCut(x) ? 1 : 0);
+  const head = r.excerpt?.split("\n").slice(0, like.excerpt === undefined ? undefined : like.excerpt.split("\n").length - 1) ?? [];
+  return [...head, ...tailOf(r).slice(isCut(like) ? -tailOf(like).length : 0)].join("\n");
+}
+
 // same: the result is the skipped failure. unsure: the app cannot compare the outputs, because one shows no failure or lost its start, so
-// the skip holds only while nothing changed. news: the lines that the skipped failure does not have, or has fewer times. changed: a Claude step or an update
-// came after the click.
+// the skip holds only while nothing changed. news: the lines that the skipped failure does not have, or has fewer times. changed: a Claude
+// step or an update came after the click, or the files are not the files of the skipped failure.
 export function compareSkip(r: Result, skip: Result, changed: boolean): { same: boolean; unsure: boolean; news: string[] } {
   const end = r.exit === skip.exit && r.timedOut === skip.timedOut && r.notRun === skip.notRun;
-  const was = failuresOf(keptOutput(skip));
-  const now = failuresOf(keptOutput(r));
+  const was = failuresOf(shownOf(skip, skip));
+  const now = failuresOf(shownOf(r, skip));
   const news: string[] = [];
   for (const [key, list] of now.lines) {
     const old = (was.lines.get(key) ?? []).toSorted((a, b) => b - a);
@@ -220,16 +252,16 @@ const sameArgv = (a: readonly string[], b: readonly string[]) => a.length === b.
 
 // The skips after the gate rows of a part, oldest first (skip-check.md S6). A green run and a changed command end a skip. Another failure
 // does not: the skipped failure counts again when Claude fixed the other one.
-export function skipsOf(rows: readonly { detail: StepDetail }[]): Map<string, Skip> {
+export function skipsOf(rows: readonly { id: number; detail: StepDetail }[]): Map<string, Skip> {
   const out = new Map<string, Skip>();
-  for (const { detail } of rows) {
+  for (const { id: row, detail } of rows) {
     for (const c of detail.commands) {
       const s = c.id === null ? undefined : out.get(c.id);
       if (s && !c.skipped && !c.running && (c.exit === 0 || !sameArgv(c.argv, s.result.argv))) out.delete(s.command);
     }
     for (const id of detail.skips) {
       const c = detail.commands.find((x) => x.id === id);
-      if (c && c.exit !== 0 && !c.skipped) out.set(id, { command: id, name: c.name, at: c.skipAt ?? 0, result: c });
+      if (c && c.exit !== 0 && !c.skipped) out.set(id, { command: id, name: c.name, row, at: c.skipAt ?? 0, result: c });
     }
   }
   return out;
@@ -244,6 +276,8 @@ const Q = {
   // A repair run changes no file.
   changed: `SELECT 1 FROM task_step WHERE part = $part AND id > $at AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve', 'update')
     AND NOT (kind = 'fix' AND item IS 'repair') LIMIT 1`,
+  content: `SELECT id, json_extract(detail_json, '$.content.start') AS start, json_extract(detail_json, '$.content.end') AS end
+    FROM task_step WHERE part = $part AND kind = 'check' AND id >= $row AND json_extract(detail_json, '$.content.end') IS NOT NULL ORDER BY id`,
 };
 
 const gateRows = (db: Database, part: number) =>
@@ -281,12 +315,24 @@ export function partSkips(db: Database, task: number, part: number): Map<string,
   return skips;
 }
 
-// The comparison of a result with the skip of its command. null: the command has no skip.
-export function skipCheck(db: Database, task: number, part: number) {
+// skip-check.md S4: true while no file of the part changed after the checks that gave the skipped failure. A change by hand writes no
+// step, so each check row holds the content before and after its commands. The commands themselves can write files, so each run must start
+// with the content that the run before it left. A commit keeps the content. content: the files now, null when git cannot tell.
+function sameFiles(db: Database, part: number, row: number, content: string | null): boolean {
+  const runs = db.query(Q.content).all({ part, row }) as { id: number; start: string | null; end: string }[];
+  if (content === null || runs[0]?.id !== row) return false;
+  return runs.every((r, i) => i === 0 || r.start === runs[i - 1]?.end) && runs.at(-1)?.end === content;
+}
+
+// The comparison of a result with the skip of its command. null: the command has no skip. content: the files at the start of the checks,
+// null when no skip needs it.
+export function skipCheck(db: Database, task: number, part: number, content: string | null = null) {
   const skips = partSkips(db, task, part);
   return (r: Result & { id: string | null }): (ReturnType<typeof compareSkip> & { skip: Skip }) | null => {
     const skip = r.id === null ? undefined : skips.get(r.id);
-    return skip ? { ...compareSkip(r, skip.result, !!db.query(Q.changed).get({ part, at: skip.at })), skip } : null;
+    if (!skip) return null;
+    const changed = !!db.query(Q.changed).get({ part, at: skip.at }) || !sameFiles(db, part, skip.row, content);
+    return { ...compareSkip(r, skip.result, changed), skip };
   };
 }
 export type SkipCheck = ReturnType<typeof skipCheck>;

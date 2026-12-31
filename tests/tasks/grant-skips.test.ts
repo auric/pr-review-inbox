@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { insertStep, patchStep, stepDetailOf } from "../../src/server/tasks/implement";
 import { endSkip, partSkips, setSkip } from "../../src/server/tasks/skips";
-import { createTaskService, setGrantHold } from "../../src/server/tasks/tasks";
+import { createTaskService, setGrantHold, taskDto } from "../../src/server/tasks/tasks";
+import { checkList, shownView } from "../../src/web/tasks/model";
 import {
   checksAgain,
   creates,
@@ -22,7 +23,7 @@ import {
   wire,
   words,
 } from "./grant-fixture";
-import { cleanup, SLOW } from "./update-fixture";
+import { cleanup, remoteCommit, SLOW } from "./update-fixture";
 
 console.log(`grant-skips.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/grant", import.meta.dir)}`);
 
@@ -53,6 +54,55 @@ const mark = (s: S, part: number) => {
   patchStep(s.db, row, { commands: stepDetailOf(s.db, row).commands.map((c) => ({ ...c, exit: 1, tail: "error: a" })) });
   setSkip(s.db, part, row, "t");
 };
+
+// skip-check.md C15: the texts of the Task view after an update and its Undo.
+describe("a skipped check and an update", () => {
+  const page = (s: S) => {
+    const t = taskDto(s.db, s.t());
+    const { part, view } = shownView(t, null, { runner: "Claude", forge: "Bitbucket", now: 1, tracker: "Jira" });
+    return { status: view.status, rows: checkList(t, part, view)?.rows.map((r) => r.lines.join(" ")) ?? [] };
+  };
+  const update = async (s: Awaited<ReturnType<typeof multiTask>>) => {
+    await remoteCommit(s.m.app, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+    await s.loop.idle(s.task);
+  };
+  const undo = async (s: S) => expect((await s.loop.undoUpdate(s.db, s.task, s.part().id, version(s))).status).toBe(200);
+
+  test(
+    "the checks of an undone update do not make the part green",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      s.mode("red");
+      await checksAgain(s);
+      await click(s, true);
+      expect(page(s).status).toContain("checks green except test (skipped)");
+      s.mode("feature");
+      await update(s);
+      expect(page(s).status).toContain("checks green.");
+      s.mode("red");
+      await undo(s);
+      // The green run ended the skip, so nothing says how the checks of the old commits stand.
+      expect([page(s).status.includes("is ready"), page(s).status.includes("green"), page(s).rows]).toEqual([true, false, []]);
+    },
+    SLOW,
+  );
+
+  test(
+    "at the stop of an update, a check that passed before the part does not blame the change alone",
+    async () => {
+      const s = await reviewed(await multiTask({ forge: true }));
+      s.mode("red");
+      await update(s);
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "update" });
+      const row = gate(s);
+      const { commands } = stepDetailOf(s.db, row);
+      patchStep(s.db, row, { commands: commands.map((c) => (c.exit === 0 ? c : { ...c, base: "passed" })) });
+      expect(page(s).rows[0]).toContain("It passed before this part, so the change or the update of the branch can be the cause.");
+    },
+    SLOW,
+  );
+});
 
 describe("the PR grant and a skipped check", () => {
   test(

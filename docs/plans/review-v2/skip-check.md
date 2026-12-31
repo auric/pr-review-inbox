@@ -25,7 +25,7 @@ Status: designed against 8e836e88 (the card of task-stops.md). The user approved
 - S1, meaning: a skip accepts one failure of one command in one part. It does not turn the command off.
 - S2, still run: this is the only way to see that a later commit breaks another test. The cost is the time of the check.
 - S3, same failure: the same argv, the same kind of end (exit code, time limit, or not started), and no new error line. A line that comes more often than before is new too. The stored comparison of today drops the count, so the skip needs its own.
-- S4, no error line in the output: the app cannot compare. The skip then holds only until the next Claude step or update of the part. The row says so.
+- S4, no error line in the output: the app cannot compare. The skip then holds only until the next change: a Claude step, an update, or another content of the files, also by hand. The row says so.
 - S5, time limit or command not started: the same end with no new error line is the same failure. The app still waits for the full time limit each time. The user can lower that limit.
 - S6, end of a skip: Undo, a green run of that command, a changed command, "Start this part again", or a new failure.
 - S7, after the click: with other red checks, the stop stays. After the last one, the checks run once more. The app uses the `rerun` mark, so another failure starts no fix run.
@@ -59,6 +59,7 @@ The list stands in the card between the detail line and the button row, for thes
 |---|---|
 | Row, red before | "Unit tests: exit 1. It failed in the same way before this part." Button: "Skip for this part" |
 | Row, passed before | "Unit tests: exit 1. It passed before this part, so the change can be the cause." |
+| Row, passed before, and an update came after | "Unit tests: exit 1. It passed before this part, so the change or the update of the branch can be the cause." |
 | Row, other errors before | "Unit tests: exit 1. It also failed before this part, but with other errors." |
 | Row, red before, and the app cannot compare the outputs | "Unit tests: exit 1. It also failed before this part." |
 | Row, no base result | "Unit tests: exit 1. The app has no result from before this part." |
@@ -92,7 +93,7 @@ The skip of one command in one part:
 | Skipped, goes on | Later checks, the same failure | — | Skipped, goes on | No stop |
 | Skipped, goes on | Later checks, green | — | No skip | A later failure stops again |
 | Skipped, goes on | Later checks, a new failure | After a change by Claude | Red | The fix tries of today, then a stop |
-| Skipped, goes on | Later checks, no error line | A step or an update came after the click | Red | As above |
+| Skipped, goes on | Later checks, no error line | A step, an update, or a change by hand came after the click | Red | As above |
 | Skipped, goes on | The command changed | — | No skip | The next red result stops |
 | Skipped, goes on | Start this part again | — | No skip | Rows before the mark do not count |
 | Skipped, goes on | Undo | The part is built, and no run works | Checks run | The mark goes. The checks run with `rerun`, and red stops the part. |
@@ -110,6 +111,7 @@ The skip of one command in one part:
 - `StepDetail.skips: string[]`, default empty: the IDs of the commands of this red row that the user skips.
 - `StepCommand.userSkip: boolean`, default false: this red result counted as skipped.
 - `StepCommand.before: "same" | "other" | "passed"`, absent without a skip: the comparison with the skipped failure. `StepCommand.base: "same" | "other" | "red" | "passed" | "none"`, absent on a green command and an old row: the comparison of a red command with its run on the part base, by the rule S3 to S5. `StepCommand.noCompare: "no_line" | "cut"`: the app cannot compare this output. The app writes them when the checks end.
+- `StepDetail.content: { start, end }`: a hash of the files of the part before and after the commands, for S4. It is absent when no output of the row and no skip of the part needs it.
 - New file src/server/tasks/skips.ts. `skipsOf(rows)` is pure: a mark sets the skip, and a later green or another argv ends it. `passes(result, skip, changed)` is the rule S3 to S5. `partSkips(db, part)` reads the rows from the first mark on.
 - `runChecks` takes `passes`. Green then means that each command passed or is skipped. A test that did not run counts only when its red build is skipped.
 - `TaskPartDto.skips?: { command, name, notRun: string[] }[]`. Absent: no skip.
@@ -136,7 +138,7 @@ SC-1 and SC-2 share no file and can run in parallel after SC-0. Screenshots: tas
 3. C3. After a skip, a change that adds an error line stops the part. Control mutation: remove the comparison, and this test turns red.
 4. C4. The same error line one more time also stops the part.
 5. C5. Fewer error lines with the same exit code stay skipped.
-6. C6. An output without error lines stays skipped until the next Claude step or update.
+6. C6. An output without error lines stays skipped until the next Claude step, update, or change by hand. A commit and the files that the checks write do not end it.
 7. C7. A command that passes ends its skip. The same failure after that stops the part.
 8. C8. A time limit and a command that did not start follow S5.
 9. C9. A skipped build leaves its tests as not run, and the part goes on.
@@ -170,3 +172,9 @@ A skip for all parts, a skip for the repository, a real "do not run", a skip of 
 - `base` never says "same" when the app cannot compare the outputs. It says "none" when another command or another app version ran the part base. The stop `question/red_before` keeps its own rule (`sameFailure`), so a row of that stop can say "but with other errors". A row from before `base` says nothing about the time before the part.
 - A red check with an older skip says "This is not the failure that you skipped." or "The app cannot compare it with the failure that you skipped."
 - The build row says "After a red build, the app does not run Unit tests and Lint.", so one name and several names read correctly.
+- S4 compares the files with those of the checks that gave the failure, not with those of the click. A change between the failure and the click also ends the skip, because the user saw the failure of the files before it. The new red row then takes a new click. A file that git ignores does not count.
+- The warnings of ESLint and a missed coverage threshold count as failure lines, because `--max-warnings` and the threshold make the check red. The warnings of a compiler do not count, because an incremental build prints other ones each time.
+- The times in an output move the place where the app cuts it. The comparison leaves out the lines that the older output cannot show. A cut output still holds only until the next change.
+- One rule on the page (`gateGreen` in src/web/tasks/model.ts) decides if a text calls the checks green. It needs the newest check row of the part that no undone update took back, with state ok, and each red command must have a skip that counts now. Else the text says nothing about the checks. Without any listed check row, the skips of the part give the text.
+- After an update, a check that passed before the part says "It passed before this part, so the change or the update of the branch can be the cause."
+- "Undo the update" does not bring back or take away a skip.

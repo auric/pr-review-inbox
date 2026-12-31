@@ -143,6 +143,27 @@ describe("C14: the red checks of a stop", () => {
     expect(at({ userSkip: true }, { skips: [SKIP] })).toEqual([`Unit tests: skipped for this part. ${holds}`, "undo"]);
   });
 
+  test("after an update, a check that passed before the part does not blame the change alone", () => {
+    const update = (id: number, o: object = {}) =>
+      step({
+        id,
+        kind: "update",
+        part: 7,
+        item: "U1",
+        detail: stepDetail.parse({ update: { repos: [], preHeads: [], result: "red", ...o } }),
+      });
+    const row = (steps: TaskStepDto[], item = "U1") =>
+      texts(listOf(red("red/update", [check(9, [cmd("u", { base: "passed" })], {}, { item }), ...steps])))?.[0]?.[0];
+    const both = "Unit tests: exit 1. It passed before this part, so the change or the update of the branch can be the cause.";
+    const change = "Unit tests: exit 1. It passed before this part, so the change can be the cause.";
+    expect(row([update(8)])).toBe(both);
+    expect(row([update(5, { result: "green" })], "checks")).toBe(both);
+    expect(row([update(5, { undone: true })], "checks")).toBe(change);
+    expect(row([update(5, { result: "aborted" })], "checks")).toBe(change);
+    // The app ran the checks on the part base again after the update.
+    expect(row([update(5), check(7, [cmd("u", { exit: 0 })], { baseline: true }, { item: "base" })], "checks")).toBe(change);
+  });
+
   test("a reason of a fix run lists the check row before it; a changed command has no button", () => {
     const steps = [check(3, [cmd("l")]), check(8, [cmd("u")]), step({ id: 9, kind: "fix", part: 7, item: "checks" })];
     expect(listOf(red("question/no_change", steps))).toMatchObject({ step: 9, rows: [{ command: "u", act: "skip" }] });
@@ -198,6 +219,32 @@ describe("C15: each trace names the skip", () => {
     expect(listOf(undone)).toBeNull();
   });
 
+  test("no text says green for a changed command, a stopped run, or an update that the user took back", () => {
+    const status = (steps: TaskStepDto[], p: Partial<TaskPartDto> = {}) => shown(ready(steps, p)).view.status;
+    const none = "Your change is ready: 340 lines.";
+    const except = "Your change is ready: 340 lines, checks green except Unit tests (skipped).";
+    const all = [cmd("b", { exit: 0 }), cmd("u", { exit: 0 })];
+    // The skip ended with the changed command, and the row keeps its mark.
+    expect(status([green])).toBe(none);
+    const stopped = check(12, [cmd("u", { userSkip: true })], {}, { state: "cancelled" });
+    expect(status([stopped, green], { skips: [SKIP] })).toBe(none);
+    const update = (undone: boolean) =>
+      step({
+        id: 10,
+        kind: "update",
+        part: 7,
+        item: "U1",
+        detail: stepDetail.parse({ update: { repos: [], preHeads: [], result: "green", undone } }),
+      });
+    const after = check(11, all, {}, { item: "U1" });
+    expect(status([after, update(false), green])).toBe("Your change is ready: 340 lines, checks green.");
+    expect(status([after, update(true), green])).toBe(none);
+    expect(status([after, update(true), check(9, all)])).toBe("Your change is ready: 340 lines, checks green.");
+    // The skip of a check that the undone update broke stays.
+    expect(status([after, update(true), check(9, all)], { skips: [SKIP] })).toBe(except);
+    expect(status([after, update(true)], { skips: [SKIP] })).toBe(none);
+  });
+
   test("the rows have no button while the task works", () => {
     const t = { ...ready([green], { skips: [SKIP] }), working: true };
     expect(texts(listOf(t))).toEqual([["Unit tests: skipped for this part.", null]]);
@@ -224,5 +271,9 @@ describe("C15: each trace names the skip", () => {
     });
     const group = { ...(logRows([send])[0] as SendGroup), send, steps: [row] };
     expect(sendResult(group, "Claude")).toBe("Done: 0 files changed. Checks green except Unit tests (skipped).");
+    // Undo leaves the red command in an "ok" row.
+    const undone = check(9, [cmd("u")], { rerun: true }, { state: "ok" });
+    expect(sendResult({ ...group, steps: [undone] }, "Claude")).toBe("Done: 0 files changed.");
+    expect(sendResult({ ...group, steps: [] }, "Claude")).toBe("Done: 0 files changed.");
   });
 });

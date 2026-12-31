@@ -29,6 +29,7 @@ appendFileSync(join(import.meta.dir, "ran.log"), id + "\\n");
 const [end, ...text] = readFileSync(join(import.meta.dir, say + id + ".txt"), "utf8").split("\\n");
 if (text.length) console.log(text.join("\\n"));
 if (end === "sleep") await Bun.sleep(60_000);
+if (existsSync(join(import.meta.dir, "stamp"))) await Bun.write("stamp.txt", crypto.randomUUID());
 process.exit(Number(end));
 `;
 const OLD = "1\n(fail) loads the file [1.00ms]\n 1 fail";
@@ -241,6 +242,39 @@ describe("Skip for this part", () => {
       expect([s.reason(), s.last().of("u").unsure, s.last().of("u").userSkip]).toEqual(["red/checks", true, undefined]);
       const file = s.runCalls().findLast((c) => s.modeOf(c) === "fix")?.context["failure.md"] ?? "";
       expect([file.includes("The check says no."), file.includes("The app cannot tell which lines are new.")]).toEqual([true, true]);
+    },
+    SLOW,
+  );
+
+  test(
+    "C6: a change by hand ends a skip that the app cannot compare; a commit and the files of the checks do not",
+    async () => {
+      const s = await start({ u: "3\nThe check says no." });
+      writeFileSync(join(s.root, "stamp"), "");
+      await s.build();
+      const again = async () => {
+        await s.resume({ option: "checks", part: s.part().id });
+        const { userSkip, before, unsure } = s.last().of("u");
+        return [s.reason(), userSkip, before, unsure];
+      };
+      const holds = [null, true, "same", true];
+      const repo = (await s.wt()).repo;
+      await s.go("u");
+      expect(await again()).toEqual(holds);
+      expect(await again()).toEqual(holds);
+      for (const file of ["src/feature.ts", "new-by-hand.ts"]) {
+        writeFileSync(join(repo, file), "export const feature = 'by hand';\n");
+        expect(await again()).toEqual(["red/checks", undefined, "other", true]);
+        // The new failure belongs to the files of now.
+        await s.go("u");
+        expect(s.reason()).toBeNull();
+        expect(await again()).toEqual(holds);
+      }
+      // The app can compare this one, so a change by hand does not end it.
+      const named = await skipped();
+      writeFileSync(join((await named.wt()).repo, "new-by-hand.ts"), "");
+      await named.resume({ option: "checks", part: named.part().id });
+      expect([named.reason(), named.last().of("u").before]).toEqual([null, "same"]);
     },
     SLOW,
   );

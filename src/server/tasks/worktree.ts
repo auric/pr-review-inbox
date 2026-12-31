@@ -901,6 +901,31 @@ function copyIndex(wt: Worktree, to: string) {
   utimesSync(to, st.atime, st.mtime);
 }
 
+// A hash of the files of the worktrees: HEAD with every change and each new file that git does not ignore. A commit of these files does
+// not change it, so the pointer of a submodule with its own worktree here does not count.
+export async function contentOf(trees: readonly RepoTree[]): Promise<string> {
+  const own = new Set(trees.filter((t) => t.wt).map((t) => t.full));
+  const hash = createHash("sha256");
+  for (const { wt, full } of trees) {
+    if (!wt) continue;
+    const tmp = mkdtempSync(join(tmpdir(), "rl-content-"));
+    try {
+      const extra = { GIT_INDEX_FILE: join(tmp, "index") };
+      copyIndex(wt, extra.GIT_INDEX_FILE);
+      await wtGit(wt, ["add", "-A", "--sparse"], { extra });
+      hash.update(`${full}\0\0`);
+      // git-ls-files(1), -s: "<mode> <object> <stage> TAB <path>".
+      for (const row of (await wtGit(wt, ["ls-files", "-s", "-z"], { extra })).split("\0")) {
+        const path = row.slice(row.indexOf("\t") + 1);
+        if (!row.startsWith("160000 ") || !own.has(full ? `${full}/${path}` : path)) hash.update(`${row}\0`);
+      }
+    } finally {
+      await removePath(tmp);
+    }
+  }
+  return hash.digest("hex");
+}
+
 // The paths that are on the disk, and the paths that are gone. git add fails on a path that is gone from the disk and the index, such as a
 // staged delete, so update-index --remove takes the gone ones.
 function onDisk(wt: Worktree, list: string[]): [string[], string[]] {
