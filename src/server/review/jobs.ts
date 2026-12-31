@@ -2028,28 +2028,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (s) find = { ...find, endedAt: s.endedAt, usage: addUsage(find.usage, usageOf(s.o)) };
     const tests = finder && !carry && testPass(profile) ? { lines: testLines(changed), min: TEST_PASS_MIN_LINES } : null;
     if (tests && tests.lines >= tests.min) {
-      const first = s?.o ?? o;
-      const t = await testPhase(j, ws, first, { profile, context, input, used, mcpServers }, (r) =>
+      const t = await withTests(j, ws, s?.o ?? o, { found, find, tests }, { profile, context, input, used, mcpServers }, (r) =>
         judge(r, ws, profile, servers, gaps, null, [], instructions.sources, false, subs?.gitlinks),
       );
-      find = { ...find, endedAt: now(), usage: addUsage(find.usage, t.usage) };
-      const events = [...first.events, ...t.events];
-      if (j.cancelled) return { ...cancelledEnding({ ...first, events }), usage: find.usage };
-      const { found: second, failed } = t;
-      const merged = mergeFound([{ k: 1, found }, ...(second ? [{ k: 2, found: second }] : [])], 2, {
-        gaps: failed !== undefined ? [`The test pass failed: ${failed}. Its findings are missing.`] : [],
-        events,
-      });
-      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
+      if ("status" in t) return t;
+      const { merged } = t;
+      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: t.find.usage });
       if ("status" in v) return v;
-      const e = notedBy(merged.outcome)(settled(merged, find, v));
-      if (e.result)
-        e.result.summary.testPass = {
-          ...tests,
-          found: second?.candidates.length ?? 0,
-          ...(failed !== undefined && { failed }),
-          ...(t.usage && { costUsd: t.usage.costUsd }),
-        };
+      const e = notedBy(merged.outcome)(settled(merged, t.find, v));
+      if (e.result) e.result.summary.testPass = t.tests;
       return e;
     }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
@@ -2223,7 +2210,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   // the finder and its salvage. It is no resume (BRIEF 3.5), and it gets no file with the first findings. One agent, no Agent tool, no
   // salvage. first: the finder outcome. validated: judge of this run. failed: why it gave no findings. The caller checks j.cancelled.
   async function testPhase(
-    j: Job,
+    j: Job | TaskJob,
     ws: Workspace,
     first: RunOutcome,
     r: {
@@ -2269,8 +2256,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     };
     // No await between this check and run(), so a later Cancel reaches the new process.
     if (j.cancelled) return { events: [], usage, found: null };
+    const task = "t" in j ? j.t.task : undefined;
+    j.phase = "testing";
     j.db.transaction(() => upsertEvents(j.db, j.id, events))();
-    notify(j.id);
+    notify(j.id, undefined, task);
     try {
       const o = await j.runner.run(
         {
@@ -2278,7 +2267,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           appDir: ws.app,
           prompt: buildTestPassPrompt({ ...r.input, questions: false }),
           schema: testPassJsonSchema(),
-          main: withMcp(testPassAgent(profile, { ...r.context, questions: false }), r.used, true),
+          main: withMcp(testPassAgent(profile, { ...r.context, questions: false }), r.used, task === undefined ? true : "task"),
           maxTurns: Math.min(profile.maxTurns, DISCUSS_MAX_TURNS),
           model: profile.model,
           effort: profile.effort,
@@ -2289,7 +2278,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         },
         (es) => {
           j.db.transaction(() => upsertEvents(j.db, j.id, es.map(tag)))();
-          notify(j.id);
+          notify(j.id, undefined, task);
         },
       );
       usage = usageOf(o);
@@ -2306,6 +2295,40 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       log(`Review run ${j.id}: the test pass stopped: ${noUrl((e as Error).message)}`);
       return failed("process");
     }
+  }
+
+  // testPhase and the merge of both finder runs, for a PR review and for the own review of a task part (test-pass-more.md section 4).
+  // one: the first finder run. merged: what the one check reads. An Ending: Cancel came. In an own review, no line of the pass is a gap:
+  // a gap makes the run incomplete, and the PR grant then waits for the user (grant.ts unreviewed).
+  async function withTests(
+    j: Job | TaskJob,
+    ws: Workspace,
+    first: RunOutcome,
+    one: { found: Found; find: RunPhase; tests: { lines: number; min: number } },
+    r: Parameters<typeof testPhase>[3],
+    validated: Parameters<typeof testPhase>[4],
+  ): Promise<Ending | { merged: Found; find: RunPhase; tests: NonNullable<RunSummary["testPass"]> }> {
+    const { found } = one;
+    const t = await testPhase(j, ws, first, r, validated);
+    const find = { ...one.find, endedAt: now(), usage: addUsage(one.find.usage, t.usage) };
+    const events = [...first.events, ...t.events];
+    if (j.cancelled) return { ...cancelledEnding({ ...first, events }), usage: find.usage };
+    const { found: second, failed } = t;
+    const lines = failed !== undefined ? [`The test pass failed: ${failed}. Its findings are missing.`] : [];
+    const own = "t" in j;
+    const two = second && own ? { ...second, gaps: [], summary: { ...second.summary, coverage: EMPTY_REVIEW.coverage } } : second;
+    const merged = mergeFound([{ k: 1, found }, ...(two ? [{ k: 2, found: two }] : [])], 2, { gaps: own ? [] : lines, events });
+    if (own) merged.summary.coverage.notChecked.push(...lines, ...(second?.gaps ?? []).filter((g) => !found.gaps.includes(g)));
+    return {
+      merged,
+      find,
+      tests: {
+        ...one.tests,
+        found: second?.candidates.length ?? 0,
+        ...(failed !== undefined && { failed }),
+        ...(t.usage && { costUsd: t.usage.costUsd }),
+      },
+    };
   }
 
   // docs/plans/review-v2/recheck-findings.md sections 6.2 and 6.8: the re-check of j.posted in the same workspace, run row, and run slot,
@@ -2464,7 +2487,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.checkQuestions = (j.checkQuestions ?? 0) + asked;
     j.checkRisks = (j.checkRisks ?? 0) + risks;
     j.checkObligations ||= obligations;
-    notify(j.id);
+    // The Task view then leaves "Reading the changed tests" (tasks.ts stepDtos).
+    const taskId = "t" in j ? j.t.task : undefined;
+    notify(j.id, undefined, taskId);
     const offset = o.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
     const pre = CHECK_EVENT + (r.prefix ?? "");
     const tag = (e: RunEvent): RunEvent => ({
@@ -2507,7 +2532,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       },
       (events) => {
         j.db.transaction(() => upsertEvents(j.db, j.id, events.map(tag)))();
-        notify(j.id);
+        notify(j.id, undefined, taskId);
       },
     );
     j.db.transaction(() => upsertEvents(j.db, j.id, o2.events.map(tag)))();
@@ -3205,10 +3230,20 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     };
     const found = await judge(o, ws, profile, servers, [...tools.gaps, ...skills.gaps], null, [], instructions.sources, t.critic);
     if (!("candidates" in found)) return noted(found);
+    // test-pass-more.md section 4. T5: an own review runs once, so the variant twice does not block the pass here, as testPass() does.
+    const size = !t.critic && profile.variants.includes("test-pass") ? { lines: testLines(changed), min: TEST_PASS_MIN_LINES } : null;
+    const p =
+      size && size.lines >= size.min
+        ? await withTests(j, ws, o, { found, find, tests: size }, { profile, context, input, used: tools.used, mcpServers }, (r) =>
+            judge(r, ws, profile, servers, [...tools.gaps, ...skills.gaps], null, [], instructions.sources),
+          )
+        : null;
+    if (p && "status" in p) return p;
+    const all = p?.merged ?? found;
     // settle reads no verdict as unchecked, as with the verifier off.
     const v = t.critic
       ? { check: null, verify: false, written: 0 }
-      : await verifyPhase(j, ws, o, found, {
+      : await verifyPhase(j, ws, all.outcome, all, {
           profile,
           context,
           input,
@@ -3219,12 +3254,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           used: tools.used,
           instructions,
           mcpServers,
+          ...(p && { group: true, findUsage: p.find.usage }),
         });
     if ("status" in v) return v;
-    return noted(
-      settle(found, {
+    const e = noted(
+      settle(all, {
         volume: profile.volume,
-        find,
+        find: p?.find ?? find,
         check: v.check,
         verify: v.verify,
         written: v.written,
@@ -3235,6 +3271,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         obligations: v.obligations,
       }),
     );
+    const tests = p?.tests ?? size;
+    if (tests && e.result) e.result.summary.testPass = tests;
+    return e;
   }
 
   // The items of a task review run with the item that each duplicate verdict names (spec.md section 1.8).

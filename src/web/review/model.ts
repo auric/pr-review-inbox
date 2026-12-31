@@ -876,7 +876,7 @@ export const whatElseText = (s: RunSummary | null | undefined) =>
     : null;
 
 // docs/plans/review-v2/test-pass.md section 4: the run setup line of a run of the variant "test-pass". null: the variant is off.
-export function testPassText(s: RunSummary | null | undefined): string | null {
+export function testPassText(s: Pick<RunSummary, "testPass" | "testPassOff"> | null | undefined): string | null {
   if (s?.testPassOff) return `No test pass ran. It does ${notWhile(s.testPassOff)}`;
   const t = s?.testPass;
   if (!t) return null;
@@ -1030,6 +1030,7 @@ export function runningText(r: RunDto): string {
   if (r.tell) return "Reworking fixes…";
   if (r.kind !== "review" || r.explain) return RUN_TEXT[r.kind].running;
   if (r.phase === "rechecking") return "Re-checking posted findings…";
+  if (r.phase === "testing") return "Reading the changed tests…";
   // review-questions.md and risk-check.md section 4.2: a check with no candidate names its questions and risks.
   if (r.phase === "checking") {
     const rest = [r.checkQuestions && plural(r.checkQuestions, "question"), r.checkRisks && plural(r.checkRisks, "risk")].filter(Boolean);

@@ -1,6 +1,6 @@
 # Extra pass over changed tests in more places
 
-Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Line numbers are of a66f76df. It extends test-pass.md.
+Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Part (b), the own review of a task part, is built (TM0, TM1, TM2) and on by default without a paid test (user decision of 2026-12-31). Part (a), the re-review, is not built. Line numbers are of a66f76df. It extends test-pass.md.
 
 ## Summary
 
@@ -72,7 +72,7 @@ The last line appears only when earlier findings exist.
 - **Each own review gets the pass**, also after a fix round. The part shows only the points of its newest review, so a skipped pass would lose its points.
 - **Price:** a build has at most two fix rounds, so at most three passes per repository. At the r10 price that is up to $3.70. The share per review stays near 29%.
 - **Results:** a confirmed major point goes into the normal fix round. A minor point waits under the part. The loop fixes no minor point without a click.
-- **Failure:** the app writes the line to `notChecked`, not to the gaps. The review stays complete, so a failed extra pass does not stop the PR grant.
+- **Failure:** the app writes the line to `notChecked`, not to the gaps. The same is true for each other line that only the pass adds, such as an MCP server that did not connect. The review stays complete, so a failed extra pass does not stop the PR grant.
 
 | State | Effect on the part |
 |---|---|
@@ -84,7 +84,7 @@ The last line appears only when earlier findings exist.
 
 - **Side effect:** an unconfirmed major test point holds the PR grant, as any other point does (`grant.ts:300`).
 - **Prompt:** no change.
-- **Page:** the run log of the task shows `testPassText`.
+- **Page:** while the pass works, the Task view and the Log say that Claude reads the changed tests (`RunDto.phase` "testing", `TaskStepDto.testPass`). Later the step "Own review" and the run log of the task show `testPassText`. The step shows no line for a change below the limit.
 
 ## 5. Measurement of (a)
 
@@ -141,7 +141,7 @@ The first 6 cases cost about $28.
 
 ## 6. Storage, routes, files
 
-- No migration and no route. `summary.testPass` gets the optional fields `range` and `noRange`.
+- No migration and no route. (b) stores the existing `summary.testPass`. For (a), it gets the optional fields `range` and `noRange`.
 
 | Package | Tier | Files | Order |
 |---|---|---|---|
@@ -169,7 +169,7 @@ The first 6 cases cost about $28.
 
 ## 8. Open questions (asked on 2026-12-30)
 
-1. Which cost limit applies to (a)? Proposal: at most $1.30 per pass on average, with the share only reported.
-2. May (b) go on at once, without a paid test? Proposal: yes. The switch "Extra pass over changed tests" turns it off for tasks too.
+1. Open. Which cost limit applies to (a)? Proposal: at most $1.30 per pass on average, with the share only reported.
+2. May (b) go on at once, without a paid test? Answer of 2026-12-31: yes. It is on by default, and the switch "Extra pass over changed tests" turns it off for tasks too.
 
 **Unverified:** the number of split cases, how often a re-review has 200 new test lines, the cost of a large re-review, and the waiting time of the pass in a build.

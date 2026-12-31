@@ -778,7 +778,7 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // the check. failed: why the second turn gave no findings. "not sent": the first turn gave no result with structured_output. costUsd:
   // the cost of the second turn; absent when it gave no usage. Absent: no second turn.
   whatElse?: { found: number; failed?: string; costUsd?: number };
-  // docs/plans/review-v2/test-pass.md section 4: a run of the variant "test-pass". lines: the changed test lines. min: the limit. found:
+  // docs/plans/review-v2/test-pass.md section 4: a full PR review or an own review with the variant "test-pass". lines: the changed test lines. min: the limit. found:
   // the candidates of the test pass before the check. Absent: lines < min, so no test pass ran. failed: why it gave no findings.
   // costUsd: absent when it gave no usage.
   testPass?: { lines: number; min: number; found?: number; failed?: string; costUsd?: number };
@@ -918,8 +918,8 @@ export type RunDto = {
   findings: number;
   // A running run: indexing builds the codegraph index of the snapshot before the CLI starts. A review run: finding is the first CLI
   // process, checking the verify phase (docs/plans/review-v2/spec.md section 1.9). rechecking: the re-check of posted findings before the
-  // finder (docs/plans/review-v2/recheck-findings.md section 6.2).
-  phase?: "indexing" | "rechecking" | "finding" | "checking";
+  // finder (docs/plans/review-v2/recheck-findings.md section 6.2). testing: the extra pass over the changed tests (test-pass.md).
+  phase?: "indexing" | "rechecking" | "finding" | "testing" | "checking";
   // Phase checking only: the number of candidates that the verify phase checks.
   candidates?: number;
   // Phase checking only: the number of finder questions that it checks (docs/plans/review-v2/review-questions.md).
@@ -2729,6 +2729,9 @@ export type TaskStepDto = {
   item: string | null;
   // made, madeNew, and newFiles stay in the database (fix-setup-checks.md section 4.2). A check can make many files.
   detail: Omit<StepDetail, "made" | "madeNew" | "newFiles">;
+  // An own review only (docs/plans/review-v2/test-pass-more.md section 4): the extra pass over the changed tests. "running": it works
+  // now. Absent: it is off, or the run did not come to it.
+  testPass?: "running" | NonNullable<RunSummary["testPass"]>;
   startedAt: number;
   endedAt: number | null;
 };

@@ -634,7 +634,7 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     expect(unsureHelp).toContain("It is on by default, because");
     expect(unsureHelp?.endsWith(verdictText("show-unsure"))).toBe(true);
     expect(withVariant(["spec-focus"], "show-unsure", true)).toEqual(["show-unsure", "spec-focus"]);
-    expect(SWITCHES.find(([v]) => v === "twice")?.[2]).toContain("run once. It turns off Extra pass over changed tests.");
+    expect(SWITCHES.find(([v]) => v === "twice")?.[2]).toContain("run once. It turns off Extra pass over changed tests in PR reviews.");
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "spec-focus")) {
       expect(help.endsWith(verdictText(v)), v).toBe(true);
       expect(withVariant([], v, true)).toEqual([v]);
@@ -667,7 +667,8 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     // test-pass.md section 4: the help names the size limit, the usage, and the switch that wins over it.
     const passHelp = SWITCHES.find(([v]) => v === "test-pass")?.[2] ?? "";
     expect(passHelp).toContain(`from ${TEST_PASS_MIN_LINES} changed test lines`);
-    expect(passHelp).toContain("Thorough review turns it off.");
+    expect(passHelp).toContain("It also runs in each own review of a Build task.");
+    expect(passHelp).toContain("Thorough review turns it off in PR reviews.");
     expect(passHelp.endsWith(verdictText("test-pass"))).toBe(true);
     expect(verdictText("test-pass")).toBe(
       "Measured on 29 cases: proven gain. The extra step added known problems found +18.2 points (90% range +6.5 to +30.3). Usage 1.29 times the review without it.",

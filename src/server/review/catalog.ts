@@ -831,8 +831,9 @@ const doNotFlag = (p: FinderProfile) => [
 // docs/plans/review-v2/thorough-review.md D6: two arms of a full review with one pass. The caller checks the run kind: a re-review,
 // Explain, and every other run kind keep one run.
 export const twice = (p: Partial<Pick<Profile, "variants">>) => has(p, "twice");
-// docs/plans/review-v2/test-pass.md section 4: one more finder run for the changed tests of a full review. twice wins.
-// The caller checks the run kind: a re-review, Explain, and every other run kind get no test pass.
+// docs/plans/review-v2/test-pass.md section 4: one more finder run for the changed tests of a full PR review. twice wins.
+// The caller checks the run kind: a re-review, Explain, and every other run kind get no test pass. The own review of a task part has its
+// own rule without twice (test-pass-more.md T5).
 export const testPass = (p: Partial<Pick<Profile, "variants">>) => has(p, "test-pass") && !blockersOf("test-pass", p.variants ?? []).length;
 // test-pass.md section 5: a review with fewer changed test lines gets no test pass.
 export const TEST_PASS_MIN_LINES = 200;

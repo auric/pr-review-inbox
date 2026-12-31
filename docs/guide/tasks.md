@@ -198,6 +198,9 @@ The loop fixes only the blocker and major points that its check confirms. The ot
 - "Fix all (N)" sends all listed points of the part to Claude in one fix run. With 1 point, the button says "Fix the point".
 - With 2 or more points, each point has a check box. Clear the box of a point to leave it out. The button then says "Fix selected (N)".
 - Claude fixes each point, or pushes back with a reason. A push-back waits as a question.
+- When a part changes 200 or more test lines, one extra run also reads only the changed tests. The task then says that Claude reads the changed tests. Each repository of the part counts its own lines.
+- The step "Own review" in the Log tab shows how many candidates this extra run found, or why it failed. A failed extra run does not stop the task, and the app can still open the PR by itself.
+- The extra run raises the usage of the own review. To turn it off, clear [Extra pass over changed tests](review-profiles.md#extra-pass-over-changed-tests) in the review profile of the task.
 - The app runs your commands, commits the fix, and runs its own review again.
 - While a run works on the task, the button is disabled and says why.
 

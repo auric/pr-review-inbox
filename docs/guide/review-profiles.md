@@ -121,18 +121,19 @@ With a model in "Advisor", a stronger model gives Claude advice at hard points i
 - When both runs raise the same point, the app shows it once and hides the other copy.
 - "Details" on the run line shows "Thorough review: 2 runs at once" and the number of hidden copies.
 - It uses about twice the Claude usage.
-- It turns off "Extra pass over changed tests".
+- It turns off "Extra pass over changed tests" in PR reviews.
 - These runs run once: a re-review after new commits, the own review of a Build task, Explain, and every other run kind.
 
 ### Extra pass over changed tests
 
 "Extra pass over changed tests" is on by default. One extra run reads only the changed tests, after the review and before the check step. It looks for tests that cannot fail, that hide a failure, or that check the wrong result.
 
-- It runs only when the PR changes 200 or more lines in test files. A smaller PR uses no more than before.
-- It runs in the first full review of a PR only. A re-review after new commits and the own review of a Build task do not run it.
+- It runs only when the change has 200 or more changed lines in test files. A smaller change uses no more than before.
+- It runs in the first full review of a PR. A re-review after new commits does not run it.
+- It also runs in the tasks that Claude builds: in each [own review](tasks.md#points-of-the-own-review) of a part.
 - It raises the usage and the time of such a review. In our measurement of 29 PRs, the usage rose by 29% on average, and the pass ran in 20 of them.
 - In that measurement, the reviews showed 11 of 33 known bugs without the pass and 16 with it. Most of these PRs had a known bug in a test, so expect a smaller gain on an average PR.
-- "Thorough review" turns it off. With "Thorough review" on, the extra pass does not run, also when its box is ticked. A line under the box then says "Does not run while Thorough review is on." Turn off "Thorough review" to run the pass.
+- "Thorough review" turns it off in PR reviews, also when its box is ticked. A line under the box then says "In a PR review, this does not run while Thorough review is on. It still runs in Build tasks." Turn off "Thorough review" to run the pass in PR reviews.
 - "Details" on the run line shows how many candidates the test pass found, or why it did not run.
 - To turn it off, clear the box in each profile. Your own older profiles keep their setting.
 

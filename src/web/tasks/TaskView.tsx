@@ -1609,6 +1609,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
           prKey={t.key}
           now={Date.now()}
           target={{ agent: null, raw: false, n: runLog.n }}
+          testPass
           onRaw={() => {}}
           onClose={() => setRunLog(null)}
           onSettings={onSection}

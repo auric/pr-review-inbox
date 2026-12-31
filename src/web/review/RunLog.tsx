@@ -35,6 +35,7 @@ import {
   shortHash,
   skillsText,
   subagentText,
+  testPassText,
   tokenText,
   tokenTotal,
   toolCalls,
@@ -121,6 +122,8 @@ export function RunLog(props: {
   onClose: () => void;
   // A limit hint in the run end opens its Settings section.
   onSettings: OpenSettings;
+  // A run of a task: its page has no run line, so the log names the extra pass over the changed tests.
+  testPass?: boolean;
 }) {
   const { detail, meta, target } = props;
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -182,6 +185,7 @@ export function RunLog(props: {
   const instructions = run ? instructionsText(run) : null;
   const subagents = events ? subagentText(events) : null;
   const skills = run ? skillsText(run) : null;
+  const tests = props.testPass ? testPassText(run?.summary) : null;
 
   return (
     <aside
@@ -284,6 +288,7 @@ export function RunLog(props: {
             Skills: {skills}
           </span>
         )}
+        {tests && <span data-run-tests>{tests}</span>}
         {run && <RelatedLines run={run} />}
         {instructions?.notLoaded && (
           <span data-run-not-loaded className="text-destructive">
@@ -421,7 +426,7 @@ function Foot({
       return (
         <span className="inline-flex items-center gap-1.5">
           <LoaderCircle aria-hidden className={cn(icon, "animate-spin")} />
-          Running. {toolCallsText(detail)} so far.
+          {r.phase === "testing" ? "Reading the changed tests." : "Running."} {toolCallsText(detail)} so far.
         </span>
       );
     case "cancelled":

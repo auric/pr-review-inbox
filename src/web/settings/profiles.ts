@@ -338,14 +338,14 @@ export const SWITCHES: readonly Switch[] = (
     [
       "twice",
       "Thorough review",
-      "Runs the first full review of a PR twice at once and merges the findings. About twice the usage. A re-review after new commits and the own review of a Build task run once. It turns off Extra pass over changed tests.",
+      "Runs the first full review of a PR twice at once and merges the findings. About twice the usage. A re-review after new commits and the own review of a Build task run once. It turns off Extra pass over changed tests in PR reviews.",
       "more-usage",
       false,
     ],
     [
       "test-pass",
       "Extra pass over changed tests",
-      "One extra run reads only the changed tests. It runs in the first full review of a PR, from 200 changed test lines. It raises the usage of such a review. It is on by default. Thorough review turns it off.",
+      "One extra run reads only the changed tests. It runs from 200 changed test lines, in the first full review of a PR. It also runs in each own review of a Build task. It raises the usage of such a review. It is on by default. Thorough review turns it off in PR reviews.",
       "more-usage",
       false,
     ],
@@ -377,10 +377,11 @@ export const SWITCHES: readonly Switch[] = (
 // by: the switches that turn a switch off. "or", because each one alone turns it off. A stored run can name the removed switch what-else.
 export const notWhile = (by: readonly (Variant | "what-else")[]) =>
   `not run while ${by.map((b) => (b === "what-else" ? "What else?" : (SWITCHES.find(([v]) => v === b)?.[1] ?? b))).join(" or ")} is on.`;
-// The line at a switch that is on but does nothing. null: the switch is off, or nothing blocks it.
+// The line at a switch that is on but does nothing in a PR review. An own review of a task never has a blocker (test-pass-more.md T5).
+// null: the switch is off, or nothing blocks it.
 export function blockedText(v: Variant, list: readonly Variant[]): string | null {
   const by = blockersOf(v, list);
-  return by.length ? `Does ${notWhile(by)}` : null;
+  return by.length ? `In a PR review, this does ${notWhile(by)} It still runs in Build tasks.` : null;
 }
 
 export const switchesOf = (tier: Tier) => SWITCHES.filter((s) => s[3] === tier);

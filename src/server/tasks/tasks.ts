@@ -50,6 +50,7 @@ import {
   type taskSizeInput,
 } from "../../shared/dto";
 import type { FindingPayload } from "../../shared/review";
+import { CHECK_EVENT, TEST_PASS_EVENT } from "../../shared/run-log";
 import {
   type AllowEntry,
   allowEntry,
@@ -804,6 +805,11 @@ const Q = {
   lostPush: "SELECT 1 FROM task_step WHERE part = $part AND kind = 'push' AND json_extract(detail_json, '$.lost') = 1 LIMIT 1",
   steps: `SELECT id, part, ord, kind, run, state, attempt, item, detail_json, started_at, ended_at FROM task_step WHERE task = $id
     ORDER BY id DESC LIMIT 50`,
+  // The extra pass over the changed tests of an own review: its result, or 1 in running while it works.
+  testPass: `SELECT json_extract(summary_json, '$.testPass') AS result, status = 'running'
+      AND EXISTS (SELECT 1 FROM run_event WHERE run = $run AND id = '${TEST_PASS_EVENT}start')
+      AND NOT EXISTS (SELECT 1 FROM run_event WHERE run = $run AND id LIKE '${CHECK_EVENT}%') AS running
+    FROM review_run WHERE id = $run`,
   busy: "SELECT 1 FROM task_step WHERE task = $id AND state IN ('waiting', 'running')",
   session: `SELECT 1 FROM task_step WHERE part = $part AND state = 'running' AND run IS NOT NULL
     AND kind IN ('implement', 'fix', 'instruct')`,
@@ -2461,6 +2467,13 @@ const questionDto = (db: Database, q: FullQuestionRow): TaskQuestionDto => ({
   answeredAt: q.answered_at,
 });
 
+function testPassOf(db: Database, s: StepRow): Pick<TaskStepDto, "testPass"> {
+  if (s.kind !== "review" || s.item !== "review" || s.run === null) return {};
+  const r = db.query(Q.testPass).get({ run: s.run }) as { result: string | null; running: number } | null;
+  if (r?.running) return { testPass: "running" };
+  return r?.result ? { testPass: JSON.parse(r.result) } : {};
+}
+
 // The newest steps of a task, newest first.
 const stepDtos = (db: Database, task: number) =>
   (db.query(Q.steps).all({ id: task }) as StepRow[]).map((s) => ({
@@ -2473,6 +2486,7 @@ const stepDtos = (db: Database, task: number) =>
     attempt: s.attempt,
     item: s.item,
     detail: (({ made: _, madeNew: __, newFiles: ___, ...d }) => d)(stepDetail.parse(JSON.parse(s.detail_json))),
+    ...testPassOf(db, s),
     startedAt: s.started_at,
     endedAt: s.ended_at,
   }));

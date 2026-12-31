@@ -18,11 +18,12 @@ if (stub) delete g.document;
 
 console.log(`switch-blocked.test.tsx imported from ${Bun.resolveSync("../../src/web/settings/ReviewProfiles", import.meta.dir)}`);
 
-const PASS = "Does not run while";
+const PASS = "In a PR review, this does not run while";
+const TASKS = "It still runs in Build tasks.";
 
 describe("blocked review switches", () => {
   test("each pair, all blockers, and no line for a switch that is off or alone", () => {
-    expect(blockedText("test-pass", ["test-pass", "twice"])).toBe(`${PASS} Thorough review is on.`);
+    expect(blockedText("test-pass", ["test-pass", "twice"])).toBe(`${PASS} Thorough review is on. ${TASKS}`);
     expect(blockedText("test-pass", ["test-pass"])).toBeNull();
     expect(blockedText("test-pass", ["twice"])).toBeNull();
     for (const v of VARIANTS.filter((x) => x !== "test-pass")) expect(blockedText(v, VARIANTS)).toBeNull();
@@ -49,7 +50,7 @@ describe("blocked review switches", () => {
       );
     };
     const on = row("test-pass", ["test-pass", "twice"]);
-    expect(on).toContain(`${PASS} Thorough review is on.</p>`);
+    expect(on).toContain(`${PASS} Thorough review is on. ${TASKS}</p>`);
     expect(on).toContain('aria-describedby="profile-0-test-pass-blocked profile-0-test-pass-help"');
     expect(on).toContain('checked=""');
     expect(on).not.toContain('disabled=""');

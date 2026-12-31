@@ -17,6 +17,7 @@ import type { RunStatus } from "../../shared/run-log";
 import { type CiLook, keptOutput, limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
 import { ClampText } from "../components/ClampText";
 import { CopyButton, OutputFold } from "../lib/CopyButton";
+import { testPassText } from "../review/model";
 import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
 import { ArgvLine } from "./CommandProposal";
@@ -332,6 +333,9 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   const theirs = s.kind === "update" && d.updateFrom === "branch";
   const branch = [...new Set(d.update?.repos.map((r) => r.base))].join(", ");
   const patch = d.patch ? patchText(d.patch, false) : null;
+  const pass = s.testPass;
+  // A change below the size limit gives no line here. The run log names the count.
+  const tests = pass === "running" ? "Reading the changed tests…" : pass?.found === undefined ? null : testPassText({ testPass: pass });
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -434,6 +438,7 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
           {d.findings.length} {d.findings.length === 1 ? "point" : "points"} in the review
         </p>
       )}
+      {tests && <p className="m-0 text-xs text-ink-2">{tests}</p>}
       {d.deniedPaths.length > 0 && (
         <p className="m-0 text-xs text-ink-2">
           Files the app does not commit:{" "}

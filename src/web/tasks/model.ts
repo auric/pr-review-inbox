@@ -1081,6 +1081,7 @@ function workText(
       return `${runner} fixes the checks${of}${tries ? ` (try ${tries.n} of ${tries.of})` : ""}.`;
     case "critic":
     case "reviewing":
+      if (s.testPass === "running") return `A second ${runner} run reads the changed tests${of}.`;
       return `A second ${runner} run reviews ${ref ?? "it"}.`;
     case "judging":
       return `${runner} works on the review points${of}${tries ? ` (round ${tries.n} of ${tries.of})` : ""}.`;

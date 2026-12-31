@@ -988,11 +988,13 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   await expect(field(page, "Extra pass over changed tests", 1)).toBeChecked();
   await expect(twice).toContainText("Proven gain. Usage 1.29 times.");
   await expect(field(page, "Thorough review", 1)).toHaveAccessibleDescription(
-    /the own review of a Build task run once\. It turns off Extra pass over changed tests\. Not measured\./,
+    /the own review of a Build task run once\. It turns off Extra pass over changed tests in PR reviews\. Not measured\./,
   );
   // The tooltip of the switch row shows the full help on hover.
   await field(page, "Thorough review", 1).hover();
-  await expect(page.locator("[data-slot='tooltip-content']")).toContainText("It turns off Extra pass over changed tests. Not measured.");
+  await expect(page.locator("[data-slot='tooltip-content']")).toContainText(
+    "It turns off Extra pass over changed tests in PR reviews. Not measured.",
+  );
   await page.mouse.move(0, 0);
   await summary.focus();
   await page.keyboard.press("Enter");
