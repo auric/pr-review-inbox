@@ -1,5 +1,7 @@
 # Plan for PS6, PS7a and PS7b, and what PS8 and PS9 hold
 
+Status: PS6-A to PS6-C, PS7a, and PS9 are built. jenkins-logs.md replaces PS7b. PS8 is done in part, and the rest is in TB-D1 (tasks.md).
+
 Planned on 2026-11-13 against branch ps1 (PS4 WP-1 and WP-2 committed, WP-3 in progress). Merge main into ps1 before PS6: main already has the Jenkins client, `settings.jenkins()`, the CI server card, the fake Jenkins server, spec 6.29 to 6.31, and a newer `notify.ts`. So PS7b only adds wiring.
 
 The design does not hold together in four places. The plan settles each one from the code:

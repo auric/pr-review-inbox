@@ -291,7 +291,6 @@ The task stops and says why when it needs you:
 - A fix step changed no file.
 - Its own review fails. After a second failure at the same commit, Continue goes on without a complete own review of that repository. The confirm of the pull request and the pull request in the Task view then say "No complete own review ran at this commit."
 - Its own review still finds a point after 2 fixes. "Go on without these fixes" lists the points under [Points of the own review](#points-of-the-own-review).
-- The change is over your line limit: "Keep one PR" or "Change the limit".
 - Claude asks a question.
 - Claude wants to change the plan.
 - A step wrote a file that the app does not commit. The app does not see a new file that `.gitignore` names, although your checks can use it.
@@ -527,7 +526,7 @@ When colleagues comment on the pull request of a task, the view tells you. An ex
 
 You can also start on the pull request. Its header button is "Judge comments · N", and N counts the comments that wait for you. One click opens the task at the part of that pull request and starts the same sort. When the task cannot sort now, the button is "Comments in the task · N". It only opens the task. The task shows the sorted groups, or a line that says what comes first.
 
-The replies to these comments have one place, the task. On the pull request, the card of such a reply shows its text and state, and "Open in the task" opens the task at that comment. "Fix" in the thread does the same. The cards are normal again when the task closes, or when you drop the part. You can always write a reply by hand on the pull request.
+The replies to these comments have one place, the task. On the pull request, the card of such a reply shows its text and state, and "Open in the task" opens the task at that comment. "Fix" in the thread does the same. The cards are normal again when the task ends, or when you drop the part. You can always write a reply by hand on the pull request.
 
 ![The pull request of a task: each reply draft shows its text and verdict, with Open in the task instead of Accept, Edit, and Discard](../screenshots/task-pr-reply.webp)
 

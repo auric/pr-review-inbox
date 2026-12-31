@@ -1,6 +1,6 @@
 # Suggest checks from past reviews
 
-Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Line numbers are of a66f76df.
+Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Nothing is built. It waits for a check of the user. Line numbers are of a66f76df.
 
 ## Summary
 

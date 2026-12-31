@@ -1,6 +1,6 @@
 # A second change of a library after its PR merged
 
-Status: design of 2026-12-29 against 3b8b7438. Nothing is built. The build uses the recommended answers of section 12 (choice of the main session, open for the user to change). It comes after the guard for the push order. "NV" marks a fact that nobody verified.
+Status: design of 2026-12-29 against 3b8b7438. LA1 to LA3 are built (spec.md section 6.40.3). The build uses the recommended answers of section 12 (choice of the main session, open for the user to change). It comes after the guard for the push order. "NV" marks a fact that nobody verified.
 
 ## 1. Decision
 

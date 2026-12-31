@@ -1,6 +1,6 @@
 # Task stops: one card, Finish, and Abandon
 
-Status: approved on 2026-12-30, for the code at a66f76df. The user approved one card for each stop, and the choices "Finish" and "Abandon", on top of the code of today. Section 8 holds the decisions of 2026-12-30. This design replaces packages TB-6 and TB-7W of task-builder-v2.md.
+Status: approved on 2026-12-30, for the code at a66f76df. The user approved one card for each stop, and the choices "Finish" and "Abandon", on top of the code of today. Section 8 holds the decisions of 2026-12-30. This design replaces packages TB-6 and TB-7W of task-builder-v2.md. TS-1 to TS-3 are built (spec.md section 6.41).
 
 ## Summary
 

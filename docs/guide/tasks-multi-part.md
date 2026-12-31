@@ -134,7 +134,7 @@ The pull request of ABC-13 goes into the branch of ABC-12 at first. When somebod
 
 - A part on top of ABC-13 waits until develop has ABC-13.
 - When develop has the change already, "Move ABC-13 to develop" marks the part as merged and opens no pull request.
-- After the move, the row keeps "Move ABC-13 to develop" beside "Open PR". Click it when develop got the change in another way.
+- After the move, the row keeps "Move ABC-13 to develop" beside "Push and open the PR…". Click it when develop got the change in another way.
 - While the pull request of ABC-13 is in the branch of ABC-12, Claude does no work on ABC-13. The page then offers no "Tell Claude", update, checks, setup, or build fix for it.
 - When a part merged before the app pushed all its commits, the page names the commits, the branch, and the folder. They exist only on your computer.
 - "Skip this part" in More ends a part whose branch is on the server and that has no pull request. It does not show while a started part builds on that part.
