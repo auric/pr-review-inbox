@@ -399,7 +399,8 @@ describe("the PR grant (spec.md section 6.38)", () => {
       expect(through).toEqual([]);
       expect(opening(s)).toEqual([]);
     },
-    SLOW,
+    // One opening per guard.
+    SLOW * 2.5,
   );
 
   test(
