@@ -183,40 +183,140 @@ export function firstFree(name: string, taken: ReadonlySet<string>, from = 1): s
   throw new WorkspaceError(`The branch names ${name} to ${name}-${MAX_SUFFIX} are all taken.`);
 }
 
-// spec.md section 6.16.4, Continue: the remote branch goes into the cache as refs/heads/<name>. Returns the fetched head, the lease of
-// the first push. A cache branch with commits that the fetched head does not hold stays, and the call throws: the app never drops
-// commits.
-export async function takeRemoteBranch(dataDir: string, cache: string, remote: BranchRemote, task: number, name: string): Promise<string> {
-  const { empty, env } = gitSetup(longPath(dataDir));
+type BranchTask = { dataDir: string; db: Database; task: number };
+type Holder = { admin: string; repo: string; task: number | null };
+
+// The folders that hold a branch of a cache. A paused rebase holds its branch with a detached HEAD (git worktree.c,
+// is_worktree_being_rebased). A folder that is gone holds nothing, because the prune before `git worktree add` deletes its entry. task:
+// null when the folder is not in the tasks folder of this database.
+function holdersOf(i: BranchTask, cache: string, branch: string): Holder[] {
+  const root = join(cache, "worktrees");
+  const own = join(tasksRoot(i.dataDir), dbStem(i.db));
+  const read = (...p: string[]) => {
+    try {
+      return readFileSync(join(...p), "utf8").trim();
+    } catch {
+      return "";
+    }
+  };
+  const ref = `refs/heads/${branch}`;
+  return (existsSync(root) ? readdirSync(root) : []).flatMap((n) => {
+    const admin = join(root, n);
+    if (read(admin, "HEAD") !== `ref: ${ref}` && !REBASES.some((f) => read(admin, f, "head-name") === ref)) return [];
+    const link = read(admin, "gitdir");
+    if (!link || !existsSync(link)) return [];
+    const repo = resolve(dirname(link));
+    const id = /^(\d+)\/part-\d+\//.exec(relative(norm(own), norm(repo)).replaceAll("\\", "/"))?.[1];
+    return [{ admin, repo, task: id === undefined ? null : Number(id) }];
+  });
+}
+const REBASES = ["rebase-merge", "rebase-apply"];
+
+const keyOf = (db: Database, id: number | null) =>
+  db.query("SELECT key, state IN ('done', 'failed') AS ended FROM task WHERE id = $id").get({ id }) as {
+    key: string;
+    ended: number;
+  } | null;
+
+// The sentence when a holder is not an ended task of the app, else null. The app never changes such a folder.
+function heldText(i: BranchTask, held: readonly Holder[], branch: string): string | null {
+  for (const h of held) {
+    if (h.task === null)
+      return `The folder ${h.repo} holds ${branch}, and no task made that folder. Start a new branch, or put that folder on another branch.`;
+    const t = h.task === i.task ? null : keyOf(i.db, h.task);
+    if (t && !t.ended) return `The open task ${t.key} works on ${branch}. Finish or abandon ${t.key} first, or start a new branch.`;
+  }
+  return null;
+}
+
+// git allows a branch in one worktree only. The folder of an ended task gives the branch away: its HEAD names the commit and no branch.
+// No file, no index, no merge, and no commit there changes, and a stash is in the cache. One ref write does it, so an app end leaves no
+// half state.
+async function releaseBranch(i: BranchTask, cache: string, branch: string, env: Record<string, string>) {
+  const held = holdersOf(i, cache, branch);
+  const stop = heldText(i, held, branch);
+  if (stop) throw new WorkspaceError(stop);
+  for (const h of held) {
+    if (h.task === i.task) continue;
+    const wt: Worktree = { dir: dirname(h.repo), repo: h.repo, context: "", admin: h.admin, cache, branch, env };
+    // git-rebase(1): --quit leaves HEAD, the index, and the files as they are.
+    if (REBASES.some((f) => existsSync(join(h.admin, f, "head-name")))) await wtGit(wt, ["rebase", "--quit"]);
+    await wtGit(wt, ["update-ref", "--no-deref", "HEAD", await headOf(wt)]);
+    const step = i.db
+      .query("SELECT id FROM task_step WHERE task = $task ORDER BY state IN ('waiting', 'running'), id DESC LIMIT 1")
+      .get({ task: i.task }) as { id: number } | null;
+    const who = keyOf(i.db, h.task)?.key;
+    noteCopy(
+      { db: i.db, task: i.task, ord: 0, step: step?.id },
+      [
+        `This task continues on ${branch}. ${who ? `The ended task ${who}` : "An ended task"} had that branch in the folder ${h.repo}. The folder keeps all its files, but it is on no branch now.`,
+      ],
+      [],
+    );
+  }
+}
+
+const localHead = async (c: (args: string[]) => Promise<string>, name: string) =>
+  (await c(["rev-parse", "--verify", "--quiet", `refs/heads/${name}^{commit}`]).catch(() => "")).trim();
+const holds = (c: (args: string[]) => Promise<string>, args: string[]) =>
+  c(args).then(
+    () => true,
+    () => false,
+  );
+const aheadText = (name: string) => `The app copy of ${name} has commits that the server does not have. Start a new branch.`;
+
+// The cache branch goes to head. A cache branch with commits that head does not hold stays, and the call throws: the app never drops
+// commits. The caller holds the lock of the cache.
+async function moveBranch(i: BranchTask, cache: string, name: string, head: string, env: Record<string, string>) {
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
+  const local = await localHead(c, name);
+  if (local && local !== head && !(await holds(c, ["merge-base", "--is-ancestor", local, head]))) throw new WorkspaceError(aheadText(name));
+  await releaseBranch(i, cache, name, env);
+  await c(["update-ref", `refs/heads/${name}`, head, local]);
+}
+
+// spec.md section 6.16.4, Continue: the remote branch goes into the cache as refs/heads/<name>. Returns the fetched head, the lease of
+// the first push.
+export async function takeRemoteBranch(i: BranchTask, cache: string, remote: BranchRemote, name: string): Promise<string> {
+  const { empty, env } = gitSetup(longPath(i.dataDir));
+  const ref = `refs/rl/task/${i.task}/remote`;
   return locked(cache, async () => {
     try {
       // A task ref, so the fetch never moves a branch of the cache.
-      await git(
-        [`--git-dir=${cache}`, "fetch", "--no-tags", "--end-of-options", remote.url, `+refs/heads/${name}:refs/rl/task/${task}/remote`],
-        {
-          env: gitEnv(empty, remote.config),
-          timeoutMs: LS_REMOTE_MS,
-        },
-      );
+      await git([`--git-dir=${cache}`, "fetch", "--no-tags", "--end-of-options", remote.url, `+refs/heads/${name}:${ref}`], {
+        env: gitEnv(empty, remote.config),
+        timeoutMs: LS_REMOTE_MS,
+      });
     } catch (e) {
       throw lsError(e, remote);
     }
-    const head = (await c(["rev-parse", "--verify", "--quiet", `refs/rl/task/${task}/remote^{commit}`]).catch(() => "")).trim();
+    const head = (await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }).catch(() => "")).trim();
     if (!HEAD.test(head)) throw new WorkspaceError(`The server has no branch ${name}.`);
-    const local = (await c(["rev-parse", "--verify", "--quiet", `refs/heads/${name}^{commit}`]).catch(() => "")).trim();
-    if (
-      local &&
-      local !== head &&
-      !(await c(["merge-base", "--is-ancestor", local, head]).then(
-        () => true,
-        () => false,
-      ))
-    )
-      throw new WorkspaceError(`The app copy of ${name} has commits that the server does not have. Start a new branch.`);
-    await c(["update-ref", `refs/heads/${name}`, head]);
+    await moveBranch(i, cache, name, head, env);
     return head;
   });
+}
+
+// Continue in a repository whose server has no such branch: a branch that an ended task left in the cache goes to the start commit.
+export async function takeLocalBranch(i: BranchTask, cache: string, name: string, start: string) {
+  const { env } = gitSetup(longPath(i.dataDir));
+  await locked(cache, async () => {
+    if (await localHead((a) => git([`--git-dir=${cache}`, ...a], { env }), name)) await moveBranch(i, cache, name, start, env);
+  });
+}
+
+// Why a task cannot continue on a branch, for the plan approval, else null. It changes nothing. head: the server head of the branch, or
+// the start commit. A head that the cache does not have yet refuses nothing: the part start fetches it and checks again.
+export async function whyHeld(i: BranchTask, at: { project: string; repo: string }, name: string, head: string): Promise<string | null> {
+  const cache = cachePath(longPath(i.dataDir), { ...at, id: i.task });
+  if (!existsSync(join(cache, "HEAD"))) return null;
+  const { env } = gitSetup(longPath(i.dataDir));
+  const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
+  const stop = heldText(i, holdersOf(i, cache, name), name);
+  if (stop) return stop;
+  const local = await localHead(c, name);
+  if (!local || local === head || !(await holds(c, ["cat-file", "-e", `${head}^{commit}`]))) return null;
+  return (await holds(c, ["merge-base", "--is-ancestor", local, head])) ? null : aheadText(name);
 }
 
 // git merge-base of a with b in the cache, or null when they share no history. More commits in b: the newest commit of a that one of them
@@ -526,6 +626,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
         throw new WorkspaceError(`The base commit ${i.base.slice(0, 12)} is not in the app copy of the repository.`);
       if (!i.detach) await c(["branch", "--no-track", "--end-of-options", branch, i.base]);
     }
+    if (!i.detach) await releaseBranch({ ...i, dataDir }, cache, branch, env);
     if (off) {
       const { notes, aside } = await copyOff(off, i, patch, has.trim() || i.base);
       const say = (n: string) => {

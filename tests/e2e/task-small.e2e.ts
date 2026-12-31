@@ -483,6 +483,12 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await primary(page).click();
   expect((await sent).postDataJSON()).toMatchObject({ prefix: "task/", existing: "continue" });
   await expect(page.locator('[aria-current="step"]')).toHaveText("Build", { timeout: 60_000 });
+  // The folder of the first task had the branch (spec.md AC-PRG318). The build goes on, and the Log names that folder.
+  await page.getByRole("tab", { name: "Log" }).click();
+  await expect(page.getByText(`This task continues on ${branch}. The ended task ${JIRA_ISSUE} had that branch`)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByText("The build stopped")).toHaveCount(0);
 });
 
 // docs/plans/review-v2/spec.md section 6.1: an estimate over the line limit leaves large only. A new limit on the plan screen unlocks

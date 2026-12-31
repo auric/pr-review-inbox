@@ -405,6 +405,7 @@ import {
   setupHash,
   showEdits,
   status,
+  takeLocalBranch,
   takenBranches,
   takeRemoteBranch,
   taskDir,
@@ -3788,9 +3789,11 @@ export function createLoop(opts: LoopOptions) {
     const subHeads = await Promise.all(subRemotes.map((r) => remoteBranches(dataDir, r, name)));
     const subLeases: { row: TaskRepoRow; lease: string; base: string; pinned: string | null }[] = [];
     const mainHeads = await remoteBranches(dataDir, remote, name);
-    if ((mainHeads.has(name) || subHeads.some((h) => h.has(name))) && existing !== "new") {
+    const own = { dataDir, db, task: id };
+    const onBranch = (mainHeads.has(name) || subHeads.some((h) => h.has(name))) && existing !== "new";
+    if (onBranch) {
       if (mainHeads.has(name)) {
-        lease = await takeRemoteBranch(dataDir, cache, remote, id, name);
+        lease = await takeRemoteBranch(own, cache, remote, name);
         const mb = await mergeBase(dataDir, cache, from, lease);
         if (!mb) throw new Error(`${name} on the server shares no commit with ${label}. Start a new branch.`);
         base = mb;
@@ -3799,7 +3802,7 @@ export function createLoop(opts: LoopOptions) {
       for (const [k, row] of subs.entries()) {
         if (!subHeads[k]?.has(name)) continue;
         const subCache = cachePath(longPath(dataDir), { project: row.project as string, repo: row.repo as string, id });
-        const l = await takeRemoteBranch(dataDir, subCache, subRemotes[k] as BranchRemote, id, name);
+        const l = await takeRemoteBranch(own, subCache, subRemotes[k] as BranchRemote, name);
         const mb = await mergeBase(dataDir, subCache, startOf(row) as string, l);
         if (!mb) throw new Error(`${name} in ${row.project}/${row.repo} shares no commit with its start commit. Start a new branch.`);
         subLeases.push({ row, lease: l, base: mb, pinned: pins.get(row.id) ?? row.pinned });
@@ -3820,6 +3823,13 @@ export function createLoop(opts: LoopOptions) {
     pins = await pinsAt(deps, t, rows, lease ?? base, heads);
     for (const [r, pin] of pins) starts.set(r, { pinned: pin, base: pin });
     for (const x of subLeases) starts.set(x.row.id, { pinned: x.pinned, base: x.base });
+    if (onBranch) {
+      if (lease === null) await takeLocalBranch(own, cache, name, base);
+      for (const row of subs.filter((r) => !heads.has(r.id))) {
+        const subCache = cachePath(longPath(dataDir), { project: row.project as string, repo: row.repo as string, id });
+        await takeLocalBranch(own, subCache, name, tips.get(row.id) ?? starts.get(row.id)?.base ?? (startOf(row) as string));
+      }
+    }
     const moved = rows.flatMap((row) => {
       const to = starts.get(row.id);
       return to && !tips.has(row.id) && (to.pinned !== row.pinned || to.base !== row.base_commit) ? [{ row, ...to }] : [];

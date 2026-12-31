@@ -2031,7 +2031,7 @@ Constants: BRANCH_MAX = 100 (characters of the whole branch name, with a suffix)
 - git refs are paths, so a server branch `feature` blocks `feature/<name>`. The plan screen and the approval (409) say "The server has the branch feature, so git cannot create <name>. Pick another branch type." For another repository than the main one, the sentence starts with "PROJ/lib has the branch feature". This holds also with Continue, because Continue makes the branch where it does not exist. A branch below the name, such as `feature/<name>/old`, does not block "Start a new branch" (AC-PRG301). "Add to plan" keeps the branch type, so its sentence ends with "Rename or delete feature on the server, then try again."
 - The reads of the approval run at the same time and share one limit of 15 seconds. A repository that does not answer blocks no approval.
 - When the name exists in any repository, the plan screen shows "<branch> already exists on the server." (or "already exists in PROJ/app and PROJ/lib." when a repository other than the main one has it) with two radio buttons: "Continue on <branch>" (selected; hint "Build on top of its commits. The app never overwrites them.") and "Start a new branch (<branch>-2)". The pick goes into task.settings_json.existing ("continue" or "new").
-- Continue: the app fetches the remote branch into the cache. The part branch starts at the remote head where the branch exists, and at the base head elsewhere. base_commit is `git merge-base <base head> <remote head>`, so the line budget counts the whole PR diff. The first push uses the fetched head as its lease, never an empty lease. An open PR from that branch to the base branch gets linked, not created again (section 6.9, the 409 rule). A remote that moved after the fetch fails the lease: "Someone else pushed to <branch>. The status of the task says what to do." (section 6.8).
+- Continue: the app fetches the remote branch into the cache. The part branch starts at the remote head where the branch exists, and at the base head elsewhere. When the folder of an ended task holds the branch, section 6.41.1 applies. base_commit is `git merge-base <base head> <remote head>`, so the line budget counts the whole PR diff. The first push uses the fetched head as its lease, never an empty lease. An open PR from that branch to the base branch gets linked, not created again (section 6.9, the 409 rule). A remote that moved after the fetch fails the lease: "Someone else pushed to <branch>. The status of the task says what to do." (section 6.8).
 - New: the first suffix `-2` … `-99` that is free in every repository of the task. A name with a branch below it is not free. All repositories keep one name.
 
 #### 6.16.5 Repositories of a task
@@ -4070,9 +4070,9 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 
 ### 6.35 Undo Close and Reopen a closed task (user decision of 2026-12-10)
 
-"Close the task" in the More menu acted at once. Before this change, nothing could undo it, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close.
+Since task-stops.md, "Finish the task" and "Abandon the task" replace "Close the task" (section 6.41). In this section, Close is the event CLOSE, which both of them send. Before the decision of 2026-12-10, nothing could undo a Close, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close.
 
-User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Close the task". The close route sends STOP first when the task is in implementing (section 6.41). Close gets a confirm. It names the open PRs and the branches whose work is not on the server. After the read of the folders, a line names each repository with changes that are not committed: "PROJ/lib has changes that are not committed. They stay on this computer." A task whose PRs all merged closes at once, except when a commit is in no merged PR.
+User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Finish the task". "Abandon the task" also works before the plan approval and while Claude works. The close route sends STOP first when the task is in implementing (section 6.41). Both get a confirm. It names the open PRs and the branches whose work is not on the server. After the read of the folders, a line names each repository with changes that are not committed: "PROJ/lib has changes that are not committed. They stay on this computer." A task whose PRs all merged closes at once, except when a commit is in no merged PR.
 
 #### 6.35.1 Decisions
 
@@ -4080,7 +4080,7 @@ User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in im
 - Why a new column and not stopped_from: a task closed in stopped needs two facts, the state stopped and its stopped_from. A task whose PRs merged must keep NULL, so the machine can tell the two kinds of done apart. Every reader of stopped_from checks the state stopped first (the resume route, loop.ts resume, stepStrip, and the stopped view of the web model). So a done row can keep stopped_from.
 - Migration 082 adds `task.closed_as` ("finished" or "abandoned", section 6.41). CLOSE writes it, REOPEN clears it, and a done task whose PRs merged has NULL.
 - REOPEN is a new task event. Only done takes it, with the guard closedFrom, and it goes back to the state in closed_from. Every other state refuses it.
-- After Close, the Task view shows the toast "<KEY> closed" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
+- After Close, the Task view shows the toast "<KEY> finished" or "<KEY> abandoned" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
 - A closed task with closed_from shows "Reopen the task" as its primary. A closed task without closed_from has no primary, as before.
 - A new build of the same key while a closed task exists still makes a new task. The unique index `task_open` covers only open tasks. The closed task stays in the Done group of the Tasks list, where "Reopen the task" applies. This is the smallest option, because the Build form does not change.
 
@@ -4113,6 +4113,7 @@ done now has edges to other states, so failed is the only terminal of the task m
 - Jira: Close and Reopen write nothing to Jira. The sub-task status read skips a done task and reads again at the next sync.
 - Notifications: the events of a closed task stay hidden (closed_at). After Reopen, an unchanged wait does not notify again (notify.ts compares the wait with the last one).
 - Another open task of the same key: Reopen refuses, because `task_open` allows one open task per key.
+- A newer task that continued on a branch of this task: Reopen refuses, also after the newer task ended (AC-PRG320).
 
 #### 6.35.4 Route
 
@@ -4122,7 +4123,8 @@ done now has edges to other states, so failed is the only terminal of the task m
 - The sentence of the state (TASK_STATE_TEXT) for a task that is not done.
 - "Claude is still working on this task. Wait for the step to end." for a waiting or running step.
 - REOPEN_MERGED: "This task cannot open again. Its PRs merged, or it closed before the app could open a closed task."
-- REOPEN_OTHER: "Another task of <KEY> is open. Close it first, then open this task again."
+- REOPEN_OTHER: "Another task of <KEY> is open. Finish or abandon that task first, then reopen this one."
+- REOPEN_AGAIN: "A newer task of <KEY> continued on <branch>. Reopen that task, or start a new one. The folder of this task keeps its files."
 
 #### 6.35.5 Acceptance criteria
 
@@ -4131,7 +4133,7 @@ done now has edges to other states, so failed is the only terminal of the task m
 3. AC-B472. The Task view of a closed task with closedFrom shows "Reopen the task" as its primary, and the action sends at once. A closed task without closedFrom has no primary.
 4. AC-B473. Reopen after Close gives back stopped, stopped_from, and the reason, and Continue resumes the build. Reopen gets 409 for an old version, for a task that is not done, for a task whose PRs merged, and for a key with another open task.
 5. AC-B474. Reopen of a closed ready task whose PR merged while the task was closed ends the task as done in the same request, with closedFrom null.
-6. AC-B475. E2E: Close shows the toast "<KEY> closed" with Undo. F6 and Tab reach Undo, and Undo gives back the state before Close. "Reopen the task" of a closed task does the same.
+6. AC-B475. E2E: Finish and Abandon show the toast "<KEY> finished" or "<KEY> abandoned" with Undo. F6 and Tab reach Undo, and Undo gives back the state before Close. "Reopen the task" of a closed task does the same.
 
 ### 6.36 Spec PR path: a plan review as a spec part (docs/plans/review-v2/spec-pr-path.md, user answers of 2026-12-11)
 
@@ -4721,7 +4723,7 @@ Acceptance criteria (`library-rounds.test.ts`, and `large.test.ts` for AC-LG42 a
 
 ### 6.41 Task stops: one card, Finish, and Abandon (docs/plans/review-v2/task-stops.md, approved on 2026-12-30)
 
-task-stops.md holds the design, the transition table, the races, and the packages TS-1 to TS-3. TS-1 (the server part of Finish and Abandon) is built.
+task-stops.md holds the design, the transition table, the races, and the packages TS-1 to TS-3. TS-1 (the server part of Finish and Abandon), TS-2 (the card), and TS-3 (Finish and Abandon in the page) are built.
 
 #### 6.41.1 Decisions
 
@@ -4729,6 +4731,9 @@ task-stops.md holds the design, the transition table, the races, and the package
 - "Abandon the task" gives up. It works in each state that is not done or failed. The app stops the work first and waits at most 30 s for its end. After that time the task stays open, and the next click ends it.
 - Both keep each commit, uncommitted file, folder, branch, and PR. A follow-up or an update goes back, and a patch keeps its changes, as with Stop.
 - Finish and Abandon delete no task folder. Undo and "Reopen the task" do not give the PR grant back.
+- git allows a branch in one worktree only, and the folder of an ended task keeps its branch. So "Continue on <branch>" (section 6.16.4) of a new task takes the branch from that folder. The app writes the commit into the HEAD of the old folder (`git update-ref --no-deref HEAD`). It moves and changes no file there, so the folder needs no copy. A paused rebase ends first with `git rebase --quit`, which also keeps the files.
+- The branch goes to the server head, as before. A branch that has commits which the server does not have stays where it is, and the app says "Start a new branch". In a repository whose server has no such branch, the start commit takes the place of the server head.
+- The plan approval checks this before a run starts. The start of each part checks it again, because the folders can change in between.
 
 #### 6.41.2 Acceptance criteria
 
@@ -4745,6 +4750,12 @@ task-stops.md holds the design, the transition table, the races, and the package
 11. AC-PRG313. Finish and Abandon send no write to the forge or the tracker. They turn the grant off, and Reopen keeps it off.
 12. AC-PRG314. Undo and "Reopen the task" give back the state of closed_from and clear closed_as.
 13. AC-PRG315. More offers Finish and Abandon as section 3.2 says. The confirm names each fact of section 3.4. No text in src/ says "close the task".
+14. AC-PRG316. While a change to the plan waits, the card shows the changed lines of each plan file as plain text above "Accept the change". A long change scrolls in its own box. When the read fails, the card says so and keeps both buttons. The read changes nothing.
+15. AC-PRG317. When only commits by hand hold a part, the main button is "Run the checks again", or "Run setup again" without a check command. The hold ends with that run. A hold without the flag keeps "Check again".
+16. AC-PRG318. A new task continues on a branch that the folders of ended tasks hold, in the main repository, each submodule, and each added repository. Each old folder keeps its files, index, ignored files, and commits, and the stash stays. The Log of the new task names each folder. An open task or a folder that no task made refuses the plan approval and the part start with a text that names the task key or the folder. A branch with commits that the server does not have refuses too. A refusal changes nothing, and no build run starts.
+17. AC-PRG319. An app end after the branch moved leaves no half state. The next start continues on the same branch. When the new task ends before its first part starts, the old task can reopen and takes its branch back.
+18. AC-PRG320. After a newer task started on a branch of an ended task in the same repository, "Reopen the task" of the old one refuses with REOPEN_AGAIN. The newer task can reopen.
+19. AC-PRG321. A task whose PRs all merged and whose folder has changes that no commit holds (AC-LG62) does not say "Done". The card shows the text of the hold with the main button "Check again", and Finish stays in More. An open checklist then stands in the detail. Finish asks first, and the confirm names the uncommitted files. The list row also says "Needs you".
 
 ## 7. UX rules check
 

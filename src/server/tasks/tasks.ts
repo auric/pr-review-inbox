@@ -124,7 +124,7 @@ import { JiraRefusedError } from "../context/jira";
 import { FAILED as JIRA_FAILED, LIST_CHANGED } from "../context/routes";
 import { ContextError, type ContextSource, type JiraTransition } from "../context/source";
 import { readLinked, writeFetch } from "../context/task-fetch";
-import { type TaskFileOptions, taskFileContext, taskIssue } from "../context/task-file";
+import { foundOf, type TaskFileOptions, taskFileContext, taskIssue } from "../context/task-file";
 import { BUILD_COLUMNS, buildOf, type RawBuild, toBuild } from "../inbox/builds";
 import { followKey } from "../inbox/queries";
 import type { Live } from "../live";
@@ -250,7 +250,7 @@ import {
   subtaskRows,
 } from "./subtasks";
 import { partComments, partPrs, taskSorts } from "./task-pr";
-import { firstFree, pathBlock, remoteBranches } from "./worktree";
+import { firstFree, pathBlock, remoteBranches, whyHeld } from "./worktree";
 
 type TaskSizeInput = z.infer<typeof taskSizeInput>;
 
@@ -268,6 +268,8 @@ export type Facts = { gate?: boolean; unpushed?: boolean };
 export const TASK_CHANGED = "The task changed on another page. Check it again.";
 // spec.md section 6.35: the 409 texts of Reopen.
 export const REOPEN_MERGED = "This task cannot open again. Its PRs merged, or it closed before the app could open a closed task.";
+export const REOPEN_AGAIN = (key: string, branch: string) =>
+  `A newer task of ${key} continued on ${branch}. Reopen that task, or start a new one. The folder of this task keeps its files.`;
 export const REOPEN_OTHER = (key: string) => `Another task of ${key} is open. Finish or abandon that task first, then reopen this one.`;
 // The ref of the needs_you event of a task that the restart recovery stopped, before "@" and the time (notify.ts).
 export const RESTART_REF = "restart";
@@ -732,6 +734,9 @@ export type TaskRow = {
 const Q = {
   row: "SELECT * FROM task WHERE id = $id",
   open: "SELECT * FROM task WHERE project = $project AND repo = $repo AND key = $key AND state NOT IN ('done', 'failed')",
+  sameBranch: `SELECT n.task AS id, n.branch FROM task_part n JOIN task_part o ON o.branch = n.branch
+    WHERE o.task = $task AND n.task > $task AND o.adopted = 0 AND n.adopted = 0 AND o.state <> 'planned' AND n.state <> 'planned'
+    ORDER BY n.id DESC`,
   list: "SELECT * FROM task WHERE $all OR state NOT IN ('done', 'failed') ORDER BY updated_at DESC, id DESC LIMIT 200",
   insert: `INSERT INTO task (project, repo, key, title, origin_pr, state, target_branch, spec_dir, issue_json, profile, subtasks,
       workflow_json, note, created_at, updated_at)
@@ -1138,8 +1143,8 @@ function patch(db: Database, id: number, version: number, p: Patch, now: number)
 // The remote reads of the plan approval wait at most this long, all together.
 const APPROVE_CHECK_MS = 15_000;
 // The server branches of one repository of the branch check. repo: "PROJ/lib", null for the main repository.
-// ruled: the planned name that a branch rule of that repository forbids, with "PROJ/lib".
-type RepoHeads = { repo: string | null; heads: readonly string[]; ruled?: [name: string, repo: string] | null };
+// ruled: the planned name that a branch rule of that repository forbids, with "PROJ/lib". held: why the task cannot continue on a branch.
+type RepoHeads = { repo: string | null; heads: readonly string[]; ruled?: [name: string, repo: string] | null; held?: string | null };
 // The first name that a branch of a repository blocks, with that branch and its repository. A branch above a name also blocks each suffix,
 // so it comes before a branch below one. suffix: "Start a new branch" takes a free suffix, so a branch below the name blocks nothing.
 const firstBlock = (
@@ -3701,15 +3706,33 @@ export function createTaskService(opts: TaskServiceOptions) {
     const first = approve(db, id, input, null);
     if (!("names" in first)) return first;
     if (!first.names.length) return approve(db, id, input, []) as TaskResult;
-    const limit = Bun.sleep(APPROVE_CHECK_MS).then(() => []);
-    const heads = await Promise.all(
-      editRows(taskRepos(db, first.t)).map(async (r): Promise<RepoHeads> => {
+    const limit = Bun.sleep(APPROVE_CHECK_MS).then(() => null);
+    const reads = await Promise.all(
+      editRows(taskRepos(db, first.t)).map(async (r) => {
         const rules = ruledOf(r, first.names);
         const read = branchesOf(r, first.names).catch((e: Error) => {
           log(`The branch check of ${r.project}/${r.repo} at the approval of task ${id} failed: ${noUrl(e.message)}`);
-          return new Map<string, string>();
+          return null;
         });
-        return { repo: otherRepo(r), heads: await Promise.race([read.then((m) => [...m.keys()]), limit]), ruled: await rules };
+        return { r, got: await Promise.race([read, limit]), ruled: await rules };
+      }),
+    );
+    // spec.md AC-PRG318: a name that is in one repository continues in all of them, so the cache of each one can hold it back.
+    const on = first.again.filter((name) => reads.some((x) => x.got?.has(name)));
+    const heads = await Promise.all(
+      reads.map(async ({ r, got, ruled }): Promise<RepoHeads> => {
+        let held: string | null = null;
+        for (const name of got ? on : []) {
+          const head = got?.get(name) ?? r.pinned ?? r.base_commit;
+          if (head && !held)
+            held = await whyHeld(
+              { dataDir: review.dataDir, db, task: id },
+              { project: r.project as string, repo: r.repo as string },
+              name,
+              head,
+            );
+        }
+        return { repo: otherRepo(r), heads: [...(got?.keys() ?? [])], ruled, held };
       }),
     );
     return approve(db, id, input, heads) as TaskResult;
@@ -3733,8 +3756,15 @@ export function createTaskService(opts: TaskServiceOptions) {
   };
   const otherRepo = (r: TaskRepoRow) => (r.role === "main" ? null : `${r.project}/${r.repo}`);
 
-  // The new branches of an approval, for the remote read. t: the task of that pass.
-  type Planned = { t: TaskRow; names: string[] };
+  // The new branches of an approval, for the remote read. again: the ones that continue a branch of the server. t: the task of that pass.
+  type Planned = { t: TaskRow; names: string[]; again: string[] };
+  // The part start continues only on a branch that the plan found for its sub-task (startPart in loop.ts).
+  const foundNames = (db: Database, id: number, names: readonly string[]) => {
+    const found = new Set(
+      subtaskRows(db, id).flatMap((r) => foundOf(r.found_json).flatMap((f) => (f.kind === "branch" && f.error === null ? [f.name] : []))),
+    );
+    return names.filter((n) => found.has(n));
+  };
 
   // The size and the picked commands of the plan approval. The first plan of a repository needs the warning. heads: the server branches
   // of the branch check per repository. null: write nothing and return the names to check.
@@ -3837,13 +3867,15 @@ export function createTaskService(opts: TaskServiceOptions) {
     const names = sub
       ? sub.parts.filter((p) => !p.pr).map((p) => p.branch)
       : [branchName(prefix, t.key, { kind: "small", title: t.title })];
-    if (heads === null) return { t, names };
+    if (heads === null) return { t, names, again: subtasks ? foundNames(db, id, names) : sub || input.existing === "new" ? [] : names };
     // The rows of the sub-tasks have their own pick, and approveSubtasks took the suffix.
     const taken = firstBlock(names, heads, !subtasks && input.existing === "new");
     const found = !subtasks && !!taken && heads.some((h) => h.heads.includes(taken[0]));
     if (taken) return { ...conflict(db, t, blockedBranch(...taken, found)), field: "branch" } as TaskResult;
     const ruled = heads.find((h) => h.ruled)?.ruled;
     if (ruled) return { ...conflict(db, t, ruledBranch(...ruled)), field: "branch" } as TaskResult;
+    const held = heads.find((h) => h.held)?.held;
+    if (held) return { ...conflict(db, t, held), field: "branch" } as TaskResult;
     // task-commands.md R2: a picked proposal gets the first free ID cmd<n> of the task and of the defaults.
     const used = new Set([...repo.commands, ...picked.filter((c) => !c.id.startsWith(NEW_COMMAND))].map((c) => c.id));
     let n = 1;
@@ -3942,12 +3974,14 @@ export function createTaskService(opts: TaskServiceOptions) {
     if (typeof a === "string") return conflict(db, t, a);
     if ("bad" in a) return { status: 400, error: a.bad };
     const planned = a.parts.filter((p) => !p.pr).map((p) => p.branch);
-    if (heads === null) return { t, names: planned };
+    if (heads === null) return { t, names: planned, again: foundNames(db, t.id, planned) };
     const taken = firstBlock(planned, heads);
     // The changed plan keeps the branch type of the first approval, so the way out is on the server.
     if (taken) return conflict(db, t, blockedPush(...taken));
     const ruled = heads.find((h) => h.ruled)?.ruled;
     if (ruled) return conflict(db, t, ruledBranch(...ruled, "Change the rule on the server, then try again."));
+    const held = heads.find((h) => h.held)?.held;
+    if (held) return conflict(db, t, held);
     try {
       db.transaction(() => {
         const at = now();
@@ -4362,6 +4396,19 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
+  // spec.md AC-PRG320: a newer task that started on a branch of this one in a repository that both change. Its commits and its PR are on
+  // that branch, so this task cannot take the branch back.
+  function takenBranch(db: Database, t: TaskRow): { key: string; branch: string } | null {
+    const mine = editRows(taskRepos(db, t));
+    const newer = db.query(Q.sameBranch).all({ task: t.id }) as { id: number; branch: string }[];
+    for (const n of newer) {
+      const o = taskRow(db, n.id) as TaskRow;
+      if (editRows(taskRepos(db, o)).some((a) => mine.some((b) => a.project === b.project && a.repo === b.repo)))
+        return { key: o.key, branch: n.branch };
+    }
+    return null;
+  }
+
   // POST /api/tasks/:id/reopen (spec.md section 6.35): Undo of Close, and "Reopen the task". The task goes back to the state before
   // Close with its reason, its held parts, and stopped_from. The route then syncs the part PRs, because the sync skips a done task.
   function reopen(db: Database, id: number, input: { version: number }): TaskResult {
@@ -4369,6 +4416,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     if ("status" in t) return t;
     if (t.closed_from === null) return conflict(db, t, REOPEN_MERGED);
     if (db.query(Q.open).get({ project: t.project, repo: t.repo, key: t.key })) return conflict(db, t, REOPEN_OTHER(t.key));
+    const again = takenBranch(db, t);
+    if (again) return conflict(db, t, REOPEN_AGAIN(again.key, again.branch));
     const error = db.transaction((): string | null => {
       const r = advance(db, { task: id, version: t.version }, { type: "REOPEN" }, {}, now());
       if (r.status !== 200) return r.error;

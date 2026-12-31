@@ -1618,12 +1618,15 @@ export function taskView(
     const merged =
       prs.length > 0 && prs.every((p) => !p.away && (p.prState === "MERGED" || p.state === "merged" || p.state === "abandoned"));
     const holds = prs.flatMap((p) => endHold(t, p)?.text ?? []);
+    // spec.md AC-LG62: the folder of a merged part has changes that no commit holds. The list row names it before the checklist.
+    const left = prs.map((p) => endHold(t, p)).find((h) => h?.kind === "uncommitted");
+    const steps = `Finish your checklist: ${open === 1 ? "1 step is" : `${open} steps are`} open.`;
     // docs/plans/task-builder-v2.md section 11.1: a merged task waits for its checklist. Each row has its own Done and Waive.
-    if (merged && open)
+    if (merged && open && !left)
       return {
         ...base,
         detail: [...holds, base.detail].filter(Boolean).join(" ") || null,
-        status: `${endText(t, prs)} Finish your checklist: ${open === 1 ? "1 step is" : `${open} steps are`} open.`,
+        status: `${endText(t, prs)} ${steps}`,
         primary: null,
         more: [CLOSE],
         screen: "end",
@@ -1634,8 +1637,9 @@ export function taskView(
     if (merged && (holds.length || marked.length))
       return {
         ...base,
+        ...(left && open && { detail: [steps, base.detail].filter(Boolean).join(" ") }),
         status: `${endText(t, prs)} ${holds.join(" ") || `The app checks that the target still has the change of ${listText(marked.map(prName))}.`}`,
-        primary: null,
+        ...(left ? checkOf(left) : { primary: null }),
         more: [CLOSE],
         screen: "end",
       };
@@ -2184,7 +2188,7 @@ function withEnds(t: TaskDto, v: TaskView): TaskView {
 }
 
 // task-stops.md section 3.4: the confirm of Finish and Abandon. Each line is a fact that applies now. live: works(). null: every PR
-// merged and all work is on the server, so Finish acts at once.
+// merged, all work is on the server, and no folder has an uncommitted change that the app found (AC-LG62), so Finish acts at once.
 export function closeConfirm(t: TaskDto, as: TaskEnd, o: { runner: string; forge: string; live: boolean }) {
   const parts = t.parts.filter((p) => p.state !== "abandoned");
   const merged = (p: TaskPartDto) => p.state === "merged" || p.prState === "MERGED";
@@ -2207,7 +2211,8 @@ export function closeConfirm(t: TaskDto, as: TaskEnd, o: { runner: string; forge
     const names = own.some((r) => r.role !== "main") ? own.filter(ahead).map(prName) : [];
     return names.length ? `${p.branch} in ${listText(names)}` : p.branch;
   };
-  if (as === "finished" && !local.length && parts.length > 0 && !rest.length) return null;
+  const left = parts.some((p) => endHold(t, p)?.kind === "uncommitted");
+  if (as === "finished" && !local.length && parts.length > 0 && !rest.length && !left) return null;
   // A run that waits for the run slot does nothing yet.
   const runs = o.live && (t.blocked?.kind !== "slot" || t.steps.some((s) => s.state === "running"));
   const later = codeParts(t).length > 1 ? codeParts(t).filter((p) => p.state === "planned" && !p.adopted) : [];
@@ -3746,7 +3751,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
         status: `${name}: ${
           endedOthers(t, [p]).length ? endText(t, [p]).replace(/^./, (x) => x.toLowerCase()) : p.state === "merged" ? "merged." : "dropped."
         }${hold ? ` ${hold.text}` : ""}`,
-        primary: null,
+        ...(hold ? checkOf(hold) : { primary: null }),
         more: extra,
         screen: "pr",
       };

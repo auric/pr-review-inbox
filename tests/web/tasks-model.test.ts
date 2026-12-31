@@ -817,6 +817,27 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(none)).toMatchObject({ status: "Done. The PR merged.", primary: null });
   });
 
+  test("AC-LG62: a merged task whose folder has changes that no commit holds needs the user, and Finish asks first", () => {
+    const text = "PROJ/repo has changes in the folder /data/tasks/1/part-1/repo that no commit holds. Undo them, or finish the task.";
+    const head = "a".repeat(40);
+    const merged = part({ state: "merged", remotePr: 101, prState: "MERGED", head, pushed: head, hold: { kind: "uncommitted", text } });
+    const at = (o: Partial<TaskDto> = {}) => building({ state: "ready", parts: [merged], ...o });
+    const v = view(at());
+    expect(shape(v)).toEqual({ status: `The PR merged. ${text}`, primary: "Check again", more: ["Finish the task"], screen: "end" });
+    expect(v.needsYou).toBe(true);
+    // The hold comes before the checklist, as in the list row.
+    const steps = { id: 1, part: 1, kind: "merge" as const, owner: "user" as const, title: "Merge it", why: "", host: "", planTask: null };
+    const both = view(at({ external: [{ ...steps, state: "open", by: null, at: null }] }));
+    expect(shape(both)).toEqual(shape(v));
+    expect(both.detail).toBe("Finish your checklist: 1 step is open.");
+    const o = { runner: R, forge: "Bitbucket", live: false };
+    expect(closeConfirm(at(), "finished", o)?.confirm).toBe("Finish the task");
+    // A folder that the app cannot read needs nobody.
+    const unread = view(at({ parts: [{ ...merged, hold: { kind: "unread", text: "Cannot read it." } }] }));
+    expect([unread.primary, unread.needsYou]).toEqual([null, false]);
+    expect(closeConfirm(at({ parts: [{ ...merged, hold: undefined }] }), "finished", o)).toBeNull();
+  });
+
   test("a done task has no button when its PRs merged or when it closed before migration 063", () => {
     expect(shape(view(building({ state: "done" })))).toMatchObject({ status: "Done. The PR merged.", primary: null, more: [] });
     expect(shape(view(building({ state: "done", closedAt: NOW })))).toMatchObject({ primary: null, screen: "end" });
@@ -1689,6 +1710,12 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
       needsYou: true,
     });
     expect(rowStatus(row({ state: "ready", progress: progress({ merged: true, checklist: 0 }) })).text).toBe("Merged");
+    // AC-LG62: the Task view of this task says the same (the test with that number above).
+    const left = progress({ merged: true, checklist: 1, waits: [{ part: 1, kind: "uncommitted", n: null, head: null }] });
+    expect(rowStatus(row({ state: "ready", progress: left }))).toEqual({
+      text: "Needs you: check the folder and the branch of the part",
+      needsYou: true,
+    });
     expect(rowStatus(row({ state: "ready", progress: progress({ merged: false, checklist: 2 }) })).text).toBe("Waiting for review");
     expect(rowStatus(row({ state: "stopped" })).text).toBe("Stopped");
     expect(rowStatus(row({ state: "done", closedAt: NOW })).text).toBe("Closed");
@@ -4498,6 +4525,14 @@ describe("a part whose main repository has no change (no-main-pr.md)", () => {
     const t = subs("declined", [declined]);
     const s = subtaskView(t, t.parts[1] as TaskPartDto, SUB_OPTS);
     expect([s.status, s.primary?.kind, s.second?.kind]).toEqual(["ABC-13 (2 of 2): the PR of PROJ/tools was declined.", "go-pr", "drop"]);
+  });
+
+  test("AC-LG62: a merged part of a parts plan whose folder has changes that no commit holds has Check again", () => {
+    const text = "PROJ/repo has changes in the folder /data/tasks/1/part-2/repo that no commit holds. Undo them, or finish the task.";
+    const t = { ...subs("merged", [], { hold: { kind: "uncommitted", text } }), state: "ready" as const };
+    const s = shownView(t, 13, SUB_OPTS).view;
+    expect([s.status, s.primary?.kind, s.needsYou]).toEqual([`ABC-13 (2 of 2): merged. ${text}`, "check-again", true]);
+    expect(s.more.slice(-2).map((a) => a.kind)).toEqual(["finish", "abandon"]);
   });
 
   test("no repository has a change: Close, or Skip in a parts plan, never a push", () => {

@@ -113,7 +113,7 @@ When the estimate is over your line limit, only large fits. "Change the limit" t
 
 When the branch already exists on the server, you pick one:
 
-- "Continue on" it (the default). The app builds on top of its commits and never overwrites them.
+- "Continue on" it (the default). The app builds on top of its commits and never overwrites them. When the branch comes from a task that you finished or abandoned, the folder of that task keeps all its files, and the Log of the new task names the folder. "Reopen the task" of the old task then no longer works.
 - "Start a new branch" with the next free name, such as `-2`.
 
 The app checks the name in each repository that the task changes. When a branch or a branch rule of the server stops the name, the message names the repository, and you pick another branch type. When only a branch below the name is in the way, such as `feature/ABC-1-fix/old`, "Start a new branch" also works if the page offers it. The app sees branch rules only when your token can read them.

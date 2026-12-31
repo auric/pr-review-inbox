@@ -17,6 +17,7 @@ import { EXPLORER_RULE, SHIPPED_PROFILES } from "../../src/server/review/catalog
 import { git, gitEnv } from "../../src/server/review/git";
 import { TASK_NOTE_TRUST } from "../../src/server/review/instructions";
 import { createReviewJobs } from "../../src/server/review/jobs";
+import { cachePath, longPath } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { openDb } from "../../src/server/storage/db";
@@ -37,6 +38,7 @@ import {
   taskDto,
   taskRow,
 } from "../../src/server/tasks/tasks";
+import { partDir } from "../../src/server/tasks/worktree";
 import {
   type ApiError,
   type BranchCheckDto,
@@ -64,7 +66,7 @@ import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../s
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { attachmentPath, ISSUE_KEY, JIRA_TOKEN, pngOf, startFakeJira } from "../support/fake-jira";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
-import { commitOnMain } from "./fixture";
+import { commitOnMain, IDENTITY } from "./fixture";
 import { bareRepo } from "./repos-fixture";
 
 for (const m of ["tasks/tasks", "tasks/files", "tasks/plan", "tasks/interview", "tasks/routes", "review/jobs", "review/workspace"])
@@ -1903,6 +1905,47 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       await h.branchAt(`task/${ISSUE_KEY}-${title}`);
       const ok = await approval(h, t, { prefix: "task/", existing: "continue" });
       expect([ok.status, ok.body.state]).toEqual([200, "implementing"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG318: the approval refuses a branch that an open task or a foreign folder holds, and a branch with local commits only",
+    async () => {
+      const h = await setup();
+      const t = await h.toPlan();
+      const name = `task/${ISSUE_KEY}-flush-the-cache-before-the-write-lock`;
+      await h.branchAt(name);
+      const cache = cachePath(longPath(h.dir), { project: "PROJ", repo: "repo", id: t.id });
+      const env = { ...gitEnv(join(h.root, "empty.gitconfig")), ...IDENTITY };
+      const c = async (args: string[]) => (await git([`--git-dir=${cache}`, ...args], { env })).trim();
+      const go = async (existing: "continue" | "new" = "continue") => {
+        const r = await approval(h, t, { prefix: "task/", existing });
+        return [r.status, r.body.error, r.body.field];
+      };
+      const mine = join(h.root, "mine");
+      await c(["worktree", "add", "-q", "--no-checkout", "-b", name, mine, h.remote.target]);
+      const foreign = await go();
+      expect([foreign[0], foreign[2]]).toEqual([409, "branch"]);
+      expect(foreign[1]).toMatch(/^The folder \S+mine holds \S+, and no task made that folder\./);
+      await c(["worktree", "remove", "--force", mine]);
+
+      const other = h.db
+        .query(`INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+          VALUES ('PROJ', 'other', 'K-9', 'Other', 'ready', 'main', 'specs/x/', 1, 1) RETURNING id`)
+        .get() as { id: number };
+      await c(["worktree", "add", "-q", "--no-checkout", join(partDir(h.dir, h.db, other.id, 1), "repo"), name]);
+      const open = [409, `The open task K-9 works on ${name}. Finish or abandon K-9 first, or start a new branch.`, "branch"];
+      expect(await go()).toEqual(open);
+
+      // The folder of an ended task blocks nothing. The commit that only the app has does.
+      h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: other.id });
+      const only = await c(["commit-tree", `${h.remote.target}^{tree}`, "-p", h.remote.target, "-m", "By hand"]);
+      await c(["update-ref", `refs/heads/${name}`, only]);
+      expect(await go()).toEqual([409, `The app copy of ${name} has commits that the server does not have. Start a new branch.`, "branch"]);
+      expect((await h.get(t.id)).state).toBe("spec_draft");
+      expect(await c(["rev-parse", `refs/heads/${name}`])).toBe(only);
+      expect((await go("new"))[0]).toBe(200);
     },
     SLOW,
   );
