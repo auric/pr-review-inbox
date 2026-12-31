@@ -24,6 +24,7 @@ import { profileOf, RUNNER } from "./catalog";
 import { findingItem } from "./discuss";
 import type { ReviewJobs, StartResult } from "./jobs";
 import { listed, type Point, pointName, reasons, upper } from "./point-name";
+import { type PointState, pointState, settledSince } from "./point-state";
 import { copyOf } from "./rereview";
 
 export const MAX_WAITING = 50;
@@ -65,7 +66,12 @@ type Entry = {
   at: number;
   // The PR at the click. Only a change after the click ends the wait.
   // resolved: the picked threads that were resolved already. discarded: the item of the talk was.
-  was: Omit<PrState, "source_head" | "reviewed"> & { resolved?: number[]; discarded?: boolean };
+  // points: the state of each picked thread and finding.
+  was: Omit<PrState, "source_head" | "reviewed"> & {
+    resolved?: number[];
+    discarded?: boolean;
+    points?: (Point & { state: PointState })[];
+  };
 };
 type Line = ReviewQueueDto["left"][number];
 type Step = { id: number; at: number };
@@ -137,12 +143,24 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     if (timer) clearInterval(timer);
     timer = null;
   }
+  const me = () => settings.config()?.userSlug ?? null;
+  // What a fix or a reply run does with its points (point-state.ts).
+  const usesOf = (s: Start) => ({
+    fixes: s.kind === "fix" || (s.kind === "reply" && !!s.judge?.fix),
+    replies: s.kind === "reply",
+    tell: s.kind === "fix" && !!s.tell,
+  });
   const prOf = (db: Database, id: number) => db.query(SQL.pr).get({ id }) as PrState | null;
 
   // D9: the start with each finding and the item of a talk replaced by its newest re-review copy.
   function follow(db: Database, s: Start): Start {
     if (s.kind === "discuss") return { ...s, item: copyOf(db, s.item) };
     return s.kind === "fix" && s.findings ? { ...s, findings: s.findings.map((f) => copyOf(db, f)) } : s;
+  }
+  function statesOf(db: Database, s: Start) {
+    const { threads = [], findings = [] } = pickOf(s);
+    const points: Point[] = [...threads.map((thread) => ({ thread })), ...findings.map((finding) => ({ finding }))];
+    return points.map((p) => ({ ...p, state: pointState(db, s.pr, me(), p) }));
   }
   // Names the button or the text box of a start. One start for each box can wait.
   function boxOf(db: Database, was: Start): string {
@@ -166,7 +184,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     const add = (o: Held | undefined, point: Point) => {
       if (!o) return;
       const where = whereOf(s.kind as "fix" | "reply", !!o.judge, state === "waits");
-      held.set(where, [...(held.get(where) ?? []), pointName(db, s.pr, settings.config()?.userSlug ?? null, point)]);
+      held.set(where, [...(held.get(where) ?? []), pointName(db, s.pr, me(), point)]);
     };
     for (const thread of t) add(threadIn(thread), { thread });
     for (const finding of f) add(findingIn(finding), { finding });
@@ -314,6 +332,15 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     const findings = s.kind === "fix" ? s.findings : undefined;
     if (!s.threads && !findings) return { s, why: [] };
     const t = review.targets(db, s.pr, { threads: s.threads, findings }, s.kind === "fix" && !!s.tell, e.was.resolved);
+    const goes = (p: Point) => {
+      const was = e.was.points?.find((x) => (p.finding === undefined ? x.thread === p.thread : copyOf(db, x.finding ?? 0) === p.finding));
+      const name = pointName(db, s.pr, me(), p);
+      const why = was && settledSince(was.state, pointState(db, s.pr, me(), p), name, usesOf(s));
+      if (why) t.why.push(why);
+      return !why;
+    };
+    t.threads = t.threads?.filter((thread) => goes({ thread }));
+    t.findings = t.findings?.filter((finding) => goes({ finding }));
     const some = (t.threads?.length ?? 0) + (t.findings?.length ?? 0) > 0;
     const lists = { threads: t.threads?.length ? t.threads : undefined, ...(s.kind === "fix" && { findings: t.findings }) };
     return { s: some ? { ...s, ...lists } : null, why: t.why };
@@ -426,6 +453,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
           at: Date.now(),
           was: {
             ...(prOf(db, s.pr) as PrState),
+            ...((s.kind === "fix" || s.kind === "reply") && { points: statesOf(db, rest.s) }),
             ...(s.kind === "reply" && s.threads && { resolved: review.targets(db, s.pr, s, false).resolved }),
             ...(s.kind === "discuss" && { discarded: findingItem(db, copyOf(db, s.item))?.status === "discarded" }),
           },

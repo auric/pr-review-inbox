@@ -1127,6 +1127,81 @@ describe("starts that waited for a re-review (wait-for-slot.md D8, D9)", () => {
     },
     SLOW,
   );
+
+  test.each([true, false])(
+    "AC-B580: a message about a proposed fix follows the finding over two re-reviews (waits for the second one: %p), and only that finding",
+    async (waits) => {
+      const h = await setup();
+      h.db.query("UPDATE pull_request SET my_role = 'AUTHOR' WHERE id = $pr").run({ pr: h.pr });
+      await h.brief("general");
+      const base = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/review`)).body.id);
+      const at = (items: ReviewItemDto[], line: number) =>
+        items.find((i) => i.kind === "finding" && i.anchor?.line === line) as ReviewItemDto;
+      const [mine, other] = [at(base.items, 3), at(base.items, 10)];
+      const { id: fixed } = h.db
+        .query(
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at, fix_json)
+          SELECT pr, 'fix', 'general', '', 'oldfix', source_head, target_head, 'completed', 5, 6, $j FROM review_run WHERE id = $id RETURNING id`,
+        )
+        .get({
+          id: base.run.id,
+          j: JSON.stringify([
+            { finding: mine.id, fixed: true, reason: "EARLIER-FIX-CANARY.", proof: null },
+            { finding: other.id, fixed: true, reason: "OTHER-FIX-CANARY.", proof: null },
+          ]),
+        }) as { id: number };
+      h.db
+        .query(
+          `INSERT INTO fix_edit (run, ord, thread, item, path, old, new, start, rows_json)
+          VALUES ($run, 0, NULL, $item, 'src/app.ts', 'line 3', 'EARLIER-EDIT-CANARY', 3, '[]')`,
+        )
+        .run({ run: fixed, item: mine.id });
+      const again = async (items: ReviewItemDto[], hold: boolean) => {
+        const earlier = items
+          .filter((i) => i.kind === "finding" && i.status !== "discarded")
+          .map((i) => ({ id: i.id, status: "open", reason: "Read again.", path: null, line: null }));
+        h.runner.write({
+          fixture: h.stream(BASE_RESULT),
+          ...(hold && { waitFile: "go" }),
+          rereview: { ...BASE_RESULT, findings: [], questions: [], answered: [], earlier },
+        });
+        const r = await h.post<RunDto>(`/api/prs/${h.pr}/rereview`);
+        expect(r.status).toBe(202);
+        return r.body.id;
+      };
+      const tell = (id: number) =>
+        h.post<RunWaitDto & RunDto>(`/api/prs/${h.pr}/fix-run`, { findings: [id], tell: { text: "It does not compile." }, wait: true });
+      const copy = (items: ReviewItemDto[], from: ReviewItemDto) => items.find((i) => carriedOf(i)?.from === from.id) as ReviewItemDto;
+
+      await h.push(h.s2);
+      const first = await h.finish(await again(base.items, false));
+      const once = copy(first.items, mine);
+      await h.push(h.s3);
+      const second = await again(first.items, waits);
+      if (waits) {
+        expect((await tell(once.id)).body.waiting).toMatchObject({ place: 1 });
+        writeFileSync(join(h.root, "go"), "");
+      }
+      const last = (await h.finish(second)).items;
+      const twice = copy(last, once);
+      if (!waits) expect((await tell(twice.id)).status).toBe(202);
+      const newest = () =>
+        h.db.query("SELECT id, kind, idem_key AS key FROM review_run WHERE id > $id").all({ id: second }) as { id: number; key: string }[];
+      expect(await waitFor(() => newest().length === 1)).toBe(true);
+      expect(newest()).toMatchObject([{ kind: "fix" }]);
+      expect(newest()[0]?.key).toContain(`:finding${twice.id}`);
+      await h.finish(newest()[0]?.id as number);
+      const file = (h.runCalls().at(-1) as unknown as { context: Record<string, string> }).context["fix-follow.md"];
+      expect(file).toContain(`### Finding ${twice.id}`);
+      expect(file).toContain("EARLIER-FIX-CANARY");
+      expect(file).toContain("EARLIER-EDIT-CANARY");
+      // Control: a finding without a fix result gets none of another finding, and its fix result does not show here.
+      expect(file).not.toContain("OTHER-FIX-CANARY");
+      const none = await tell(copy(last, copy(first.items, at(base.items, 30))).id);
+      expect(none).toMatchObject({ status: 400, body: { error: expect.stringContaining("has no fix result to rework.") } });
+    },
+    SLOW,
+  );
 });
 
 describe("findings that the user discarded", () => {

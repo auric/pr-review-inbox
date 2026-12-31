@@ -15,7 +15,17 @@ import { INDEPENDENCE_LINES, SHIPPED_PROFILES } from "../../src/server/review/ca
 import { createReviewJobs, replySalvageLine } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ApiError, ClaimedEvent, FixDto, JudgeChainDto, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
+import type {
+  ApiError,
+  ClaimedEvent,
+  FixDto,
+  JudgeChainDto,
+  ReviewItemDto,
+  RunDetail,
+  RunDto,
+  RunSlotsDto,
+  RunWaitDto,
+} from "../../src/shared/dto";
 import { defaultChoice, proofState, replyVerdict } from "../../src/shared/outcome";
 import { fixJsonSchema, REVIEW_PROMPT_VERSION, type ReplyPayload, replyJsonSchema } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
@@ -247,6 +257,34 @@ describe("the run chain (design section 5)", () => {
         ["fix", h.own],
         ["review", h.own],
         ["review", other],
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B583: a Fix that waits behind Judge comments leaves out the threads that the chain gave a fix result, and starts with the rest",
+    async () => {
+      const h = await setup();
+      const verdicts = { replies: replies([reply(101, { judgement: "valid" }), reply(201, { judgement: "invalid" })]) };
+      h.scenario({ waitFile: "go", seq: { reply: [verdicts] } });
+      const chain = (await h.judge([101, 201])).body.id;
+      const fix = (threads: number[]) => h.json<RunWaitDto>(`/api/prs/${h.own}/fix-run`, { body: { threads, wait: true } });
+      // A Fix of a thread with the verdict Not valid is the wish of the user, so 201 stays.
+      expect((await fix([101, 201])).body.waiting).toMatchObject({ place: 1 });
+      expect((await fix([101])).status).toBe(409);
+      writeFileSync(join(h.root, "go"), "");
+      const fixes = () =>
+        h.db.query("SELECT id, idem_key AS key FROM review_run WHERE kind = 'fix' ORDER BY id").all() as { id: number; key: string }[];
+      expect(await waitFor(() => fixes().length === 2)).toBe(true);
+      const [first, second] = fixes();
+      expect(first?.key).toContain(":101@101");
+      expect(first?.id).toBe((await h.chain(chain)).runs.fix as number);
+      expect(second?.key).toContain(":201@201");
+      expect(second?.key).not.toContain("101@101");
+      const { queue } = (await h.json<RunSlotsDto>("/api/runs/slots")).body;
+      expect(queue?.left).toMatchObject([
+        { kind: "fix", run: second?.id, why: `there is a newer fix result for the general comment by ${ALEX}.` },
       ]);
     },
     SLOW,

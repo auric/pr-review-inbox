@@ -988,6 +988,134 @@ describe("one start of a kind works on a finding or a thread", () => {
   );
 });
 
+describe("what the user settles by hand while a start waits", () => {
+  type H = Awaited<ReturnType<typeof setup>>;
+  // A fix run that ended, with a note for each thread or finding.
+  const fixed = (h: H, pr: number, notes: object[]) =>
+    (
+      h.db
+        .query(
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at, fix_json)
+          VALUES ($pr, 'fix', 'general', '', 'old', $head, $head, 'completed', 5, 6, $j) RETURNING id`,
+        )
+        .get({ pr, head: h.remote.source, j: JSON.stringify(notes.map((n) => ({ fixed: true, reason: "Done.", proof: null, ...n }))) }) as {
+        id: number;
+      }
+    ).id;
+  const draft = (h: H, run: number, thread: number, judgement = "valid", status = "new") =>
+    h.db
+      .query("INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'Yes.', $status, $thread)")
+      .run({
+        ...{ run, thread, status },
+        p: JSON.stringify({ thread, action: "reply", body: "Yes.", reason: "R", evidenceStatus: "code", judgement, replyTo: thread }),
+      });
+  const edit = (h: H, thread: number, sql: string) => h.db.run(`UPDATE review_item SET ${sql} WHERE kind = 'reply' AND thread = ${thread}`);
+  const answer = (h: H, pr: number, thread: number, slug = FAKE_USER) =>
+    h.db
+      .query(
+        `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at)
+        VALUES ($pr, $id, 0, $thread, $thread, $slug, 'Me', 'Done.', 0, $id, $id)`,
+      )
+      .run({ pr, thread, slug, id: thread + 1000 });
+  const at = (id: number) => `the comment by Alex Smith on src/lock.ts:${id}`;
+
+  test(
+    "AC-B581: a Fix leaves out a thread whose fix you declined or applied, or that you answered without a fix; the state at the click stays your wish",
+    async () => {
+      const h = await setup(1);
+      const [a, b] = h.prs;
+      h.own(b);
+      const threads = [101, 102, 103, 104, 105, 106];
+      for (const id of threads) h.comment(b, id);
+      const run = fixed(
+        h,
+        b,
+        [101, 102, 103].map((thread) => ({ thread })),
+      );
+      for (const id of [104, 105, 106]) draft(h, run, id, id === 104 ? "question" : "valid");
+      const decline = (thread: number) => h.json("/api/fix-declines", { run, thread, reason: "Not here." }).catch(() => null);
+      await decline(102);
+      await h.start(a);
+      expect((await h.post(`/api/prs/${b}/fix-run`, { threads, wait: true })).body.waiting).toMatchObject({ place: 1 });
+      await decline(101);
+      h.db.run(
+        `INSERT INTO fix_edit (run, ord, thread, path, old, new, start, rows_json) VALUES (${run}, 0, 103, 'src/lock.ts', 'a', 'b', 1, '[]')`,
+      );
+      h.db.run(`INSERT INTO fix_commit (pr, run, idem_key, edits_json, mode, before_head, commit_hash, short_hash, state, message, created_at, updated_at)
+        SELECT ${b}, ${run}, 'k', json_array(MAX(id)), 'cache', '${h.remote.source}', '${h.remote.source}', 'c0ffee0', 'committed', 'Fix.', 5, 5 FROM fix_edit`);
+      h.db.run(`INSERT INTO pr_commit (pr, hash, ord, message, author_name, ts) VALUES (${b}, '${h.remote.source}', 0, 'm', 'Me', 1)`);
+      edit(h, 104, "status = 'accepted'");
+      // A reply that agrees, and a message, do not end the wish for a fix.
+      edit(h, 105, "edited = 1, body = 'Right.'");
+      answer(h, b, 106);
+      await h.end(a);
+      expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
+      expect(h.started(b)[0]?.key).toMatch(/:102@\d+:105@105:106@1106$/);
+      const why = `you declined the fix of ${at(101)}. You applied a fix of ${at(103)}. You accepted a reply without a fix to ${at(104)}.`;
+      expect(await h.left()).toMatchObject([{ pr: b, kind: "fix", run: h.started(b)[0]?.id, why }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B581: reply drafts leave out a thread that you answered, or whose draft you edited, accepted, or posted since the click",
+    async () => {
+      const h = await setup(1);
+      const [a, b, c] = h.prs;
+      const threads = [201, 202, 203, 204, 205, 206];
+      h.own(b);
+      h.own(c);
+      for (const id of threads) h.comment(b, id);
+      h.comment(c, 301);
+      const run = fixed(h, b, []);
+      for (const id of [203, 204, 205]) draft(h, run, id);
+      answer(h, b, 202);
+      edit(h, 204, "status = 'accepted'");
+      await h.start(a);
+      const reply = (pr: number, o: object) => h.post(`/api/prs/${pr}/reply-run`, { wait: true, ...o });
+      expect((await reply(b, { threads })).body.waiting).toMatchObject({ place: 1 });
+      expect((await reply(c, { threads: [301], judge: { fix: false } })).body.waiting).toMatchObject({ place: 2 });
+      answer(h, b, 201);
+      edit(h, 203, "edited = 1, body = 'No.'");
+      edit(h, 205, "status = 'posted'");
+      // A new message of another person is what the draft answers.
+      answer(h, b, 206, "blee");
+      answer(h, c, 301);
+      await h.end(a);
+      expect(await waitFor(async () => (await h.entries()).length === 0 || h.started(b).length === 1)).toBe(true);
+      expect(h.started(b)[0]?.key).toEndWith(":202@1202:204@204:206@1206");
+      await h.end(b);
+      expect(await waitFor(async () => (await h.left()).length === 2)).toBe(true);
+      expect(h.started(c)).toEqual([]);
+      const why = `you answered ${at(201)}. You edited the reply to ${at(203)}. You posted the reply to ${at(205)}.`;
+      expect(await h.left()).toMatchObject([
+        { pr: b, kind: "reply", why },
+        { pr: c, kind: "reply", judge: true, why: `you answered ${at(301)}.` },
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B582: a Fix for all threads leaves out a resolved one, and the start without the list does the same",
+    async () => {
+      const h = await setup(3);
+      const [, b] = h.prs;
+      h.own(b);
+      const run = fixed(h, b, []);
+      for (const id of [101, 102]) {
+        h.comment(b, id);
+        draft(h, run, id);
+      }
+      h.db.run("UPDATE comment SET thread_resolved = 1 WHERE comment_id = 102");
+      const r = await h.post(`/api/prs/${b}/fix-run`);
+      expect([r.status, h.started(b)[0]?.key.endsWith(":101@101")]).toEqual([202, true]);
+      expect(h.review.fix(h.db, b, {})).toMatchObject({ status: 200, run: { id: r.body.id } });
+    },
+    SLOW,
+  );
+});
+
 describe("the order against task steps and the confirm (wait-for-slot.md D2, D5)", () => {
   test(
     "AC-B567, AC-B568: a Fix goes before ten reviews of the confirm; it goes before a younger step and after an older one",

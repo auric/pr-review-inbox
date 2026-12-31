@@ -16,6 +16,7 @@ import {
   type ExcerptLine,
   type Finding,
   type FindingPayload,
+  type FixNote,
   lineOf,
   MAX_ANSWERED,
   MAX_FINDINGS,
@@ -727,10 +728,17 @@ export function fixStateFile(db: Database, pr: number, threads: number[]): Conte
 // A point of a fix run: exactly one of thread and finding.
 export type FixPoint = { thread?: number; finding?: number };
 const pointName = (t: FixPoint) => (t.thread !== undefined ? `Thread ${t.thread}` : `Finding ${t.finding}`);
-const isPoint = (x: { thread?: number | null; finding?: number | null; item?: number | null }, t: FixPoint) =>
-  t.thread !== undefined ? x.thread === t.thread : (x.finding ?? x.item) === t.finding;
+// A re-review copies a finding under a new ID (rereview.ts carryOver), so a note or an edit can name an earlier ID of the point. A copy
+// has one source. ids: idsOf of t.
+const isPoint = (x: { thread?: number | null; finding?: number | null; item?: number | null }, t: FixPoint, ids: number[]) =>
+  t.thread !== undefined ? x.thread === t.thread : ids.includes((x.finding ?? x.item) as number);
+// The ID of a finding and those of its sources over each re-review, newest first. A thread has none.
+const idsOf = (db: Database, t: FixPoint) =>
+  t.finding === undefined ? [] : (db.query(FOLLOW.ids).all({ id: t.finding }) as { id: number }[]).map((r) => r.id);
 
 const FOLLOW = {
+  ids: `WITH RECURSIVE f (id) AS (SELECT $id UNION SELECT json_extract(i.payload_json, '$.carried.from') FROM f JOIN review_item i ON i.id = f.id
+      WHERE i.kind = 'finding' AND json_extract(i.payload_json, '$.carried.from') IS NOT NULL) SELECT id FROM f ORDER BY id DESC`,
   runs: `SELECT id, status, fix_json, fix_input_json FROM review_run WHERE pr = $pr AND kind = 'fix' AND id < $run ORDER BY id`,
   edits: "SELECT id, thread, item, path, old, new FROM fix_edit WHERE run = $run ORDER BY ord",
   commits: `SELECT short_hash AS short, state, edits_json,
@@ -739,13 +747,13 @@ const FOLLOW = {
   // The newest fix commit of the PR that holds an edit of the point and is not undone.
   live: `SELECT c.id, c.short_hash AS short, EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
     FROM fix_commit c WHERE c.pr = $pr AND c.state <> 'undone' AND EXISTS (SELECT 1 FROM fix_edit e JOIN json_each(c.edits_json) j
-      ON j.value = e.id WHERE e.thread IS $thread AND e.item IS $item) ORDER BY c.id DESC LIMIT 1`,
+      ON j.value = e.id WHERE (e.thread = $thread OR e.item IN (SELECT value FROM json_each($items)))) ORDER BY c.id DESC LIMIT 1`,
 };
 type CommitRow = { short: string | null; state: "committed" | "staged" | "undone"; edits_json: string; pushed: number };
 
 // docs/plans/judge-feedback.md section 4.3: the live fix commit of a point. pushed: the PR commits list it. null: no such commit.
 export function liveFixCommit(db: Database, pr: number, t: FixPoint): { id: number; short: string | null; pushed: boolean } | null {
-  const r = db.query(FOLLOW.live).get({ pr, thread: t.thread ?? null, item: t.finding ?? null }) as {
+  const r = db.query(FOLLOW.live).get({ pr, thread: t.thread ?? null, items: JSON.stringify(idsOf(db, t)) }) as {
     id: number;
     short: string | null;
     pushed: number;
@@ -763,11 +771,17 @@ function draftVerdict(db: Database, pr: number, thread: number): { verdict: Verd
 
 // docs/plans/judge-feedback.md section 4.2: a follow-up needs an earlier fix note of the point, or the verdict of a thread.
 export function reworkable(db: Database, pr: number, t: FixPoint): boolean {
-  const runs = db.query(FIX_STATE.notes).all({ pr }) as { fix_json: string }[];
-  return (
-    runs.some((r) => parseFixNotes(r.fix_json).some((n) => isPoint(n, t))) ||
-    (t.thread !== undefined && draftVerdict(db, pr, t.thread) !== null)
-  );
+  return newestNote(db, pr, t) !== null || (t.thread !== undefined && draftVerdict(db, pr, t.thread) !== null);
+}
+
+// The newest fix note of a point, with its run.
+export function newestNote(db: Database, pr: number, t: FixPoint): { run: number; note: FixNote } | null {
+  const ids = idsOf(db, t);
+  for (const r of db.query(FIX_STATE.notes).all({ pr }) as { id: number; fix_json: string }[]) {
+    const note = parseFixNotes(r.fix_json).find((n) => isPoint(n, t, ids));
+    if (note) return { run: r.id, note };
+  }
+  return null;
 }
 
 // docs/plans/judge-feedback.md section 4.2: the cap of context/fix-follow.md without the pasted output, with the UNTRUSTED banner.
@@ -789,15 +803,17 @@ export function fixFollowFile(db: Database, pr: number, run: number, points: Fix
       : [];
   });
   type Row = { id: number; status: string; fix_json: string | null; fix_input_json: string | null };
+  const known = new Map(points.map((t) => [t, idsOf(db, t)]));
+  const isOf = (x: Parameters<typeof isPoint>[0], t: FixPoint) => isPoint(x, t, known.get(t) as number[]);
   const blocks = (db.query(FOLLOW.runs).all({ pr, run }) as Row[]).flatMap((r) => {
     const input = r.fix_input_json ? (JSON.parse(r.fix_input_json) as FixInput) : null;
     const named = input
-      ? points.filter((t) => (t.thread !== undefined ? input.threads : input.findings).includes((t.thread ?? t.finding) as number))
+      ? points.filter((t) => input.threads.some((thread) => isOf({ thread }, t)) || input.findings.some((finding) => isOf({ finding }, t)))
       : [];
     const notes = parseFixNotes(r.fix_json);
     type Edit = { id: number; thread: number | null; item: number | null; path: string; old: string; new: string };
     const edits = db.query(FOLLOW.edits).all({ run: r.id }) as Edit[];
-    const touched = points.filter((t) => named.includes(t) || notes.some((n) => isPoint(n, t)) || edits.some((e) => isPoint(e, t)));
+    const touched = points.filter((t) => named.includes(t) || notes.some((n) => isOf(n, t)) || edits.some((e) => isOf(e, t)));
     if (!touched.length) return [];
     const out = [`## Fix run ${r.id}`, ""];
     if (input) {
@@ -810,8 +826,8 @@ export function fixFollowFile(db: Database, pr: number, run: number, points: Fix
     }
     const commits = db.query(FOLLOW.commits).all({ run: r.id }) as CommitRow[];
     for (const t of touched) {
-      const n = notes.find((x) => isPoint(x, t));
-      const mine = edits.filter((e) => isPoint(e, t));
+      const n = notes.find((x) => isOf(x, t));
+      const mine = edits.filter((e) => isOf(e, t));
       const ids = new Set(mine.map((e) => e.id));
       const c = commits.find((x) => (JSON.parse(x.edits_json) as number[]).some((id) => ids.has(id)));
       const note = !n ? "none" : n.kept ? "kept the earlier fix" : n.fixed ? "fixed" : `no fix${n.why ? `, why ${n.why}` : ""}`;

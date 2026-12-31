@@ -3655,7 +3655,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // The threads of a fix run (plan r3 S-FIX). A given list passes the reply-run checks, and each thread must be unresolved (fix-ux.md).
   // Absent list: each thread whose current reply draft (currentDrafts) is not posted and judges the comment valid or partly valid, and that
-  // has a live message.
+  // is open and has a live message.
   function fixThreads(db: Database, pr: PrRow, list?: number[]): ReplyThread[] | { status: 400 | 409; error: string } {
     if (list) {
       const threads = turnThreads(db, pr);
@@ -3670,7 +3670,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     for (const [thread, r] of newest) {
       const judgement = r.status === "posted" ? null : (JSON.parse(r.payload_json) as ReplyPayload).judgement;
       const last = newestLive(threads.get(thread) ?? []);
-      if ((judgement === "valid" || judgement === "partly") && last) out.push(thread);
+      const open = !threads.get(thread)?.some((m) => m.threadResolved);
+      if ((judgement === "valid" || judgement === "partly") && last && open) out.push(thread);
     }
     if (!out.length) return { status: 409, error: "No reply draft finds a comment valid or partly valid. Draft replies first." };
     if (out.length > MAX_FIX_ITEMS)
@@ -3708,7 +3709,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   // on. resolved: the resolved threads of the list. was: those at the click, because reply drafts take a resolved thread that you picked.
   function targets(db: Database, id: number, pick: { threads?: number[]; findings?: number[] }, tell: boolean, was: number[] = []) {
     const pr = prRow(db, id);
-    if (!pr) return { ...pick, why: [], resolved: [] };
+    if (!pr) return { ...pick, why: [] as string[], resolved: [] };
     const all = turnThreads(db, pr);
     const resolved = (pick.threads ?? []).filter((t) => all.get(t)?.some((m) => m.threadResolved));
     const why: string[] = [];
