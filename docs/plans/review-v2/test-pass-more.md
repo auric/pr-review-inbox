@@ -1,6 +1,6 @@
 # Extra pass over changed tests in more places
 
-Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Part (b), the own review of a task part, is built (TM0, TM1, TM2) and on by default without a paid test (user decision of 2026-12-31). Part (a), the re-review, is not built. Line numbers are of a66f76df. It extends test-pass.md.
+Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Part (b), the own review of a task part, is built (TM0, TM1, TM2) and on by default without a paid test (user decision of 2026-12-31). Part (a), the re-review, is closed after the free count of 2026-12-31. Line numbers are of a66f76df. It extends test-pass.md.
 
 ## Summary
 
@@ -85,6 +85,10 @@ The last line appears only when earlier findings exist.
 - **Side effect:** an unconfirmed major test point holds the PR grant, as any other point does (`grant.ts:300`).
 - **Prompt:** no change.
 - **Page:** while the pass works, the Task view and the Log say that Claude reads the changed tests (`RunDto.phase` "testing", `TaskStepDto.testPass`). Later the step "Own review" and the run log of the task show `testPassText`. The step shows no line for a change below the limit.
+
+## Result of step 0 (2026-12-31): part (a) is closed
+
+The free count of section 5 ran on 2026-12-31. It found fewer than 8 eligible cases, so by the rule of this plan no paid test runs. No stored re-review had 200 new test lines, and most had far fewer. So the pass would almost never run in "Review changes since". Part (a) is not built, and question 1 of section 8 is closed with it. Open it again only when real re-reviews with 200 or more new test lines turn up.
 
 ## 5. Measurement of (a)
 
