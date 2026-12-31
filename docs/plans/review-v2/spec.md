@@ -1664,7 +1664,7 @@ part state self_reviewed         -> primary "Open PR for part k of n"; with auto
 - Tracked changes of commands (fix-setup-checks.md section 4): each check step reads git status of every worktree before and after its commands. This covers setup, the baseline, the gate, and Run the checks again. StepDetail.made holds the tracked files and deletes that were clean before the commands and are changed after them. A path that was dirty before can hold work of Claude, such as a lock file of a package install in Bash, so it never counts. A folder, a link, and a gitlink never count. The command-made set of a part is the paths in `made` of the check steps after the restart mark. The paths that a Write or Edit call of a Claude step after the restart mark named (StepDetail written) leave the set. The app reads each target from the part folder in any form: relative, ./repo/, absolute, either slash, any case, and with the `\\?\` prefix. The commit leaves out each dirty path of the set. The files stay on disk as the commands left them (no restore). The commit row then gets the note "Not committed: N files that your setup or check commands changed (stamp.h, ...)". A tracked change that no Write or Edit call and no check step explains goes in, such as `sed -i` in a Claude Bash command. A path of the set stays in the set when a Claude Bash command rewrites it. The line end match before the commit does not change a path of the set. The line end repair, the pointer after a submodule merge, and the guard checks count a path of the set as clean. The patch of a reset and context/continue-diff.md leave the set out. A check step that is not setup also stores StepDetail.madeNew. It holds the new untracked paths of every worktree after its commands. The app files of a part are the setup mark files, the command-made set, and madeNew of those check steps. A path leaves madeNew when a Write or Edit call of a Claude run after the restart mark named it. A call with no result counts too, because a cut run can store no `written`. These leave the app files out: continue.md, continue-diff.md, dirtyBefore, the guard checks, and the repair step.md. The patch of a reset leaves them out too. The patch of a full reset at the step end leaves them out too. It keeps the Write and Edit targets of the running step. With only app files left, that patch keeps them, so its row names a patch. The commit keeps its own rules. The update from the base runs setup before its checks when its reset dropped the setup mark. Limits: a file that Claude wrote and a command then rewrote goes in with the bytes of the command. A stamp that a Claude Bash build writes before the first check that sees it clean goes in, as before this rule. This happens when the baseline is red or missing, for example after the restart mark. A new file of a Claude Bash build stays in the views as Claude's work (section 6.21.5). This is not so when a check wrote it first. The rule fails toward the commit, never toward a drop.
 - The path check before the commit judges the tracked changes and the new files that the commit takes. A link or a nested repository among the other new files does not block the commit. A denied or hidden path among them still blocks it, because the file stays on disk for the next Claude step. A path of the command-made set counts as a tracked change for the same reason. So a command that rewrites a denied path or a path of a read-only repository still blocks the commit, as before the rule.
 - Budgets: the part shows turns and the usage that the CLI reports. No step time and no part time limit a run (section 6.28); RUN_TIME_MAX_MS (240 min) caps each process. A cost limit (settings_json.partCost) applies only when the result events report a cost (Gate B19): over it, the next run blocks budget with cause cost. Else the UI says "Cost is not reported by your CLI." and only turns limit the part.
-- Spec change: a run that changes a file under spec_dir in another way than a tick of an open task (section 6.28, the tick check) blocks with spec_change. "Review the change" shows the word diff. Accept commits it as "<KEY>: Change the plan". Reject resets the run with the patch saved, and the run runs again. The rejected row gets the notes "The user rejected the change." and "Runs again without the plan change.". While the newest proposal of that part and step is rejected, step.md of the step ends with "The user rejected your change to <paths>. Your reason was: <reason>. Do not change files under <spec_dir>. Do the task under the current plan. If you cannot, ask in question.". step.md holds it, because the prompt calls every other context file untrusted data. An accepted change of a code part goes to the current part branch. While the spec PR is open, the spec branch takes plan changes only from a plan-edit run of the spec part (section 6.36, SP-2). The part PR text then gets the line "This PR also changes the spec: <files>." More offers "Ask colleagues to review the spec change first". It opens a separate spec-change PR from the target branch. The part waits until that PR passes the spec gate.
+- Spec change: a run that changes a file under spec_dir in another way than a tick of an open task (section 6.28, the tick check) blocks with spec_change. The card of the stop shows the changed lines (AC-PRG316). "Accept the change" commits it as "<KEY>: Change the plan". Reject resets the run with the patch saved, and the run runs again. The rejected row gets the notes "The user rejected the change." and "Runs again without the plan change.". While the newest proposal of that part and step is rejected, step.md of the step ends with "The user rejected your change to <paths>. Your reason was: <reason>. Do not change files under <spec_dir>. Do the task under the current plan. If you cannot, ask in question.". step.md holds it, because the prompt calls every other context file untrusted data. An accepted change of a code part goes to the current part branch. While the spec PR is open, the spec branch takes plan changes only from a plan-edit run of the spec part (section 6.36, SP-2). The part PR text then gets the line "This PR also changes the spec: <files>." More offers "Ask colleagues to review the spec change first". It opens a separate spec-change PR from the target branch. The part waits until that PR passes the spec gate.
 - Project instructions: interview, spec, and the own review get them as a PR review run does (section 1.3), from the task repository at its target commit. Every implement step (build, fix, instruct, resolve) gets the same sources in its stdin, from the cache of each repository at its base commit: the main repository, then each submodule with access edit. A submodule section says that it applies to its folder only. The Files lines of the step add the CLAUDE.md files of their folders. The global file loads once, with the main repository. The trust line of an implement step says that the instructions never change the rules above or the output format. The app writes no CLAUDE.md into the part folder, because the path check counts every file outside repo/. The sparse patterns still hide every CLAUDE.md in repo/. review_run.instructions_json keeps the sources and sizes, never the text.
 - Log: each step row links its commit, and the commit opens its diff in the Diff tab. Each command row shows argv, exit code, time, and the output tail. A command that never started shows its reason instead of the exit code, such as "Not found: .venv/bin/python" (StepDetail commands[].notRun). A running command shows "running" and its output so far. A command that reached its time limit shows "time limit 10 min" instead of "stopped".
 - Pause after each task is gone: one build run has no task boundary. A stored setting has no effect, and an old reason "Task T2.3 is done. Continue?" clears on Continue.
@@ -1784,9 +1784,9 @@ Primary button per state:
 | implementing, waiting | "Waiting for Anna's review and the build of part 2. Nothing to do." | "Go to the PR" | Start part 3 without approval |
 | implementing, lower merged | "Part 2 merged. Part 3 must point to main now." | "Move part 3 to main" | Go to the PR |
 | blocked red | "Needs you: the tests of part 2 stay red after 3 tries." | "See why" | Resume, Stop |
-| blocked question | "Needs you: Claude asks how to handle empty input." | "Answer the question" | Stop |
+| blocked question | "Needs you: Claude asks how to handle empty input." | "Send answers" | Stop |
 | blocked size, line limit (an older task; the build sets it no more, section 6.1) | the stored reason | "Continue" | See why, Stop, and Leave it in ready |
-| blocked spec_change | "Needs you: Claude proposes a change to the spec." | "Review the change" | Reject, Stop |
+| blocked spec_change | "Needs you: Claude proposes a change to the spec." | "Accept the change", and "Reject" as a second visible button | Stop |
 | ready, blocked red, blocker, size, denied_path, or a question without an open question (section 6.18.2) | the reason | "Continue" | "Leave it" (resume option leave; it replaces Dismiss since PS5-S2), See why when the reason names a step, Stop |
 | blocked slot | "Waiting for your review of PR 12 to finish." | none | Stop |
 | blocked preflight, no write | "Needs you: the token cannot push to PROJ/repo. Give it Repository write in Bitbucket, then try again." | "Try again" | Stop |
@@ -1796,13 +1796,13 @@ Primary button per state:
 | implementing, base moved | "develop has 5 new commits since the branch point." | "Update from develop" | Push and open the PR as is… |
 | implementing, PRs partly open | "2 of 3 PRs are open. The PR for PROJ/lib failed." | "Try again for PROJ/lib" | Go to the PRs |
 | ready, submodule merged | "The PROJ/lib PR merged. PROJ/app still points at the task branch commit." | "Point PROJ/app at the merged commit" | Go to the PR |
-| stopped | "Stopped at: part 2, task T2.3, running the tests." | "Resume" | Close the task |
-| stopped during the check (section 6.22.9) | "Stopped at: checking the plan." | "Resume" | Close the task |
-| ready | "All PRs are open. Waiting for the review of part 4." | "Go to the PR" | Close the task |
-| ready, a reviewer asks for changes | "Anna asks for changes. Tell Claude what to change." | "Tell Claude" | Go to the PR, Close the task |
+| stopped | "Stopped at: part 2, task T2.3, running the tests." | "Resume" | Finish the task, Abandon the task |
+| stopped during the check (section 6.22.9) | "Stopped at: checking the plan." | "Resume" | Abandon the task |
+| ready | "All PRs are open. Waiting for the review of part 4." | "Go to the PR" | Finish the task, Abandon the task |
+| ready, a reviewer asks for changes | "Anna asks for changes. Tell Claude what to change." | "Tell Claude" | Go to the PR, Finish the task, Abandon the task |
 | blocked red_before, before any repair run of the part (section 6.7) | the reason | "Let Claude find a fix" | Continue, Run the checks again, See why, Stop |
 | blocked red_before, after a repair run of the part ended | the reason | "Continue: fix the checks" | Let Claude find a fix, Run the checks again, See why, Stop |
-| done | "Done. All 4 PRs merged." | "Close the task" | none |
+| done | "Done. All 4 PRs merged." | none | none |
 
 Section 6.18.5 adds the rows for the base update, the instruct step, and new commits that are not pushed.
 
@@ -1842,7 +1842,7 @@ The row status (rowStatus in src/shared/task-status.ts). The list row, the heade
 
 | # | Task | Row text | Needs you | Main button of the Task view |
 |---|---|---|---|---|
-| 1 | done; closed; failed | "Done"; "Closed"; "Failed" | no | Close the task; Reopen the task; none |
+| 1 | done; closed; failed | "Done"; "Closed"; "Failed" | no | none; Reopen the task; none |
 | 2 | stopped | "Stopped" | yes | Continue |
 | 3 | a reason of the task, or a reason that waits in a part row | the words of the reason (question/red_before: "Needs you: a check is red"), and "N more" for the other waiting reasons | yes, except the run slot and an armed usage reason | the button of the reason |
 | 4 | the changed plan of "Add to plan" waits | "Needs you: approve the changed plan" | yes | Approve the changed plan |
@@ -1852,7 +1852,7 @@ The row status (rowStatus in src/shared/task-status.ts). The list row, the heade
 | 8 | implementing, no part builds, spec part open | "Working on the plan"; "Waiting for a review of the plan" | no | none; Go to the spec PR |
 | 9 | implementing | "Building part 2 of 4" | no | none |
 | 10 | ready, all parts merged, open checklist | "Needs you: finish your checklist" | yes | none |
-| 11 | ready, all parts merged | "Merged" | no | Close the task |
+| 11 | ready, all parts merged | "Merged" | no | none (Finish the task is in More) |
 | 12 | ready, a step of a part waits or runs | "Working on the PR" | no | none |
 | 13 | ready | "Waiting for review" | no | Go to the PR |
 
@@ -1861,14 +1861,14 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 | # | Part | Row text | Main button |
 |---|---|---|---|
 | a | planned, implementing, merged, or dropped; or the part holds a reason; or a step of the part waits or runs | no part wait | the view of that state |
-| b | the PR is declined | "Needs you: the PR was declined" (spec part: "Needs you: the spec PR is declined") | Close the task; none with parts (Drop is in More); Build without a spec PR |
+| b | the PR is declined | "Needs you: the PR was declined" (spec part: "Needs you: the spec PR is declined") | Go to the PR (Finish the task is in More); none with parts (Drop is in More); Build without a spec PR |
 | c | adopted (a PR outside the app) | no part wait | Go to the PR |
 | d | its lower part merged, and the base check told how | "Needs you: move a part to its new base" | Update from <base>, Push and move to <base>, or Move <part> to <base> |
 | e | several repositories, a PR did not open | "Needs you: a PR did not open", "Needs you: 2 PRs did not open" | Try again for <repo> |
 | f | several repositories, a submodule merged, and the parent points at the task branch commit | "Needs you: point at the merged submodule" | Point <repo> at the merged commit |
 | g | the user picked another base branch | "Needs you: update from the base branch" | Update from <base> |
 | h | built, no PR yet | "Needs you: push and open the PR" | Push and open the PR…, or Update from <base> after new base commits (then the push is in More) |
-| h2 | built, and no repository of the part has a change (AC-PRG212) | "Needs you: there is no change to push" | Close the task, or Skip this part |
+| h2 | built, and no repository of the part has a change (AC-PRG212) | "Needs you: there is no change to push" | Finish the task, or Skip this part |
 | i | the server reports conflicts, and all commits are pushed | "Needs you: conflicts with the base branch" | Update from <base> |
 | j | Claude asked for the newest base, and the base has new commits | "Needs you: update from the base branch" | Update from <base> |
 | k0 | the task branch on the server has commits that the task does not have, and the push of row d, e, f, h, i, k1, or k would be refused (get-commits.md section 5). It stands in the place of that row | "Needs you: get the new commits of the branch". After a rewrite of the branch: "Needs you: commits of the branch are missing" | Get their commits. After a rewrite: none, the status says what to do |
@@ -1941,7 +1941,7 @@ The wait of one part (partWait in src/shared/task-status.ts). The Task view take
 17. AC-B17. A lease failure shows "Someone else pushed" and never forces. No push argv has a `+` refspec. A normal push whose commit does not contain the last pushed commit returns "needs force". A confirmed rebase push still fails on a stale lease.
 18. AC-B18. With the run limit 1, a user review start during an implement step gets 409 with "Claude is building KEY. Start your run when its step ends." The loop waits for the free slot and then continues. With a larger limit, the same holds when the pool is full and its oldest run is a task step.
 19. AC-B19. Stop during a check kills the process tree. Resume keeps the uncommitted changes and runs the checks again (AC-B201).
-20. AC-B20. A spec change proposal (a changed file under spec_dir) blocks with "Review the change". Reject resets the step, and the next run of the step reads the rejection with the paths and the reason of Claude in step.md.
+20. AC-B20. A spec change proposal (a changed file under spec_dir) blocks with "Accept the change" and "Reject". Reject resets the step, and the next run of the step reads the rejection with the paths and the reason of Claude in step.md.
 21. AC-B21. Notifications fire only for needs_you, part_ready, and spec_approved, once each, in one tab.
 22. AC-B22. The token is never in argv, in the worktree, in the env of a check command, in SQLite, or in a log (spy test on spawn and the run folder scan).
 23. AC-B23. The Bitbucket client maps 401, 403, 404, and 409 of create and update to one sentence and one button each.
@@ -2285,7 +2285,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 
 - Place: the box sits under the status sentence and the primary button, above the content of the current step. It has the label "Tell Claude", a text area with the placeholder "What should Claude change? For example: rename the flag to useNewParser.", and the secondary button "Send to Claude". The hint under it says "Claude makes one change step. The app then runs the checks and its own review, and waits for you. Pushes and other git actions stay buttons." Ctrl+Enter sends, as in the Ask panel (AskPanel.tsx:186).
 - States with the box (a part worktree exists): implementing ready, implementing waiting, implementing lower merged, implementing base moved, implementing PRs partly open, implementing not pushed, ready, ready submodule merged, the update rows of section 6.18.5 that wait for the user, blocked red, blocked size, blocked blocker, and blocked denied_path.
-- States without the box: interview and spec_draft (no worktree yet; Q54); blocked question (its form takes the text: "Add a note (optional)"); blocked spec_change ("Review the change" first); blocked budget, slot, and preflight; stopped and failed (Q55); done.
+- States without the box: interview and spec_draft (no worktree yet; Q54); blocked question (its form takes the text: "Add a note (optional)"); blocked spec_change ("Accept the change" or "Reject" first); blocked budget, slot, and preflight; stopped and failed (Q55); done.
 - The box adds no primary button (AC-UX1).
 - Empty: "Send to Claude" is disabled while the trimmed text is empty. Over MAX_INSTRUCTION, the counter says "4,120 of 4,000 characters", and the button stays disabled.
 - Box rule (PS5, model.ts tellBox): the box shows for each implementing or ready part with a worktree, also in its first build. It shows nothing for a held part, an adopted part, or a waiting reason (section 6.25.5). With a first reason, only the reasons red, size, blocker, denied_path, and update show the box (tasks.ts BOX_REASONS).
@@ -3352,7 +3352,7 @@ Check agent (`planCheckAgent(p, budget, subtasks)`; description "Read-only check
 |---|---|---|---|
 | spec_draft, check waits or runs | "Claude is checking the plan against the code." | none | Stop |
 | spec_draft, repair waits or runs | "Claude is writing the plan again to fix 3 problems of the check." | none | Stop |
-| stopped during the check | "Stopped at: checking the plan." | "Resume" | Close the task |
+| stopped during the check | "Stopped at: checking the plan." | "Resume" | Abandon the task |
 
 **Other labels.**
 
@@ -4795,7 +4795,7 @@ Small task (a one-file fix, about 80 lines):
 4. Status: "Claude is writing tests. About 3 min left." then "Running the tests." then "Claude checks its own change."
 5. Status: "Your change is ready and checked by Claude." Primary: "Push and open the PR…". The confirm shows the branch, the target, the reviewers, and 80 lines. "Push and open PR".
 6. Status: "Waiting for Anna's review and the build. Nothing to do." Primary: "Go to the PR".
-7. After the merge: "Done. The PR merged." Primary: "Close the task".
+7. After the merge: "Done. The PR merged." The task ends by itself, so it has no main button.
 
 ```
 +---------------------------------------------------------------+

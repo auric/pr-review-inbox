@@ -452,9 +452,12 @@ async function shots(browser: Browser) {
   await repair.click();
   await page.locator("[data-task-item]", { hasText: "Find a fix" }).waitFor({ timeout: 3 * RUN_MS });
   await page.locator("[data-primary]", { hasText: "Continue: fix the checks" }).waitFor({ timeout: 3 * RUN_MS });
+  // The Find a fix row with its cause starts below the usual height.
+  await page.setViewportSize({ width: WIDE.width, height: 1040 });
   await toTop(page.locator("[data-task]"));
   await rest();
   await save(page, "task-repair");
+  await page.setViewportSize(WIDE);
   // fix-setup-checks.md section 7: the second search proposes a change of the test command (scripts/demo.ts "implement:repair"). The
   // panel shows the old and the new argument list. The change stays open, so Settings > Commands below keeps the approved command.
   await page.getByRole("button", { name: "More actions" }).click();
