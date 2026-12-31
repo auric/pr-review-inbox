@@ -17,12 +17,14 @@ const { env } = gitSetup(root);
 const run = async (args: string[], stdin?: string) =>
   (await git([`--git-dir=${cache}`, "-c", "user.name=U", "-c", "user.email=u@example.com", ...args], { env, stdin })).trim();
 type Files = Record<string, string>;
+// Equal commits of one second have the same ID, so each one gets its own message.
+let commits = 0;
 const commit = async (files: Files, ...parents: string[]) => {
   const lines = await Promise.all(
     Object.entries(files).map(async ([path, text]) => `100644 blob ${await run(["hash-object", "-w", "--stdin"], text)}\t${path}\n`),
   );
   const tree = await run(["mktree"], lines.join(""));
-  return run(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", "c"]);
+  return run(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", `c${++commits}`]);
 };
 const text = (first: string, last: string) => `${first}\n${"x\n".repeat(20)}${last}\n`;
 // starts: the heads that the part had, with their base commits, as repos.ts startsOf reads them.
