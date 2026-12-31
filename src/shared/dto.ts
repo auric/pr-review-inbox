@@ -853,9 +853,13 @@ export type Obligations = Record<ObligationOutcome, number> & {
 // interview, spec, implement: the runs of a task (spec.md section 6.2). They have pr NULL, so no PR route gives them.
 // describe: Write description, a proposed title and description for an own pull request.
 export type RunKind = "review" | "reply" | "ask" | "fix" | "session" | "explain" | "discuss" | "describe" | "advice" | TaskRunKind;
-// docs/plans/review-v2/spec.md section 6.26.1: an ask run and a discuss run share a pull request with each other. Every other run of a
-// pull request holds it alone.
-export const sharesPr = (a: RunKind, b: RunKind) => (a === "ask" || a === "discuss") && (b === "ask" || b === "discuss");
+// docs/plans/review-v2/wait-for-slot.md section 4: Ask and talks have their own slots, and "Runs at once" does not count them.
+export const QUESTION_SLOTS = 3;
+export const isQuestion = (k: RunKind) => k === "ask" || k === "discuss";
+// docs/plans/review-v2/spec.md section 6.26.1: true when runs of these kinds work on one pull request at the same time. An ask, explain,
+// or describe run writes only its own row and items. Two explain or two describe runs never do, because the page shows one of each.
+const BESIDE: ReadonlySet<RunKind> = new Set(["ask", "explain", "describe"]);
+export const sharesPr = (a: RunKind, b: RunKind) => (a === b ? isQuestion(a) : BESIDE.has(a) || BESIDE.has(b));
 
 export type RunDto = {
   id: number;
@@ -1784,28 +1788,43 @@ export type InstructionPreviewDto = {
 // GET /api/runs/:id. events: the run log in seq order.
 export type RunDetail = { run: RunDto; events: RunEvent[]; items: ReviewItemDto[] };
 
-// A run start gives 409 with this body while its PR has a running run or the run pool is full (A14, spec.md section 6.26).
-// running: the run of the PR, else the oldest pool run. pr null: a task run, and task names its task. full: the run limit, set only for
-// a full pool.
+// A run start gives 409 with this body while a run holds its PR or its slots are full (A14, spec.md section 6.26).
+// running: the run of the PR, else the oldest run of the full slots. pr null: a task run, and task names its task. full: the limit of
+// these slots, set only for full slots. It is the limit of the question slots when running is an ask or discuss run.
 export type RunConflict = ApiError & { running: { run: number; pr: number | null; kind: RunKind; task?: number }; full?: number };
+export type SlotRunDto = RunConflict["running"] & { taskKey?: string };
 
 // GET /api/runs/slots (spec.md section 6.26): the run limit and the pool runs, oldest first. taskKey: the Jira key of a task run.
+// questions: the slots of Ask and talks. limit and running count only the other runs (wait-for-slot.md section 4).
 // stops: every run of the app, in the pool and beside it. A save of a new Bitbucket URL or user stops them all (jobs.ts).
 export type RunSlotsDto = {
   limit: number;
-  running: (RunConflict["running"] & { taskKey?: string })[];
+  running: SlotRunDto[];
+  questions: { limit: number; running: SlotRunDto[] };
   stops: number;
   queue?: ReviewQueueDto;
 };
 
-// docs/plans/review-v2/review-queue.md: the reviews that wait for a run slot, in start order, and the reviews that did not start.
+// docs/plans/review-v2/review-queue.md: the starts that wait, in start order, and the starts that did not start. wait-for-slot.md
+// section 8: id names one entry. rereview and profile: a review. item: a talk. text: the text that the user typed. at: the click.
+// holds: the kind of the run that holds the PR, absent while only a slot is missing. Today only reviews wait.
 // why: the end of a sentence with its period, for example "it merged.". Absent queue: both lists are empty.
 export type ReviewQueueDto = {
-  waiting: { pr: number; rereview: boolean; profile: ProfileId }[];
-  left: { pr: number; why: string }[];
+  waiting: {
+    id: number;
+    pr: number;
+    kind: RunKind;
+    rereview?: boolean;
+    profile?: ProfileId;
+    item?: number;
+    text?: string;
+    at: number;
+    holds?: RunKind;
+  }[];
+  left: { id: number; pr: number; kind: RunKind; item?: number; text?: string; why: string }[];
 };
-// The 202 body of a review or re-review start that waits. place: 1 is the next one. of: the count of waiting reviews.
-export type RunWaitDto = { waiting: { place: number; of: number } };
+// The 202 body of a start that waits. place: 1 is the next one. of: the count of the entries.
+export type RunWaitDto = { waiting: { id: number; place: number; of: number; at: number } };
 // POST /api/runs/queue, the click of the confirm. The order is the start order.
 export const reviewQueueInput = z.object({
   profile: profileId,
@@ -1816,8 +1835,9 @@ export const reviewQueueInput = z.object({
     .refine((l) => new Set(l.map((x) => x.pr)).size === l.length),
 });
 export type ReviewQueueInput = z.infer<typeof reviewQueueInput>;
-// POST /api/runs/queue/cancel. pr: the wait or the line of one PR. left: every line. An empty object: every wait.
+// POST /api/runs/queue/cancel. id: one wait or one line. pr: those of one PR. left: every line. An empty object: every wait.
 export const queueCancelInput = z.union([
+  z.strictObject({ id: z.number().int().positive() }),
   z.strictObject({ pr: z.number().int().positive() }),
   z.strictObject({ left: z.literal(true) }),
   z.strictObject({}),

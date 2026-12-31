@@ -22,6 +22,6 @@ export function useSlots(pr: number, runner: string, o: { own?: (run: number) =>
     return other ? prKey(other) : "another pull request";
   };
   const note = busy && !(busy.kind === "pr" && own?.(busy.run.run)) ? slotNote(runner, busy, where) : null;
-  const full = busy?.kind === "full" ? fullText(runner, busy.limit) : null;
+  const full = busy?.kind === "full" ? fullText(runner, busy.limit, kind ?? "review") : null;
   return { note, full, where, refused: (c: RunConflict) => refusedText(runner, c, where) };
 }

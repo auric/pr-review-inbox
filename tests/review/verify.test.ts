@@ -334,7 +334,7 @@ describe("verify phase in a review run", () => {
   );
 
   test(
-    "AC-R1: while the check runs, the run shows phase checking, the same key gets the running run, and another kind gets 409",
+    "AC-R1: while the check runs, the run shows phase checking, the same key gets the running run, and a review with another key gets 409",
     async () => {
       const h = await setup();
       h.runner.write({ fixture: h.stream(RESULT([F(0)])), bySchema: { verify: { hang: true } } });
@@ -351,7 +351,7 @@ describe("verify phase in a review run", () => {
       expect(existsSync(join(c.cwd, "context", "pr-context.md"))).toBe(true);
       const again = h.review.review(h.db, h.pr, "general");
       expect(again).toMatchObject({ status: 200, run: { id } });
-      expect(h.review.ask(h.db, h.pr, "Why?").status).toBe(409);
+      expect(h.review.review(h.db, h.pr, "general", { volume: "thorough" }).status).toBe(409);
       // The run folder exists until the run ends. Cancel stops the check, and the run keeps no item.
       const folder = join(h.dir, "runs", String(id));
       expect(existsSync(folder)).toBe(true);

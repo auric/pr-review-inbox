@@ -22,6 +22,7 @@ import type {
   RunSlotsDto,
   RunWaitDto,
   SettingsDto,
+  SlotRunDto,
 } from "../../shared/dto";
 import { api } from "../api";
 import { ApiError, read } from "../shell/data";
@@ -129,11 +130,12 @@ export const useQueueCancel = () =>
 export async function getRun(qc: QueryClient, id: number) {
   const d = await read<RunDetail>(await api.api.runs[":id"].$get(param(id)));
   if (d.run.status !== "running")
-    qc.setQueryData<RunSlotsDto>(SLOTS, (s) =>
-      s?.running.some((r) => r.run === id)
-        ? { ...s, running: s.running.filter((r) => r.run !== id), stops: Math.max(0, s.stops - 1) }
-        : undefined,
-    );
+    qc.setQueryData<RunSlotsDto>(SLOTS, (s) => {
+      if (!s || ![...s.running, ...s.questions.running].some((r) => r.run === id)) return undefined;
+      const rest = (list: SlotRunDto[]) => list.filter((r) => r.run !== id);
+      const questions = { ...s.questions, running: rest(s.questions.running) };
+      return { ...s, running: rest(s.running), questions, stops: Math.max(0, s.stops - 1) };
+    });
   // The Ask panel must not show an ended question as running. Only the asks list holds the answer, so it reads again.
   const asks = ["pr", d.run.pr, "asks"];
   if (d.run.status !== "running" && qc.getQueryData<AskDto[]>(asks)?.some((a) => a.run.id === id && a.run.status === "running"))

@@ -3,7 +3,7 @@
 
 // Plan r2 UI-ASK: the pure Ask rules. The state of each answer, the busy note, the conversations, and the box texts.
 import { describe, expect, test } from "bun:test";
-import type { AskDto, RunDto } from "../../src/shared/dto";
+import type { AskDto, RunDto, SlotRunDto } from "../../src/shared/dto";
 import {
   askAgainOffered,
   askBox,
@@ -18,7 +18,6 @@ import {
   refusedText,
   slotNote,
 } from "../../src/web/ask/model";
-import type { SlotRun } from "../../src/web/review/model";
 
 const run = (o: Partial<RunDto> = {}): RunDto => ({
   id: 1,
@@ -158,11 +157,17 @@ describe("ask", () => {
 describe("run slot notes", () => {
   const where = (pr: number | null, task?: string) =>
     pr === null ? (task ?? "a task") : pr === 7 ? "this pull request" : `PROJ/repo #${pr}`;
-  const slot = (run: number, pr: number | null, o: Partial<SlotRun> = {}): SlotRun => ({ run, pr, kind: "review", ...o });
+  const slot = (run: number, pr: number | null, o: Partial<SlotRunDto> = {}): SlotRunDto => ({ run, pr, kind: "review", ...o });
 
   test("a full pool names the limit", () => {
-    expect(fullText("Claude", 3)).toBe("Claude runs 3 runs at once, your limit.");
-    expect(fullText("Claude", 1)).toBe("Claude runs 1 run at once, your limit.");
+    expect(fullText("Claude", 3, "review")).toBe("Claude runs 3 runs at once, your limit.");
+    expect(fullText("Claude", 1, "implement")).toBe("Claude runs 1 run at once, your limit.");
+    // The question slots have no setting.
+    expect(fullText("Claude", 3, "ask")).toBe("Claude answers 3 questions at once.");
+    const asks = [slot(1, 7, { kind: "ask" }), slot(2, 12, { kind: "discuss" }), slot(3, 12, { kind: "ask" })];
+    expect(slotNote("Claude", { kind: "full", limit: 3, running: asks }, where)).toStartWith(
+      "Claude answers 3 questions at once. Running: Ask of",
+    );
   });
 
   test("the note names the run of this pull request, else the runs of a full pool", () => {
@@ -173,8 +178,8 @@ describe("run slot notes", () => {
       "Claude runs 1 run at once, your limit. Running: Review of PROJ/repo #12.",
     );
     const task = slot(6, null, { kind: "implement", task: 3, taskKey: "ABC-1" });
-    expect(slotNote("Claude", { kind: "full", limit: 2, running: [slot(5, 12, { kind: "ask" }), task] }, where)).toBe(
-      "Claude runs 2 runs at once, your limit. Running: Ask of PROJ/repo #12 and Build step of ABC-1.",
+    expect(slotNote("Claude", { kind: "full", limit: 2, running: [slot(5, 12, { kind: "explain" }), task] }, where)).toBe(
+      "Claude runs 2 runs at once, your limit. Running: Explain of PROJ/repo #12 and Build step of ABC-1.",
     );
     // A task run without its key, as the server sends it when the task row is gone.
     expect(slotNote("Claude", { kind: "full", limit: 1, running: [slot(6, null, { kind: "spec", task: 3 })] }, where)).toBe(

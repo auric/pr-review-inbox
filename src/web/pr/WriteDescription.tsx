@@ -41,7 +41,7 @@ export function WriteDescriptionButton({ pr, runner, announce, stale }: Describe
   const keep = useKeepDescription(pr);
   const q = useDescribe(pr);
   const start = useStartDescribe(pr);
-  const { note: busy, refused } = useSlots(pr, runner, { own: (run) => run === q.data?.run.id });
+  const { note: busy, refused } = useSlots(pr, runner, { kind: "describe", own: (run) => run === q.data?.run.id });
   const running = q.data?.run.status === "running";
   const fail = (description: string) => toast.add({ title: "Write description did not start", description });
   const begin = () => {

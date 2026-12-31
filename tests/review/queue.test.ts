@@ -17,7 +17,7 @@ import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import type { ApiError, ProfileInput, RunConflict, RunDto, RunSlotsDto, RunWaitDto } from "../../src/shared/dto";
 import { FAKE_TOKEN, FAKE_USER, key, startFakeBitbucket } from "../support/fake-bitbucket";
-import type { FakeScenario } from "../support/fake-claude";
+import { type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../support/review-fixture";
 import { DASHBOARD_PATH } from "../support/scenarios";
 
@@ -110,6 +110,21 @@ async function setup(runsAtOnce: number, count = 4) {
   };
   const start = (pr: number, profile?: string) => json<Start>(`/api/prs/${pr}/review${profile ? `?profile=${profile}` : ""}`, {});
   const ask = (pr: number) => json<Start>(`/api/prs/${pr}/ask`, { question: "Why does the lock move?" });
+  // A running talk about a finding of an older review. It holds the PR against a review.
+  const talk = async (pr: number) => {
+    const { id: run } = db
+      .query(
+        `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, merge_base, status, started_at, finished_at)
+        VALUES ($pr, 'review', 'general', '', 'old', $head, $head, $head, 'completed', 1, 2) RETURNING id`,
+      )
+      .get({ pr, head: remote.target }) as { id: number };
+    const { id } = db
+      .query("INSERT INTO review_item (run, kind, payload_json, body, status) VALUES ($run, 'question', $p, 'Why?', 'new') RETURNING id")
+      .get({ run, p: JSON.stringify({ text: "Why?", why: "" }) }) as { id: number };
+    const r = await json<Start>(`/api/items/${id}/discuss`, { message: "Is it still open?", revision: 0 });
+    expect(r.status).toBe(202);
+    return r.body.id;
+  };
   const confirm = (list: number[], profile = "general") =>
     json<RunSlotsDto & ApiError>("/api/runs/queue", { profile, prs: list.map((pr) => ({ pr, rereview: false })) });
   const cancel = (body: unknown) => json<RunSlotsDto & ApiError>("/api/runs/queue/cancel", body);
@@ -127,38 +142,40 @@ async function setup(runsAtOnce: number, count = 4) {
   const set = (pr: number, sql: string) => db.run(`UPDATE pull_request SET ${sql} WHERE id = ${pr}`);
   const saveProfiles = (profiles: ProfileInput[]) => json("/api/settings", { baseUrl: fake.url, profiles }, "PUT");
   return {
-    ...{ db, root, remote, prs, review, settings, fake, scenario, limited, sent, json, start, ask, confirm, cancel, slots },
+    ...{ db, root, remote, prs, review, settings, fake, scenario, limited, sent, json, start, ask, talk, confirm, cancel, slots },
     ...{ waiting, left, running, end, runs, set, saveProfiles },
   };
 }
 
 describe("a Start with every slot in use (review-queue.md section 4)", () => {
   test(
-    "it waits with its place, first in, first out, and each review starts once when a run ends; a question and an Explain start still get 409",
+    "it waits with its place, first in, first out, and each review starts once when a run ends; an Explain start still gets 409",
     async () => {
       const h = await setup(1);
       const [a, b, c, d] = h.prs;
       expect((await h.start(a)).status).toBe(202);
       expect(await h.slots()).not.toHaveProperty("queue");
       h.sent.length = 0;
-      expect(await h.start(b)).toEqual({ status: 202, body: { waiting: { place: 1, of: 1 } } } as never);
+      const waits = await h.start(b);
+      expect(waits).toEqual({
+        status: 202,
+        body: { waiting: { id: expect.any(Number), place: 1, of: 1, at: expect.any(Number) } },
+      } as never);
       expect(h.sent).toContainEqual({ queue: true });
-      expect((await h.start(c)).body.waiting).toEqual({ place: 2, of: 2 });
-      // A second click keeps the place.
-      expect((await h.start(b)).body.waiting).toEqual({ place: 1, of: 2 });
-      expect((await h.slots()).queue).toEqual({
+      expect((await h.start(c)).body.waiting).toMatchObject({ place: 2, of: 2 });
+      // A second click keeps the place and the id.
+      expect((await h.start(b)).body.waiting).toMatchObject({ id: waits.body.waiting?.id, place: 1, of: 2 });
+      expect((await h.slots()).queue).toMatchObject({
         waiting: [
-          { pr: b, rereview: false, profile: "general" },
-          { pr: c, rereview: false, profile: "general" },
+          { id: waits.body.waiting?.id, pr: b, kind: "review", rereview: false, profile: "general" },
+          { pr: c, kind: "review", rereview: false, profile: "general" },
         ],
         left: [],
       });
-      const asked = await h.ask(d);
-      expect([asked.status, asked.body.full]).toEqual([409, 1]);
       const explained = await h.start(d, "explain");
       expect([explained.status, explained.body.full]).toEqual([409, 1]);
       // The run of the PR refuses, as before.
-      const same = await h.start(a, "explain");
+      const same = await h.json<Start>(`/api/prs/${a}/review`, { volume: "thorough" });
       expect([same.status, same.body.full]).toEqual([409, undefined]);
       await settle();
       expect([h.runs(), await h.waiting()]).toEqual([1, [b, c]]);
@@ -186,8 +203,8 @@ describe("a Start with every slot in use (review-queue.md section 4)", () => {
       h.set(b, `source_head = '${h.remote.next}'`);
       h.scenario({ hang: true });
       await h.start(a);
-      expect((await h.json<Start>(`/api/prs/${b}/rereview`, {})).body.waiting).toEqual({ place: 1, of: 1 });
-      expect((await h.slots()).queue?.waiting).toEqual([{ pr: b, rereview: true, profile: "general" }]);
+      expect((await h.json<Start>(`/api/prs/${b}/rereview`, {})).body.waiting).toMatchObject({ place: 1, of: 1 });
+      expect((await h.slots()).queue?.waiting).toMatchObject([{ pr: b, rereview: true, profile: "general" }]);
       // The push goes away again, so nothing is new.
       h.set(b, `source_head = '${h.remote.source}'`);
       await h.end(a);
@@ -208,7 +225,7 @@ describe("a Start with every slot in use (review-queue.md section 4)", () => {
       expect((await h.saveProfiles([...h.settings.profiles(), other])).status).toBe(200);
       await h.start(a);
       const volume = stored.volume === "quiet" ? "thorough" : "quiet";
-      expect((await h.json<Start>(`/api/prs/${b}/review?profile=other`, { volume })).body.waiting).toEqual({ place: 1, of: 1 });
+      expect((await h.json<Start>(`/api/prs/${b}/review?profile=other`, { volume })).body.waiting).toMatchObject({ place: 1, of: 1 });
       const revisions = () =>
         h.db.query("SELECT profile, profile_revision AS rev, note, source_head FROM review_run WHERE pr = $b").get({ b });
       expect((await h.json(`/api/prs/${b}/brief`, { note: "Look at the lock.", profile: "general" }, "PUT")).status).toBe(200);
@@ -232,7 +249,7 @@ describe("a Start with every slot in use (review-queue.md section 4)", () => {
 
 describe("the confirm (review-queue.md D3 to D7)", () => {
   test(
-    "D4: with the limit 3, two of four reviews run and a question gets the free slot; its PR waits, the next one starts",
+    "D4: with the limit 3, two of four reviews run and an Explain gets the free slot; the review of a PR with a talk waits, the next one starts",
     async () => {
       const h = await setup(3);
       const [a, b, c, d] = h.prs;
@@ -242,19 +259,21 @@ describe("the confirm (review-queue.md D3 to D7)", () => {
       expect(r.body.queue?.waiting.map((x) => x.pr)).toEqual([c, d]);
       await settle();
       expect(await h.running()).toEqual([a, b]);
-      // Control mutation: without D4, c holds the third slot and this start gets 409.
-      expect((await h.ask(c)).status).toBe(202);
+      const talk = await h.talk(c);
+      // Control mutation: without D4, d holds the third slot and this start gets 409.
+      expect((await h.start(d, "explain")).status).toBe(202);
       // The entry of a held PR takes the new choice in its place.
-      expect((await h.start(c, "general")).body.waiting).toEqual({ place: 1, of: 2 });
+      expect((await h.start(c, "general")).body.waiting).toMatchObject({ place: 1, of: 2 });
       await h.end(a);
-      expect(await waitFor(async () => (await h.running()).includes(d))).toBe(true);
+      expect(await waitFor(async () => (await h.waiting()).length === 1)).toBe(true);
       expect(await h.waiting()).toEqual([c]);
-      expect(h.runs(c)).toBe(1);
+      expect(await h.running()).toEqual([b, d, d]);
+      const before = h.runs(c);
       await h.end(b);
       await settle();
       expect(await h.waiting()).toEqual([c]);
-      await h.end(c);
-      expect(await waitFor(() => h.runs(c) === 2)).toBe(true);
+      expect((await h.json(`/api/runs/${talk}/cancel`, {})).status).toBe(202);
+      expect(await waitFor(() => h.runs(c) === before + 1)).toBe(true);
       expect(await h.waiting()).toEqual([]);
     },
     SLOW,
@@ -268,7 +287,7 @@ describe("the confirm (review-queue.md D3 to D7)", () => {
       h.scenario({ waitFile: "go" });
       const [one, two] = await Promise.all([h.confirm([a, b]), h.confirm([a, b])]);
       expect([one.status, two.status]).toEqual([202, 202]);
-      expect((await h.slots()).queue).toEqual({
+      expect((await h.slots()).queue).toMatchObject({
         waiting: [{ pr: b, rereview: false, profile: "general" }],
         left: [{ pr: a, why: "Claude reviews it now." }],
       });
@@ -280,7 +299,7 @@ describe("the confirm (review-queue.md D3 to D7)", () => {
       await settle();
       expect([h.runs(a), h.runs(b)]).toEqual([1, 1]);
 
-      expect((await h.confirm([a, b])).body.queue).toEqual({
+      expect((await h.confirm([a, b])).body.queue).toMatchObject({
         waiting: [],
         left: [
           { pr: a, why: "Claude already reviewed its newest commit." },
@@ -301,13 +320,14 @@ describe("the confirm (review-queue.md D3 to D7)", () => {
       const h = await setup(1);
       const [a, b, c, d] = h.prs;
       await h.confirm([a, b, c, d]);
-      const one = await h.cancel({ pr: c });
+      const { waiting } = (await h.slots()).queue as { waiting: { id: number; pr: number }[] };
+      const one = await h.cancel({ id: waiting.find((w) => w.pr === c)?.id });
       expect([one.status, one.body.queue?.waiting.map((w) => w.pr)]).toEqual([200, [b, d]]);
       // A cancel of a PR that does not wait changes nothing.
       expect((await h.cancel({ pr: a })).body.queue?.waiting).toHaveLength(2);
       h.set(b, "state = 'MERGED'");
       expect(await waitFor(async () => (await h.left()).length === 1)).toBe(true);
-      expect((await h.cancel({})).body.queue).toEqual({ waiting: [], left: [{ pr: b, why: "it merged." }] });
+      expect((await h.cancel({})).body.queue).toMatchObject({ waiting: [], left: [{ pr: b, why: "it merged." }] });
       expect((await h.cancel({ left: true })).body).not.toHaveProperty("queue");
       await h.end(a);
       await h.review.wait();
@@ -332,16 +352,16 @@ describe("the confirm (review-queue.md D3 to D7)", () => {
       expect((await h.cancel({ pr: "all" })).status).toBe(400);
       expect((await h.cancel({ prs: [a] })).status).toBe(400);
       expect([h.runs(), await h.waiting()]).toEqual([0, []]);
-      expect((await h.confirm([9999])).body.queue).toEqual({ waiting: [], left: [{ pr: 9999, why: "Pull request not found." }] });
+      expect((await h.confirm([9999])).body.queue).toMatchObject({ waiting: [], left: [{ pr: 9999, why: "Pull request not found." }] });
 
       await h.start(a);
       const [x, y] = rest.slice(50) as [number, number];
       expect((await h.confirm(rest.slice(0, 50))).body.queue?.waiting).toHaveLength(50);
       const TEXT = "50 reviews wait already. Start this one later.";
       expect(await h.start(x)).toEqual({ status: 409, body: { error: TEXT } } as never);
-      expect((await h.start(rest[7] as number)).body.waiting).toEqual({ place: 8, of: 50 });
+      expect((await h.start(rest[7] as number)).body.waiting).toMatchObject({ place: 8, of: 50 });
       const over = (await h.confirm([y, rest[0] as number])).body.queue;
-      expect([over?.waiting.length, over?.left]).toEqual([50, [{ pr: y, why: TEXT }]]);
+      expect([over?.waiting.length, over?.left]).toMatchObject([50, [{ pr: y, why: TEXT }]]);
     },
     SLOW,
   );
@@ -411,7 +431,7 @@ describe("the end of a wait (review-queue.md D9, D10)", () => {
         h.scenario(s);
         await h.confirm([a, b, c, d]);
         expect(await waitFor(async () => (await h.waiting()).length === 0)).toBe(true);
-        expect((await h.slots()).queue?.left).toEqual([b, c, d].map((pr) => ({ pr, why })));
+        expect((await h.slots()).queue?.left).toMatchObject([b, c, d].map((pr) => ({ pr, why })));
         await settle();
         expect(h.runs()).toBe(i + 1);
       }
@@ -420,6 +440,15 @@ describe("the end of a wait (review-queue.md D9, D10)", () => {
       expect((await h.confirm([b, c])).body.running.map((r) => r.pr)).toEqual([b]);
       await settle();
       expect([await h.waiting(), await h.left()]).toEqual([[c], []]);
+      // A question has its own slot, and its limit ends the list too. The review of b read its scenario before the change.
+      expect(
+        await waitFor(() => readRecords<{ childPid?: number }>(join(h.root, "calls.jsonl")).some((x) => x.childPid !== undefined)),
+      ).toBe(true);
+      h.scenario({ fixture: h.limited, exitCode: 1 });
+      expect((await h.ask(d)).status).toBe(202);
+      expect(await waitFor(async () => (await h.waiting()).length === 0)).toBe(true);
+      expect(await h.left()).toMatchObject([{ pr: c, why: "your Claude usage limit is reached." }]);
+      expect(await h.running()).toEqual([b]);
     },
     SLOW,
   );
@@ -465,7 +494,7 @@ test(
     };
     await h.end(a);
     expect(await waitFor(async () => (await h.running())[0] === c)).toBe(true);
-    expect(await h.left()).toEqual([{ pr: b, why: "The start failed. Start it again." }]);
+    expect(await h.left()).toMatchObject([{ pr: b, why: "The start failed. Start it again." }]);
   },
   SLOW,
 );

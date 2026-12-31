@@ -771,7 +771,7 @@ describe("acceptance", () => {
       expect(a.body.id).toBe(b.body.id);
       expect((h.db.query("SELECT COUNT(*) AS n FROM review_run").get() as { n: number }).n).toBe(1);
 
-      await h.brief(NOTE, "explain");
+      await h.brief("Another note", "general");
       const other = await h.json<RunConflict>(`/api/prs/${h.pr}/review`, { method: "POST" });
       expect(other.status).toBe(409);
       expect(other.body.running).toEqual({ run: a.body.id, pr: h.pr, kind: "review" });

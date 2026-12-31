@@ -22,7 +22,7 @@ import { CODE_GONE, NO_VERDICT, validateEarlier } from "../../src/server/review/
 import { cachePath, type GitRemote, prepareWorkspace, UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { DiscussTurnDto, PostPlanDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import type { AskDto, DiscussTurnDto, PostPlanDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
 import { type Carried, type EarlierVerdict, type Finding, MAX_EARLIER, type ReplyPayload } from "../../src/shared/review";
 import type { PullRequest } from "../../src/shared/types";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
@@ -530,6 +530,7 @@ async function setup() {
     ).trim();
   };
   return {
+    root,
     commit: r.commit,
     base,
     target,
@@ -616,6 +617,59 @@ describe("re-review runs", () => {
       const b = await h.post<RunDto>(`/api/prs/${h.pr}/rereview`);
       expect([b.status, b.body.since?.head]).toEqual([202, h.s1]);
       expect((await h.finish(b.body.id)).run.status).not.toBe("cancelled");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B557: a talk about a finding gets 409 while a re-review runs; an Ask runs beside it, and its answer and its draft stay when the re-review copies the findings",
+    async () => {
+      const h = await setup();
+      await h.brief("general");
+      const base = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/review`)).body.id);
+      const f = base.items.find((i) => i.kind === "finding") as ReviewItemDto;
+      await h.push(h.s2);
+      h.runner.write({ fixture: h.stream(BASE_RESULT), waitFile: "go" });
+      const again = await h.post<RunDto>(`/api/prs/${h.pr}/rereview`);
+      expect(again.status).toBe(202);
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+
+      // Control mutation: let a talk share the PR with a review in sharesPr, and this start gets 202.
+      const talk = await h.post<RunConflict & { error: string }>(`/api/items/${f.id}/discuss`, {
+        message: "Is it right?",
+        revision: f.revision,
+      });
+      expect([talk.status, talk.body]).toEqual([
+        409,
+        {
+          error: "A run is working on this pull request. Start yours when it ends.",
+          running: { run: again.body.id, pr: h.pr, kind: "review" },
+        },
+      ] as never);
+
+      const answer = `Finding ${f.id} is right: src/app.ts:3.`;
+      h.runner.write({ fixture: h.stream(BASE_RESULT), answer: { answer, coverage: BASE_RESULT.coverage } });
+      const ask = await h.post<RunDto>(`/api/prs/${h.pr}/ask`, { question: `Is finding ${f.id} right?` });
+      expect(ask.status).toBe(202);
+      const asked = async () => (await h.json<AskDto[]>(`/api/prs/${h.pr}/asks`)).body.find((x) => x.run.id === ask.body.id) as AskDto;
+      const over = Date.now() + 30_000;
+      while ((await asked()).run.status === "running" && Date.now() < over) await Bun.sleep(25);
+      const draft = await h.post<ReviewItemDto>(`/api/runs/${ask.body.id}/draft`, { severity: "minor" });
+      expect(draft.status).toBe(201);
+      expect((await h.json<RunDetail>(`/api/runs/${again.body.id}`)).body.run.status).toBe("running");
+
+      writeFileSync(join(h.root, "go"), "");
+      const done = await h.finish(again.body.id);
+      expect(done.items.some((i) => carriedOf(i))).toBe(true);
+      expect(done.items.map((i) => i.body)).not.toContain(answer);
+      const after = await asked();
+      expect(after.answer).toBe(answer);
+      expect(after.draft).toBe(draft.body.id);
+      expect((await h.json<RunDetail>(`/api/runs/${ask.body.id}`)).body.items).toMatchObject([
+        { id: draft.body.id, status: "new", body: answer },
+      ]);
+      // The finding that the question names still opens under its old number.
+      expect((await h.json<RunDetail>(`/api/runs/${base.run.id}`)).body.items.map((i) => i.id)).toContain(f.id);
     },
     SLOW,
   );

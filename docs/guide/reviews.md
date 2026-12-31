@@ -38,7 +38,7 @@ A line above the list counts the pull requests that have no review by Claude of 
 3. With two or more review profiles, pick one. The confirm estimates the usage from your last reviews with this profile.
 4. Click "Review N pull requests", or press `Ctrl+Enter`.
 
-The reviews start from top to bottom. They leave one run slot free for your questions and fixes. The findings become drafts. Nothing posts to Bitbucket.
+The reviews start from top to bottom. They leave one run slot free for your fixes. Questions have their own slots. The findings become drafts. Nothing posts to Bitbucket.
 
 - The line then says, for example, "2 reviews run, 6 wait." A row in the list says "Reviewing" or "Waits 3 of 6".
 - "Cancel" on the page of a pull request ends its wait. "Cancel all" ends the wait of all. A running review goes on.

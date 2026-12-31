@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Pure Ask rules (plan r2 UI-ASK). No DOM access, so bun test runs them directly.
-import type { AskDto, RunConflict, RunKind } from "../../shared/dto";
+import { type AskDto, isQuestion, type RunConflict, type RunKind } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import { MAX_QUESTION } from "../../shared/review";
 import { coverageRows, KIND_LABEL, limitText, RUN_TEXT, type SlotBusy, tokenTotal } from "../review/model";
@@ -63,20 +63,23 @@ export function countText(length: number, max: number): string | null {
 
 export const CUT_NOTE = `The paste was too long. The box kept the first ${MAX_QUESTION.toLocaleString("en-US")} characters. Check the end of your text.`;
 
-// W3: every run slot is in use.
-export const fullText = (runner: string, limit: number) => `${runner} runs ${plural(limit, "run")} at once, your limit.`;
+// W3: every run slot is in use. kind: a run in one of these slots. Ask and talks have their own slots, which no setting changes.
+export const fullText = (runner: string, limit: number, kind: RunKind) =>
+  isQuestion(kind)
+    ? `${runner} answers ${plural(limit, "question")} at once.`
+    : `${runner} runs ${plural(limit, "run")} at once, your limit.`;
 
 // The note under a start control. W2 names at most 3 runs that hold the slots.
 export function slotNote(runner: string, b: SlotBusy, where: (pr: number | null, task?: string) => string): string {
   if (b.kind === "pr") return busyText(runner, b.run.kind, where(b.run.pr, b.run.taskKey));
   const names = b.running.slice(0, 3).map((s) => `${KIND_LABEL[s.kind]} of ${where(s.pr, s.taskKey)}`);
   if (b.running.length > 3) names.push(`${b.running.length - 3} more`);
-  return `${fullText(runner, b.limit)} Running: ${listText(names)}.`;
+  return `${fullText(runner, b.limit, b.running[0]?.kind ?? "review")} Running: ${listText(names)}.`;
 }
 
 // A refused start (409): W1, or W3 with the next step.
 export const refusedText = (runner: string, c: RunConflict, where: (pr: number | null) => string) =>
-  c.full ? `${fullText(runner, c.full)} Try again when one ends.` : busyText(runner, c.running.kind, where(c.running.pr));
+  c.full ? `${fullText(runner, c.full, c.running.kind)} Try again when one ends.` : busyText(runner, c.running.kind, where(c.running.pr));
 
 // docs/plans/review-v2/spec.md section 2.15: the conversations of the listed asks, from their parent links inside the list. Each one is
 // oldest first. The conversations sort by their newest run, newest first. A parent outside the list starts its group.

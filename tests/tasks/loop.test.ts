@@ -967,6 +967,8 @@ describe("the loop of one part (spec.md section 6.7)", () => {
           VALUES ('PROJ', 'repo', 12, 'PR', '', 'a', 'A', 'REVIEWER', 'OPEN', $h, $h, 'f', 'main', 1, 1, 1) RETURNING id`,
         )
         .get({ h: s.base }) as { id: number };
+      // AC-B558: a question starts beside the step, and its end gives no slot to the waiting step below.
+      expect(s.jobs.ask(s.db, pr, "Why?").status).toBe(202);
       const start = s.jobs.review(s.db, pr) as { status: number; conflict?: RunConflict };
       expect(start.status).toBe(409);
       expect(start.conflict?.error).toBe("Claude is building K-2. Start your run when its step ends.");

@@ -150,7 +150,9 @@ test("q opens Ask in the slot, Ctrl+Enter asks, the answer is safe Markdown, and
   await expect(slot(page)).toHaveCount(0);
 });
 
-test("a busy pull request keeps the typed question, also after a reload, and a running answer can be cancelled", async ({ page }) => {
+test("AC-B556: a question runs beside a review; the box keeps the typed text after a reload; Cancel ends only the question", async ({
+  page,
+}) => {
   await control("claude", { stream: "tree", hang: true });
   await connect(page);
   await page.keyboard.press("Shift+R");
@@ -159,14 +161,9 @@ test("a busy pull request keeps the typed question, also after a reload, and a r
   await expect(runLine(page)).toContainText("Finding problems…", { timeout: RUN_MS });
 
   await page.keyboard.press("q");
-  // AC-B196: Ask waits while a run works on this pull request, and Ctrl+Enter only says why.
-  await expect(slot(page)).toContainText("Claude is reviewing this pull request.");
-  await expect(page.getByRole("button", { name: "Ask", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(slot(page).locator("#ask-foot")).toHaveText("Ctrl+Enter asks. Esc closes Ask.");
+  await expect(page.getByRole("button", { name: "Ask", exact: true })).not.toHaveAttribute("aria-disabled", "true");
   await box(page).fill(QUESTION);
-  await box(page).press("Control+Enter");
-  await expect(page.getByText("The question was not sent")).toBeVisible();
-  await expect(box(page)).toHaveValue(QUESTION);
-  await expect(answers(page)).toHaveCount(0);
   // The unsent question stays in this browser.
   await page.reload();
   await page.locator("[data-row]", { hasText: TITLE }).first().click();
@@ -174,10 +171,9 @@ test("a busy pull request keeps the typed question, also after a reload, and a r
   await page.keyboard.press("q");
   await expect(box(page)).toHaveValue(QUESTION);
 
-  await runLine(page).getByRole("button", { name: "Cancel" }).click();
-  await expect(runRow(page)).toContainText(/Cancelled after \d+ tool calls?/, { timeout: RUN_MS });
   await box(page).press("Control+Enter");
   await expect(runRow(page, "ask")).toContainText("Answering…", { timeout: RUN_MS });
+  await expect(runRow(page)).toHaveAttribute("data-run-state", "running");
   const a = answers(page).first();
   await expect(a.getByRole("status")).toContainText("Answering…");
   // While Ask is open, the strip does not repeat it. A closed slot leaves "Answering…" in the strip, and it opens Ask again.
@@ -198,6 +194,9 @@ test("a busy pull request keeps the typed question, also after a reload, and a r
   await page.keyboard.press("Escape");
   await expect(slot(page)).toHaveCount(0);
   await expect(strip(page).getByRole("button", { name: "Answering…" })).toHaveCount(0);
+  await expect(runRow(page)).toHaveAttribute("data-run-state", "running");
+  await runRow(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page)).toContainText(/Cancelled after \d+ tool calls?/, { timeout: RUN_MS });
 });
 
 test("AC-B450: a new question runs beside a running answer; Follow up waits for the answer above it", async ({ page }) => {
@@ -340,50 +339,57 @@ const release = (page: Page) =>
     for (const f of held) f();
   });
 // The server state, not the page cache.
-const slotsFree = (page: Page) =>
+const questionSlotFree = (page: Page) =>
   page.evaluate(async () => {
     const token = document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "";
     const res = await fetch("/api/runs/slots", { headers: { "X-RL-Session": token } });
-    return ((await res.json()) as { running: unknown[] }).running.length === 0;
+    return ((await res.json()) as { questions: { running: unknown[] } }).questions.running.length < 3;
   });
 
-test("after Cancel, Ask is ready in the render where the run row shows the end, also before the live update", async ({ page }) => {
+test("AC-B558: a fourth question waits; after Cancel, Ask is ready in the render where the row shows the end, before the live update", async ({
+  page,
+}) => {
   await holdableLive(page);
   await control("claude", { stream: "tree", hang: true });
   await connect(page);
-  await page.keyboard.press("Shift+R");
-  await page.getByLabel("Your note").fill("Check the lock scope.");
-  await page.getByLabel("Your note").press("Control+Enter");
-  await expect(runLine(page)).toContainText("Finding problems…", { timeout: RUN_MS });
   await page.keyboard.press("q");
-  const send = page.getByRole("button", { name: "Ask", exact: true });
+  for (const n of [1, 2, 3]) {
+    if (n > 1) await slot(page).getByRole("button", { name: "New question" }).click();
+    await box(page).fill(`${QUESTION} ${n}`);
+    await box(page).press("Control+Enter");
+    await expect(answers(page)).toHaveCount(n);
+  }
+  await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(3);
+  await slot(page).getByRole("button", { name: "New question" }).click();
+  const send = slot(page).locator("[data-primary]");
+  await expect(slot(page).locator("#ask-foot")).toContainText("Claude answers 3 questions at once. Running: Ask of this pull request");
   await expect(send).toHaveAttribute("aria-disabled", "true");
-  await box(page).fill(QUESTION);
+  await box(page).fill(SECOND);
+  await box(page).press("Control+Enter");
+  await expect(page.getByText("The question was not sent")).toBeVisible();
+  await expect(box(page)).toHaveValue(SECOND);
 
-  // The live stream holds the run end. The run detail read after Cancel goes out only after the server freed the slot. So the run
-  // row shows the end, and the slots in the page are still from before it.
+  // The live stream holds the run end. The run detail read after Cancel goes out only after the server freed the slot. So the row
+  // shows the end, and the slots in the page are still from before it.
   await hold(page);
   await page.route(
     /\/api\/runs\/\d+$/,
     async (route) => {
-      await expect.poll(() => slotsFree(page), { timeout: RUN_MS }).toBe(true);
+      await expect.poll(() => questionSlotFree(page), { timeout: RUN_MS }).toBe(true);
       await route.continue();
     },
     { times: 1 },
   );
-  await runLine(page).getByRole("button", { name: "Cancel" }).click();
-  await expect(runRow(page)).toContainText(/Cancelled after \d+ tool calls?/, { timeout: RUN_MS });
+  await slot(page).getByRole("button", { name: "Cancel" }).first().click();
+  await expect(runRow(page, "ask").filter({ hasText: /Cancelled after/ })).toHaveCount(1, { timeout: RUN_MS });
   // No wait: the render that shows the end also frees Ask.
   expect(await send.getAttribute("aria-disabled")).not.toBe("true");
   const sent = asked(page);
   await box(page).press("Control+Enter");
-  expect((await sent).postDataJSON()).toEqual({ question: QUESTION });
-  await expect(runRow(page, "ask")).toContainText("Answering…", { timeout: RUN_MS });
-
+  expect((await sent).postDataJSON()).toEqual({ question: SECOND });
   await release(page);
-  const a = answers(page).first();
-  await a.getByRole("button", { name: "Cancel" }).click();
-  await expect(a.getByRole("status")).toContainText("You cancelled the question.", { timeout: RUN_MS });
+  await expect(answers(page)).toHaveCount(4);
+  await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(3, { timeout: RUN_MS });
 });
 
 test("a failed answer shows the reason and its raw output", async ({ page }) => {

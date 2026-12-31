@@ -113,6 +113,20 @@ export async function downloadPrFile(
   return { type: "ok", row, pdf: made.pdf };
 }
 
+// The downloads that run starts make now, by PR, task, and attachment. A review, an Explain, and a description of one PR can start
+// together, and each needs the file. Without the share, the later run gets "busy" and misses it.
+const starts = new WeakMap<Database, Map<string, Promise<PrFileResult>>>();
+function downloadShared(db: Database, dataDir: string, jira: ContextSource, pr: number, key: string, meta: AttachmentMeta) {
+  const open = starts.get(db) ?? new Map<string, Promise<PrFileResult>>();
+  starts.set(db, open);
+  const id = `${pr} ${key} ${meta.id}`;
+  const running = open.get(id);
+  if (running) return running;
+  const made = downloadPrFile(db, dataDir, jira, pr, key, meta).finally(() => open.delete(id));
+  open.set(id, made);
+  return made;
+}
+
 // missed: the files of autoPlan that the run does not get: a failed download, a cap of downloadPrFile, the deadline, or a stale text.
 export type AutoDownload = { downloaded: number; missed: number };
 
@@ -147,7 +161,7 @@ export async function autoDownload(
       // A click can store the file after the plan.
       if (db.query("SELECT 1 FROM task_attachment WHERE pr = $pr AND key = $key AND att_id = $att").get({ pr, key, att: meta.id }))
         continue;
-      const r = await within(downloadPrFile(db, dataDir, jira, pr, key, meta), until);
+      const r = await within(downloadShared(db, dataDir, jira, pr, key, meta), until);
       if (r.type === "ok") out.downloaded++;
       else skip(r.type === "failed" ? r.error.kind : r.type);
     } catch (e) {

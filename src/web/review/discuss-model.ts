@@ -94,7 +94,7 @@ export const busyLine = (kind: RunKind, where: string) =>
 
 // docs/plans/review-v2/parallel-runs.md section 3.5, W4: the line of a 409. A full pool names the limit.
 export const refusedLine = (runner: string, c: RunConflict, where: (pr: number | null) => string) =>
-  c.full ? `${fullText(runner, c.full)} Ask again when one ends.` : busyLine(c.running.kind, where(c.running.pr));
+  c.full ? `${fullText(runner, c.full, c.running.kind)} Ask again when one ends.` : busyLine(c.running.kind, where(c.running.pr));
 
 export const askedText = (runner: string) => `Asked. ${runner} is reading the code.`;
 

@@ -175,3 +175,14 @@ test("the deadline ends the wait; no file starts after it; the open download sto
   expect(await autoDownload(db, dir, source(), pr, AbortSignal.abort())).toEqual({ downloaded: 0, missed: 1 });
   expect(downloads().length).toBe(1);
 });
+
+// wait-for-slot.md section 3: a review, an Explain, and a description of one PR can start in the same moment.
+test("two runs of one PR that start together share each download, and neither misses a file", async () => {
+  serve([SHOT, NOTES]);
+  const pr = prWith([{ key: "ABC-1", files: [SHOT, NOTES] }]);
+  const got = await Promise.all([1, 2].map(() => autoDownload(db, dir, source(), pr, new AbortController().signal)));
+  // Control mutation: without downloadShared, one run gets "busy" and misses a file.
+  expect(got.map((r) => r.missed)).toEqual([0, 0]);
+  expect(downloads()).toHaveLength(2);
+  expect(rows()).toHaveLength(2);
+});

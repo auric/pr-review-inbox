@@ -28,6 +28,7 @@ import {
   type FixDto,
   type FixTellInput,
   type InstructionFileDto,
+  isQuestion,
   type JudgeChainDto,
   type JudgeStep,
   MAX_NOTE,
@@ -35,6 +36,7 @@ import {
   MOVED_ON,
   type MovedConflict,
   type PrTask,
+  QUESTION_SLOTS,
   type ReviewItemDto,
   type RunConflict,
   type RunDetail,
@@ -46,6 +48,7 @@ import {
   type RunSlotsDto,
   type RunSummary,
   type RunUsage,
+  type SlotRunDto,
   sharesPr,
 } from "../../shared/dto";
 import { isMe } from "../../shared/me";
@@ -3349,7 +3352,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   });
 
   // A run as RunConflict and RunSlotsDto name it. taskKey: the Jira key of the task of a task run.
-  function holder(j: Job | TaskJob): RunSlotsDto["running"][number] {
+  function holder(j: Job | TaskJob): SlotRunDto {
     if (j.pr !== null) return { run: j.id, pr: j.pr, kind: j.kind };
     const key = (j.db.query("SELECT key FROM task WHERE id = $id").get({ id: j.t.task }) as { key: string } | null)?.key;
     return { run: j.id, pr: null, kind: j.kind, task: j.t.task, ...(key !== undefined && { taskKey: key }) };
@@ -3364,33 +3367,45 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         ? `Claude is building ${taskKey ?? `task ${j.t.task}`}. Start your run when its step ends.`
         : n === undefined
           ? "A run is working on this pull request. Start yours when it ends."
-          : `Claude runs ${plural(n, "run")} at once, your limit. Start yours when one ends.`;
+          : isQuestion(j.kind)
+            ? `Claude answers ${plural(n, "question")} at once. Start yours when one ends.`
+            : `Claude runs ${plural(n, "run")} at once, your limit. Start yours when one ends.`;
     return { error, running, ...(n !== undefined && { full: n }) };
   };
-  // The conflict of a full pool with its oldest run, or null while a slot is free.
-  function poolFull(): RunConflict | null {
-    const n = limit();
-    return active.size >= n ? busyConflict(active.values().next().value as Job | TaskJob, n) : null;
+  // wait-for-slot.md section 4: the runs in the question slots, or the runs that "Runs at once" counts. Oldest first.
+  const slotRuns = (question: boolean) => [...active].filter((j) => isQuestion(j.kind) === question);
+  // The conflict of the full slots of a kind with their oldest run, or null while one is free. Absent kind: a run that is no question.
+  function poolFull(kind: RunKind = "review"): RunConflict | null {
+    const question = isQuestion(kind);
+    const n = question ? QUESTION_SLOTS : limit();
+    const runs = slotRuns(question);
+    return runs[0] && runs.length >= n ? busyConflict(runs[0], n) : null;
   }
 
   // docs/plans/review-v2/design.md B12: a task step waits for a free slot. A user start gets 409. queue.ts keeps a refused review.
   const waiters = new Set<() => void>();
+  // wait-for-slot.md D7: they run at the end of each run, before the task steps get a free slot.
+  const enders = new Set<() => void>();
   function wake() {
-    if (active.size >= limit()) return;
-    for (const w of [...waiters]) {
-      waiters.delete(w);
+    const call = (f: () => void) => {
       try {
-        w();
+        f();
       } catch (e) {
         log(`A wait for the run slot failed: ${(e as Error).message}`);
       }
+    };
+    for (const f of enders) call(f);
+    if (poolFull()) return;
+    for (const w of [...waiters]) {
+      waiters.delete(w);
+      call(w);
     }
   }
   // stop() awaits these too: the task loop stops its checks and its steps.
   const stoppers = new Set<() => Promise<void>>();
 
   // docs/plans/review-v2/spec.md section 6.26. The order matters: the same key returns the running run (A14), then a run that holds the
-  // PR refuses (sharesPr), then a running turn of the same talk refuses, then a full pool refuses. null: the start takes a slot.
+  // PR refuses (sharesPr), then a running turn of the same talk refuses, then the full slots of the kind refuse. null: the start takes a slot.
   // kind: the kind of the start. talk: discuss.ts talkKey of a discuss start.
   function taken(db: Database, key: string, pr: number, kind: RunKind, talk?: string): StartResult | null {
     for (const j of active)
@@ -3402,7 +3417,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const holds = same.find((j) => !sharesPr(kind, j.kind));
     if (holds) return { status: 409, conflict: busyConflict(holds) };
     if (talk !== undefined && same.some((j) => j.discuss && talkKey(j.discuss) === talk)) return { status: 409, error: DISCUSS_TURN_RUNS };
-    const busy = poolFull();
+    const busy = poolFull(kind);
     return busy ? { status: 409, conflict: busy } : null;
   }
 
@@ -3895,9 +3910,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       stoppers.add(f);
       return () => stoppers.delete(f);
     },
+    // wait-for-slot.md D7: f runs at the end of each run, before a task step takes the free slot. The returned function drops it.
+    onRunEnd(f: () => void): () => void {
+      enders.add(f);
+      return () => enders.delete(f);
+    },
     // f runs once when a pool slot is free: at once when one is free now. The returned function drops the wait.
     onFree(f: () => void): () => void {
-      if (active.size < limit()) {
+      if (!poolFull()) {
         queueMicrotask(f);
         return () => {};
       }
@@ -4373,16 +4393,23 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return false;
     },
 
-    // The conflict of a full pool, or null while a slot is free.
-    busy: poolFull,
+    // The conflict of a full pool, or null while a slot is free. The question slots do not count.
+    busy: () => poolFull(),
     // No run is active, in the pool or beside it (tests).
     idle: () => active.size === 0 && extras.size === 0,
     // GET /api/runs/slots: the limit and the pool runs of db, oldest first.
-    slots: (db: Database | null): RunSlotsDto => ({
-      limit: limit(),
-      running: db ? [...active].filter((j) => j.db === db).map(holder) : [],
-      stops: active.size + extras.size,
-    }),
+    slots: (db: Database | null): RunSlotsDto => {
+      const running = (question: boolean) =>
+        slotRuns(question)
+          .filter((j) => j.db === db)
+          .map(holder);
+      return {
+        limit: limit(),
+        running: running(false),
+        questions: { limit: QUESTION_SLOTS, running: running(true) },
+        stops: active.size + extras.size,
+      };
+    },
 
     taskRemote,
 

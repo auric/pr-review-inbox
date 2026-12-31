@@ -185,7 +185,8 @@ export type KindRun = {
 type RowProps = {
   meta: MetaDto;
   now: number;
-  cancelling: boolean;
+  // The run whose Cancel is out, or null. Several runs of one PR can work at the same time.
+  cancelling: number | null;
   onLog: (run: number, raw?: boolean) => void;
   onCancel: (run: number) => void;
   // "Start again" of a cancelled run (againOffered). starting: the run kinds with a start on its way.
@@ -543,8 +544,8 @@ function RunRow({
         </p>
         <span className="flex shrink-0 items-center gap-3">
           {s.kind === "running" && (
-            <button type="button" className={linkish} disabled={cancelling} onClick={() => onCancel(run.id)}>
-              {cancelling ? "Cancelling…" : "Cancel"}
+            <button type="button" className={linkish} disabled={cancelling === run.id} onClick={() => onCancel(run.id)}>
+              {cancelling === run.id ? "Cancelling…" : "Cancel"}
             </button>
           )}
           {againOffered(run, taskPr) && (

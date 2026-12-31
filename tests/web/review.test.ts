@@ -4,18 +4,22 @@
 // Plan v3 WP11, replies.md WP18, and r2 UI-RR: the pure review UI rules. The log tree, the run line, the brief state,
 // the Review runs view, the reply drafts, and the re-review.
 import { describe, expect, test } from "bun:test";
-import type {
-  BriefDto,
-  CommitDto,
-  ProfileDto,
-  PrRow,
-  ReviewItemDto,
-  RunDetail,
-  RunDto,
-  RunnerDefaults,
-  RunSlotsDto,
-  RunSummary,
-  Variant,
+import {
+  type BriefDto,
+  type CommitDto,
+  isQuestion,
+  type ProfileDto,
+  type PrRow,
+  QUESTION_SLOTS,
+  type ReviewItemDto,
+  type RunDetail,
+  type RunDto,
+  type RunKind,
+  type RunnerDefaults,
+  type RunSlotsDto,
+  type RunSummary,
+  type SlotRunDto,
+  type Variant,
 } from "../../src/shared/dto";
 import type { AnchoredFinding, Carried, Question, ReplyPayload } from "../../src/shared/review";
 import type { RunEvent } from "../../src/shared/run-log";
@@ -36,6 +40,7 @@ import {
   kindRuns,
   latestByPr,
   latestReview,
+  leadRun,
   limitText,
   liveProposal,
   logPhases,
@@ -58,7 +63,6 @@ import {
   runningText,
   runRows,
   runWhy,
-  type SlotRun,
   setupText,
   skillsText,
   slotBusy,
@@ -1045,8 +1049,13 @@ describe("skills of a run", () => {
 
 // docs/plans/review-v2/parallel-runs.md section 3.6, AC-B219.
 describe("slotBusy", () => {
-  const slot = (id: number, pr: number | null, o: Partial<SlotRun> = {}): SlotRun => ({ run: id, pr, kind: "review", ...o });
-  const slots = (limit: number, ...running: SlotRun[]): RunSlotsDto => ({ limit, running, stops: running.length });
+  const slot = (id: number, pr: number | null, o: Partial<SlotRunDto> = {}): SlotRunDto => ({ run: id, pr, kind: "review", ...o });
+  const slots = (limit: number, ...runs: SlotRunDto[]): RunSlotsDto => ({
+    limit,
+    running: runs.filter((r) => !isQuestion(r.kind)),
+    questions: { limit: QUESTION_SLOTS, running: runs.filter((r) => isQuestion(r.kind)) },
+    stops: runs.length,
+  });
 
   test("no slots data yet, an empty pool, or a free slot: no wait", () => {
     expect(slotBusy(undefined, undefined, 7)).toBeNull();
@@ -1055,26 +1064,29 @@ describe("slotBusy", () => {
   });
 
   test("a run on this PR waits the start also with free slots, and it wins over a full pool", () => {
-    expect(slotBusy(slots(3, slot(5, 7, { kind: "ask" })), undefined, 7)).toEqual({ kind: "pr", run: slot(5, 7, { kind: "ask" }) });
+    expect(slotBusy(slots(3, slot(5, 7, { kind: "discuss" })), undefined, 7)).toEqual({ kind: "pr", run: slot(5, 7, { kind: "discuss" }) });
     expect(slotBusy(slots(2, slot(4, 9), slot(5, 7)), undefined, 7)).toEqual({ kind: "pr", run: slot(5, 7) });
   });
 
-  test("AC-B453: an ask or a talk start passes asks and talks of this PR, and waits for every other run of it", () => {
-    const ask = slot(5, 7, { kind: "ask" });
-    const talk = slot(6, 7, { kind: "discuss" });
-    for (const k of ["ask", "discuss"] as const) {
-      expect(slotBusy(slots(3, ask, talk), undefined, 7, k)).toBeNull();
-      expect(slotBusy(slots(3, ask, slot(8, 7, { kind: "fix" })), undefined, 7, k)).toEqual({
-        kind: "pr",
-        run: slot(8, 7, { kind: "fix" }),
-      });
-      expect(slotBusy(slots(3, slot(8, 7)), undefined, 7, k)).toEqual({ kind: "pr", run: slot(8, 7) });
-      // The pool still counts them.
-      expect(slotBusy(slots(2, ask, talk), undefined, 7, k)).toEqual({ kind: "full", limit: 2, running: [ask, talk] });
-    }
-    // A review start, or a start with no kind, waits for an ask of this PR.
-    expect(slotBusy(slots(3, ask), undefined, 7, "review")).toEqual({ kind: "pr", run: ask });
-    expect(slotBusy(slots(3, talk), undefined, 7)).toEqual({ kind: "pr", run: talk });
+  test("AC-B453: a start waits only for a run of this PR that sharesPr refuses", () => {
+    const at = (...kinds: RunKind[]) => slots(9, ...kinds.map((kind, i) => slot(i + 1, 7, { kind })));
+    for (const k of ["ask", "explain", "describe"] as const)
+      expect(slotBusy(at("review", "fix", "reply", "session", "discuss"), undefined, 7, k)).toBeNull();
+    expect(slotBusy(at("ask", "discuss"), undefined, 7, "ask")).toBeNull();
+    expect(slotBusy(at("ask", "explain", "describe"), undefined, 7, "review")).toBeNull();
+    expect(slotBusy(at("ask", "discuss"), undefined, 7, "discuss")).toBeNull();
+    expect(slotBusy(at("ask", "review"), undefined, 7, "discuss")).toEqual({ kind: "pr", run: slot(2, 7) });
+    expect(slotBusy(at("ask", "explain"), undefined, 7, "explain")).toEqual({ kind: "pr", run: slot(2, 7, { kind: "explain" }) });
+    expect(slotBusy(at("describe"), undefined, 7, "describe")).toMatchObject({ kind: "pr" });
+  });
+
+  test("AC-B558, AC-B559: a question start counts the question slots only, and the other starts count the others only", () => {
+    const asks = [slot(1, 7, { kind: "ask" }), slot(2, 9, { kind: "ask" }), slot(3, 9, { kind: "discuss" })];
+    const step = slot(6, null, { kind: "implement", task: 3 });
+    expect(slotBusy(slots(1, step), undefined, 7, "ask")).toBeNull();
+    expect(slotBusy(slots(1, ...asks), undefined, 7)).toBeNull();
+    expect(slotBusy(slots(1, step, ...asks), undefined, 7, "ask")).toEqual({ kind: "full", limit: 3, running: asks });
+    expect(slotBusy(slots(1, step, ...asks), undefined, 7)).toEqual({ kind: "full", limit: 1, running: [step] });
   });
 
   test("the pool is full at the limit, and a lower limit keeps it full", () => {
@@ -1093,6 +1105,17 @@ describe("slotBusy", () => {
     // An ended run of this PR does not hide the run of another PR.
     expect(slotBusy(slots(1, slot(6, 9)), ended, 7)).toMatchObject({ kind: "full" });
   });
+});
+
+test("leadRun: a run that holds the PR, then a run beside it, then the newest run", () => {
+  const r = (id: number, kind: RunKind, status: RunDto["status"] = "running") => run({ id, pr: 7, kind, status });
+  expect(leadRun([r(4, "ask"), r(3, "explain"), r(2, "review")])?.id).toBe(2);
+  expect(leadRun([r(4, "ask", "completed"), r(3, "explain"), r(2, "review", "completed")])?.id).toBe(3);
+  expect(leadRun([r(4, "ask"), r(3, "explain"), r(2, "review", "completed")])?.id).toBe(4);
+  expect(leadRun([r(4, "ask", "completed"), r(2, "review", "completed")])?.id).toBe(4);
+  expect([leadRun([]), leadRun(undefined)]).toEqual([null, null]);
+  // The row of the PR in the Review runs view names the review too.
+  expect(latestByPr([r(4, "ask", "completed"), r(2, "review")]).get(7)?.id).toBe(2);
 });
 
 // docs/plans/thread-outcome.md section 9.

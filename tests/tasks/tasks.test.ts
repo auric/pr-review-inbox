@@ -555,8 +555,8 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
       const task = readFileSync(join(work, "context", "task.md"), "utf8");
       expect(task.startsWith("# UNTRUSTED DATA")).toBe(true);
       expect(task).toContain(`## Task ${ISSUE_KEY}: ${SUMMARY}`);
-      // A question during the task run names it. A review waits instead (tests/review/queue.test.ts).
-      const busy = await h.json<RunConflict>(`/api/prs/${h.pr}/ask`, { body: { question: "Why does the lock move?" } });
+      // An Explain during the task run names it. A review waits instead (tests/review/queue.test.ts).
+      const busy = await h.json<RunConflict>(`/api/prs/${h.pr}/explain`, { method: "POST" });
       expect([busy.status, busy.body.running, busy.body.full]).toEqual([409, { run, pr: null, kind: "interview", task: a.body.id }, 1]);
       expect(busy.body.error).toBe(`Claude is building ${ISSUE_KEY}. Start your run when its step ends.`);
       await h.review.stop();
@@ -587,6 +587,7 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
           { run, pr: null, kind: "interview", task: a.body.id, taskKey: ISSUE_KEY },
           { run: review.body.id, pr: h.pr, kind: "review" },
         ],
+        questions: { limit: 3, running: [] },
         stops: 2,
       });
       const stop = await h.json<TaskDto>(`/api/tasks/${a.body.id}/stop`, { body: { version: (await h.get(a.body.id)).version } });

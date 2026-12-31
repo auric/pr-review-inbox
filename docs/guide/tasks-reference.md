@@ -23,7 +23,8 @@ About "Run time limit":
 
 About "Runs at once":
 
-- Reviews, Explain, Ask, talks, Fix, and task steps share it.
+- Reviews, Explain, Write description, Fix, reply drafts, and task steps share it.
+- Questions and talks do not use it. Claude answers up to 3 of them at once.
 - Builds of 2 or more sub-tasks at once run beside it.
 - More runs use your Claude usage faster.
 - One Thorough review uses one slot but runs two Claude processes.
@@ -32,20 +33,24 @@ About "Runs at once":
 
 ### Runs on one pull request
 
-A review, Fix, reply drafts, Explain, Write description, or "Ask the session" run holds its pull request alone. Questions and talks share a pull request: several of them run at the same time.
+Questions, Explain, and Write description run beside every other run of the pull request. So you can ask while Claude reviews. Only a second Explain, or a second description, of the same pull request waits for the first one.
 
-While a run holds a pull request, these buttons of that pull request are off and say why:
+A review, Fix, reply drafts, a talk, or "Ask the session" needs the pull request for itself, because one of them can change what the other one reads. Talks on different items run at the same time.
 
-- Start review, Ask, the Explain button, and the start buttons of Judge comments.
+While one of them runs, these buttons of that pull request are off and say why:
+
+- Start review, and the start buttons of Judge comments.
 - Ask in a talk, and "Ask the session".
 
-An example: "Claude is reviewing this pull request." While a question or a talk runs, Start review and the other buttons that hold the pull request wait too. An example: "Claude is answering a question on this pull request."
+An example: "Claude is reviewing this pull request."
 
-When every slot is in use, the same buttons of the other pull requests are off too, except Start review. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Ask of PROJ/repo #14, and Build step of ABC-7."
+When every slot is in use, the buttons of the other pull requests are off too, except Start review and the questions. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Explain of PROJ/repo #14, and Build step of ABC-7."
+
+When 3 questions run, Ask is off everywhere until one ends. Its note begins with "Claude answers 3 questions at once."
 
 - The buttons come back when a run ends.
 - A review waits instead: the page says "The review waits, place 1 of 1. It starts when a run ends." "Cancel" ends the wait. See [Review all waiting pull requests](reviews.md#review-all-waiting-pull-requests).
-- Waiting reviews leave one slot free for your questions and fixes. With "Runs at once" 1, questions and fixes cannot start until the waiting reviews end.
+- Waiting reviews leave one slot free for your fixes. With "Runs at once" 1, fixes cannot start until the waiting reviews end.
 - A task step that waits for a slot goes before the waiting reviews.
 - Another start, such as Draft replies, that finds no free slot says so in a message.
 - A task step that finds every slot in use waits with "Waiting for a free run slot". It starts when a run ends.

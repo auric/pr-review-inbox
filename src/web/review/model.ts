@@ -8,6 +8,7 @@ import {
   type ExcerptLine,
   type InstructionFileDto,
   type ItemActionInput,
+  isQuestion,
   type ModuleId,
   type ProfileDto,
   type PrRow,
@@ -22,6 +23,7 @@ import {
   type RunSlotsDto,
   type RunSummary,
   type RunUsage,
+  type SlotRunDto,
   sharesPr,
   type Volume,
 } from "../../shared/dto";
@@ -456,17 +458,23 @@ export const latestReview = (runs: RunDto[] | undefined) =>
   null;
 
 // docs/plans/review-v2/parallel-runs.md section 3.6: what keeps a start on PR pr out of the run pool. The server still decides.
-// pr: a run holds this PR (spec.md section 6.26.1: asks and talks share it, every other run holds it alone). full: every slot is in use.
+// pr: a run holds this PR (spec.md section 6.26.1, sharesPr). full: every slot of this kind of start is in use. Ask and talks have their own.
 // The PR runs refetch apart from the slots, and SQL.end leaves the running status only once, so a run that the PR runs show as ended
-// holds no slot. kind: the kind of the start. Absent: a start that holds the PR alone.
-export type SlotRun = RunSlotsDto["running"][number];
-export type SlotBusy = { kind: "pr"; run: SlotRun } | { kind: "full"; limit: number; running: SlotRun[] };
-export function slotBusy(slots: RunSlotsDto | undefined, prRuns: RunDto[] | undefined, pr: number, kind?: RunKind): SlotBusy | null {
+// holds no slot. kind: the kind of the start. Absent: a review, or another start with the rules of a review.
+export type SlotBusy = { kind: "pr"; run: SlotRunDto } | { kind: "full"; limit: number; running: SlotRunDto[] };
+export function slotBusy(
+  slots: RunSlotsDto | undefined,
+  prRuns: RunDto[] | undefined,
+  pr: number,
+  kind: RunKind = "review",
+): SlotBusy | null {
   if (!slots) return null;
-  const running = slots.running.filter((s) => !prRuns?.some((r) => r.id === s.run && r.status !== "running"));
-  const mine = running.find((s) => s.pr === pr && !(kind && sharesPr(kind, s.kind)));
+  const live = (list: SlotRunDto[]) => list.filter((s) => !prRuns?.some((r) => r.id === s.run && r.status !== "running"));
+  const mine = live([...slots.running, ...slots.questions.running]).find((s) => s.pr === pr && !sharesPr(kind, s.kind));
   if (mine) return { kind: "pr", run: mine };
-  return running.length >= slots.limit ? { kind: "full", limit: slots.limit, running } : null;
+  const { limit, running: list } = isQuestion(kind) ? slots.questions : slots;
+  const running = live(list);
+  return running.length >= limit ? { kind: "full", limit, running } : null;
 }
 
 // docs/plans/review-v2/spec.md section 3.2: the newest explain run with a result, as the Explain page shows it. Its questions join
@@ -481,6 +489,12 @@ export function withQuestions(review: ReviewItemDto[], explain: ReviewItemDto[] 
   const qs = explain?.filter((i) => i.kind === "question" || i.kind === "finding") ?? [];
   return qs.length || asks?.length ? [...review, ...qs, ...(asks ?? [])] : review;
 }
+
+// The run that one line shows for a PR with several runs: a run that holds the PR, then a run beside it, then the newest one. Without
+// this, a question that ended would hide a review that still runs. runs: newest first.
+const place = (r: RunDto) => (r.status !== "running" ? 0 : sharesPr(r.kind, "review") ? 1 : 2);
+export const leadRun = (runs: readonly RunDto[] | undefined) =>
+  runs?.reduce<RunDto | null>((best, r) => (best && place(best) >= place(r) ? best : r), null) ?? null;
 
 // ---------- One row per run kind ----------
 
@@ -1281,10 +1295,13 @@ export const coverageRows = (c: Coverage): [string, string[]][] =>
 
 // ---------- Review runs view ----------
 
-// runs: newest first, as GET /api/runs returns them.
+// The leadRun of each PR. runs: newest first, as GET /api/runs returns them.
 export function latestByPr(runs: RunDto[]): Map<number, RunDto> {
   const out = new Map<number, RunDto>();
-  for (const r of runs) if (!out.has(r.pr)) out.set(r.pr, r);
+  for (const r of runs) {
+    const best = out.get(r.pr);
+    if (!best || place(r) > place(best)) out.set(r.pr, r);
+  }
   return out;
 }
 

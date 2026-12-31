@@ -101,7 +101,7 @@ export function ExplainPage(props: {
   const runner = meta.runner.short;
   const q = useExplain(pr.id);
   // The start button waits while busy is set.
-  const { note: busy, refused } = useSlots(pr.id, runner);
+  const { note: busy, refused } = useSlots(pr.id, runner, { kind: "explain" });
   const brief = useBrief(pr.id).data;
   const start = useStartExplain(pr.id);
   const cancel = useCancelRun();

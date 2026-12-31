@@ -28,7 +28,7 @@ import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun, useRunSlots } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
-import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
+import { kindRuns, latestExplain, latestReview, leadRun, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
 import { DraftRepliesButton, type Held, heldText, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { QueueNote, queueNote, ReviewHint } from "./ReviewNote";
 import { RunRecord } from "./RunLine";
@@ -167,7 +167,7 @@ export function useReview(
   const runsQ = usePrRuns(pr.id);
   const prRuns = runsQ.data;
   // R14: the run list shows the newest run of each kind. The newest review run drives the drafts, the summary, and the brief.
-  const newest = prRuns?.[0] ?? null;
+  const newest = leadRun(prRuns);
   const latest = latestReview(prRuns);
   const kinds = kindRuns(prRuns);
   const run = useRun(latest?.id ?? null);
@@ -569,7 +569,7 @@ export function useReview(
       rows={rows}
       meta={meta}
       now={o.now}
-      cancelling={cancel.isPending}
+      cancelling={cancel.isPending ? cancel.variables : null}
       onLog={(id, raw) => openLog(null, raw, id)}
       onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
       starting={starting}

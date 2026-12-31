@@ -737,7 +737,8 @@ describe("discuss runs", () => {
       expect([ra.status, rb.status]).toEqual([202, 202]);
       expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
       const slots = (await h.json<RunSlotsDto>("/api/runs/slots")).body;
-      expect(slots.running).toEqual([
+      expect(slots.running).toEqual([]);
+      expect(slots.questions.running).toEqual([
         { run: ra.body.id, pr: h.pr, kind: "discuss" },
         { run: rb.body.id, pr: h.pr, kind: "discuss" },
       ]);
@@ -754,6 +755,38 @@ describe("discuss runs", () => {
       expect((await h.turns(a)).map((t) => [t.run, t.status, t.answer])).toEqual([[ra.body.id, "completed", "Echo: Why A?"]]);
       expect((await h.turns(b)).map((t) => [t.run, t.status, t.answer])).toEqual([[rb.body.id, "completed", "Echo: Why B?"]]);
       expect(h.db.query("SELECT COUNT(*) AS n FROM review_run WHERE kind = 'discuss'").get()).toEqual({ n: 2 });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B557: a talk gets 409 while a review, a fix, or a reply run of its PR works, and each of them waits for a talk",
+    async () => {
+      const h = await setup();
+      const id = h.finding();
+      // Fix works only on an own PR.
+      h.db.query("UPDATE pull_request SET my_role = 'AUTHOR', author_slug = $me WHERE id = $pr").run({ me: FAKE_USER, pr: h.pr });
+      const starts = [
+        ["review", `/api/prs/${h.pr}/review`, {}],
+        ["fix", `/api/prs/${h.pr}/fix-run`, { threads: [230] }],
+        ["reply", `/api/prs/${h.pr}/reply-run`, { threads: [230] }],
+      ] as const;
+      h.scenario({ hang: true });
+      for (const [kind, path, body] of starts) {
+        const r = await h.json<Start>(path, { body });
+        expect([r.status, r.body.kind ?? r.body]).toEqual([202, kind]);
+        const talk = await h.discuss(id, `Beside ${kind}?`);
+        expect([talk.status, talk.body.full, talk.body.running]).toEqual([409, undefined, { run: r.body.id, pr: h.pr, kind }]);
+        await h.cancel(r.body.id);
+      }
+      const { run } = await h.hang(id, "Alone?");
+      for (const [, path, body] of starts) {
+        const r = await h.json<Start>(path, { body });
+        expect([r.status, r.body.full, r.body.running]).toEqual([409, undefined, { run, pr: h.pr, kind: "discuss" }]);
+      }
+      // An Ask runs beside a talk.
+      const ask = await h.json<Start>(`/api/prs/${h.pr}/ask`, { body: { question: "Who calls it?" } });
+      expect(ask.status).toBe(202);
     },
     SLOW,
   );

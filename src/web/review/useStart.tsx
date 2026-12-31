@@ -79,7 +79,7 @@ export function useStart(
   const waits = () => {
     const q = slotsOf(qc)?.queue;
     const mine = q?.waiting.find((w) => w.pr === pr.id);
-    if (mine) saveLastProfile(mine.profile);
+    if (mine?.profile) saveLastProfile(mine.profile);
     setComposer(null);
     if (mine || q?.left.some((l) => l.pr === pr.id)) focusAfter({ id: "review-note", block: "nearest", flash: false });
     else focusReview();

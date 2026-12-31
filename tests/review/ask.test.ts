@@ -160,7 +160,7 @@ describe("ask runs", () => {
   );
 
   test(
-    "202 then 200 for the same question; 202 for another question beside it (AC-B450); 409 for a review; cancel ends each run with no items",
+    "202 then 200 for the same question; 202 for another question beside it (AC-B450); cancel ends each run with no items",
     async () => {
       const h = await setup();
       h.scenario({ hang: true });
@@ -169,11 +169,9 @@ describe("ask runs", () => {
       const again = await h.ask(" What changes? ");
       expect(again.status).toBe(200);
       expect(again.body.id).toBe(first.body.id);
-      // spec.md section 6.26.1: another question runs beside the first one. A review still waits for both.
+      // spec.md section 6.26.1: another question runs beside the first one.
       const other = await h.ask("Something else?");
       expect(other.status).toBe(202);
-      const review = await h.json<Start>(`/api/prs/${h.pr}/review`, { method: "POST" });
-      expect([review.status, review.body.running]).toEqual([409, { run: first.body.id, pr: h.pr, kind: "ask" }]);
 
       expect(await waitFor(() => h.calls().filter((c) => c.childPid).length === 2)).toBe(true);
       // The workspace holds agents.json only while the run is active.

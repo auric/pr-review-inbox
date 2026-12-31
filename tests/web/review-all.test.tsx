@@ -6,7 +6,15 @@ import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { type MetaDto, type ProfileDto, type PrRow, type RunDto, type RunSlotsDto, reviewQueueInput } from "../../src/shared/dto";
+import {
+  type MetaDto,
+  type ProfileDto,
+  type PrRow,
+  type ReviewQueueDto,
+  type RunDto,
+  type RunSlotsDto,
+  reviewQueueInput,
+} from "../../src/shared/dto";
 import {
   confirmText,
   firstProfile,
@@ -51,10 +59,16 @@ const pr = (id: number, o: Partial<PrRow> = {}) =>
   }) as unknown as PrRow;
 const own = (id: number, o: Partial<PrRow> = {}) => pr(id, { role: "AUTHOR", ...o });
 const slot = (run: number, id: number | null, kind = "review") => ({ run, pr: id, kind }) as RunSlotsDto["running"][number];
-const slots = (o: Partial<RunSlotsDto> = {}): RunSlotsDto => ({ limit: 3, running: [], stops: 0, ...o });
-const queue = (waiting: number[], left: { pr: number; why: string }[] = []) => ({
-  waiting: waiting.map((id) => ({ pr: id, rereview: false, profile: "general" })),
-  left,
+const slots = (o: Partial<RunSlotsDto> = {}): RunSlotsDto => ({
+  limit: 3,
+  running: [],
+  questions: { limit: 3, running: [] },
+  stops: 0,
+  ...o,
+});
+const queue = (waiting: number[], left: { pr: number; why: string }[] = []): ReviewQueueDto => ({
+  waiting: waiting.map((pr, i) => ({ id: i + 1, pr, kind: "review", rereview: false, profile: "general", at: 1 })),
+  left: left.map((l, i) => ({ id: i + 100, kind: "review", ...l })),
 });
 const never = () => false;
 const text = (html: string) =>
@@ -93,7 +107,7 @@ describe("reviewPicks", () => {
     ]);
   });
   test("a PR that Claude reviews now or that waits is not offered again", () => {
-    const s = slots({ running: [slot(9, 1), slot(10, 2, "ask")], queue: queue([3]) });
+    const s = slots({ running: [slot(9, 1), slot(10, 2, "explain")], queue: queue([3]) });
     expect(reviewPicks([pr(1), pr(2), pr(3)], s, never).others.map((x) => x.pr.id)).toEqual([2]);
   });
   test("at most 50 ticks, as the server takes", () => {
@@ -122,10 +136,10 @@ test("offerText counts only the ticked PRs", () => {
 });
 
 test("waitText and rowMarks", () => {
-  const s = slots({ running: [slot(9, 1), slot(10, 2), slot(11, 8, "ask"), slot(12, null, "implement")], queue: queue([3, 4]) });
+  const s = slots({ running: [slot(9, 1), slot(10, 2), slot(11, 8, "explain"), slot(12, null, "implement")], queue: queue([3, 4]) });
   expect(waitText(s)).toBe("2 reviews run, 2 wait.");
   expect(waitText(slots({ running: [slot(9, 1)], queue: queue([3]) }))).toBe("1 review runs, 1 waits.");
-  expect(waitText(slots({ running: [slot(9, 1, "ask")], queue: queue([3]) }))).toBe("1 review waits.");
+  expect(waitText(slots({ running: [slot(9, 1, "explain")], queue: queue([3]) }))).toBe("1 review waits.");
   expect(waitText(slots({ running: [slot(9, 1)], queue: queue([], [{ pr: 3, why: "it merged." }]) }))).toBeNull();
   expect([...rowMarks(s)]).toEqual([
     [3, "Waits 1 of 2"],
@@ -153,7 +167,7 @@ test("leftLines: one line per reason, with the name of a single PR", () => {
 
 test("confirmText names the reviews at one time, and says who can take the free slot", () => {
   const free =
-    "They leave one run slot free for your questions and fixes. A review that you start yourself can take that slot. Nothing posts to Forge.";
+    "They leave one run slot free for your fixes. Questions have their own slots. A review that you start yourself can take that slot. Nothing posts to Forge.";
   expect(confirmText("Claude", "Forge", 3)).toBe(`Claude reviews them from top to bottom, at most 2 at a time. ${free}`);
   expect(confirmText("Claude", "Forge", 2)).toBe(`Claude reviews them from top to bottom, one at a time. ${free}`);
   expect(confirmText("Claude", "Forge", 1)).toStartWith("Claude reviews them one after the other. Runs at once is 1,");
@@ -222,7 +236,8 @@ test("queueNote: the place, the reason, or nothing", () => {
 describe("reviewStarted", () => {
   const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
   test("a 202 holds a run or a place in the waiting list", async () => {
-    expect(await reviewStarted(res(202, { waiting: { place: 2, of: 3 } }))).toEqual({ waiting: { place: 2, of: 3 } });
+    const waiting = { id: 4, place: 2, of: 3, at: 1 };
+    expect(await reviewStarted(res(202, { waiting }))).toEqual({ waiting });
     expect(await reviewStarted(res(202, { id: 7 }))).toEqual({ run: { id: 7 } as RunDto });
     expect(await reviewStarted(res(200, { id: 7 }))).toEqual({ run: { id: 7 } as RunDto });
   });

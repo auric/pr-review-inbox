@@ -75,9 +75,9 @@ To fix it:
 
 ## A button is off and says that Claude runs other runs
 
-Cause: every run slot is in use, or another run holds this pull request. See [Runs on one pull request](tasks-reference.md#runs-on-one-pull-request).
+Cause: every run slot is in use, 3 questions run, or another run holds this pull request. See [Runs on one pull request](tasks-reference.md#runs-on-one-pull-request).
 
-To fix it: wait until a run ends, or raise "Runs at once" in Settings, App, Run limits.
+To fix it: wait until a run ends, or raise "Runs at once" in Settings, App, Run limits. The setting does not change the 3 questions at once.
 
 ## "PR Review Inbox already runs with this data folder"
 

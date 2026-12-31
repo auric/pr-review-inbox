@@ -28,6 +28,8 @@ type PrState = {
   reviewed: number;
 };
 type Entry = {
+  // Names the entry for the page. A second click keeps it.
+  id: number;
   pr: number;
   rereview: boolean;
   profile: { id: string; name: string };
@@ -56,8 +58,9 @@ export type ReviewQueue = ReturnType<typeof createReviewQueue>;
 export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings; live: Live; tickMs?: number; stepMs?: number }) {
   const { review, settings, live, tickMs = TICK_MS, stepMs = STEP_MS } = opts;
   let list: Entry[] = [];
+  let ids = 0;
   // The reviews that did not start, by PR.
-  const left = new Map<number, string>();
+  const left = new Map<number, { id: number; why: string }>();
   // The running runs that the list started (D4).
   let mine = new Set<number>();
   let steps: number[] = [];
@@ -78,7 +81,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
   const prOf = (db: Database, id: number) => db.query(SQL.pr).get({ id }) as PrState | null;
   const drop = (e: Entry, why?: string) => {
     list = list.filter((x) => x !== e);
-    if (why !== undefined) left.set(e.pr, why);
+    if (why !== undefined) left.set(e.pr, { id: e.id, why });
   };
   function clear() {
     list = [];
@@ -96,11 +99,12 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     clear();
   });
 
-  // Puts e in the list, in the place of the older entry of its PR.
+  // Puts e in the list, in the place of the older entry of its PR and with its id.
   function put(e: Entry) {
     const i = list.findIndex((x) => x.pr === e.pr);
-    if (i < 0) list.push(e);
-    else list[i] = e;
+    const old = list[i];
+    if (old) list[i] = { ...e, id: old.id };
+    else list.push(e);
   }
 
   // The reason that ends the wait of e (D9), or null. The profile must exist, because a start falls back to another one (profileOf).
@@ -213,10 +217,23 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       if (starts || cleared) changed();
       if ("conflict" in r && !profile.explain && !stopped && (waits || r.conflict.full !== undefined)) {
         if (!waits && list.length >= MAX_WAITING) return { status: 409, error: FULL_LIST };
-        put({ pr, rereview, profile: { id: profile.id, name: profile.name }, setup, confirm: false, at: Date.now(), was: p });
+        const e: Entry = {
+          id: ++ids,
+          pr,
+          rereview,
+          profile: { id: profile.id, name: profile.name },
+          setup,
+          confirm: false,
+          at: Date.now(),
+          was: p,
+        };
+        put(e);
         changed();
         tick();
-        return { status: 202, waiting: { place: list.findIndex((e) => e.pr === pr) + 1, of: list.length } };
+        return {
+          status: 202,
+          waiting: { id: waits?.id ?? e.id, place: list.findIndex((x) => x.pr === pr) + 1, of: list.length, at: e.at },
+        };
       }
       return r;
     },
@@ -236,12 +253,21 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
           my_status: p?.last_reviewed_commit && p.last_reviewed_commit !== p.source_head ? p.my_status : null,
           last_reviewed_commit: p?.last_reviewed_commit ?? null,
         };
-        const e: Entry = { pr, rereview, profile: { id: profile.id, name: profile.name }, setup: {}, confirm: true, at: Date.now(), was };
+        const e: Entry = {
+          id: ++ids,
+          pr,
+          rereview,
+          profile: { id: profile.id, name: profile.name },
+          setup: {},
+          confirm: true,
+          at: Date.now(),
+          was,
+        };
         const why = reviewing.has(pr) ? `${RUNNER.short} reviews it now.` : whyNot(db, e);
         const waits = list.some((x) => x.pr === pr);
         if (!why && (waits || list.length < MAX_WAITING)) put(e);
         // A review that waits already keeps its own click.
-        else if (!waits) left.set(pr, why ?? FULL_LIST);
+        else if (!waits) left.set(pr, { id: e.id, why: why ?? FULL_LIST });
       }
       changed();
       tick();
@@ -249,8 +275,11 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     },
 
     // It never ends a running review.
-    cancel(input: { pr?: number; left?: true }) {
-      if (input.pr !== undefined) {
+    cancel(input: { id?: number; pr?: number; left?: true }) {
+      if (input.id !== undefined) {
+        list = list.filter((e) => e.id !== input.id);
+        for (const [pr, l] of left) if (l.id === input.id) left.delete(pr);
+      } else if (input.pr !== undefined) {
         list = list.filter((e) => e.pr !== input.pr);
         left.delete(input.pr);
       } else if (input.left) left.clear();
@@ -263,8 +292,8 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       list.length || left.size
         ? {
             queue: {
-              waiting: list.map((e) => ({ pr: e.pr, rereview: e.rereview, profile: e.profile.id })),
-              left: [...left].map(([pr, why]) => ({ pr, why })),
+              waiting: list.map((e) => ({ id: e.id, pr: e.pr, kind: "review", rereview: e.rereview, profile: e.profile.id, at: e.at })),
+              left: [...left].map(([pr, l]) => ({ id: l.id, pr, kind: "review", why: l.why })),
             },
           }
         : {},
