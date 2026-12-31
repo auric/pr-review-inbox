@@ -169,10 +169,11 @@ async function setup(runsAtOnce: number, count = 4) {
   const comment = (pr: number, id: number) =>
     db
       .query(
-        `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at)
-        VALUES ($pr, $id, 0, NULL, $id, 'asmith', 'Alex Smith', 'Why?', 0, $id, $id)`,
+        `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at,
+          anchor_json)
+        VALUES ($pr, $id, 0, NULL, $id, 'asmith', 'Alex Smith', 'Why?', 0, $id, $id, $anchor)`,
       )
-      .run({ pr, id });
+      .run({ pr, id, anchor: JSON.stringify({ path: "src/lock.ts", line: id, lineType: "ADDED", fileType: "TO" }) });
   const post = (path: string, body: object = {}) => json<Start & ApiError>(path, body);
   const entries = async () => (await slots()).queue?.waiting ?? [];
   // The runs of a PR after its old ones, oldest first.
@@ -255,7 +256,7 @@ describe("a Start with every slot in use (review-queue.md section 4)", () => {
       h.set(b, `source_head = '${h.remote.source}'`);
       await h.end(a);
       expect(await waitFor(async () => (await h.left()).length === 1)).toBe(true);
-      expect((await h.left())[0]?.why).toMatch(/^Run \d+ reviewed this source head\. No new commits\.$/);
+      expect((await h.left())[0]?.why).toBe("The last review already covers the newest commit. No new commits.");
       expect(h.runs(b)).toBe(1);
     },
     SLOW,
@@ -805,10 +806,10 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       expect((await h.left()).sort((x, y) => x.pr - y.pr)).toMatchObject([
         {
           ...{ pr: a, kind: "fix", run: fix?.id },
-          why: `finding ${posted} is posted. Fix its thread instead. finding ${fixed} is closed: it is fixed in abababab.`,
+          why: 'the finding "Finding 1." is posted. Fix its thread instead. The finding "Finding 2." is closed: it is fixed in abababab.',
         },
-        { pr: b, kind: "reply", run: reply?.id, why: "thread 202 is resolved." },
-        { pr: c, kind: "reply", why: "thread 301 is resolved." },
+        { pr: b, kind: "reply", run: reply?.id, why: "the comment by Alex Smith on src/lock.ts:202 is resolved." },
+        { pr: c, kind: "reply", why: "the comment by Alex Smith on src/lock.ts:301 is resolved." },
       ]);
       expect((await h.left()).find((l) => l.pr === c)).not.toHaveProperty("run");
     },
@@ -880,7 +881,7 @@ describe("one start of a kind works on a finding or a thread", () => {
       const fix = (o: object) => h.post(`/api/prs/${b}/fix-run`, { wait: true, ...o });
       expect((await fix({ findings: [f, g] })).body.waiting).not.toHaveProperty("without");
       // The second tab.
-      const why = `Finding ${g} is already in the fix that waits.`;
+      const why = 'The finding "Finding 1." is already in the fix that waits.';
       const second = await fix({ findings: [g, k], threads: [101] });
       expect([second.status, second.body.waiting]).toMatchObject([202, { place: 2, of: 2, without: why }]);
       // The same click again is no third start, and its own findings do not hold it.
@@ -888,7 +889,8 @@ describe("one start of a kind works on a finding or a thread", () => {
       const before = await h.entries();
       const none = await fix({ findings: [g] });
       expect([none.status, none.body.error]).toEqual([409, why]);
-      const all = `Thread 101 is already in the fix that waits. Findings ${f}, ${k} are already in the fix that waits.`;
+      const all =
+        'The comment by Alex Smith on src/lock.ts:101, the finding "Finding 0.", and the finding "Finding 2." are already in the fix that waits.';
       expect((await fix({ findings: [f, k], threads: [101], anyway: true })).body.error).toBe(all);
       const tell = await fix({ findings: [g], tell: { text: "Keep the lock.", output: "" } });
       expect([tell.status, tell.body.error]).toEqual([409, why]);
@@ -919,7 +921,7 @@ describe("one start of a kind works on a finding or a thread", () => {
       expect(first.body).toMatchObject({ kind: "fix", status: "running" });
       // The same pick is the same run.
       expect(await fix([f, g])).toMatchObject({ status: 200, body: { id: first.body.id } });
-      const why = `Finding ${g} is already in the fix that runs.`;
+      const why = 'The finding "Finding 1." is already in the fix that runs.';
       const none = await fix([g]);
       expect([none.status, none.body.error]).toEqual([409, why]);
       const real = h.review.fix;
@@ -954,15 +956,21 @@ describe("one start of a kind works on a finding or a thread", () => {
       const reply = (o: object) => h.post(`/api/prs/${b}/reply-run`, { wait: true, ...o });
       expect((await reply({ threads: [101, 102] })).body.waiting).not.toHaveProperty("without");
       expect((await reply({ threads: [102], judge: { fix: false } })).body.error).toBe(
-        "Thread 102 is already in the reply run that waits.",
+        "The comment by Alex Smith on src/lock.ts:102 is already in the reply drafts that wait.",
       );
-      const all = "Threads 101, 102 are already in the reply run that waits.";
+      const two = "The comment by Alex Smith on src/lock.ts:101 and the comment by Alex Smith on src/lock.ts:102";
+      const all = `${two} are already in the reply drafts that wait.`;
       expect((await reply({ threads: [101, 102, 103], bulk: true })).body.waiting).toMatchObject({ place: 2, without: all });
       expect((await reply({})).body.waiting).toMatchObject({ place: 2, of: 2, without: all });
-      const held = "Threads 101, 102, 103 are already in the reply run that waits.";
+      h.comment(b, 104);
+      expect((await reply({ threads: [104], judge: { fix: false } })).body.waiting).not.toHaveProperty("without");
+      const judged = "The comment by Alex Smith on src/lock.ts:104 is already in Judge comments, which waits.";
+      expect((await reply({ threads: [104] })).body.error).toBe(judged);
+      const held =
+        "The comment by Alex Smith on src/lock.ts:101, the comment by Alex Smith on src/lock.ts:102, and the comment by Alex Smith on src/lock.ts:103 are already in the reply drafts that wait.";
       expect((await reply({ threads: [101, 102, 103], judge: { fix: true } })).body.error).toBe(held);
       const fix = await h.post(`/api/prs/${b}/fix-run`, { threads: [101], wait: true });
-      expect(fix.body.waiting).toMatchObject({ place: 3, of: 3 });
+      expect(fix.body.waiting).toMatchObject({ place: 4, of: 4 });
       expect(fix.body.waiting).not.toHaveProperty("without");
 
       await h.end(a);
@@ -972,6 +980,9 @@ describe("one start of a kind works on a finding or a thread", () => {
       expect(h.started(b)[0]?.key).toEndWith(":101@101:102@102");
       // "all": the run keeps a current draft, as it does without a wait.
       expect(h.started(b)[1]?.key).toEndWith(":103@103:all");
+      await h.end(b);
+      expect(await waitFor(() => h.started(b).length === 3)).toBe(true);
+      expect((await reply({ threads: [104] })).body.error).toBe(judged.replace("waits", "runs"));
     },
     SLOW,
   );

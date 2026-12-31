@@ -188,7 +188,7 @@ export type DiscussPlan = {
 
 const sameText = (a: string | undefined, b: string | undefined) => (a ?? "").trim() === (b ?? "").trim();
 // The name of a finding in a reply: its title, else the first line of its text, at most 80 characters.
-const findingName = (p: FindingPayload, body: string) => {
+export const findingName = (p: FindingPayload, body: string) => {
   const s = (p.title?.trim() || body.trim().split("\n")[0] || "").replaceAll('"', "'");
   return s.length > 80 ? `${s.slice(0, 79)}…` : s;
 };

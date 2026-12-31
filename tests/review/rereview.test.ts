@@ -585,7 +585,7 @@ describe("re-review runs", () => {
       expect(base.run.status).toBe("incomplete");
       const same = await h.post<{ error: string }>(`/api/prs/${h.pr}/rereview`);
       expect(same.status).toBe(409);
-      expect(same.body.error).toBe(`Run ${base.run.id} reviewed this source head. No new commits.`);
+      expect(same.body.error).toBe("The last review already covers the newest commit. No new commits.");
 
       await h.push(h.s2);
       h.runner.write({ fixture: h.stream(BASE_RESULT), hang: true });
@@ -1086,7 +1086,7 @@ describe("starts that waited for a re-review (wait-for-slot.md D8, D9)", () => {
       expect([one.status, one.body.waiting.place]).toEqual([202, 1]);
       expect((await fix([at(10).id, at(20).id])).body.waiting).toMatchObject({
         place: 2,
-        without: `Finding ${at(10).id} is already in the fix that waits.`,
+        without: 'The finding "FINDING-CANARY-10 Fix line 10." is already in the fix that waits.',
       });
       const said = await h.post<RunWaitDto>(`/api/items/${at(35).id}/discuss`, {
         message: "Is it so?",
@@ -1114,10 +1114,14 @@ describe("starts that waited for a re-review (wait-for-slot.md D8, D9)", () => {
       ]);
       expect(after[0]?.key).toEndWith(`:finding${copy(3)}:finding${copy(30)}`);
       const [some, none] = (await queue())?.left ?? [];
-      expect(some).toMatchObject({ kind: "fix", run: after[0]?.id, why: `finding ${copy(10)} is closed: a re-review found it fixed.` });
+      expect(some).toMatchObject({
+        kind: "fix",
+        run: after[0]?.id,
+        why: 'the finding "FINDING-CANARY-10 Fix line 10." is closed: a re-review found it fixed.',
+      });
       expect(none).toMatchObject({
         kind: "fix",
-        why: `finding ${copy(20)} is closed: a re-review found it outdated.`,
+        why: 'the finding "FINDING-CANARY-20 Fix line 20." is closed: a re-review found it outdated.',
       });
       expect(none).not.toHaveProperty("run");
     },

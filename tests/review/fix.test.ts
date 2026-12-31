@@ -448,7 +448,7 @@ describe("thread selection and refusals", () => {
       .run({ pr: h.pr, me: FAKE_USER });
     const r = await h.start([101, 1002]);
     expect(r.status).toBe(400);
-    expect(r.body.error).toBe("Thread 1002 is resolved. Fix works only on open threads.");
+    expect(r.body.error).toBe("Your general comment is resolved. Fix works only on open threads.");
     expect(h.runCalls()).toEqual([]);
   });
 
@@ -865,7 +865,7 @@ describe("edits through a full run", () => {
         body: { edits: [other, editId], message: "Fix again.", mode: "cache" },
       });
       expect(overlap.status).toBe(409);
-      expect(overlap.body.error).toBe(`Another fix commit holds edit ${editId}. Undo that commit first.`);
+      expect(overlap.body.error).toBe("Another fix commit already has an edit of src/app.ts. Undo that commit first.");
       expect((await h.fixes())[0]?.commits).toHaveLength(1);
     },
     SLOW,
@@ -1177,7 +1177,7 @@ describe("review findings (docs/plans/fix-ux.md phase 2)", () => {
       const since = h.remote.base;
       const closed = h.finding({ status: "discarded", payload: { carried: { from: open, verdict: "fixed", reason: "R.", since } } });
       const source = h.finding({ status: "discarded" });
-      const copy = h.finding({ payload: { carried: { from: source, verdict: "open", reason: "R.", since } } });
+      h.finding({ payload: { carried: { from: source, verdict: "open", reason: "R.", since } } });
       const fixed = h.finding({ status: "discarded", payload: { fixed: { id: 1, commit: "c0ffee", short: "c0f", was: "accepted" } } });
       const gone = h.finding({ anchored: false });
       const question = h.finding({ kind: "question" });
@@ -1192,7 +1192,7 @@ describe("review findings (docs/plans/fix-ux.md phase 2)", () => {
         [discarded, "is discarded. Fix works only on open findings."],
         [posted, "is posted. Fix its thread instead."],
         [closed, "is closed: a re-review found it fixed."],
-        [source, `is closed: a re-review carried it over as finding ${copy}.`],
+        [source, `is closed: a re-review carried it over. Fix the finding of the newest review.`],
         [fixed, "is closed: it is fixed in c0f."],
         [gone, "has no place in the code."],
         [question, "is not a finding of this pull request."],
@@ -1200,7 +1200,10 @@ describe("review findings (docs/plans/fix-ux.md phase 2)", () => {
         [999_999, "is not a finding of this pull request."],
       ] as const) {
         const r = await h.startFix({ threads: [101], findings: [open, id] });
-        expect([r.status, r.body.error]).toEqual([400, `Finding ${id} ${why}`]);
+        expect([r.status, r.body.error]).toEqual([
+          400,
+          `${why.startsWith("is not") ? `Finding ${id}` : 'The finding "FINDING-CANARY b is wrong."'} ${why}`,
+        ]);
       }
 
       const threads = Array.from({ length: 95 }, (_, i) => 2000 + i);
@@ -1712,7 +1715,7 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
       });
       expect(await refused(h, { threads: [201], tell: { text: TELL } })).toEqual({
         status: 400,
-        error: "Thread 201 has no fix result or verdict to rework.",
+        error: "The general comment by asmith has no fix result or verdict to rework.",
       });
       expect(await refused(h, { threads: [101], tell: { text: TELL, output: "é".repeat(FAILURE_TAIL / 2 + 1) } })).toEqual({
         status: 400,
@@ -1992,7 +1995,7 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
       const f = h.finding();
       expect(await refused(h, { findings: [f], tell: { text: TELL } })).toEqual({
         status: 400,
-        error: `Finding ${f} has no fix result to rework.`,
+        error: 'The finding "FINDING-CANARY b is wrong." has no fix result to rework.',
       });
       h.scenario({
         fix: {
@@ -2033,7 +2036,10 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
       h.db
         .query("UPDATE review_item SET status = 'discarded', payload_json = $p WHERE id = $id")
         .run({ id: f, p: JSON.stringify({ ...payloadOf(f), fixed: { id: commit, commit: hash, short: "c0ffee0", was: "accepted" } }) });
-      expect(await refused(h, { findings: [f] })).toEqual({ status: 400, error: `Finding ${f} is closed: it is fixed in c0ffee0.` });
+      expect(await refused(h, { findings: [f] })).toEqual({
+        status: 400,
+        error: 'The finding "FINDING-CANARY b is wrong." is closed: it is fixed in c0ffee0.',
+      });
       h.scenario({ hang: true });
       const b = await tellRun(h, { findings: [f], tell: { text: TELL } });
       expect(b.status).toBe(202);

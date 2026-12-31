@@ -23,6 +23,7 @@ import type { Settings } from "../settings";
 import { profileOf, RUNNER } from "./catalog";
 import { findingItem } from "./discuss";
 import type { ReviewJobs, StartResult } from "./jobs";
+import { listed, type Point, pointName, reasons, upper } from "./point-name";
 import { copyOf } from "./rereview";
 
 export const MAX_WAITING = 50;
@@ -102,10 +103,13 @@ const WAITS_ALREADY: Partial<Record<Start["kind"], string>> = {
   discuss: "Another message in this talk waits already. Cancel it first, or send this one after the answer.",
   fix: "Another message for this fix waits already. Cancel it first, or send this one after the fix.",
 };
-type Pick = { threads?: number[]; findings?: number[] };
-const pickOf = (s: Start): Pick => (s.kind === "fix" || s.kind === "reply" ? s : {});
-const named = (what: string, l: number[], where: string) =>
-  l.length === 0 ? [] : [`${what}${l.length > 1 ? "s" : ""} ${l.join(", ")} ${l.length > 1 ? "are" : "is"} already in ${where}.`];
+type Held = { threads?: number[]; findings?: number[]; judge?: unknown };
+const pickOf = (s: Start): Held => (s.kind === "fix" || s.kind === "reply" ? s : {});
+// The words of the button that started the other run.
+function whereOf(kind: "fix" | "reply", judge: boolean, waits: boolean): string {
+  if (kind === "fix") return `the fix that ${waits ? "waits" : "runs"}`;
+  return judge ? `Judge comments, which ${waits ? "waits" : "runs"}` : `the reply drafts that ${waits ? "wait" : "run"}`;
+}
 const lower = (why: string) => why.charAt(0).toLowerCase() + why.slice(1);
 
 export type ReviewQueue = ReturnType<typeof createReviewQueue>;
@@ -152,23 +156,25 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     return box.join(":");
   }
   // s without the threads and findings of the other starts of its kind. s null: nothing is left. why: the sentences that name the others.
-  function without(db: Database, s: Start, others: Pick[], state: "waits" | "runs"): { s: Start | null; why: string } {
+  function without(db: Database, s: Start, others: Held[], state: "waits" | "runs"): { s: Start | null; why: string } {
     if (s.kind !== "fix" && s.kind !== "reply") return { s, why: "" };
-    const threads = new Set(others.flatMap((o) => o.threads ?? []));
-    const findings = new Set(others.flatMap((o) => o.findings ?? []).map((f) => copyOf(db, f)));
-    const has = (f: number) => findings.has(copyOf(db, f));
     const { threads: t = [], findings: f = [] } = pickOf(s);
-    const where = `the ${s.kind === "fix" ? "fix" : "reply run"} that ${state}`;
-    const why = [
-      ...named(
-        "Thread",
-        t.filter((x) => threads.has(x)),
-        where,
-      ),
-      ...named("Finding", f.filter(has), where),
-    ].join(" ");
-    if (!why) return { s, why };
-    const [t2, f2] = [t.filter((x) => !threads.has(x)), f.filter((x) => !has(x))];
+    // A target has one holder at most, because each start left out what the others had.
+    const threadIn = (x: number) => others.find((o) => o.threads?.includes(x));
+    const findingIn = (x: number) => others.find((o) => o.findings?.some((y) => copyOf(db, y) === copyOf(db, x)));
+    const held = new Map<string, string[]>();
+    const add = (o: Held | undefined, point: Point) => {
+      if (!o) return;
+      const where = whereOf(s.kind as "fix" | "reply", !!o.judge, state === "waits");
+      held.set(where, [...(held.get(where) ?? []), pointName(db, s.pr, settings.config()?.userSlug ?? null, point)]);
+    };
+    for (const thread of t) add(threadIn(thread), { thread });
+    for (const finding of f) add(findingIn(finding), { finding });
+    if (!held.size) return { s, why: "" };
+    const why = [...held]
+      .map(([where, names]) => `${upper(listed(names))} ${names.length > 1 ? "are" : "is"} already in ${where}.`)
+      .join(" ");
+    const [t2, f2] = [t.filter((x) => !threadIn(x)), f.filter((x) => !findingIn(x))];
     // An empty list refuses the start.
     const rest = { threads: t2.length ? t2 : undefined, ...(s.kind === "fix" && { findings: f2.length ? f2 : undefined }) };
     return { s: t2.length + f2.length ? { ...s, ...rest } : null, why };
@@ -310,7 +316,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     const t = review.targets(db, s.pr, { threads: s.threads, findings }, s.kind === "fix" && !!s.tell, e.was.resolved);
     const some = (t.threads?.length ?? 0) + (t.findings?.length ?? 0) > 0;
     const lists = { threads: t.threads?.length ? t.threads : undefined, ...(s.kind === "fix" && { findings: t.findings }) };
-    return { s: some ? { ...s, ...lists } : null, why: t.why.map(lower) };
+    return { s: some ? { ...s, ...lists } : null, why: t.why };
   }
 
   function startNext(db: Database) {
@@ -333,7 +339,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
         const n = fresh(db, e);
         why = n.why;
         if (!n.s) {
-          drop(db, e, why.join(" "));
+          drop(db, e, lower(reasons(why)));
           continue;
         }
         r = go(db, n.s);
@@ -345,7 +351,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       }
       if ("run" in r) {
         if (e.confirm && r.status === 202) mine.add(r.run.id);
-        drop(db, e, why.length ? why.join(" ") : undefined, r.run.id);
+        drop(db, e, why.length ? lower(reasons(why)) : undefined, r.run.id);
       } else if ("error" in r) drop(db, e, r.error);
       // Another run holds the PR: the entry keeps its place.
     }

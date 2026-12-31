@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { validator } from "hono/validator";
+import { oneLine } from "../../shared/consult";
 import {
   type ApiError,
   branchName,
@@ -97,6 +98,7 @@ import {
   treeReader,
 } from "./instructions";
 import type { ReviewJobs } from "./jobs";
+import { listed, pointName } from "./point-name";
 import { effortsNow, type FixEditRow, SQL as RUN_SQL, type RunRow as RunDtoRow, toFixEditDto, toRunDto } from "./run-rows";
 import { repoPath } from "./validate";
 import { cachePath, gitSetup, locked, longPath } from "./workspace";
@@ -648,7 +650,7 @@ export function createFixRoutes(opts: {
     const no = edits.find((e) => notes.some((n) => (e.thread !== null ? n.thread === e.thread : n.finding === e.item)));
     if (no)
       return conflict(
-        `You declined the fix of ${no.thread !== null ? `thread ${no.thread}` : `finding ${no.item}`}. Undo the decline first.`,
+        `You declined the fix of ${pointName(db, run.pr, settings.config()?.userSlug ?? null, no.thread !== null ? { thread: no.thread } : { finding: no.item as number })}. Undo the decline first.`,
       );
     const key = `${runId}:${input.mode}:${ids.join(",")}`;
     const clone = cloneOf(db, run);
@@ -668,8 +670,8 @@ export function createFixRoutes(opts: {
       const done = db.query(SQL.byKey).get({ key }) as { id: number } | null;
       if (done) return { status: 200, dto: dtoOf(db, done.id) };
       const held = new Set((db.query(SQL.held).all({ run: runId }) as { id: number }[]).map((r) => r.id));
-      const taken = ids.filter((e) => held.has(e));
-      if (taken.length) return conflict(`Another fix commit holds edit ${taken.join(", ")}. Undo that commit first.`);
+      const taken = [...new Set(edits.filter((e) => held.has(e.id)).map((e) => `an edit of ${oneLine(e.path)}`))];
+      if (taken.length) return conflict(`Another fix commit already has ${listed(taken)}. Undo that commit first.`);
       // Read under the lock: an undo of the base can come before. The edits hold only the changes on top of it.
       const now = db.query(SQL.run).get({ id: runId }) as RunRow;
       if (now.base !== null && now.base_state !== "committed")

@@ -1058,7 +1058,8 @@ const cutChars = (s: string, n: number) => {
   const c = Array.from(s);
   return c.length > n ? `${c.slice(0, n - 1).join("")}…` : s;
 };
-const names = (list: string[]) => (list.length < 3 ? list.join(" and ") : `${list.slice(0, -1).join(", ")}, and ${list.at(-1) as string}`);
+export const andList = (list: string[]) =>
+  list.length < 3 ? list.join(" and ") : `${list.slice(0, -1).join(", ")}, and ${list.at(-1) as string}`;
 const byWho = (m: { author: string; mine: boolean }) => (m.mine ? "the user" : oneLine(m.author));
 const who = (m: { author: string; mine: boolean }) => (m.mine ? "the user" : `${oneLine(m.author)} (another person)`);
 const threadHead = (t: PrContextThread) => `### Thread ${t.id} · ${t.place} · started by ${who(t.starter)}`;
@@ -1087,7 +1088,7 @@ function digestLines(t: PrContextThread): string[] {
   const snip = (m: PrContextMsg) => indentBlock(cutChars(m.text, SNIPPET_CHARS));
   return [
     threadHead(t),
-    `- Messages: ${t.msgs.length}, by ${names(authors)}. Newest: ${utc(last.at)}.`,
+    `- Messages: ${t.msgs.length}, by ${andList(authors)}. Newest: ${utc(last.at)}.`,
     `- State: ${t.state}`,
     ...(t.msgs.length === 1
       ? [`- Message ${first.id} by ${byWho(first)}:`, "", snip(first)]

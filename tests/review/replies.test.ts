@@ -236,7 +236,7 @@ describe("thread selection", () => {
       expect((await h.start([102])).status).toBe(400);
       const deleted = await h.start([701]);
       expect(deleted.status).toBe(400);
-      expect(deleted.body.error).toBe("Comment 701 does not start a thread of this pull request with a live message.");
+      expect(deleted.body.error).toBe("The general comment by asmith is deleted.");
       expect((await h.start([])).body.error).toBe("Invalid thread list.");
       expect((await h.start([0])).status).toBe(400);
       expect((await h.start(Array.from({ length: 26 }, (_, i) => 1000 + i))).status).toBe(400);

@@ -293,6 +293,7 @@ import {
 import { CHECKLISTS, CHECKLISTS_2, languagesOf, withLanguages } from "./languages";
 import { notedBackground, notedRun } from "./noted-prs";
 import { liveThreads, type NotedPr, notedPrs, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
+import { type Point, pointName, upper } from "./point-name";
 import { contextThreads, loadPrContext } from "./pr-context";
 import {
   buildAdvicePrompt,
@@ -3593,6 +3594,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     return { c, step: "judge" as const };
   }
 
+  // The name of a thread or a finding at the start of a sentence for the user.
+  const nameOf = (db: Database, pr: Pick<PrRow, "id">, t: Point) => upper(pointName(db, pr.id, settings.config()?.userSlug ?? null, t));
+
   // The messages of each thread of a PR, by root comment ID.
   function turnThreads(db: Database, pr: Pick<PrRow, "id">) {
     type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
@@ -3636,6 +3640,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     for (const thread of ids) {
       const msgs = threads.get(thread) ?? [];
       const last = newestLive(msgs);
+      if (!last && msgs.length) return { status: 400, error: `${nameOf(db, pr, { thread })} is deleted.` };
       if (!last) return { status: 400, error: `Comment ${thread} does not start a thread of this pull request with a live message.` };
       const root = msgs.find((m) => m.id === thread);
       const mine = !!root && isMe({ slug: root.authorSlug, login: root.authorLogin }, me);
@@ -3655,7 +3660,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (list) {
       const threads = turnThreads(db, pr);
       const resolved = list.find((id) => threads.get(id)?.some((m) => m.threadResolved));
-      if (resolved !== undefined) return { status: 400, error: `Thread ${resolved} is resolved. Fix works only on open threads.` };
+      if (resolved !== undefined)
+        return { status: 400, error: `${nameOf(db, pr, { thread: resolved })} is resolved. Fix works only on open threads.` };
       return replyThreads(db, pr, list, MAX_FIX_ITEMS);
     }
     const newest = currentDrafts(db, pr.id);
@@ -3682,14 +3688,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const ids = [...new Set(list)].sort((a, b) => a - b);
     for (const id of ids) {
       const r = db.query(SQL.fixFinding).get({ id }) as FindingRow | null;
-      const refuse = (why: string) => ({ status: 400 as const, error: `Finding ${id} ${why}` });
-      if (r?.kind !== "finding" || r.run_pr !== pr.id) return refuse("is not a finding of this pull request.");
+      if (r?.kind !== "finding" || r.run_pr !== pr.id)
+        return { status: 400, error: `Finding ${id} is not a finding of this pull request.` };
+      const refuse = (why: string) => ({ status: 400 as const, error: `${nameOf(db, pr, { finding: id })} ${why}` });
       if (r.status === "posted") return refuse("is posted. Fix its thread instead.");
       if (r.status === "discarded") {
         const p = JSON.parse(r.payload_json) as { carried?: Carried; fixed?: FixedMark };
         if (p.fixed && !tell) return refuse(`is closed: it is fixed in ${p.fixed.short}.`);
         if (p.carried && p.carried.verdict !== "open") return refuse(`is closed: a re-review found it ${p.carried.verdict}.`);
-        if (r.copy !== null) return refuse(`is closed: a re-review carried it over as finding ${r.copy}.`);
+        if (r.copy !== null) return refuse("is closed: a re-review carried it over. Fix the finding of the newest review.");
         if (!p.fixed) return refuse("is discarded. Fix works only on open findings.");
       }
       if (r.path === null || r.side === null || r.line === null) return refuse("has no place in the code.");
@@ -3708,7 +3715,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const goes = (r: { error: string } | unknown[]) => Array.isArray(r) || !why.push(r.error);
     return {
       threads: pick.threads?.filter((t) =>
-        goes(resolved.includes(t) && !was.includes(t) ? { error: `Thread ${t} is resolved.` } : replyThreads(db, pr, [t])),
+        goes(
+          resolved.includes(t) && !was.includes(t) ? { error: `${nameOf(db, pr, { thread: t })} is resolved.` } : replyThreads(db, pr, [t]),
+        ),
       ),
       findings: pick.findings?.filter((f) => goes(fixFindings(db, pr, [f], tell))),
       why,
@@ -3804,10 +3813,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         if (!reworkable(db, id, t))
           return {
             status: 400,
-            error:
-              t.thread !== undefined
-                ? `Thread ${t.thread} has no fix result or verdict to rework.`
-                : `Finding ${t.finding} has no fix result to rework.`,
+            error: `${nameOf(db, pr, t)} has no fix result${t.thread !== undefined ? " or verdict" : ""} to rework.`,
           };
         // docs/plans/judge-feedback.md section 4.3: ./repo must hold the commit of each target. Two app-branch commits of one run are
         // siblings, so the base can lack one.
@@ -4033,7 +4039,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const { profile, setup } = ownSetup(stored, input);
       const base = db.query(`${SQL.run} ${SQL.baseRun}`).get({ pr: id }) as RunRow | null;
       if (!base) return { status: 409, error: "Review the pull request first." };
-      if (base.source_head === source_head) return { status: 409, error: `Run ${base.id} reviewed this source head. No new commits.` };
+      if (base.source_head === source_head)
+        return { status: 409, error: "The last review already covers the newest commit. No new commits." };
       const key = [id, "rereview", base.id, source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note)].join(":");
       const rows = db.query(SQL.carry).all({ base: base.id, pr: id }) as ItemRow[];
       // docs/plans/review-v2/stale-drafts.md F2: the findings of earlier runs fill only the room that the base run leaves.
@@ -4303,7 +4310,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     works: (db: Database, pr: number, kind: "fix" | "reply") =>
       [...active]
         .filter((j): j is Job => j.db === db && j.pr === pr && j.kind === kind)
-        .map((j) => ({ threads: j.threads?.map((t) => t.thread), findings: j.findings })),
+        .map((j) => ({ threads: j.threads?.map((t) => t.thread), findings: j.findings, judge: j.chain !== undefined })),
     // The threads that a fix or a reply run without a list takes now. undefined: none, and the start gives the reason.
     allThreads(db: Database, id: number, kind: "fix" | "reply"): number[] | undefined {
       const pr = prRow(db, id);

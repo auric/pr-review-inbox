@@ -68,6 +68,8 @@ export function commentLines(c: { anchor?: unknown; excerpt?: ExcerptLine[] }): 
   return typeof a?.line === "number" && (a.lineType !== "CONTEXT" || a.fileType === "FROM") ? { line: a.line, lineEnd: a.line } : undefined;
 }
 
+export const lineText = (a: { line: number; lineEnd: number }) => (a.lineEnd > a.line ? `${a.line}–${a.lineEnd}` : `${a.line}`);
+
 // The place of a thread or a draft. line null: a comment on the whole file.
 export type Spot = { path: string; side: Side; line: number | null; lineEnd: number };
 

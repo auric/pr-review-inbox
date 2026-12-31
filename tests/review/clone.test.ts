@@ -1353,7 +1353,7 @@ describe("thread outcome", () => {
       expect(await declinedNote()).toEqual({ reason: "Out of scope here.", draft: wont?.id as number, replaced: [s.draft] });
       expect((await s.call<ReviewItemDto[]>("GET", `/api/prs/${s.id}/reply-drafts`)).body.map((i) => i.id)).toEqual([wont?.id as number]);
       const blocked = await s.apply(s.ids, "cache");
-      expect([blocked.status, blocked.body.error]).toEqual([409, `You declined the fix of thread ${ROOT}. Undo the decline first.`]);
+      expect([blocked.status, blocked.body.error]).toEqual([409, "You declined the fix of your general comment. Undo the decline first."]);
       expect(s.db.query("SELECT COUNT(*) AS n FROM fix_commit").get()).toEqual({ n: 0 });
       const again = await decline({ run: s.run, thread: ROOT, reason: "Again." });
       expect([again.status, again.body.error]).toEqual([409, "You declined this fix already."]);

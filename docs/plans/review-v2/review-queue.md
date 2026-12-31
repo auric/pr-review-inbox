@@ -60,7 +60,7 @@ Each PR has one of three states in the list. A run that started follows the run 
 | Waiting | Tick | Another run holds the PR | Waiting, same place | The next entry gets its turn |
 | Waiting | Tick | No free slot, D4 is reached, or D5 holds | Waiting | None |
 | Waiting | Tick | Else, and the start gives 202 or 200 | None | The run works |
-| Waiting | Tick | Else, and the start gives a 409 text | Left out | That text, for example "Run 12 reviewed this source head. No new commits." |
+| Waiting | Tick | Else, and the start gives a 409 text | Left out | That text, for example "The last review already covers the newest commit. No new commits." |
 | Waiting | The head moves, the note changes, or the profile is edited | — | Waiting | The run reads the new state (D8) |
 | Waiting | Cancel, or Cancel all | — | None | Nothing starts |
 | Waiting | The Bitbucket URL or user changes, the app stops, or it restarts | — | None | Section 5, T10 |

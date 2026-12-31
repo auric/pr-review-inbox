@@ -213,12 +213,12 @@ export async function buildPatch(
     const p = repoPath(e.path);
     // Hooks run on the commit. No edit may change a hook source (plan r3, user decision).
     if (p === null || deniedPath(p) || (hooks !== null && under(p, hooks)))
-      return { error: `Edit ${e.id} changes ${e.path}. The app does not change hook sources or Claude Code files.` };
+      return { error: `An edit changes ${e.path}. The app does not change hook sources or Claude Code files.` };
     byPath.set(p, [...(byPath.get(p) ?? []), e]);
   }
   const entries: string[] = [];
   for (const [path, list] of byPath) {
-    const refuse = (why: string) => ({ error: `Edit ${list[0]?.id} on ${path}: ${why}` });
+    const refuse = (why: string) => ({ error: `The edit of ${path} does not apply: ${why}` });
     const row = (await g(["ls-tree", "-z", "--full-tree", base, "--", path])).split("\0")[0] ?? "";
     let mode = "100644";
     let text: string | null = null;

@@ -46,15 +46,15 @@ import {
 } from "../../shared/review";
 import { eventPhase, type RunEvent } from "../../shared/run-log";
 import type { Turn } from "../../shared/turn";
+import { lineText } from "../../shared/types";
 import { EXPERIMENTAL, notWhile, OPT_INS } from "../settings/profiles";
 import { matches } from "../shell/model";
 import { sizeText } from "./tasks";
 
 // src/shared/outcome.ts holds these, so the PR context file of a run uses the same words.
-export { plural, shortHash, touchedDraft, undecidedGone };
+export { lineText, plural, shortHash, touchedDraft, undecidedGone };
 
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-export const lineText = (a: { line: number; lineEnd: number }) => (a.lineEnd > a.line ? `${a.line}–${a.lineEnd}` : `${a.line}`);
 
 // Base UI Switch clicks itself on Enter with no modifier check and skips the click only on a prevented keydown.
 export const keepModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean; preventDefault: () => void }) => {
