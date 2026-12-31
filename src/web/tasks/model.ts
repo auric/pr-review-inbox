@@ -943,10 +943,21 @@ function sendNote(t: TaskDto, part: number | null, runner: string): string | nul
 }
 
 // spec.md section 6.18.2: the PR of a part merged or was declined while a follow-up waited for the user, and its folder holds changes.
-const leftNote = (t: Pick<TaskDto, "steps" | "parts">) => {
+const leftNote = (t: Pick<TaskDto, "state" | "steps" | "parts">) => {
   const ended = new Set(t.parts.filter((p) => p.state === "merged" || p.state === "declined").map((p) => p.id));
-  return t.steps.some((s) => s.part !== null && ended.has(s.part) && s.detail.notes.includes(LEFT_CHANGES)) ? LEFT_CHANGES : null;
+  const left = t.steps.some((s) => s.part !== null && ended.has(s.part) && s.detail.notes.includes(LEFT_CHANGES)) ? [LEFT_CHANGES] : [];
+  return [...left, ...stuckNotes(t)].join(" ") || null;
 };
+// AC-PRG330: the app changes nothing in the folders of an ended task, so an update that it could not undo stays there.
+const stuckNotes = (t: Pick<TaskDto, "state" | "steps" | "parts">) =>
+  t.state !== "done" && t.state !== "failed"
+    ? []
+    : t.steps.flatMap((s) => {
+        const u = s.kind === "update" ? s.detail.update : null;
+        const folder = t.parts.find((p) => p.id === s.part)?.folders?.[0]?.path;
+        if (u?.result !== "restart" || u.recovered || !folder) return [];
+        return `The app did not undo ${s.item === "restart" ? "the new start of the part" : "the update"} that stopped before the task ended. The folder ${folder} is as it was then.`;
+      });
 // get-commits.md section 5: the name of the undo follows the newest update of the part.
 const undoLabel = (t: Pick<TaskDto, "steps">, p: Pick<TaskPartDto, "id"> | null) =>
   t.steps.find((s) => s.kind === "update" && s.part === p?.id)?.detail.updateFrom ? "Leave their commits out" : "Undo the update";

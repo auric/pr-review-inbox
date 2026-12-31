@@ -4,7 +4,7 @@
 // docs/plans/review-v2/library-again.md, packages LA1 and LA2: a new round of a library after its PR merged, and its pushes. Temp bare remotes,
 // the fake Bitbucket, the fake CLI, and the real sync engine and routes. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
@@ -17,7 +17,7 @@ import { buildRecord } from "../../src/server/tasks/record";
 import { sentBranches } from "../../src/server/tasks/repos";
 import { liveTaskPart, taskSorts } from "../../src/server/tasks/task-pr";
 import { recoverTasks, rowDto, taskDto } from "../../src/server/tasks/tasks";
-import type { Worktree } from "../../src/server/tasks/worktree";
+import { openWorktree, type Worktree } from "../../src/server/tasks/worktree";
 import { otherState, repoHold } from "../../src/shared/task-status";
 import { shownView } from "../../src/web/tasks/model";
 import { forgeMerge, key } from "../support/fake-bitbucket";
@@ -664,8 +664,7 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
       if (!pr) throw new Error("No PR 2.");
       Object.assign(pr, { state: "DECLINED", open: false, closed: true, updatedDate: pr.updatedDate + 1 });
       await s.cycle();
-      await s.until(() => s.part().state === "merged", "the part does not end");
-      await s.cycle();
+      await s.until(() => s.t().state === "done", "the task does not end");
       expect([s.row().state, s.t().state]).toEqual(["declined", "done"]);
     },
     SLOW,
@@ -689,8 +688,7 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
       await s.round2();
       await s.merge(true);
       await s.cycle();
-      await s.until(() => s.part().state === "merged", "the part does not end");
-      await s.cycle();
+      await s.until(() => s.t().state === "done", "the task does not end");
       expect(s.t().state).toBe("done");
     },
     SLOW,
@@ -757,6 +755,7 @@ describe("a new round of a library (library-again.md sections 3 to 5)", () => {
         }
         await s.cycle();
         await s.loop.checkBases(s.db, s.task);
+        if (!late) await s.until(() => s.t().state === "done", "the task does not end");
         expect([s.part().state, s.t().state]).toEqual(["merged", late ? "ready" : "done"]);
         expect(roundsDue(s.db)).toEqual([]);
       },
@@ -1376,6 +1375,164 @@ describe("the pushes of a round (library-again.md section 4)", () => {
       recoverTasks(s.db);
       const next = s.start();
       await s.cycleUntil(() => s.t().state === "done", "the task does not end", next);
+    },
+    SLOW,
+  );
+
+  // The library PR merged, and the main repository points at it. hand: a commit by hand in the folder of the main repository.
+  const ending = async () => {
+    const s = await opened("submodule");
+    await s.merge(false);
+    await s.cycle();
+    await s.until(() => s.row().state === "merged", "no merge");
+    await s.point();
+    const wt = await s.wt();
+    const g = async (...a: string[]) =>
+      (await git(["-C", wt.repo, "-c", "user.name=U", "-c", "user.email=u@example.invalid", ...a], { env: wt.env })).trim();
+    const hand = async (file = "hand.txt") => {
+      writeFileSync(join(wt.repo, file), "by hand\n");
+      await g("add", file);
+      await g("commit", "-q", "-m", "By hand");
+    };
+    const mainMerged = async (activity = s.part().pushed as string) => {
+      s.appForge.merge(101, { activity });
+      await s.cycle();
+      await s.until(() => s.part().state === "merged", "the main PR does not end");
+    };
+    const hold = () => s.dto().parts[0]?.hold?.text;
+    return { ...s, folder: wt.repo, g, hand, mainMerged, hold };
+  };
+  const LOST = "If you need them, push them with git to a new branch. Then finish the task.";
+
+  test(
+    "AC-PRG334: the merge of the last part asks for the folder of an earlier part again",
+    async () => {
+      const s = await opened("alone");
+      const { base_commit: base } = s.t() as { base_commit: string };
+      const o = { dataDir: s.dataDir, db: s.db, project: "PROJ", repo: "app", task: s.task, ord: 0, branch: "feature/zero", base };
+      const w = await openWorktree(o);
+      writeFileSync(join(w.repo, "mine.txt"), "the only copy\n");
+      s.db
+        .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, head, pushed, base_commit, created_at, updated_at)
+          VALUES ($t, 0, 'part', 'Zero', 'feature/zero', 'main', 'merged', $b, $b, $b, 1, 1)`)
+        .run({ t: s.task, b: base });
+      await s.merge(false);
+      await s.cycleUntil(() => s.dto().parts.every((p) => p.state === "merged"), "the second part does not end");
+      await s.loop.checkBases(s.db, s.task);
+      expect([s.t().state, s.dto().parts[0]?.hold?.text]).toEqual([
+        "ready",
+        `PROJ/app has changes in the folder ${w.repo} that no commit holds. Undo them, or finish the task.`,
+      ]);
+      rmSync(join(w.repo, "mine.txt"));
+      await s.cycleUntil(() => s.t().state === "done", "the task does not end");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG338: a base check that still reads the server changes no part of a task that the user ends, so Undo works",
+    async () => {
+      const s = await opened("alone");
+      // The PR has a commit by hand, so the check compares the folder with the server.
+      writeFileSync(join((await s.libWt()).repo, "hand.c"), "int hand;\n");
+      await s.inLib("add", "hand.c");
+      await s.inLib("commit", "-q", "-m", "By hand");
+      await s.inLib("push", "-q", s.bare.lib.remote, `HEAD:refs/heads/${s.row().branch}`);
+      await s.merge(false);
+      const { taskRemote } = s.jobs;
+      let go = () => {};
+      let reads = 0;
+      const gate = new Promise<void>((r) => {
+        go = r;
+      });
+      s.jobs.taskRemote = async (...a) => {
+        reads++;
+        await gate;
+        return taskRemote(...a);
+      };
+      await s.cycle();
+      await s.until(() => reads > 0 && s.row().state === "merged", "no base check");
+      const before = s.part().state;
+      expect(await s.post("/close", { as: "finished" })).toBe(200);
+      const { version } = s.t();
+      go();
+      expect(await s.post("/base-check")).toBe(200);
+      expect([s.t().version, s.part().state]).toEqual([version, before]);
+      expect(await s.post("/reopen")).toBe(200);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG335: a commit by hand in the folder of a merged part keeps the task open, and Finish ends it",
+    async () => {
+      const s = await ending();
+      await s.hand();
+      await s.mainMerged();
+      await s.cycleUntil(() => s.hold() !== undefined, "no reason");
+      expect([s.t().state, s.hold()]).toEqual(["ready", `PROJ/app has commits in the folder ${s.folder} that main does not have. ${LOST}`]);
+      expect(await s.post("/close", { as: "finished" })).toBe(200);
+      expect(s.t().state).toBe("done");
+    },
+    SLOW,
+  );
+
+  test.each(["a commit", "a change"])(
+    "AC-PRG335: a folder with a detached HEAD and %s keeps the task open, until the folder is on its branch without it",
+    async (what) => {
+      const s = await ending();
+      await s.g("switch", "-q", "--detach");
+      if (what === "a commit") await s.hand();
+      else writeFileSync(join(s.folder, "hand.txt"), "by hand\n");
+      await s.mainMerged();
+      await s.cycleUntil(() => s.hold() !== undefined, "no reason");
+      const has = what === "a commit" ? "commits that main does not have" : "changes that no commit holds";
+      expect([s.t().state, s.hold()]).toEqual([
+        "ready",
+        `The folder of PROJ/app is not on the branch ${BRANCH}. The folder ${s.folder} has ${has}. ${LOST}`,
+      ]);
+      if (what === "a change") rmSync(join(s.folder, "hand.txt"));
+      await s.g("switch", "-q", BRANCH);
+      await s.cycleUntil(() => s.t().state === "done", "the task does not end");
+    },
+    SLOW,
+  );
+
+  // later: main then changes the same lines, so a comparison of the files does not show the commit.
+  test.each([
+    ["merge", false, false],
+    ["squash", true, false],
+    ["rebase", "rebase", false],
+    ["squash, then a new change of the same file", true, true],
+  ] as const)(
+    "AC-PRG335: a commit by hand that the target branch got with the PR holds no task (%s)",
+    async (_, squash, later) => {
+      const s = await ending();
+      await s.hand();
+      const head = await s.g("rev-parse", "HEAD");
+      await s.g("push", "-q", s.bare.app.remote, `HEAD:refs/heads/${BRANCH}`);
+      const m = await forgeMerge(s.bare.app, { target: "main", source: BRANCH, squash });
+      if (later) await remoteCommit(s.bare.app, "main", { "hand.txt": "a colleague\n" });
+      const pr = s.appForge.prs.get(101);
+      if (!pr) throw new Error("No open PR.");
+      pr.fromRef.latestCommit = head;
+      await s.mainMerged(m.commit);
+      expect(s.part().head).not.toBe(head);
+      await s.cycleUntil(() => s.t().state === "done", "the task does not end");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG335: a commit by hand that came to the target branch without the PR holds no task",
+    async () => {
+      const s = await ending();
+      await s.hand();
+      await s.mainMerged();
+      await s.cycleUntil(() => s.hold() !== undefined, "no reason");
+      await s.g("push", "-q", s.bare.app.remote, "HEAD:refs/heads/by-hand");
+      await forgeMerge(s.bare.app, { target: "main", source: "by-hand", squash: true });
+      await s.cycleUntil(() => s.t().state === "done", "the task does not end");
     },
     SLOW,
   );

@@ -334,6 +334,7 @@ import {
   finalNotes,
   followGitlinks,
   goneText,
+  hasWork,
   headsOf,
   holds,
   inMerge,
@@ -372,6 +373,7 @@ import {
   firstFree,
   freeBranch,
   gitlinkAt,
+  handWork,
   hasIgnored,
   headOf,
   keepHead,
@@ -1088,8 +1090,10 @@ const Q = {
   sends: "SELECT COUNT(*) AS n FROM task_step WHERE task = $task AND kind = $kind",
   restarts: `SELECT id, part, item, detail_json FROM task_step WHERE task = $task AND kind = 'update'
     AND json_extract(detail_json, '$.update.result') = 'restart' AND COALESCE(json_extract(detail_json, '$.update.recovered'), 0) = 0`,
-  restartTasks: `SELECT DISTINCT task FROM task_step WHERE kind = 'update' AND json_extract(detail_json, '$.update.result') = 'restart'
-    AND COALESCE(json_extract(detail_json, '$.update.recovered'), 0) = 0`,
+  // AC-PRG330: the folders of an ended task belong to the user.
+  restartTasks: `SELECT DISTINCT s.task FROM task_step s JOIN task t ON t.id = s.task WHERE s.kind = 'update'
+    AND t.state NOT IN ('done', 'failed') AND json_extract(s.detail_json, '$.update.result') = 'restart'
+    AND COALESCE(json_extract(s.detail_json, '$.update.recovered'), 0) = 0`,
   baseCommit: "UPDATE task SET base_commit = $base WHERE id = $id",
   // spec.md section 6.20.8: the base commit of a part with its own base.
   partBase: "UPDATE task_part SET base_commit = $base, updated_at = $now WHERE id = $id",
@@ -1129,6 +1133,7 @@ const Q = {
   roundPr: `SELECT x.base_commit, x.pushed, x.base_branch, x.remote_pr, p.source_head, p.target_branch, EXISTS (SELECT 1 FROM task_step s
       WHERE s.part = x.part AND s.kind = 'push' AND s.item = $name AND s.detail_json ->> '$.sent' = p.source_head) AS sent
     FROM task_pr x LEFT JOIN pull_request p ON p.id = x.pr WHERE x.id = $id`,
+  mergedSource: "SELECT source_head FROM pull_request WHERE id = $id AND state = 'MERGED'",
   works: "SELECT 1 FROM task_step WHERE task = $task AND state = 'running'",
   roundBusy: "SELECT 1 FROM task_step WHERE part = $part AND state = 'running'",
   // step: undoTarget reads it.
@@ -1413,9 +1418,27 @@ class UpdateStuck extends UpdateAbort {
     super(`The app could not put back ${restart ? "the part whose new start" : "the update that"} stopped. ${why}`);
   }
 }
+// AC-PRG331: the folder has commits that the app did not make, so the app put nothing back. The text names its click.
+class HandStop extends UpdateAbort {
+  constructor(
+    readonly step: number,
+    why: string,
+    readonly restart = false,
+  ) {
+    super(why);
+  }
+}
 // get-commits.md: "branch": the commits of the task branch on the server. undefined: the base branches.
 type UpdateFrom = StepDetail["updateFrom"];
 const NOTHING_NEW = "The server has no commit of this branch that the task can get";
+class BaseUnread extends Error {
+  constructor(
+    readonly branch: string,
+    readonly repo: string,
+  ) {
+    super(`The app could not read ${branch} of ${repo}.`);
+  }
+}
 // The button of the reason kind update is "Try again".
 const TRY_AGAIN = 'Click "Try again".';
 
@@ -1516,6 +1539,8 @@ export function createLoop(opts: LoopOptions) {
   const noting = new Set<number>();
   // The drivers whose work ended and that run only the base check at their end (spec.md section 6.18.5).
   const ending = new Set<number>();
+  // AC-PRG333: the number of clicks that end the task now. The app starts no part of such a task by itself. A newer click still starts it.
+  const ends = new Map<number, number>();
   let closing = false;
 
   const changed = (id: number) => {
@@ -4753,9 +4778,24 @@ export function createLoop(opts: LoopOptions) {
     }
   }
 
+  // Continue on the reason update starts an update, so a new start of a part gets another reason.
+  const stuckReason = (db: Database, id: number, e: UpdateStuck | HandStop) => {
+    const then = e instanceof HandStop ? "" : e.restart ? " Continue tries again." : ` ${TRY_AGAIN}`;
+    setReason(db, id, {
+      ...(e.restart ? { kind: "error", cause: "restart" } : { kind: "update" }),
+      step: e.step,
+      text: `${noUrl(e.message)}${then}`,
+    });
+  };
+
   // An error that no reason covers stops the task. Resume starts the step again.
   function failed(db: Database, id: number, e: unknown) {
     if (e instanceof Halt) return;
+    if (e instanceof HandStop) {
+      stuckReason(db, id, e);
+      changed(id);
+      return;
+    }
     const text = `The build stopped: ${noUrl((e as Error).message)}`;
     log(`Task ${id}: ${text}`);
     try {
@@ -4817,7 +4857,7 @@ export function createLoop(opts: LoopOptions) {
     if (part) noteEnded(db, id, part);
   }
   const noteEnded = (db: Database, id: number, part: PartRow) => {
-    if (partEnded(db, id, part.id)) void partWork(id, part.id, () => noteLeft(db, id, part)).then(() => changed(id));
+    if (partEnded(db, id, part.id)) void partWork(db, id, part.id, () => noteLeft(db, id, part)).then(() => changed(id));
   };
 
   // ---------- Tell Claude and Update from the base branch (spec.md section 6.18) ----------
@@ -5028,8 +5068,11 @@ export function createLoop(opts: LoopOptions) {
 
   // The end of a part lets the next part start.
   const goNext = (db: Database, id: number) => {
-    if (!closing && startable(db, id)) kick(db, id);
+    if (!closing && !ends.has(id) && startable(db, id)) kick(db, id);
   };
+  // For a finally block, after the claim of a click goes. start() dropped each start that came during that claim. The route of the click
+  // starts its own driver first.
+  const goLater = (db: Database, id: number) => void setTimeout(() => goNext(db, id));
 
   // no-main-pr.md rule 9: the target commit that has the change of a marked row now. null: the target does not have the change, or the app
   // cannot compare them. It throws when the app cannot read the target.
@@ -5066,6 +5109,9 @@ export function createLoop(opts: LoopOptions) {
     kind: "unread",
     text: `The app could not read ${branch} of ${repo}. It tries again after each sync. If you have no access any more, finish the task.`,
   });
+
+  // AC-PRG338: the user can end or stop the task while a base check reads the server. The check then writes nothing.
+  const over = (db: Database, id: number) => !["implementing", "ready"].includes(taskRow(db, id)?.state ?? "");
 
   const taskBase = (db: Database, id: number, r: RoundRow) =>
     taskRepos(db, taskRow(db, id) as TaskRow).find((x) => x.id === r.taskRepo)?.base_branch ?? r.baseBranch;
@@ -5171,7 +5217,7 @@ export function createLoop(opts: LoopOptions) {
       }
       db.transaction(() => {
         // A pointer move or a push of the part works on the row.
-        if ((drivers.has(id) && !ending.has(id)) || db.query(Q.roundBusy).get({ part: r.part })) return;
+        if (over(db, id) || (drivers.has(id) && !ending.has(id)) || db.query(Q.roundBusy).get({ part: r.part })) return;
         if (next === "other") return void db.query(Q.roundOther).run(at);
         const done = next
           ? db.query(Q.roundStart).run({ ...at, base: next.base, target: next.target, branch })
@@ -5192,6 +5238,8 @@ export function createLoop(opts: LoopOptions) {
     if (drivers.has(id) && !ending.has(id)) return false;
     let moved = false;
     const left = new Set<number>();
+    // The merged parts whose hold the check before the end writes.
+    const later = new Set<number>();
     for (const { id: partId } of parts(db, id)) {
       const t = taskRow(db, id) as TaskRow;
       const cur = () => parts(db, id).find((p) => p.id === partId) as PartRow;
@@ -5211,15 +5259,25 @@ export function createLoop(opts: LoopOptions) {
         }
       const due = endDue(db, id, partId);
       if (due && !hold) hold = (await foreignWork(db, id, part)) ?? (await leftWork(db, id, part));
-      if (!hold && part.state === "merged" && endsNow(db, id).length) hold = await leftChanges(db, id, part);
       if (hold) left.add(partId);
       if (!hold)
         db.transaction(() => {
+          if (over(db, id)) return;
           if (followOthers(db, id, partId, now(), true)) moved = true;
           if (cur().state === "merged") for (const r of markedRows(db, id, partId)) patch(r, { end: "final" });
         })();
       const other = part.remote_pr === null || part.state === "merged" ? unread.get(partId) : undefined;
-      setPartHold(db, partId, other ?? (due || part.state === "merged" ? hold : null));
+      const mine = other ?? (due || part.state === "merged" ? hold : null);
+      if (!mine && cur().state === "merged") later.add(partId);
+      else setPartHold(db, partId, mine);
+    }
+    // AC-PRG334: a part of the loop above can be the last one that ends, so the folder of each merged part gets its check only now.
+    const last = endsNow(db, id).length > 0;
+    for (const part of parts(db, id)) {
+      if (part.adopted || part.state !== "merged") continue;
+      const hold = last ? await leftChanges(db, id, part) : null;
+      if (hold) left.add(part.id);
+      if (later.has(part.id)) setPartHold(db, part.id, hold);
     }
     // AC-LG62. No await from here on, so no new work starts before the end. A running step without a driver is a push or a read-only run.
     if (!left.size && (!drivers.has(id) || ending.has(id)) && !opts.opening?.(id) && !db.query(Q.running).get({ task: id }))
@@ -5227,16 +5285,76 @@ export function createLoop(opts: LoopOptions) {
     return moved;
   }
 
-  // AC-LG62: the changes in the folder of a merged part that no commit holds. A folder that the app cannot read keeps no task open.
+  // AC-LG62, AC-PRG335: the work in the folder of a merged part that would have no way back after the end of the task: changes that no
+  // commit holds, and commits by hand that the target branch does not have. A folder that the app cannot read keeps no task open.
   async function leftChanges(db: Database, id: number, part: PartRow): Promise<PartHold | null> {
     const folder = join(partDir(dataDir, db, id, part.ord), "repo");
     if (!existsSync(folder)) return null;
+    const keep = "If you need them, push them with git to a new branch. Then finish the task.";
+    let read = false;
     try {
-      const names = await uncommittedIn(await context(db, taskRow(db, id) as TaskRow, part, "build", true));
-      return names.length ? { kind: "uncommitted", text: `${changesIn(names, folder)} Undo them, or finish the task.` } : null;
+      const c = await context(db, taskRow(db, id) as TaskRow, part, "build", true);
+      const names = await uncommittedIn(c);
+      const out = names.length ? [`${changesIn(names, folder)} Undo them, or finish the task.`] : [];
+      const hand = await unrecorded(db, part.id, c.trees);
+      read = true;
+      for (const x of hand) {
+        const wt = x.wt as Worktree;
+        const to = await notMerged(db, id, part, x.row, await headOf(wt));
+        if (to) out.push(`${repoLabel(x.row)} has commits in the folder ${wt.repo} that ${to} does not have. ${keep}`);
+      }
+      return out.length ? { kind: "uncommitted", text: out.join(" ") } : null;
     } catch (e) {
-      log(`Task ${id}: could not read the folder of part ${part.ord}: ${noUrl((e as Error).message)}`);
-      return null;
+      if (e instanceof BaseUnread) return unreadHold(e.branch, e.repo);
+      const why = noUrl((e as Error).message);
+      if (!(e instanceof OffBranch) || !e.wt || read) {
+        log(`Task ${id}: could not read the folder of part ${part.ord}: ${why}`);
+        return null;
+      }
+      const { wt, loose, input } = e;
+      try {
+        const row = taskRepos(db, taskRow(db, id) as TaskRow).find((r) => repoLabel(r) === `${input.project}/${input.repo}`);
+        const to = loose && row ? await notMerged(db, id, part, row, loose.head) : null;
+        const app = new Set([...(readSetupMark(wt)?.files ?? []), ...madeSet(db, part.id, wt)]);
+        const what = [
+          ...(to ? [`commits that ${to} does not have`] : []),
+          ...((await workEntries(wt)).some((f) => !app.has(f.path)) ? ["changes that no commit holds"] : []),
+        ];
+        return what.length ? { kind: "uncommitted", text: `${why} The folder ${wt.repo} has ${what.join(" and ")}. ${keep}` } : null;
+      } catch (e2) {
+        if (e2 instanceof BaseUnread) return unreadHold(e2.branch, e2.repo);
+        log(`Task ${id}: could not read the folder of part ${part.ord}: ${noUrl((e2 as Error).message)}`);
+        return null;
+      }
+    }
+  }
+  // The target branch of a merged part, when it does not have the commit. null: it has it. The merged PR took each commit of its source
+  // branch, also with a squash or a rebase, and later edits of the same lines hide that from a comparison of files. It throws BaseUnread
+  // when the app cannot read the server.
+  async function notMerged(db: Database, id: number, part: PartRow, row: TaskRepoRow, commit: string): Promise<string | null> {
+    const t = taskRow(db, id) as TaskRow;
+    const r = rowsOf(db, id, part.id).find((x) => x.taskRepo === row.id);
+    const project = row.project ?? t.project;
+    const repo = row.repo ?? t.repo;
+    const base = r?.baseBranch ?? row.base_branch ?? t.target_branch;
+    const cache = cachePath(longPath(dataDir), { project, repo, id });
+    try {
+      const remote = await review.taskRemote(project, repo);
+      const source = r?.pr ? (db.query(Q.mergedSource).get({ id: r.pr }) as { source_head: string | null } | null)?.source_head : null;
+      if (source) {
+        // The clone can miss a source commit of somebody else.
+        if ((await mergeBase(dataDir, cache, source, source)) !== source)
+          await fetchInto(dataDir, project, repo, remote, [
+            `+refs/pull-requests/${r?.remotePr}/from:refs/rl/task/${id}/merged/${row.id}-${r?.remotePr}`,
+          ]).catch((e) => log(`Task ${id}: cannot fetch PR #${r?.remotePr} of ${project}/${repo}: ${noUrl((e as Error).message)}`));
+        if ((await mergeBase(dataDir, cache, commit, source)) === commit) return null;
+      }
+      return (await hasWork(dataDir, cache, await fetchBase(dataDir, id, { row, project, repo, base } as UpdateRepo, remote), commit))
+        ? null
+        : base;
+    } catch (e) {
+      log(`Task ${id}: cannot read ${base} of ${project}/${repo}: ${noUrl((e as Error).message)}`);
+      throw new BaseUnread(base, `${project}/${repo}`);
     }
   }
   const changesIn = (names: string[], folder: string) =>
@@ -5466,7 +5584,7 @@ export function createLoop(opts: LoopOptions) {
 
   // spec.md section 6.18.4, Restart: an update that ran at the last stop (recoverTasks marked it), or whose abort failed (endUpdate). In
   // each repository its rebase or merge is aborted, and the repository goes back to its head before the update. A failure throws
-  // UpdateStuck. The row stays open, so the next driver of the task tries again.
+  // UpdateStuck. The row stays open, so the next driver of the task tries again. AC-PRG331: commits by hand stop it before the first reset.
   async function recoverUpdates(db: Database, id: number) {
     const t = taskRow(db, id);
     for (const s of db.query(Q.restarts).all({ task: id }) as {
@@ -5479,6 +5597,25 @@ export function createLoop(opts: LoopOptions) {
       const part = parts(db, id).find((p) => p.id === s.part);
       const base = t && part ? baseOf(t, part) : null;
       if (d && t && part && base) {
+        const heads = [...d.preHeads, ...d.postHeads];
+        const known = new Map(d.preHeads.map((h) => [h.taskRepo, heads.filter((x) => x.taskRepo === h.taskRepo).map((x) => x.head)]));
+        const hand = await handWork({ dataDir, db, task: id, ord: part.ord, branch: part.branch, rows: taskRepos(db, t), known });
+        if (hand) {
+          const again = s.item === RESTART_ITEM;
+          const what = again ? "the new start of the part" : "the update";
+          const why = `The app did not undo ${what} that stopped, because the folder ${hand.repo} has commits that the app did not make.`;
+          if (hand.off)
+            throw new HandStop(
+              s.id,
+              `${why} End the rebase or merge there, and put the commits that you want to keep on the branch ${part.branch}. Then click ${again ? '"Continue"' : '"Try again"'}.`,
+              again,
+            );
+          // The branch is whole, so the commits stay, and the task records them as other commits by hand (AC-PRG45).
+          patchStep(db, s.id, { update: { ...d, recovered: true }, notes: [...stepDetailOf(db, s.id).notes, why] });
+          const clear = t.state === "ready" ? '"Leave it" in More' : '"Stop" in More, then "Continue"';
+          const go = again ? '"Continue"' : part.kind === "spec" ? '"Try again"' : `${clear}, then ${recordClick(db, id)}`;
+          throw new HandStop(s.id, `${why} The commits stay. Click ${go}.`, again);
+        }
         try {
           const wt = await openWorktree({
             dataDir,
@@ -6269,9 +6406,9 @@ export function createLoop(opts: LoopOptions) {
       if (forked && c) dropSessions(db, { part: c.part.id });
       const d = stepDetailOf(db, row).update;
       if (d) patchStep(db, row, { update: { ...d, result: stuck && pre ? "restart" : "aborted", reason: why } });
-      const then = stuck ? TRY_AGAIN : "The branch is as it was.";
+      const then = e instanceof HandStop ? "" : ` ${stuck ? TRY_AGAIN : "The branch is as it was."}`;
       const what = fromOf(db, row) ? `The app did not get the commits of ${label}` : `The update from ${label} stopped`;
-      setReason(db, id, { kind: "update", step: row, text: `${what}: ${why}${end(why)} ${then}` });
+      setReason(db, id, { kind: "update", step: row, text: `${what}: ${why}${end(why)}${then}` });
     })();
     const t = taskRow(db, id);
     const part = c && parts(db, id).find((p) => p.id === c.part.id);
@@ -6665,7 +6802,7 @@ export function createLoop(opts: LoopOptions) {
 
   // Skip and Start again: the part is claimed for the git work. A task with no driver gets a placeholder driver, so the routes that start a
   // driver answer 409 until the work ends (as undoUpdate). A driver that builds other parts goes on (ps4-plan.md section 1 gap 17).
-  async function partWork<T>(id: number, partId: number, f: () => Promise<T>): Promise<T> {
+  async function partWork<T>(db: Database, id: number, partId: number, f: () => Promise<T>): Promise<T> {
     enter(active, id, partId);
     const own = !drivers.has(id);
     const work = f();
@@ -6679,6 +6816,7 @@ export function createLoop(opts: LoopOptions) {
     } finally {
       leave(active, id, partId);
       if (own && drivers.get(id) === placeholder) drivers.delete(id);
+      goLater(db, id);
     }
   }
 
@@ -6714,7 +6852,8 @@ export function createLoop(opts: LoopOptions) {
   return {
     // spec.md section 6.2: a small plan approval starts part 1.
     build(db: Database, id: number) {
-      kick(db, id);
+      // endWork calls goNext when the task does not end.
+      if (!ends.has(id)) kick(db, id);
     },
 
     // POST /api/tasks/:id/parts/:part/start (spec.md section 6.20.6, design.md B11): "Start <key> now" of a part that waits for a review
@@ -6773,7 +6912,7 @@ export function createLoop(opts: LoopOptions) {
         if (!input.move) return conflict(db, id, `Confirm the move of ${pr} to ${t.target_branch} first.`);
         const ref = { project: t.project, repo: t.repo, id: code.remote_pr as number };
         const provider = await settings.provider().catch(() => null);
-        const failed = await partWork(id, code.id, () => moveSpecPr(provider, ref, pr, part.branch, t.target_branch));
+        const failed = await partWork(db, id, code.id, () => moveSpecPr(provider, ref, pr, part.branch, t.target_branch));
         if (failed) return failed.status === 409 ? conflict(db, id, failed.error) : failed;
         log(`Task ${id}: ${pr} moved from ${part.branch} to ${t.target_branch}.`);
       }
@@ -6839,7 +6978,7 @@ export function createLoop(opts: LoopOptions) {
       if (upper) return conflict(db, id, upper);
       let error: string | null;
       try {
-        error = await partWork(id, partId, async () => {
+        error = await partWork(db, id, partId, async () => {
           const c = WORKTREE.has(part.state) ? await context(db, t, part) : null;
           const last = (db.query(Q.lastStep).get({ part: partId }) as { id: number | null }).id ?? 0;
           if (c) await undo(c.trees, db, id, last);
@@ -6871,6 +7010,8 @@ export function createLoop(opts: LoopOptions) {
               }
           } catch (e) {
             stays(e);
+            // The sentence of a CopyError names the folder.
+            if (last) sayOn(db, last)(noUrl((e as Error).message));
             return null;
           }
           for (const x of deepestFirst(c.trees)) if (x.wt) await removeWorktree(x.wt).catch(stays);
@@ -6913,7 +7054,7 @@ export function createLoop(opts: LoopOptions) {
       if (!partIdle(db, id, partId)) return conflict(db, id, HOLD_FIRST(partWord(t, part)));
       let error: string | null;
       try {
-        error = await partWork(id, partId, async () => {
+        error = await partWork(db, id, partId, async () => {
           await recoverUpdates(db, id);
           const c = await context(db, t, part);
           const last = (db.query(Q.lastStep).get({ part: partId }) as { id: number | null }).id ?? 0;
@@ -7013,44 +7154,52 @@ export function createLoop(opts: LoopOptions) {
     // POST /api/tasks/:id/close (task-stops.md section 3.5): ends the work of the task, then calls close with the version of that moment,
     // with no await between the last check and close. A refusal or an app stop after STOP leaves a stopped task, never a closed one.
     async endWork(db: Database, id: number, input: TaskCloseInput, close: (version: number) => TaskResult): Promise<TaskResult> {
-      const t = load(db, id, input.version, true);
-      if ("status" in t) return t;
-      if (t.state === "done" || t.state === "failed") return close(t.version);
-      // AC-PRG72: a push or a create that started before a Stop still reaches the server.
-      if (opts.opening?.(id)) return conflict(db, id, OPENING);
-      if (input.as === "finished") {
-        if (t.state === "interview" || t.state === "spec_draft") return conflict(db, id, TASK_STATE_TEXT[t.state]);
-        if (works(db, id)) return conflict(db, id, t.state === "stopped" ? STILL_ENDS : STILL_WORKS);
-      }
-      const end = Date.now() + (opts.endWaitMs ?? END_WAIT_MS);
-      // A follow-up or an update, as in stop(). Its driver undoes the work and drops the mark at its end.
-      if (modes.has(id) && works(db, id)) {
-        stopping.add(id);
-        endRuns(db, id);
-        for (; stopping.has(id); await Bun.sleep(20)) if (Date.now() > end) return conflict(db, id, STILL_ENDS);
-        // Another page started new work during the wait. The newer click wins.
-        if (works(db, id)) return conflict(db, id, TASK_CHANGED);
-      }
-      const cur = () => taskRow(db, id) as TaskRow;
-      const rests = () => cur().state === "stopped" || cur().state === "ready";
-      // Two clicks can wait for the same follow-up. The first one ended the task.
-      if (cur().state === "done") return close(cur().version);
-      if (opts.opening?.(id)) return conflict(db, id, OPENING);
-      if (rests() && !works(db, id)) return close(cur().version);
-      if (rests()) endRuns(db, id);
-      else {
-        const error = stopTask(db, cur());
-        if (error) return conflict(db, id, error);
-      }
-      for (; rests() && (works(db, id) || review.taskBusy(db, id)); await Bun.sleep(20))
-        if (Date.now() > end) {
-          if (works(db, id)) return conflict(db, id, STILL_ENDS);
-          // A run beside the steps holds nothing.
-          break;
+      ends.set(id, (ends.get(id) ?? 0) + 1);
+      try {
+        const t = load(db, id, input.version, true);
+        if ("status" in t) return t;
+        if (t.state === "done" || t.state === "failed") return close(t.version);
+        // AC-PRG72: a push or a create that started before a Stop still reaches the server.
+        if (opts.opening?.(id)) return conflict(db, id, OPENING);
+        if (input.as === "finished") {
+          if (t.state === "interview" || t.state === "spec_draft") return conflict(db, id, TASK_STATE_TEXT[t.state]);
+          if (works(db, id)) return conflict(db, id, t.state === "stopped" ? STILL_ENDS : STILL_WORKS);
         }
-      if (cur().state === "done") return close(cur().version);
-      if (!rests() || works(db, id)) return conflict(db, id, TASK_CHANGED);
-      return opts.opening?.(id) ? conflict(db, id, OPENING) : close(cur().version);
+        const end = Date.now() + (opts.endWaitMs ?? END_WAIT_MS);
+        // A follow-up or an update, as in stop(). Its driver undoes the work and drops the mark at its end.
+        if (modes.has(id) && works(db, id)) {
+          stopping.add(id);
+          endRuns(db, id);
+          for (; stopping.has(id); await Bun.sleep(20)) if (Date.now() > end) return conflict(db, id, STILL_ENDS);
+          // Another page started new work during the wait. The newer click wins.
+          if (works(db, id)) return conflict(db, id, TASK_CHANGED);
+        }
+        const cur = () => taskRow(db, id) as TaskRow;
+        const rests = () => cur().state === "stopped" || cur().state === "ready";
+        // Two clicks can wait for the same follow-up. The first one ended the task.
+        if (cur().state === "done") return close(cur().version);
+        if (opts.opening?.(id)) return conflict(db, id, OPENING);
+        if (rests() && !works(db, id)) return close(cur().version);
+        if (rests()) endRuns(db, id);
+        else {
+          const error = stopTask(db, cur());
+          if (error) return conflict(db, id, error);
+        }
+        for (; rests() && (works(db, id) || review.taskBusy(db, id)); await Bun.sleep(20))
+          if (Date.now() > end) {
+            if (works(db, id)) return conflict(db, id, STILL_ENDS);
+            // A run beside the steps holds nothing.
+            break;
+          }
+        if (cur().state === "done") return close(cur().version);
+        if (!rests() || works(db, id)) return conflict(db, id, TASK_CHANGED);
+        return opts.opening?.(id) ? conflict(db, id, OPENING) : close(cur().version);
+      } finally {
+        const n = (ends.get(id) ?? 1) - 1;
+        if (n) ends.set(id, n);
+        else ends.delete(id);
+        goNext(db, id);
+      }
     },
 
     // POST /api/tasks/:id/resume: the Continue rule keeps or resets the work, and GO picks the phase from the rows (build-redesign.md
@@ -7322,7 +7471,7 @@ export function createLoop(opts: LoopOptions) {
         const ac = new AbortController();
         enter(aborts, id, ac);
         try {
-          out = await partWork(id, partId, async () => {
+          out = await partWork(db, id, partId, async () => {
             const r = await checkAdd(
               {
                 dataDir,
@@ -7476,75 +7625,83 @@ export function createLoop(opts: LoopOptions) {
       const note = (...s: string[]) => ({ specChange: detail.specChange ?? null, notes: [...(detail.notes ?? []), ...s] });
       const sent =
         row.item === null ? null : (db.query(Q.lastFollow).get({ part: part.id, item: row.item }) as Pick<StepRow, "id" | "part"> | null);
-      const again = (go: boolean) => {
-        if (go) goOn(db, id, part.id, !input.accept);
-        changed(id);
-        return { status: 200 as const, task: dto(db, id) };
-      };
       // A follow-up runs again as a new row (spec.md section 6.18.2).
       const queue = () => {
         if (sent) runAgain(db, id, sent);
         return free(db, id);
       };
-      if (!input.accept) {
+      const waits = () => {
+        const x = taskRow(db, id);
+        const cur = x?.state === "implementing" || x?.state === "ready" ? blockedOf(x) : null;
+        return cur?.kind === "spec_change" && cur.step === stepId;
+      };
+      // AC-PRG332: the user can stop or end the task during the git work.
+      const stays = () => waits() && !ends.has(id);
+      const finish = (state: "ok" | "cancelled", ...notes: string[]) =>
+        db.transaction(() => {
+          endStep(db, stepId, state, note(...notes), now());
+          if (!waits()) return false;
+          setBlocked(db, { task: id, version: (taskRow(db, id) as TaskRow).version }, null, now());
+          return !ends.has(id) && queue();
+        })();
+      const reject = async () => {
         // build-redesign.md section 2.2: a rejected plan change is one of the four resets. The Continue rule of the next driver would
         // keep the change, so the part goes back to its last commit here.
         try {
           const c = await context(db, t, part, "instruct");
+          if (!stays()) return conflict(db, id, TASK_CHANGED);
           await undo(c.trees, db, id, stepId);
         } catch (e) {
           return conflict(db, id, `The app could not reset the step: ${noUrl((e as Error).message)}`);
         }
-        const go = db.transaction(() => {
-          endStep(db, stepId, "cancelled", note(REJECTED, AGAIN), now());
-          setBlocked(db, { task: id, version: t.version }, null, now());
-          return queue();
-        })();
-        return again(go);
-      }
-      try {
-        const c = await context(db, t, part);
-        if (!c.who) return conflict(db, id, "Set user.name and user.email in your git config.");
-        // The proposal of the step: its changed plan files. A file that the step deleted stays deleted.
-        const proposal = (detail.specChange?.paths ?? []).map((p) => {
-          const f = onDisk(c.wt, p);
-          return { f, text: existsSync(f) ? readFileSync(f) : null };
-        });
-        await undo(c.trees, db, id, stepId);
-        for (const { f, text } of proposal) {
-          if (text === null) rmSync(f, { force: true });
-          else {
-            mkdirSync(dirname(f), { recursive: true });
-            writeFileSync(f, text);
+        return finish("cancelled", REJECTED, AGAIN);
+      };
+      const accept = async () => {
+        try {
+          const c = await context(db, t, part);
+          if (!c.who) return conflict(db, id, "Set user.name and user.email in your git config.");
+          if (!stays()) return conflict(db, id, TASK_CHANGED);
+          // The proposal of the step: its changed plan files. A file that the step deleted stays deleted.
+          const proposal = (detail.specChange?.paths ?? []).map((p) => {
+            const f = onDisk(c.wt, p);
+            return { f, text: existsSync(f) ? readFileSync(f) : null };
+          });
+          await undo(c.trees, db, id, stepId);
+          for (const { f, text } of proposal) {
+            if (text === null) rmSync(f, { force: true });
+            else {
+              mkdirSync(dirname(f), { recursive: true });
+              writeFileSync(f, text);
+            }
           }
+          if (!stays()) return conflict(db, id, TASK_CHANGED);
+          const r = await commitTask({
+            db,
+            task: id,
+            part: part.id,
+            wt: c.wt,
+            item: "spec",
+            message: PLAN_CHANGE(c.label),
+            who: c.who,
+            allow: [],
+            own: proposal.flatMap((x) => (x.text === null ? [] : [x.f])),
+            trees: c.trees,
+            onBase: (tree, x) => headOnBase(id, tree, x),
+            now,
+          });
+          if (r.status === "refused") return conflict(db, id, deniedText(r.problems));
+          // part-session.md section 2.2: the accept of a plan change that the session wrote moves the session heads.
+          if (r.status === "committed") moveHeads(db, part.id, await headsNow(c), now());
+        } catch (e) {
+          return conflict(db, id, `The app could not commit the change: ${noUrl((e as Error).message)}`);
         }
-        const r = await commitTask({
-          db,
-          task: id,
-          part: part.id,
-          wt: c.wt,
-          item: "spec",
-          message: PLAN_CHANGE(c.label),
-          who: c.who,
-          allow: [],
-          own: proposal.flatMap((x) => (x.text === null ? [] : [x.f])),
-          trees: c.trees,
-          onBase: (tree, x) => headOnBase(id, tree, x),
-          now,
-        });
-        if (r.status === "refused") return conflict(db, id, deniedText(r.problems));
-        // part-session.md section 2.2: the accept of a plan change that the session wrote moves the session heads.
-        if (r.status === "committed") moveHeads(db, part.id, await headsNow(c), now());
-      } catch (e) {
-        return conflict(db, id, `The app could not commit the change: ${noUrl((e as Error).message)}`);
-      }
-      const go = db.transaction(() => {
-        endStep(db, stepId, "ok", note("The user accepted the change."), now());
-        const cur = taskRow(db, id) as TaskRow;
-        setBlocked(db, { task: id, version: cur.version }, null, now());
-        return queue();
-      })();
-      return again(go);
+        return finish("ok", "The user accepted the change.");
+      };
+      const out = await partWork(db, id, part.id, input.accept ? accept : reject);
+      if (typeof out !== "boolean") return out;
+      if (out) goOn(db, id, part.id, !input.accept);
+      changed(id);
+      return { status: 200, task: dto(db, id) };
     },
 
     // POST /api/tasks/:id/instructions (spec.md section 6.18.2): one send starts exactly one instruct step. The text goes to Claude only.
@@ -7784,7 +7941,7 @@ export function createLoop(opts: LoopOptions) {
       // The end of a part or a merge can ask for the next part during the look, and start() drops that call.
       if (start(db, id, () => driveLook(db, id, partId, row), "look"))
         void drivers.get(id)?.then(() => {
-          if (!closing && startable(db, id)) kick(db, id);
+          goNext(db, id);
         });
       changed(id);
       return { status: 202, task: dto(db, id) };
@@ -7967,10 +8124,11 @@ export function createLoop(opts: LoopOptions) {
       } finally {
         leave(active, id, u.part.id);
         if (drivers.get(id) === held) drivers.delete(id);
+        goNext(db, id);
         changed(id);
       }
-      // AC-PRG109: the commits that the Undo took out are new again. The answer does not wait for the server.
-      if (!closing && !checking.has(id)) void check(db, id);
+      // AC-PRG109: the commits that the Undo took out are new again. The answer does not wait for the server. A driver checks at its end.
+      if (!closing && !checking.has(id) && !drivers.has(id)) void check(db, id);
       return { status: 200, task: dto(db, id) };
     },
 
@@ -7992,6 +8150,7 @@ export function createLoop(opts: LoopOptions) {
         );
       } finally {
         if (drivers.get(id) === held) drivers.delete(id);
+        goNext(db, id);
         changed(id);
       }
       return { status: 200, task: dto(db, id) };
@@ -8025,13 +8184,7 @@ export function createLoop(opts: LoopOptions) {
           } catch (e) {
             const why = noUrl((e as Error).message);
             log(`Task ${task}: could not reset the update that a restart stopped: ${why}`);
-            // Continue on the reason update starts an update, so a new start of a part gets another reason.
-            if (e instanceof UpdateStuck)
-              setReason(db, task, {
-                ...(e.restart ? { kind: "error", cause: "restart" } : { kind: "update" }),
-                step: e.step,
-                text: `${why} ${e.restart ? "Continue tries again." : TRY_AGAIN}`,
-              });
+            if (e instanceof UpdateStuck || e instanceof HandStop) stuckReason(db, task, e);
           }
         });
       for (const { id } of db.query(Q.armed).all() as { id: number }[]) rearm(db, id);

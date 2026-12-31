@@ -298,7 +298,8 @@ const SQL = {
     WHERE state IN ('waiting', 'running') AND id NOT IN (SELECT value FROM json_each($keep))`,
   // docs/plans/review-v2/part-session.md section 2.5: the Claude steps whose run the restart cut. A resolve step has no snapshot.
   cut: `SELECT id, task, part, run, kind, item, cut_json AS cut FROM task_step WHERE state = 'running' AND run IS NOT NULL
-    AND part IS NOT NULL AND kind IN ('tests', 'implement', 'fix', 'instruct')`,
+    AND part IS NOT NULL AND kind IN ('tests', 'implement', 'fix', 'instruct')
+    AND (SELECT t.state FROM task t WHERE t.id = task_step.task) NOT IN ('done', 'failed')`,
   // fix-setup-checks.md section 3.3: every Claude step whose run the restart cut, also a resolve step, gets its hooks folders emptied.
   cutHooks: `SELECT id, task, part FROM task_step WHERE state = 'running' AND run IS NOT NULL AND part IS NOT NULL
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')`,

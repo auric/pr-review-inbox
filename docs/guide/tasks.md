@@ -269,7 +269,8 @@ Claude never plans a step that it cannot do in its sandbox. Examples are a merge
 - After the approval, the Task view shows them in a checklist.
 - A build run can find that an open task needs you or the app. Then the app marks the task `[-]` in the plan file and adds it to the checklist. The part goes on without it.
 - Click Done or Waive on each step, or Reopen to undo.
-- The task ends when its PRs merged and each step is done or waived. While Claude, a check, or an update still works, the task stays open. It also stays open while the folder of the task has changes that no commit holds. The page names the folder. Undo the changes, or finish the task.
+- The task ends when its PRs merged and each step is done or waived. While Claude, a check, or an update still works, the task stays open. It also stays open while the folder of the task has changes that no commit holds, or your own commits that the target branch does not have. The page names the folder. Undo the changes, or push your commits to a new branch, or finish the task.
+- An ended task leaves its folders as they are, also after an app start. When the app could not undo an update before the end, the page names the folder.
 
 ### Decisions Claude made
 

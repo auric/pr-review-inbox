@@ -351,9 +351,12 @@ export async function takenBranches(dataDir: string, cache: string, remote: Bran
 
 // git in the worktree. --git-dir and --work-tree name both folders, so a changed repo/.git cannot point git at another repository.
 // git(1) GIT_OPTIONAL_LOCKS=0: a read such as git status does not refresh and write the index. A write still takes its lock.
+// git(1) GIT_REFLOG_ACTION names the program that moved a ref, and git writes it before the message of the reflog entry (handWork).
+const REFLOG = "rl";
+const OWN_MOVE = /^rl\b/;
 export function wtGit(wt: Worktree, args: string[], o: { stdin?: string; extra?: Record<string, string>; signal?: AbortSignal } = {}) {
   return git([`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "--literal-pathspecs", ...args], {
-    env: { ...wt.env, GIT_OPTIONAL_LOCKS: "0", ...o.extra },
+    env: { ...wt.env, GIT_OPTIONAL_LOCKS: "0", GIT_REFLOG_ACTION: REFLOG, ...o.extra },
     cwd: wt.repo,
     ...(o.stdin !== undefined && { stdin: o.stdin }),
     ...(o.signal && { signal: o.signal }),
@@ -381,7 +384,12 @@ export function gitSync(args: string[], env: Record<string, string>, cwd?: strin
 }
 
 export const wtGitSync = (wt: Worktree, args: string[], o: { stdin?: string; extra?: Record<string, string> } = {}) =>
-  gitSync([`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "--literal-pathspecs", ...args], { ...wt.env, ...o.extra }, wt.repo, o.stdin);
+  gitSync(
+    [`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "--literal-pathspecs", ...args],
+    { ...wt.env, GIT_REFLOG_ACTION: REFLOG, ...o.extra },
+    wt.repo,
+    o.stdin,
+  );
 
 // The git folder of the worktree at repo: the entry of <cache>/worktrees whose gitdir file names repo/.git. The app wrote both files.
 export function adminOf(cache: string, repo: string): string | null {
@@ -558,9 +566,11 @@ export type WorktreeInput = {
 
 export class OffBranch extends WorkspaceError {
   // loose: the HEAD of the folder repo, when it has commits that the branch does not have. rebase: git refuses to leave a paused rebase.
+  // wt: the worktree of a task branch whose git data the app can read.
   constructor(
     readonly input: Pick<WorktreeInput, "project" | "repo" | "branch" | "detach">,
     readonly loose: { repo: string; head: string; rebase: boolean } | null = null,
+    readonly wt: Worktree | null = null,
   ) {
     super(`The folder of ${input.project}/${input.repo} is not ${input.detach ? "as the app left it" : `on the branch ${input.branch}`}.`);
   }
@@ -595,7 +605,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     if (head === (i.detach ? "" : `refs/heads/${branch}`)) return wt;
     const loose = i.detach ? "" : (await wtGit(wt, ["rev-list", "-1", "HEAD", "--not", `refs/heads/${branch}`]).catch(() => "")).trim();
     const rebase = ["rebase-merge", "rebase-apply"].some((f) => existsSync(join(wt.admin, f)));
-    throw new OffBranch(i, loose ? { repo, head: loose, rebase } : null);
+    throw new OffBranch(i, loose ? { repo, head: loose, rebase } : null, i.detach ? null : wt);
   }
   mkdirSync(context, { recursive: true });
   const c = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env });
@@ -1662,10 +1672,14 @@ export async function moveWorktree(
 ) {
   for (const t of trees) await keepModules(t, say);
   const to = filesOf(freePatch(patch));
-  for (const t of trees) if (linksOn(t.repo, ".git").length) await rm(join(t.repo, ".git"), { force: true });
+  // Windows refuses the move while a program uses the folder, so the folder keeps its links until then.
   await moveAside(wt.dir, to).catch((e) => {
     throw copyFailed(e, wt.dir);
   });
+  for (const t of trees) {
+    const at = join(to, relative(wt.dir, t.repo));
+    if (linksOn(at, ".git").length) await rm(join(at, ".git"), { force: true });
+  }
   say(`The app moved the folder ${basename(wt.dir)} to ${basename(to)} in the patches folder, because ${why}`);
   await removeWorktree(wt);
 }
@@ -1699,6 +1713,48 @@ export async function lockedAt(trees: readonly RepoTree[], t: RepoTree, mainLast
 const PART_ID = "SELECT id FROM task_part WHERE task = $task AND ord = $ord";
 const PART_ROW = `SELECT 1 FROM task_pr r JOIN task_part p ON p.id = r.part
   WHERE p.task = $task AND p.ord = $ord AND r.task_repo = $repo`;
+
+// AC-PRG331: the first repository of a part whose branch or HEAD something other than the app moved since the commits in known, or null.
+// The proof is the reflog: git writes an entry for each move, and each git of the app names itself there. known: by the row of the
+// repository. off: a rebase or a merge is open there, or HEAD is not on the branch.
+export async function handWork(i: {
+  dataDir: string;
+  db: Database;
+  task: number;
+  ord: number;
+  branch: string;
+  rows: readonly TaskRepoRow[];
+  known: ReadonlyMap<number, readonly string[]>;
+}): Promise<{ repo: string; off: boolean } | null> {
+  const dataDir = longPath(i.dataDir);
+  const dir = partDir(dataDir, i.db, i.task, i.ord);
+  for (const row of i.rows) {
+    const known = i.known.get(row.id);
+    if (!known || (row.role !== "main" && row.access !== "edit")) continue;
+    const src = sourceOf(i.rows, row);
+    if (!src.project || !src.repo) continue;
+    const full = fullPath(i.rows, row);
+    const repo =
+      row.role === "added" ? join(dir, ADDED_ROOT, src.project, src.repo) : join(dir, "repo", ...full.split("/").filter(Boolean));
+    const cache = cachePath(dataDir, { project: src.project, repo: src.repo, id: i.task });
+    const admin = existsSync(repo) ? adminOf(cache, repo) : null;
+    if (!admin) continue;
+    const wt = { dir, repo, context: join(dir, "context"), admin, cache, branch: i.branch, env: gitEnv(gitSetup(dataDir).empty) };
+    const read = async (...args: string[]) => (await wtGit(wt, args).catch(() => "")).trim();
+    for (const ref of ["HEAD", `refs/heads/${i.branch}`]) {
+      const at = await read("rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+      if (!at || known.includes(at)) continue;
+      const moves = (await read("log", "--walk-reflogs", "--format=%H %gs", ref, "--")).split("\n");
+      const start = moves.findIndex((m) => known.includes(m.slice(0, at.length)));
+      const since = moves.slice(0, start);
+      if (start > 0 && since[0]?.startsWith(at) && since.every((m) => OWN_MOVE.test(m.slice(at.length + 1)))) continue;
+      const off =
+        (await read("symbolic-ref", "-q", "HEAD")) !== `refs/heads/${i.branch}` || SEQUENCER.some((f) => existsSync(join(admin, f)));
+      return { repo, off };
+    }
+  }
+  return null;
+}
 
 // The worktrees of the submodules inside the main worktree, parents first: `git worktree add` from the cache of each repository at its
 // gitlink in the HEAD of the parent, on the task branch for access edit, detached for access read. The gitlink folder that the parent

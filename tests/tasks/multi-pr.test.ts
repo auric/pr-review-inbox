@@ -2040,8 +2040,8 @@ describe("a part without a change in the main repository (no-main-pr.md)", () =>
       s.db.run("DROP TRIGGER app_stop");
       const cycle = run();
       await cycle();
-      await until(() => s.part().state === "merged");
-      await cycle();
+      // The task ends after a last check of the folders, so a little after the part (AC-PRG334).
+      await until(() => states()[1] === "done");
       expect(states()).toEqual(["merged", "done"]);
     },
     SLOW,

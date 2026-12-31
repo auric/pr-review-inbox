@@ -710,6 +710,10 @@ async function addsNothing(dataDir: string, cache: string, target: string, head:
   return tree.trim() === (await cacheGit(dataDir, cache, ["rev-parse", "--verify", "--quiet", `${target}^{tree}`])).trim();
 }
 
+// AC-PRG335: target holds the commit, or everything in it, also after a squash or a rebase.
+export const hasWork = async (dataDir: string, cache: string, target: string, commit: string) =>
+  (await isAncestor(dataDir, cache, commit, target)) || (await addsNothing(dataDir, cache, target, commit));
+
 // AC-PRG239: the change of a branch that target has, from its start commit to its tip. After an update that merged target, base..head changes
 // no file, also when target lost the change. So this walks back over such updates to the tip before them. starts: the base
 // commits that the branch had (repos.ts startsOf). The one of that tip counts, else the newest one that the tip holds: the app did not see

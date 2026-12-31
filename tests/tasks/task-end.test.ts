@@ -5,16 +5,20 @@
 // writes real files in the task worktree, a bun script is the test command, and a temp bare remote holds the repository. No test starts
 // the real CLI, reaches a forge, or touches the user's clone or data folder. routes-grid.test.ts tests the statuses of the route.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
+import { git } from "../../src/server/review/git";
+import { startable, syncParts } from "../../src/server/tasks/gates";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createLoop, STILL_ENDS, STILL_WORKS } from "../../src/server/tasks/loop";
 import { createTaskService, OPENING, recoverTasks, TASK_CHANGED, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
-import { headOf, status, type Worktree } from "../../src/server/tasks/worktree";
+import { copiesDir, headOf, status, type Worktree } from "../../src/server/tasks/worktree";
 import { TASK_ENDS, TASK_STATE_TEXT, TASK_STATES, type TaskEnd, type TaskState } from "../../src/shared/task";
+import { shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
 import { CLEAN, cleanupAll, FIXED, point, QUESTION, review, SLOW, setup, TEST_FILE, TICK, TODO, until, WORKS } from "./loop-fixture";
-import { builtTask, cleanup, remoteCommit, write } from "./update-fixture";
+import { BRANCH, builtTask, cleanup, remoteCommit, write } from "./update-fixture";
 
 for (const m of ["tasks/routes", "tasks/loop", "tasks/tasks", "review/jobs"])
   console.log(`task-end.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -493,6 +497,321 @@ describe("races and restarts of the end (AC-PRG312)", () => {
       const done = row(s);
       recoverTasks(s.db);
       expect(row(s)).toEqual(done);
+    },
+    SLOW,
+  );
+});
+
+describe("the folder of an ended task belongs to the user (AC-PRG330, AC-PRG331)", () => {
+  const RESOLVED = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const base = 'base';\n" };
+  // An update stops at a conflict, and git cannot undo it, because another program holds the index of the folder.
+  async function stuck(as: TaskEnd) {
+    const s = await builtTask({ seq: { "implement:resolve": [{ hang: true, writes: [RESOLVED] }] } });
+    const { tasks, end } = ends(s);
+    const w = await s.wt();
+    // The green checks of the build.
+    endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "T1", state: "running" }), "ok", {});
+    const lock = join(w.admin, "index.lock");
+    await remoteCommit(s.r, "main", { "src/feature.ts": "export const feature = 'base';\n" });
+    expect((await s.loop.update(s.db, s.task, s.part().id, version(s))).status).toBe(202);
+    await until(() => read(w, "src/feature.ts") === RESOLVED.text);
+    writeFileSync(lock, "");
+    if (as === "finished") {
+      s.loop.stop(s.db, s.task, version(s));
+      await s.loop.idle(s.task);
+    }
+    const r = await end(as);
+    expect([r.status, row(s).state]).toEqual([200, "done"]);
+    rmSync(lock);
+    const g = (...a: string[]) =>
+      git(["-C", w.repo, "-c", "user.name=U", "-c", "user.email=u@example.invalid", "-c", "core.editor=true", ...a], { env: w.env });
+    const update = () => s.steps().filter((x) => x.kind === "update")[0]?.detail.update;
+    // The page of the task. The routes add the folders (folders.ts).
+    const page = () => {
+      const t = taskDto(s.db, row(s));
+      const folders = [{ taskRepo: 1, project: "PROJ", repo: "app", branch: w.branch, access: "edit" as const, path: w.repo }];
+      const o = { runner: "Claude", tracker: "Jira", forge: "Bitbucket", now: 1 };
+      return shownView({ ...t, parts: t.parts.map((p) => ({ ...p, folders })) } as never, null, o as never).view;
+    };
+    // The app starts again.
+    const restart = async () => {
+      recoverTasks(s.db, Date.now(), s.dataDir);
+      const loop = createLoop({ review: s.jobs, settings: s.settings, live: s.live });
+      s.jobs.onStop(() => loop.shutdown());
+      loop.recover(s.db);
+      await loop.idle(s.task);
+      return loop;
+    };
+    return { ...s, w, g, tasks, update, page, restart };
+  }
+
+  test.each(["abandoned", "finished"] as const)(
+    "%s: an app start changes nothing in the folder with an update that git could not undo, and the page names the folder",
+    async (as) => {
+      const s = await stuck(as);
+      const text = `The app did not undo the update that stopped before the task ended. The folder ${s.w.repo} is as it was then.`;
+      const paused = await folder(s.w);
+      expect([s.update()?.result, s.page().detail]).toEqual(["restart", text]);
+      await s.restart();
+      expect([await folder(s.w), s.page().detail]).toEqual([paused, text]);
+      await s.g("add", "-A", "src");
+      await s.g("rebase", "--continue");
+      writeFileSync(join(s.w.repo, "src/hand.ts"), "export const hand = 1;\n");
+      await s.g("add", "src/hand.ts");
+      await s.g("commit", "-q", "-m", "by hand");
+      const mine = await folder(s.w);
+      const loop = await s.restart();
+      expect(await folder(s.w)).toEqual(mine);
+      // After Reopen the task is live again. The commits by hand stop the recovery, and they stay.
+      expect(s.tasks.reopen(s.db, s.task, version(s)).status).toBe(200);
+      if (row(s).state === "stopped") expect(loop.resume(s.db, s.task, version(s)).status).toBe(200);
+      await loop.idle(s.task);
+      const last = await s.restart();
+      expect(await folder(s.w)).toEqual(mine);
+      expect(s.blocked()?.text).toBe(
+        `The app did not undo the update that stopped, because the folder ${s.w.repo} has commits that the app did not make. The commits stay. Click "Stop" in More, then "Continue", then "Run the checks again" in More.`,
+      );
+      // The clicks of the text give the commits to the task.
+      expect(last.stop(s.db, s.task, version(s)).status).toBe(200);
+      expect(last.resume(s.db, s.task, version(s)).status).toBe(200);
+      await last.idle(s.task);
+      expect(last.resume(s.db, s.task, { ...version(s), part: s.part().id, option: "checks" }).status).toBe(202);
+      await last.idle(s.task);
+      expect([s.part().head, (await folder(s.w)).head, s.blocked()]).toEqual([mine.head, mine.head, null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a commit by hand in a paused rebase stops the recovery of a reopened task too, and the recovery goes on after an abort by hand",
+    async () => {
+      const s = await stuck("finished");
+      const before = s.part().head;
+      await s.g("add", "-A", "src");
+      await s.g("commit", "-q", "-m", "by hand");
+      const mine = await folder(s.w);
+      expect(s.tasks.reopen(s.db, s.task, version(s)).status).toBe(200);
+      s.db.query("UPDATE task SET state = 'implementing', stopped_from = NULL WHERE id = ?").run(s.task);
+      const loop = await s.restart();
+      expect([await folder(s.w), s.update()?.recovered]).toEqual([mine, false]);
+      expect(s.blocked()).toMatchObject({
+        kind: "update",
+        text: `The app did not undo the update that stopped, because the folder ${s.w.repo} has commits that the app did not make. End the rebase or merge there, and put the commits that you want to keep on the branch ${s.w.branch}. Then click "Try again".`,
+      });
+      await s.g("rebase", "--abort");
+      loop.recover(s.db);
+      await loop.idle(s.task);
+      expect([await folder(s.w), s.update()?.recovered]).toEqual([{ head: before as string, changes: [] }, true]);
+    },
+    SLOW,
+  );
+});
+
+describe("a click with git work and the end of the task at the same moment", () => {
+  // Part 1 has its open PR with a red build. Part 2 starts on it when a colleague approves.
+  async function two(seq: NonNullable<Parameters<typeof builtTask>[0]>["seq"] = {}) {
+    const built = await builtTask({ seq: { "implement:build": [{ hang: true }], ...seq } });
+    const at = { opening: false };
+    const loop = createLoop({ review: built.jobs, settings: built.settings, live: built.live, opening: () => at.opening });
+    built.jobs.onStop(() => loop.shutdown());
+    const s = { ...built, loop, at };
+    const p = s.part();
+    const { id: pr } = s.db
+      .query(`INSERT INTO pull_request (project, repo, pr_id, title, author_slug, author_name, my_role, state, source_head, target_head,
+          meta_head, source_branch, target_branch, updated_date, on_dashboard, followed)
+        VALUES ('PROJ', 'app', 7, 'T', 'u', 'U', 'AUTHOR', 'OPEN', $s, $t, $s || ':' || $t, $branch, 'main', 1, 1, 1) RETURNING id`)
+      .get({ s: p.head, t: row(s).base_commit, branch: BRANCH }) as { id: number };
+    s.db.query("UPDATE task_part SET kind = 'part', pr = $pr, remote_pr = 7, state = 'pr_open', pushed = head").run({ pr });
+    s.db.query("UPDATE task SET size = 'large', settings_json = json_set(settings_json, '$.planReview', 'self')").run();
+    s.db
+      .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, start_mode, after_part, created_at, updated_at)
+        VALUES ($t, 2, 'part', 'Two', 'feature/two', $b, 'planned', 'stack', $a, 1, 1)`)
+      .run({ t: s.task, b: BRANCH, a: p.id });
+    // routes.ts onTaskPrs: the sync read the approval of the colleague.
+    const approve = () => {
+      s.db.query("UPDATE pull_request SET reviewers_json = $r").run({ r: JSON.stringify([{ name: "Bob", status: "APPROVED" }]) });
+      for (const id of syncParts(s.db, [pr], Date.now(), (x) => s.loop.endsLater(s.db, x))) if (startable(s.db, id)) s.loop.build(s.db, id);
+    };
+    const second = () => (s.db.query("SELECT state FROM task_part WHERE ord = 2").get() as { state: string }).state;
+    return { ...s, p, pr, approve, second, ...ends(s) };
+  }
+
+  // Claude looks at the red build of part 1.
+  async function looking() {
+    const s = await two({ "implement:look": [{ hang: true }] });
+    s.db.query("INSERT INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $h, $st, $b, 1)").run({
+      pr: s.pr,
+      h: s.p.head,
+      st: JSON.stringify({ successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 }),
+      b: JSON.stringify([{ key: "app-build", name: "app build", state: "FAILED", url: null }]),
+    });
+    const { provider } = s.settings;
+    s.settings.provider = async () => ({ buildStatuses: async () => Promise.reject(new Error("No answer.")) }) as never;
+    const look = { ...version(s), pr: s.pr, build: "app-build", log: "ERROR: no\n" };
+    expect((await s.loop.ci(s.db, s.task, s.p.id, look)).status).toBe(202);
+    await hung(s);
+    s.settings.provider = provider;
+    return s;
+  }
+
+  test(
+    "AC-PRG333: Abandon during a look at a red build starts no part, also when a colleague approved during the look",
+    async () => {
+      const s = await looking();
+      s.approve();
+      expect(said(await s.end("abandoned"))).toEqual([200, null]);
+      await s.loop.idle(s.task);
+      expect([row(s).state, s.second()]).toEqual(["done", "planned"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG333: when a push refuses the end during its wait, the part that waited starts",
+    async () => {
+      const s = await looking();
+      const click = s.end("abandoned");
+      s.at.opening = true;
+      s.approve();
+      expect(said(await click)).toEqual([409, OPENING]);
+      await until(() => s.second() === "implementing");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG336: an approval that comes while the app deletes the old copies starts the next part",
+    async () => {
+      const s = await two();
+      const dir = join(copiesDir(s.dataDir, s.db, s.task), "1.files");
+      mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < 50; i++) writeFileSync(join(dir, `${i}.txt`), "x");
+      const click = s.loop.dropCopies(s.db, s.task, version(s));
+      s.approve();
+      expect(s.second()).toBe("planned");
+      expect((await click).status).toBe(200);
+      await until(() => s.second() === "implementing");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG336: an approval that comes during Undo of an update starts the next part",
+    async () => {
+      const s = await two();
+      await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+      expect((await s.loop.update(s.db, s.task, s.p.id, version(s))).status).toBe(202);
+      await s.loop.idle(s.task);
+      const click = s.loop.undoUpdate(s.db, s.task, s.p.id, version(s));
+      s.approve();
+      expect(s.second()).toBe("planned");
+      expect(said(await click)).toEqual([200, null]);
+      await until(() => s.second() === "implementing");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG336: an approval that comes during a refused Start again of another part starts the next part",
+    async () => {
+      const s = await two();
+      const { id } = s.db
+        .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, start_mode, created_at, updated_at)
+          VALUES ($t, 3, 'part', 'Three', 'bad..name', 'main', 'self_reviewed', 'base', 1, 1) RETURNING id`)
+        .get({ t: s.task }) as { id: number };
+      const click = s.loop.restart(s.db, s.task, id, version(s));
+      s.approve();
+      expect(s.second()).toBe("planned");
+      expect(said(await click)).toEqual([409, expect.stringContaining("The app could not start part 3 again")]);
+      await until(() => s.second() === "implementing");
+    },
+    SLOW,
+  );
+
+  const PLAN = {
+    summary: "Did it.",
+    done: false,
+    tests: [],
+    question: null,
+    specChange: "The plan lacks the flag.",
+    notes: [],
+    coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+  };
+  // A message on a part with an open PR ends with a change to the plan.
+  async function planChange() {
+    const writes = [MORE, { path: "repo/specs/TU-1/notes.md", text: "A note.\n" }];
+    const s = await builtTask({ seq: { "implement:instruct": [{ writes, implement: PLAN }, { hang: true }] } });
+    s.db.query("UPDATE task SET state = 'ready'").run();
+    s.db.query("UPDATE task_part SET state = 'pr_open', pushed = head").run();
+    expect(s.loop.instruct(s.db, s.task, { ...version(s), text: "Add the flag." }).status).toBe(202);
+    await s.loop.idle(s.task);
+    expect(s.blocked()?.kind).toBe("spec_change");
+    const answer = (accept: boolean) => s.loop.specChange(s.db, s.task, s.blocked()?.step as number, { ...version(s), accept });
+    return { ...s, w: await s.wt(), answer, ...ends(s) };
+  }
+
+  test.each([true, false])(
+    "AC-PRG332: a plan change that the user answers (accept %p) works on the task: Finish gets 409, and Abandon ends it with the folder as it was",
+    async (accept) => {
+      const s = await planChange();
+      const before = await folder(s.w);
+      const click = s.answer(accept);
+      expect(said(await s.end("finished"))).toEqual([409, STILL_WORKS]);
+      const last = s.end("abandoned");
+      expect(said(await click)).toEqual([409, TASK_CHANGED]);
+      expect(said(await last)).toEqual([200, null]);
+      expect([row(s).state, await folder(s.w), s.blocked()?.kind]).toEqual(["done", before, "spec_change"]);
+      // After Reopen, the same answer works.
+      expect(s.reopen().status).toBe(200);
+      expect((await s.answer(accept)).status).toBe(200);
+      expect((await headOf(s.w)) !== before.head).toBe(accept);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG332: the delete of the old copies waits for Reject of a plan change, whose copy can be the only one",
+    async () => {
+      const s = await planChange();
+      writeFileSync(join(s.w.repo, "mine.txt"), "the only copy\n");
+      const click = s.answer(false);
+      expect((await s.loop.dropCopies(s.db, s.task, version(s))).status).toBe(409);
+      expect(said(await click)).toEqual([200, null]);
+      expect(patches(s.w)).toContain("the only copy");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG337: Skip while a program uses the folder leaves the folder whole, and the answer names it",
+    async () => {
+      const s = await builtTask();
+      const w = await s.wt();
+      mkdirSync(join(w.repo, "mine"));
+      writeFileSync(join(w.repo, "mine/.gitignore"), "*\n");
+      writeFileSync(join(w.repo, "mine/notes.txt"), "my notes\n");
+      s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
+      const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "T1", state: "running" });
+      endStep(s.db, step, "ok", {});
+      // Only Windows refuses to move a folder while a program works in it.
+      const child = Bun.spawn([process.execPath, "-e", "console.log(1); setInterval(() => {}, 1000)"], {
+        cwd: join(w.repo, "src"),
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      try {
+        await child.stdout.getReader().read();
+        const r = await s.loop.skip(s.db, s.task, s.part().id, version(s));
+        expect([r.status, s.part().state]).toEqual([200, "abandoned"]);
+        if (process.platform !== "win32") return;
+        expect(read(w, "mine/notes.txt")).toBe("my notes\n");
+        expect((await folder(w)).head).toBe(s.part().head as string);
+        expect(existsSync(join(w.repo, ".git"))).toBe(true);
+        const said = "task" in r ? r.task?.steps.find((x) => x.id === step)?.detail.aside.join(" ") : "";
+        expect(said).toContain(w.dir);
+      } finally {
+        child.kill();
+        await child.exited;
+      }
     },
     SLOW,
   );
