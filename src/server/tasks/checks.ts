@@ -379,7 +379,7 @@ export type ChecksInput = {
   // The commands so far: the ended ones, then the running one with its output so far.
   onProgress?: (commands: StepCommand[]) => void;
   // skip-check.md section 7: the marks of an ended command that the user skipped for the part. userSkip counts a red command as green.
-  passes?: (c: CommandResult) => Pick<StepCommand, "userSkip" | "before" | "unsure"> | null;
+  passes?: (c: CommandResult) => Pick<StepCommand, "userSkip" | "before" | "unsure" | "base" | "noCompare"> | null;
 };
 
 const detailOf = ({ stopped: _, ...c }: CommandResult): StepCommand => c;

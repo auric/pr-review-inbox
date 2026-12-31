@@ -182,6 +182,9 @@ export function failuresOf(output: string): Failures {
 // ---------- The comparison (skip-check.md S3 to S5) ----------
 
 const isCut = (r: Result) => r.excerpt !== undefined || Buffer.byteLength(r.tail) >= OUTPUT_TAIL;
+// S5: a command that did not start, or that reached its time limit, needs no line that names its failure.
+export const noCompare = (r: Result, now = failuresOf(keptOutput(r))): StepCommand["noCompare"] =>
+  isCut(r) ? "cut" : now.named || r.notRun !== null || r.timedOut ? undefined : "no_line";
 
 // same: the result is the skipped failure. unsure: the app cannot compare the outputs, because one shows no failure or lost its start, so
 // the skip holds only while nothing changed. news: the lines that the skipped failure does not have, or has fewer times. changed: a Claude step or an update
@@ -196,11 +199,19 @@ export function compareSkip(r: Result, skip: Result, changed: boolean): { same: 
     if (list.toSorted((a, b) => b - a).some((n, i) => n > (old[i] ?? -1))) news.push(now.text.get(key) as string);
   }
   const cut = isCut(r) || isCut(skip);
-  // S5: a command that did not start, or that reached its time limit, is the same failure without a line that names it.
-  const unsure = cut || (!now.named && r.notRun === null && !r.timedOut);
+  const unsure = cut || noCompare(r, now) !== undefined;
   // The skipped failure had a name, and this one has none.
   const lost = unsure && !cut && was.named;
   return { same: end && news.length === 0 && !lost && !(unsure && changed), unsure, news };
+}
+
+// A red result against the run of the same command on the part base. The part changed the tree, so an output that the app cannot compare
+// is never "same". null: no such run.
+export function againstBase(r: Result, base: Result | null): NonNullable<StepCommand["base"]> {
+  if (!base) return "none";
+  if (base.exit === 0) return "passed";
+  const v = compareSkip(r, base, true);
+  return v.same ? "same" : v.unsure ? "red" : "other";
 }
 
 // ---------- The skips of a part ----------

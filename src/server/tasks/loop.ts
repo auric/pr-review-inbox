@@ -235,7 +235,7 @@ import {
   usesRow,
 } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
-import { endSkip, partSkips, type SkipCheck, setSkip, skipCheck } from "./skips";
+import { againstBase, endSkip, noCompare, partSkips, type SkipCheck, setSkip, skipCheck } from "./skips";
 import { groupsOf, liveTaskPart, NO_TASK_PR, type PartPr, partPrs, placeOf, sendable, sentRuns } from "./task-pr";
 import {
   advance,
@@ -642,7 +642,7 @@ export const baseRuns = (commands: StepDetail["commands"]): BaseRun[] =>
 
 // A command of a later check against the run on the part base, by command ID (check-order.md fix 3). A base row without an ID matches
 // by name. same: the base ran the same argv. null: the base run has no such command.
-export function onBase(c: RunCommand, base: readonly BaseRun[] | null) {
+export function onBase<B extends RunCommand>(c: RunCommand, base: readonly B[] | null) {
   const b = base?.find((x) => (x.id === null ? x.name === c.name : x.id === c.id));
   if (!b) return null;
   const same = b.argv.length === c.argv.length && b.argv.every((a, i) => a === c.argv[i]);
@@ -2482,7 +2482,10 @@ export function createLoop(opts: LoopOptions) {
       const own = appFiles(c);
       const newFiles = newOf(start).filter((p) => !own.has(p));
       const rewritten = rewrittenFiles(c, seenOf(start));
-      const skip = item === "setup" || baseline ? null : skipCheck(c.db, c.id, c.part.id);
+      const gate = item !== "setup" && !baseline;
+      const skip = gate ? skipCheck(c.db, c.id, c.part.id) : null;
+      const br = gate ? baseRow(c) : null;
+      const base = br && !br.stale ? br.detail.commands.filter((x) => !x.skipped) : [];
       const ended: string[] = [];
       const r = await checkStep({
         db: c.db,
@@ -2500,12 +2503,18 @@ export function createLoop(opts: LoopOptions) {
         now,
         onChange: () => changed(c.id),
         passes: (x) => {
+          if (!gate) return null;
           const v = skip?.(x);
-          if (!v) return null;
-          if (x.exit === 0) ended.push(SKIP_PASSED(x.name));
-          return x.exit === 0
-            ? { before: "passed" }
-            : { before: v.same ? "same" : "other", ...(v.same && { userSkip: true }), ...(v.unsure && { unsure: true }) };
+          if (x.exit === 0) {
+            if (v) ended.push(SKIP_PASSED(x.name));
+            return v ? { before: "passed" } : null;
+          }
+          const was = onBase(x, base);
+          return {
+            base: againstBase(x, was?.same ? was : null),
+            noCompare: noCompare(x),
+            ...(v && { before: v.same ? "same" : "other", ...(v.same && { userSkip: true }), ...(v.unsure && { unsure: true }) }),
+          };
         },
       });
       const end = r.status === "ran" ? await changes(c.trees) : [];

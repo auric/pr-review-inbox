@@ -504,7 +504,7 @@ test("the user skips the red checks of a part, takes a skip back, and opens the 
   const needs = /^Needs you: the checks "Unit tests" and "Style" of part 1 cannot run on this computer:/;
   await expect(status(page)).toHaveText(needs, { timeout: 240_000 });
   await expect(red).toHaveCount(2);
-  await expect(red.nth(0)).toContainText("Unit tests: Not found: ./rl-no-tests.");
+  await expect(red.nth(0)).toContainText("Unit tests: Not found: ./rl-no-tests. It failed in the same way before this part.");
   await expect(red.nth(1)).toContainText("Style: Not found: ./rl-no-style.");
   await expect(primary(page)).toHaveText("Run the checks again");
 

@@ -44,7 +44,6 @@ const check = (id: number, commands: Cmd[], o: object = {}, s: Partial<TaskStepD
     detail: stepDetail.parse({ commands, ...o }),
     ...s,
   });
-const base = (commands: Cmd[]) => check(1, commands, { baseline: true }, { item: "base" });
 const SKIP = { command: "u", name: "Unit tests", notRun: [] };
 const red = (key: string, steps: TaskStepDto[], p: Partial<TaskPartDto> = {}, o: Partial<TaskDto> = {}) => {
   const [kind, cause] = key.split("/");
@@ -83,7 +82,7 @@ function page(t: TaskDto) {
 
 describe("C14: the red checks of a stop", () => {
   test.each([...SKIP_STOPS])("%s lists its red check between the status and the buttons, and the skip is not the main button", (key) => {
-    const html = page(red(key, [base([cmd("u", { exit: 0 })]), check(9, [cmd("b", { exit: 0 }), cmd("u")])]));
+    const html = page(red(key, [check(9, [cmd("b", { exit: 0 }), cmd("u", { base: "passed" })])]));
     const at = ["data-task-stop", 'id="task-status"', "data-skip-checks", "data-primary"].map((x) => html.indexOf(x));
     expect(at).not.toContain(-1);
     expect(at).toEqual([...at].sort((a, b) => a - b));
@@ -100,33 +99,48 @@ describe("C14: the red checks of a stop", () => {
   });
 
   test("each row says how the check ended before the part, and nothing that the app does not know", () => {
-    const row = (steps: TaskStepDto[], key = "red/checks") => texts(listOf(red(key, steps)))?.[0]?.[0];
-    const now = check(9, [cmd("u")]);
-    expect(row([check(9, [cmd("u")], { redBefore: true })], "question/red_before")).toBe(
-      "Unit tests: exit 1. It failed in the same way before this part.",
+    const row = (commands: Cmd[], key = "red/checks", o: object = {}) => texts(listOf(red(key, [check(9, commands, o)])))?.[0]?.[0];
+    const u = (o: Cmd, key?: string) => row([cmd("u", o)], key);
+    expect(u({ base: "same" })).toBe("Unit tests: exit 1. It failed in the same way before this part.");
+    expect(u({ base: "passed" })).toBe("Unit tests: exit 1. It passed before this part, so the change can be the cause.");
+    expect(u({ base: "other" })).toBe("Unit tests: exit 1. It also failed before this part, but with other errors.");
+    expect(u({ base: "none" })).toBe("Unit tests: exit 1. The app has no result from before this part.");
+    expect(u({ base: "red", noCompare: "no_line" })).toBe(
+      "Unit tests: exit 1. It also failed before this part. The output has no error line, so the skip holds only until the next change.",
     );
-    expect(row([base([cmd("u")]), now])).toBe("Unit tests: exit 1. It also failed before this part.");
-    expect(row([base([cmd("u", { exit: 2 })]), now])).toBe(
-      "Unit tests: exit 1. It also failed before this part, but in another way: exit 2.",
+    expect(u({ base: "red", noCompare: "cut" })).toBe(
+      "Unit tests: exit 1. It also failed before this part. The app cannot compare its output, so the skip holds only until the next change.",
     );
-    expect(row([now])).toBe("Unit tests: exit 1. The app has no result from before this part.");
-    expect(row([base([cmd("u", { argv: ["old"] })]), now])).toBe("Unit tests: exit 1. The app has no result from before this part.");
-    // The page gets only the newest 50 steps.
-    const many = Array.from({ length: 49 }, (_, i) => step({ id: 100 + i, kind: "implement", part: 7 }));
-    expect(row([now, ...many])).toBe("Unit tests: exit 1.");
-    expect(row([check(9, [cmd("u", { before: "other" })])])).toBe("Unit tests: exit 1. This is not the failure that you skipped.");
-    expect(row([check(9, [cmd("u", { before: "other", unsure: true })])])).toBe(
-      "Unit tests: exit 1. The app cannot compare it with the failure that you skipped.",
+    // The stop compares with its own rule, so the row does not repeat it.
+    expect(row([cmd("u", { base: "other" })], "question/red_before", { redBefore: true })).toBe(
+      "Unit tests: exit 1. It also failed before this part, but with other errors.",
     );
-    expect(
-      row([base([cmd("u", { exit: 0 })]), check(9, [cmd("u", { exit: null, timedOut: true, timeoutSec: 1800 })])], "red/check_time"),
-    ).toBe(
+    // A row from before StepCommand.base.
+    expect(u({})).toBe("Unit tests: exit 1.");
+    expect(u({ before: "other", base: "same" })).toBe(
+      "Unit tests: exit 1. This is not the failure that you skipped. It failed in the same way before this part.",
+    );
+    expect(u({ before: "other", unsure: true, base: "passed" })).toBe(
+      "Unit tests: exit 1. The app cannot compare it with the failure that you skipped. It passed before this part, so the change can be the cause.",
+    );
+    expect(u({ base: "passed", exit: null, timedOut: true, timeoutSec: 1800 }, "red/check_time")).toBe(
       "Unit tests: time limit 30 min. It passed before this part, so the change can be the cause. The app still runs it each time, up to 30 min.",
     );
     const off = { exit: null, skipped: true, notRun: "Not run" };
-    expect(row([base([cmd("b", { exit: 0 })]), check(9, [cmd("b"), cmd("u", off), cmd("l", off)])])).toBe(
+    expect(row([cmd("b", { base: "passed" }), cmd("u", off), cmd("l", off)])).toBe(
       "Build: exit 1. It passed before this part, so the change can be the cause. After a red build, the app does not run Unit tests and Lint.",
     );
+  });
+
+  test("the row says that the skip holds only until the next change, before the click and right after it", () => {
+    const at = (o: Cmd, p: Partial<TaskPartDto> = {}) =>
+      texts(listOf(red("red/checks", [check(9, [cmd("u", { noCompare: "no_line", ...o }), cmd("l")])], p)))?.[0];
+    const holds = "The output has no error line, so the skip holds only until the next change.";
+    expect(at({ base: "passed" })).toEqual([
+      `Unit tests: exit 1. It passed before this part, so the change can be the cause. ${holds}`,
+      "skip",
+    ]);
+    expect(at({ userSkip: true }, { skips: [SKIP] })).toEqual([`Unit tests: skipped for this part. ${holds}`, "undo"]);
   });
 
   test("a reason of a fix run lists the check row before it; a changed command has no button", () => {
@@ -141,7 +155,7 @@ describe("C14: the red checks of a stop", () => {
     const t = red("red/checks", [check(9, [cmd("u", { userSkip: true }), cmd("l")], { skips: ["u"] })], { skips: [SKIP] });
     expect(texts(listOf(t))).toEqual([
       ["Unit tests: skipped for this part.", "undo"],
-      ["Lint: exit 1. The app has no result from before this part.", "skip"],
+      ["Lint: exit 1.", "skip"],
     ]);
     expect(page(t)).toContain('aria-label="Undo the skip of Unit tests"');
   });

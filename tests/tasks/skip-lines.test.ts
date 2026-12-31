@@ -5,7 +5,7 @@
 // of real tools. A new failure must never count as the skipped one.
 import { describe, expect, test } from "bun:test";
 import { errorLines } from "../../src/server/tasks/checks";
-import { compareSkip, failuresOf } from "../../src/server/tasks/skips";
+import { againstBase, compareSkip, failuresOf, noCompare } from "../../src/server/tasks/skips";
 import { OUTPUT_TAIL } from "../../src/shared/task";
 
 console.log(`skip-lines.test.ts imported from ${Bun.resolveSync("../../src/server/tasks/skips", import.meta.dir)}`);
@@ -263,6 +263,28 @@ describe("the comparison with the skipped failure", () => {
     }
     expect(compareSkip(out(long), out(long), false)).toEqual({ same: true, unsure: true, news: [] });
     expect(compareSkip(out(`${long}\nerror: b`.slice(-OUTPUT_TAIL)), out(long), false).same).toBe(false);
+  });
+
+  test("C14: the part base: no claim of the same failure when the app cannot compare, and none without a run there", () => {
+    const long = `${"x".repeat(OUTPUT_TAIL)}\nerror: a`.slice(-OUTPUT_TAIL);
+    const late = { exit: null, timedOut: true };
+    const lost = { exit: null, notRun: "Not found: tool" };
+    for (const [now, base, says, compare] of [
+      [out("error: a"), null, "none", undefined],
+      [out("error: a"), out("error: a", { exit: 0 }), "passed", undefined],
+      [out("error: a"), out("error: a\nerror: b"), "same", undefined],
+      [out("error: a\nerror: b"), out("error: a"), "other", undefined],
+      [out("error: a"), out("error: a", { exit: 2 }), "other", undefined],
+      [out("error: a"), out("2 problems"), "other", undefined],
+      [out("2 problems"), out("2 problems"), "red", "no_line"],
+      [out("2 problems"), out("error: a"), "red", "no_line"],
+      [out("error: a"), out(long), "red", undefined],
+      [out(long), out(long), "red", "cut"],
+      [out("", late), out("", late), "same", undefined],
+      [out("", lost), out("", lost), "same", undefined],
+      [out("", lost), out("error: a"), "other", undefined],
+    ] as [Result, Result | null, string, string | undefined][])
+      expect([now, base, againstBase(now, base), noCompare(now)]).toEqual([now, base, says, compare] as never);
   });
 
   test("a time, a port, a temp folder, a duration in the text, and a moved line give a new line, so the check is red", () => {

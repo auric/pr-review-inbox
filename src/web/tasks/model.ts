@@ -1232,25 +1232,19 @@ export type CheckList = { part: number; step: number | null; red: boolean; rows:
 
 const sameArgv = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-// tasks.ts Q.steps: TaskDto.steps holds at most this many.
-const STEPS_LISTED = 50;
-// The result of the command before the first runner step of the part (StepDetail.baseline). The list holds only the newest steps, so a
-// full list without that row says nothing. The app compared the error lines only when it stopped at redBefore.
-function beforeText(t: Pick<TaskDto, "steps">, row: TaskStepDto, c: StepCommand): string | null {
-  if (c.before === "other")
-    return c.unsure ? "The app cannot compare it with the failure that you skipped." : "This is not the failure that you skipped.";
-  if (row.detail.redBefore) return "It failed in the same way before this part.";
-  const base = t.steps.find((s) => s.part === row.part && s.detail.baseline && (s.state === "ok" || s.state === "failed"));
-  if (!base && t.steps.length >= STEPS_LISTED) return null;
-  const was = base?.detail.commands.find(
-    (x) => !x.skipped && (x.id === null ? x.name === c.name : x.id === c.id) && sameArgv(x.argv, c.argv),
-  );
-  if (!was) return "The app has no result from before this part.";
-  if (was.exit === 0) return "It passed before this part, so the change can be the cause.";
-  const end = commandEnd(was);
-  if (c.notRun !== null && end === c.notRun) return "It failed in the same way before this part.";
-  return end === commandEnd(c) ? "It also failed before this part." : `It also failed before this part, but in another way: ${end}.`;
-}
+// The server compares a red command with its run on the part base (StepCommand.base). An old row has no value, so it says nothing.
+const BEFORE_PART: Record<NonNullable<StepCommand["base"]>, string> = {
+  same: "It failed in the same way before this part.",
+  other: "It also failed before this part, but with other errors.",
+  red: "It also failed before this part.",
+  passed: "It passed before this part, so the change can be the cause.",
+  none: "The app has no result from before this part.",
+};
+const HOLDS = "so the skip holds only until the next change.";
+const NO_COMPARE: Record<NonNullable<StepCommand["noCompare"]>, string> = {
+  no_line: `The output has no error line, ${HOLDS}`,
+  cut: `The app cannot compare its output, ${HOLDS}`,
+};
 
 // The check row of a reason. A reason of a fix run names the fix row, so the check row before it counts (server loop.ts checkOfReason).
 function redCheckOf(t: Pick<TaskDto, "steps">, step: number | null): TaskStepDto | undefined {
@@ -1270,42 +1264,44 @@ export function checkList(
   if (!p || p.adopted || !HAS_WORKTREE.has(p.state)) return null;
   const free = !v.running && !t.working && !inLower(p) && (t.state === "implementing" || t.state === "ready");
   const skips = p.skips ?? [];
-  const skipped = (s: NonNullable<TaskPartDto["skips"]>[number], unsure: boolean): CheckRow => ({
+  const skipped = (s: NonNullable<TaskPartDto["skips"]>[number], c: StepCommand | undefined): CheckRow => ({
     key: s.command,
     command: s.command,
     name: s.name,
     lines: [
       "skipped for this part.",
       ...(s.notRun.length ? [`Did not run: ${listText(s.notRun)}.`] : []),
-      ...(unsure ? ["The app cannot compare its output, so the skip holds only until the next change."] : []),
+      ...(c?.noCompare || c?.unsure ? [NO_COMPARE[c.noCompare ?? "cut"]] : []),
     ],
     act: free ? "undo" : null,
   });
   if (!at) {
     const newest = t.steps.find((s) => s.part === p.id && s.kind === "check" && s.item !== "setup" && s.item !== "base");
-    const unsure = (id: string) => !!newest?.detail.commands.some((c) => c.id === id && c.userSkip && c.unsure);
-    return skips.length ? { part: p.id, step: null, red: false, rows: skips.map((s) => skipped(s, unsure(s.command))) } : null;
+    const of = (id: string) => newest?.detail.commands.find((c) => c.id === id && c.userSkip);
+    return skips.length ? { part: p.id, step: null, red: false, rows: skips.map((s) => skipped(s, of(s.command))) } : null;
   }
   const list = at.detail.commands;
   const rows = list
     .filter((c) => c.exit !== 0 && !c.skipped)
     .map((c, i): CheckRow => {
       const skip = c.userSkip && skips.find((s) => s.command === c.id);
-      if (skip) return skipped(skip, !!c.unsure);
+      if (skip) return skipped(skip, c);
       const now = t.commands.find((x) => x.id === c.id);
       const same = !!now && sameArgv(now.argv, c.argv);
       const waits = now?.kind === "build" ? list.filter((x) => x.skipped).map((x) => x.name) : [];
-      const before = beforeText(t, at, c);
       return {
         key: c.id ?? `${i}`,
         command: c.id ?? "",
         name: c.name,
         lines: [
           `${commandEnd(c)}.`,
-          ...(before ? [before] : []),
+          ...(c.before !== "other"
+            ? []
+            : [c.unsure ? "The app cannot compare it with the failure that you skipped." : "This is not the failure that you skipped."]),
+          ...(c.base ? [BEFORE_PART[c.base]] : []),
           ...(waits.length ? [`After a red build, the app does not run ${listText(waits)}.`] : []),
           ...(c.timedOut && c.timeoutSec !== null ? [`The app still runs it each time, up to ${limitText(c.timeoutSec)}.`] : []),
-          ...(same ? [] : ["The command changed after this failure. Run the checks again."]),
+          ...(same ? (c.noCompare ? [NO_COMPARE[c.noCompare]] : []) : ["The command changed after this failure. Run the checks again."]),
         ],
         act: free && same ? "skip" : null,
       };

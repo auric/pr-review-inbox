@@ -60,8 +60,10 @@ The list stands in the card between the detail line and the button row, for thes
 | Row, red before | "Unit tests: exit 1. It failed in the same way before this part." Button: "Skip for this part" |
 | Row, passed before | "Unit tests: exit 1. It passed before this part, so the change can be the cause." |
 | Row, other errors before | "Unit tests: exit 1. It also failed before this part, but with other errors." |
+| Row, red before, and the app cannot compare the outputs | "Unit tests: exit 1. It also failed before this part." |
 | Row, no base result | "Unit tests: exit 1. The app has no result from before this part." |
 | Row, no error line | "The output has no error line, so the skip holds only until the next change." |
+| Row, an output that the app kept only in part | "The app cannot compare its output, so the skip holds only until the next change." |
 | Row, build | "Unit tests and Lint do not run after a red build." |
 | Row, time limit | "The app still runs it each time, up to 30 minutes." |
 | Row after the click | "Unit tests: skipped for this part." Button: "Undo" |
@@ -107,7 +109,7 @@ The skip of one command in one part:
 
 - `StepDetail.skips: string[]`, default empty: the IDs of the commands of this red row that the user skips.
 - `StepCommand.userSkip: boolean`, default false: this red result counted as skipped.
-- `StepCommand.before: "same" | "other" | "passed" | null`, default null: the comparison with the part base. The app writes it when the checks end.
+- `StepCommand.before: "same" | "other" | "passed"`, absent without a skip: the comparison with the skipped failure. `StepCommand.base: "same" | "other" | "red" | "passed" | "none"`, absent on a green command and an old row: the comparison of a red command with its run on the part base, by the rule S3 to S5. `StepCommand.noCompare: "no_line" | "cut"`: the app cannot compare this output. The app writes them when the checks end.
 - New file src/server/tasks/skips.ts. `skipsOf(rows)` is pure: a mark sets the skip, and a later green or another argv ends it. `passes(result, skip, changed)` is the rule S3 to S5. `partSkips(db, part)` reads the rows from the first mark on.
 - `runChecks` takes `passes`. Green then means that each command passed or is skipped. A test that did not run counts only when its red build is skipped.
 - `TaskPartDto.skips?: { command, name, notRun: string[] }[]`. Absent: no skip.
@@ -163,9 +165,8 @@ A skip for all parts, a skip for the repository, a real "do not run", a skip of 
 
 ## 13. Where the build differs
 
-- `userSkip`, `before`, and `unsure` are absent when they are not used. `before` compares with the skipped failure, not with the part base. `unsure` marks a check whose outputs the app cannot compare. `skipAt` holds the newest step at the click.
+- `userSkip`, `before`, and `unsure` are absent when they are not used. `unsure` marks a check whose outputs the app cannot compare. `skipAt` holds the newest step at the click.
 - A new failure does not erase the skip. When Claude fixed the new failure, the skipped one counts as skipped again.
-- The page reads the result from before the part in the listed steps. It says "in the same way" only for a `redBefore` row or for the same reason of a command that did not start. Else it says "It also failed before this part.", with the other end when the ends differ. When the base row is older than the listed steps, the row says nothing about it.
+- `base` never says "same" when the app cannot compare the outputs. It says "none" when another command or another app version ran the part base. The stop `question/red_before` keeps its own rule (`sameFailure`), so a row of that stop can say "but with other errors". A row from before `base` says nothing about the time before the part.
 - A red check with an older skip says "This is not the failure that you skipped." or "The app cannot compare it with the failure that you skipped."
-- The page knows only after the checks ran again that an output cannot be compared. The skipped row then says that the skip holds only until the next change.
 - The build row says "After a red build, the app does not run Unit tests and Lint.", so one name and several names read correctly.

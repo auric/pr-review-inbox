@@ -1083,6 +1083,13 @@ export const stepDetail = z.object({
         unsure: z.boolean().optional(),
         // The newest step of the part when the user skipped this failure. StepDetail.skips holds the mark.
         skipAt: z.number().int().optional(),
+        // skip-check.md section 7: a red command compared with its run on the part base, by the rule of the skips. other: its errors
+        // differ. red: it also failed there, and the app cannot compare the outputs. none: the app has no result of this command from
+        // before the part. Absent: a green command, or an old row. It does not decide the stop red_before.
+        base: z.enum(["same", "other", "red", "passed", "none"]).optional(),
+        // The output of this red command cannot be compared, so a skip of it holds only until the next Claude step or update. no_line: it
+        // names no failure. cut: the app kept only a part of it.
+        noCompare: z.enum(["no_line", "cut"]).optional(),
       }),
     )
     .default([]),

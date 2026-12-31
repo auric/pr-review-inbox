@@ -18,13 +18,15 @@ console.log(`skips.test.ts imported from ${Bun.resolveSync("../../src/server/tas
 type Cmd = StepDetail["commands"][number];
 
 // The first line of say-<id>.txt is the exit code, or "sleep". The rest is the output. Each run adds a line to ran.log. The part base has
-// no test file, so its checks pass there.
+// no test file, so its checks pass there, or say base-<id>.txt.
 const SAY = `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const id = process.argv[2];
-if (!existsSync("tests/feature.test.ts") && !existsSync(join(import.meta.dir, "red-base"))) process.exit(0);
+const base = !existsSync("tests/feature.test.ts");
+const say = existsSync(join(import.meta.dir, "base-" + id + ".txt")) && base ? "base-" : "say-";
+if (base && say === "say-" && !existsSync(join(import.meta.dir, "red-base"))) process.exit(0);
 appendFileSync(join(import.meta.dir, "ran.log"), id + "\\n");
-const [end, ...text] = readFileSync(join(import.meta.dir, "say-" + id + ".txt"), "utf8").split("\\n");
+const [end, ...text] = readFileSync(join(import.meta.dir, say + id + ".txt"), "utf8").split("\\n");
 if (text.length) console.log(text.join("\\n"));
 if (end === "sleep") await Bun.sleep(60_000);
 process.exit(Number(end));
@@ -427,6 +429,57 @@ describe("Skip for this part", () => {
       expect(s.click("u", false).status).toBe(409);
       s.db.query("UPDATE task_part SET state = 'pr_open', adopted = 1").run();
       expect(s.click("u", false).status).toBe(409);
+    },
+    SLOW,
+  );
+
+  test(
+    "C14: each red check says how it ended on the part base, also when that row is older than the listed steps",
+    async () => {
+      const commands = [
+        ["same", "The same test"],
+        ["swap", "Another test at the same total"],
+        ["pass", "Green on the base"],
+        ["bare", "No error line"],
+        ["long", "A cut output"],
+      ].map(([id, name]) => ({ id: id as string, name: name as string, kind: "test" }));
+      const long = `1\n${"a line\n".repeat(20_000)}(fail) loads the file`;
+      const bare = "1\n2 problems";
+      const s = await start(
+        { same: OLD, swap: "1\n(fail) saves the file [1.00ms]\n 1 fail", pass: OLD, bare, long },
+        { commands: [...commands, { id: "ok", name: "Green", kind: "lint" }] },
+      );
+      const base = { same: OLD.replace("1.00", "7.00"), swap: OLD, bare, long, ok: OLD };
+      for (const [id, text] of Object.entries(base)) writeFileSync(join(s.root, `base-${id}.txt`), text);
+      await s.build();
+      expect(s.reason()).toBe("red/checks");
+      const said = () => s.last().d.commands.map((c) => [c.id, c.base, c.noCompare]);
+      const all = [
+        ["same", "same", undefined],
+        ["swap", "other", undefined],
+        ["pass", "passed", undefined],
+        ["bare", "red", "no_line"],
+        ["long", "red", "cut"],
+        ["ok", undefined, undefined],
+      ];
+      expect(said()).toEqual(all);
+
+      const add = s.db.query("INSERT INTO task_step (task, part, ord, kind, state, started_at) VALUES ($t, $p, 1, 'push', 'cancelled', 1)");
+      for (let i = 0; i < 60; i++) add.run({ t: s.task, p: s.part().id });
+      await s.resume({ option: "checks" });
+      const { steps } = taskDto(s.db, s.t());
+      expect([steps.length, steps.some((x) => x.detail.baseline)]).toEqual([50, false]);
+      const row = steps.find((x) => x.id === s.last().id);
+      expect(row?.detail.commands.map((c) => [c.id, c.base, c.noCompare])).toEqual(all);
+
+      // Another command, and then another app version, ran on the part base.
+      const args = (id: string) => [process.execPath, join(s.root, "say.ts"), id];
+      s.setCommands(commands.map((c) => (c.id === "same" ? { ...c, argv: [...args("same"), "all"] } : c)));
+      await s.resume({ option: "checks" });
+      expect(said().map(([, b]) => b)).toEqual(["none", "other", "passed", "red", "red"]);
+      s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.app', 'old') WHERE item = 'base'").run();
+      await s.resume({ option: "checks" });
+      expect(said().map(([, b]) => b)).toEqual(["none", "none", "none", "none", "none"]);
     },
     SLOW,
   );

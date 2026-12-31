@@ -312,10 +312,11 @@ Claude can decline to fix a point of its own review. It gives a reason and a pro
 
 ### Skip a red check
 
-When checks are red, the box at the top lists each red check. The row says how the check ended. When the app knows it, the row also says how the check ended before this part. Click "Skip for this part" when the failure is not about your change, for example because of a tool that your computer does not have.
+When checks are red, the box at the top lists each red check. The row says how the check ended. The row also says how the check ended before this part: it passed, it failed in the same way, or it failed with other errors. Click "Skip for this part" when the failure is not about your change, for example because of a tool that your computer does not have.
 
 - The skip accepts this one failure in this one part. The app still runs the check each time.
 - When the check fails with a new error, the part stops again.
+- When the output has no error line, the app cannot compare it. The row then says that the skip holds only until the next change.
 - After you skip the last red check of the list, the app runs the checks once more, and the part goes on. No fix run starts.
 - "Undo" in the same row takes the skip back. On a finished part, the app then runs the checks again.
 - The status, the pull request dialog, and the Log tab name each skipped check, for example "checks green except Unit tests (skipped)". The text of the pull request does not name it.
