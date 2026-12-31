@@ -48,6 +48,7 @@
     "eval:mined": "bun scripts/eval/mined.ts",
     "gate:ci": "bun scripts/gate/ci.ts",
     "gate:jira": "bun scripts/gate/jira.ts",
+    "gate:threads": "bun scripts/gate/past-threads.ts",
     "screenshots": "bun run build && node scripts/screenshots.ts"
   },
   "dependencies": {

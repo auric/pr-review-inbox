@@ -482,3 +482,94 @@ export const reposOf = (fake: FakeBitbucket) => {
 export function fixture<T = unknown>(name: string): { status: number; body: T } {
   return JSON.parse(readFileSync(join(import.meta.dir, "../../fixtures/bitbucket", name), "utf8"));
 }
+
+// A root comment of a merged PR. Absent fields: another person wrote it on line 5 of the whole diff, and a later push changed the line.
+// anchor: null for a general comment, else keys that replace the default ones; a key with the value undefined leaves the answer.
+// replies: author and text, each one an answer to the one before it.
+export type PastComment = {
+  id: number;
+  by?: string;
+  account?: { type?: string; active?: boolean };
+  at?: number;
+  text?: string;
+  anchor?: Record<string, unknown> | null;
+  excerpt?: boolean;
+  resolved?: boolean;
+  severity?: string;
+  state?: string;
+  replies?: [by: string, text: string][];
+};
+export type PastPr = { id: number; author?: string; closed?: number; comments?: PastComment[]; reply?: Reply };
+
+// The GET routes of the merged PRs of a repository: the list and the activities of each PR, shaped as fixtures/bitbucket/activities-u12-orphaned-range.json.
+// closed: absent gives no closedDate. reply: the answer of the activities in place of the comments.
+export function pastPrRoutes(project: string, repo: string, prs: PastPr[]): Record<string, Route> {
+  const path = `/rest/api/1.0/projects/${project}/repos/${repo}/pull-requests`;
+  const user = (name: string, o: PastComment["account"] = {}) => ({
+    name,
+    slug: name,
+    displayName: `User ${name}`,
+    type: "NORMAL",
+    active: true,
+    ...o,
+  });
+  const paged = (values: unknown[]): Reply => ({
+    status: 200,
+    body: { size: values.length, limit: 50, start: 0, isLastPage: true, values },
+  });
+  const activity = (c: PastComment) => {
+    const at = c.at ?? c.id;
+    const node = (id: number, by: string, text: string, comments: unknown[], account?: PastComment["account"]) => ({
+      id,
+      version: 0,
+      text,
+      author: user(by, account),
+      createdDate: at + id - c.id,
+      updatedDate: at + id - c.id,
+      comments,
+    });
+    const chain = (c.replies ?? []).reduceRight<unknown[]>((below, [by, text], i) => [node(c.id + i + 1, by, text, below)], []);
+    const anchor =
+      c.anchor === null
+        ? undefined
+        : {
+            path: "src/a.ts",
+            line: 5,
+            lineType: "ADDED",
+            fileType: "TO",
+            diffType: "EFFECTIVE",
+            fromHash: "a".repeat(40),
+            toHash: "b".repeat(40),
+            orphaned: true,
+            ...c.anchor,
+          };
+    const lines = [{ source: 4, destination: 5, line: "sample line", commentIds: [c.id] }];
+    return {
+      id: c.id,
+      action: "COMMENTED",
+      commentAction: "ADDED",
+      comment: {
+        ...node(c.id, c.by ?? "asmith", c.text ?? `Sample comment ${c.id}.`, chain, c.account),
+        anchor,
+        threadResolved: c.resolved ?? false,
+        severity: c.severity ?? "NORMAL",
+        state: c.state ?? "OPEN",
+      },
+      ...(anchor && c.excerpt !== false && { diff: { hunks: [{ segments: [{ type: "ADDED", lines }] }] } }),
+    };
+  };
+  return {
+    [key("GET", path)]: paged(
+      prs.map((p) => ({
+        id: p.id,
+        title: `Sample title ${p.id}`,
+        author: { user: user(p.author ?? "bwhite") },
+        createdDate: 1,
+        closedDate: p.closed,
+        fromRef: { displayId: `feature/sample-${p.id}` },
+        toRef: { displayId: "main" },
+      })),
+    ),
+    ...Object.fromEntries(prs.map((p) => [key("GET", `${path}/${p.id}/activities`), p.reply ?? paged((p.comments ?? []).map(activity))])),
+  };
+}

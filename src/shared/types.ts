@@ -101,6 +101,9 @@ export type Comment = {
   // Equals `id` for a root comment.
   rootId: number;
   author: User;
+  // The account kind when it is not NORMAL, such as SERVICE, and an account that is not active. The storage keeps neither.
+  authorType?: string;
+  authorInactive?: true;
   text: string;
   // Root comments only. A reply carries a copy of its root anchor on the forge (Gate v3 U16). The adapter drops it.
   anchor?: unknown;

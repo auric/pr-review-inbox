@@ -553,6 +553,8 @@ export function createBitbucketProvider(opts: ClientOptions) {
             parentId,
             rootId,
             author: toUser(c.author),
+            ...(c.author.type !== undefined && c.author.type !== "NORMAL" && { authorType: c.author.type }),
+            ...(c.author.active === false && { authorInactive: true as const }),
             text: c.text,
             anchor: root ? c.anchor : undefined,
             threadResolved: c.threadResolved ?? false,

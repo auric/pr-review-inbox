@@ -5,8 +5,15 @@
 // Enum-like fields stay z.string(): real streams carry values beyond the documented ones.
 import { z } from "zod";
 
-// name: the username. X-AUSERNAME carries it.
-export const user = z.object({ name: z.string(), slug: z.string(), displayName: z.string() });
+// name: the username. X-AUSERNAME carries it. type: NORMAL or SERVICE (UserType of the Bitbucket Java API). Not verified on a real server:
+// an account of type SERVICE, and the account of a deleted user.
+export const user = z.object({
+  name: z.string(),
+  slug: z.string(),
+  displayName: z.string(),
+  type: z.string().optional().catch(undefined),
+  active: z.boolean().optional().catch(undefined),
+});
 
 const links = z.object({ self: z.array(z.object({ href: z.string() })).optional() }).optional();
 
