@@ -17,8 +17,6 @@
 - Build a Jira task: a part that changed the same submodule as the part below can now move to the base branch after a squash merge of that submodule. When an update cannot take a submodule commit, the page more often names the clicks that help.
 - Build a Jira task: the list of parts now names a pull request to open, a failed opening, and a submodule pointer to move, each with its button. Before, it said "In review".
 - Build a Jira task: when a task stops and needs you, one box under the title now shows what happened, what the app needs, and one main button. A question, a command to allow, a request for a repository, or a change to the plan stands in that box, and no longer far below the button.
-- Build a Jira task: "Accept the change" and "Reject" for a change to the plan now stand beside each other, so you need one click. "Review the change" is gone.
-- Build a Jira task: more stops have a main button. "Go to <part>" shows the part that needs you first, "Go to the PR" opens a declined pull request, and "Check again" reads the folder and the branch again after you put them in order.
 - Build a Jira task: "Abandon the task" in More is new. It gives a task up in one step, also before the build and while Claude works. The app stops Claude first. Your branches, files, and pull requests stay, and "Undo" or "Reopen the task" brings the task back.
 - Build a Jira task: "Finish the task" replaces "Close the task" for a task whose result is good. The question before it now names also the parts that are not built. The list shows "Finished" or "Abandoned", and a task whose pull requests merged has no button to close it any more.
 - Build a Jira task: the question before you end a task now names files that are not committed also in the first build of a part.
