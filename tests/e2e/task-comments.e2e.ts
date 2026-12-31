@@ -271,7 +271,8 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(page.locator("#rows [aria-current]")).toContainText("Working on the PR");
   await line.getByRole("button", { name: "Log" }).click();
   const events = page.locator("#run-log").getByRole("list", { name: "Tool calls" }).getByRole("listitem");
-  await expect(events.first()).toContainText("Read");
+  // The app prepares the run for about 3 s before the first event, and longer on a busy PC.
+  await expect(events.first()).toContainText("Read", { timeout: 30_000 });
   const seen = await events.count();
   await expect.poll(() => events.count(), { timeout: 30_000 }).toBeGreaterThan(seen);
   await page.keyboard.press("Escape");
