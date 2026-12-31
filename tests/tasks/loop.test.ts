@@ -24,6 +24,7 @@ import { CONTINUE_PATHS_MAX, continueFile } from "../../src/server/review/contex
 import { globMatch } from "../../src/server/review/file-kind";
 import { git, gitEnv } from "../../src/server/review/git";
 import { TASK_NOTE_FILE, TASK_NOTE_POINTER, TASK_NOTE_TRUST } from "../../src/server/review/instructions";
+import { createReviewQueue } from "../../src/server/review/queue";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import { cutJson, madeSet, mainPath, type StepOutcome, startStep } from "../../src/server/tasks/implement";
@@ -912,7 +913,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
   );
 
   test(
-    "AC-B18, AC-B197: with the run limit 1, a review start during a task step gets 409 with the pause line; a step that finds the slot busy waits and then continues",
+    "AC-B18, AC-B197, AC-B567: with the run limit 1, a review start during a task step gets 409 with the pause line; a step that finds the slot busy waits and then continues, after an older Fix and before a younger one",
     async () => {
       const s = await setup({
         seq: { "implement:build": [{ hang: true }, { writes: [TEST_FILE, WORKS], ticks: TICK }] },
@@ -973,12 +974,21 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(start.status).toBe(409);
       expect(start.conflict?.error).toBe("Claude is building K-2. Start your run when its step ends.");
       expect(start.conflict?.running).toMatchObject({ pr: null, kind: "implement", task: other });
+      s.db.run(`UPDATE pull_request SET my_role = 'AUTHOR' WHERE id = ${pr}`);
+      const comment = (id: number) =>
+        s.db.run(`INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at)
+          VALUES (${pr}, ${id}, 0, NULL, ${id}, 'b', 'B', 'Why?', 0, 1, 1)`);
+      for (const id of [101, 102]) comment(id);
+      const queue = createReviewQueue({ review: s.jobs, settings: s.settings, live: s.live });
+      const fix = (thread: number) => queue.start(s.db, { kind: "fix", pr, threads: [thread] });
+      expect(fix(101)).toMatchObject({ status: 202, waiting: { place: 1 } });
       // The loop of K-1 finds the slot busy: its build run waits, and the reason names the holder.
       s.loop.build(s.db, s.task);
       await until(() => s.blocked()?.kind === "slot");
       expect(s.blocked()?.text).toBe("Waiting for the build of K-2 to free the run slot.");
       const waiting = s.steps().find((x) => x.state === "waiting") as Step;
       expect([waiting.kind, waiting.item, waiting.run]).toEqual(["implement", "build", null]);
+      expect(fix(102)).toMatchObject({ status: 202, waiting: { place: 2 } });
       // The end of the step of K-2 frees the slot.
       expect(s.jobs.cancelTask(s.db, other)).toBe(true);
       await s.loop.idle(s.task);
@@ -988,6 +998,12 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       // The waiting row became the running step of the run.
       const row = s.steps().find((x) => x.id === waiting.id) as Step;
       expect([row.state, row.run !== null]).toEqual(["ok", true]);
+      await until(() => !queue.dto().queue?.waiting.length);
+      const [older, younger] = s.db.query("SELECT id FROM review_run WHERE pr = $pr AND kind = 'fix' ORDER BY id").all({ pr }) as {
+        id: number;
+      }[];
+      expect(older?.id).toBeLessThan(row.run as number);
+      expect(younger?.id).toBeGreaterThan(row.run as number);
     },
     SLOW,
   );

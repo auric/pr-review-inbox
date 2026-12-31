@@ -55,6 +55,8 @@ type Entry = {
   // Names the entry for the page. A second click keeps it.
   id: number;
   s: Start;
+  // The click as it came. s leaves out what another start of the kind has.
+  asked: Start;
   // The name for the reason after the profile is gone. Absent: the start reads the profile of the brief.
   profile?: { id: string; name: string };
   // The click on the confirm: it asks for PRs without a review of their newest commit. A single Start can repeat a review.
@@ -100,6 +102,10 @@ const WAITS_ALREADY: Partial<Record<Start["kind"], string>> = {
   discuss: "Another message in this talk waits already. Cancel it first, or send this one after the answer.",
   fix: "Another message for this fix waits already. Cancel it first, or send this one after the fix.",
 };
+type Pick = { threads?: number[]; findings?: number[] };
+const pickOf = (s: Start): Pick => (s.kind === "fix" || s.kind === "reply" ? s : {});
+const named = (what: string, l: number[], where: string) =>
+  l.length === 0 ? [] : [`${what}${l.length > 1 ? "s" : ""} ${l.join(", ")} ${l.length > 1 ? "are" : "is"} already in ${where}.`];
 const lower = (why: string) => why.charAt(0).toLowerCase() + why.slice(1);
 
 export type ReviewQueue = ReturnType<typeof createReviewQueue>;
@@ -145,7 +151,29 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     else if (s.kind === "fix") box.push(s.tell ? "tell" : "", idList(s.threads), idList(s.findings));
     return box.join(":");
   }
-  const lineOf = (e: Pick<Entry, "id" | "s">) => ({
+  // s without the threads and findings of the other starts of its kind. s null: nothing is left. why: the sentences that name the others.
+  function without(db: Database, s: Start, others: Pick[], state: "waits" | "runs"): { s: Start | null; why: string } {
+    if (s.kind !== "fix" && s.kind !== "reply") return { s, why: "" };
+    const threads = new Set(others.flatMap((o) => o.threads ?? []));
+    const findings = new Set(others.flatMap((o) => o.findings ?? []).map((f) => copyOf(db, f)));
+    const has = (f: number) => findings.has(copyOf(db, f));
+    const { threads: t = [], findings: f = [] } = pickOf(s);
+    const where = `the ${s.kind === "fix" ? "fix" : "reply run"} that ${state}`;
+    const why = [
+      ...named(
+        "Thread",
+        t.filter((x) => threads.has(x)),
+        where,
+      ),
+      ...named("Finding", f.filter(has), where),
+    ].join(" ");
+    if (!why) return { s, why };
+    const [t2, f2] = [t.filter((x) => !threads.has(x)), f.filter((x) => !has(x))];
+    // An empty list refuses the start.
+    const rest = { threads: t2.length ? t2 : undefined, ...(s.kind === "fix" && { findings: f2.length ? f2 : undefined }) };
+    return { s: t2.length + f2.length ? { ...s, ...rest } : null, why };
+  }
+  const lineOf = (e: { id: number; s: Start }) => ({
     id: e.id,
     pr: e.s.pr,
     kind: e.s.kind,
@@ -156,7 +184,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
   // The end of a wait. why: the start did not start, or run started without a part of its targets.
   function drop(db: Database, e: Entry, why?: string, run?: number) {
     list = list.filter((x) => x !== e);
-    if (why !== undefined) left.set(boxOf(db, e.s), { ...lineOf(e), why, ...(run !== undefined && { run }) });
+    if (why !== undefined) left.set(boxOf(db, e.asked), { ...lineOf(e), why, ...(run !== undefined && { run }) });
   }
   function clearReviews(pr?: number) {
     for (const [box, l] of left) if (l.kind === "review" && (pr === undefined || l.pr === pr)) left.delete(box);
@@ -344,11 +372,27 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
   return {
     // A click. The run starts now, or it waits while another run holds its PR or every slot of its kind is in use.
     // wait false: the page does not know waiting, so it gets the 409 of the start.
-    start(db: Database, s: Start, wait = true): StartResult | ({ status: 202 } & RunWaitDto) {
-      const r = go(db, s);
+    start(db: Database, asked: Start, wait = true): StartResult | ({ status: 202 } & RunWaitDto) {
+      const box = boxOf(db, asked);
+      const waits = list.find((e) => boxOf(db, e.asked) === box);
+      // Only one start of a kind works on a finding or a thread. A message to Claude is a wish of its own, and an old page cannot show
+      // what a start leaves out, so both get the 409.
+      const whole = !wait || (asked.kind === "fix" && !!asked.tell);
+      // A start for all threads names them now, so that the other starts know what it has. bulk: a named thread counts as a pick without it.
+      let all = asked;
+      if (asked.kind === "fix" && !asked.threads && !asked.findings) all = { ...asked, threads: review.allThreads(db, asked.pr, "fix") };
+      if (asked.kind === "reply" && !asked.threads) all = { ...asked, threads: review.allThreads(db, asked.pr, "reply"), bulk: true };
+      const others = list.filter((e) => e !== waits && e.s.kind === asked.kind && e.s.pr === asked.pr);
+      const free = without(
+        db,
+        all,
+        others.map((e) => pickOf(e.s)),
+        "waits",
+      );
+      if (!free.s || (free.why && whole)) return { status: 409, error: free.why };
+      const r = go(db, free.s);
       if (!("run" in r) && r.status === 404) return r;
-      const box = boxOf(db, s);
-      const waits = list.find((e) => boxOf(db, e.s) === box);
+      const s = free.s;
       const other = waits !== undefined && said(waits.s) !== said(s);
       // A review always names its profile: without one, the brief can change it during the wait.
       const profileId = s.kind === "review" ? (s.profile ?? review.brief(db, s.pr)?.profile) : s.profile;
@@ -358,14 +402,19 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       const cleared = left.delete(box);
       const starts = "run" in r && !explains && !other && waits;
       if (starts) drop(db, starts);
-      if (starts || cleared) changed();
+      const part = "run" in r && free.why;
+      if (part) left.set(box, { ...lineOf({ id: ++ids, s }), why: lower(free.why), run: r.run.id });
+      if (starts || cleared || part) changed();
       if (!("conflict" in r) || explains || !wait || stopped) return r;
       if (other) return { status: 409, error: WAITS_ALREADY[s.kind] as string };
+      const rest = s.kind === "fix" || s.kind === "reply" ? without(db, s, review.works(db, s.pr, s.kind), "runs") : { s, why: "" };
+      if (!rest.s || (rest.why && whole)) return { status: 409, error: rest.why };
       if (!waits && list.length >= MAX_WAITING) return { status: 409, error: FULL_LIST };
       const e = put(
         {
           id: ++ids,
-          s: s.kind === "review" ? { ...s, profile: profileId } : s,
+          s: rest.s.kind === "review" ? { ...rest.s, profile: profileId } : rest.s,
+          asked,
           ...(picked && { profile: { id: picked.id, name: picked.name } }),
           confirm: false,
           at: Date.now(),
@@ -379,7 +428,8 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       );
       changed();
       tick();
-      return { status: 202, waiting: { id: e.id, place: list.indexOf(e) + 1, of: list.length, at: e.at } };
+      const why = [free.why, rest.why].filter(Boolean).join(" ");
+      return { status: 202, waiting: { id: e.id, place: list.indexOf(e) + 1, of: list.length, at: e.at, ...(why && { without: why }) } };
     },
 
     // The click of the confirm. false: the profile is unknown, or it is an Explain profile.
@@ -397,9 +447,11 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
           my_status: p?.last_reviewed_commit && p.last_reviewed_commit !== p.source_head ? p.my_status : null,
           last_reviewed_commit: p?.last_reviewed_commit ?? null,
         };
+        const s: Start = { kind: "review", pr, rereview, profile: profile.id, setup: {} };
         const e: Entry = {
           id: ++ids,
-          s: { kind: "review", pr, rereview, profile: profile.id, setup: {} },
+          s,
+          asked: s,
           profile: { id: profile.id, name: profile.name },
           confirm: true,
           at: Date.now(),

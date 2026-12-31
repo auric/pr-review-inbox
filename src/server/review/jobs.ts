@@ -4299,6 +4299,17 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     },
 
     targets,
+    // wait-for-slot.md: the picks of the running fix or reply runs of a PR.
+    works: (db: Database, pr: number, kind: "fix" | "reply") =>
+      [...active]
+        .filter((j): j is Job => j.db === db && j.pr === pr && j.kind === kind)
+        .map((j) => ({ threads: j.threads?.map((t) => t.thread), findings: j.findings })),
+    // The threads that a fix or a reply run without a list takes now. undefined: none, and the start gives the reason.
+    allThreads(db: Database, id: number, kind: "fix" | "reply"): number[] | undefined {
+      const pr = prRow(db, id);
+      const found = pr && (kind === "fix" ? fixThreads(db, pr) : replyThreads(db, pr));
+      return Array.isArray(found) ? found.map((t) => t.thread) : undefined;
+    },
 
     // Plan r3 S-FIX: proposes edits for the review points on the user's own PR. It shares the run slot.
     // pick: the threads and the review findings to fix. Absent both: the threads with a valid or partly valid reply draft.

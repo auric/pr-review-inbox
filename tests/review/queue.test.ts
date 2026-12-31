@@ -700,7 +700,7 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       const [a, b, c, d] = h.prs;
       const [f] = h.own(b) as [number];
       h.own(c);
-      h.comment(b, 101);
+      for (const id of [101, 102]) h.comment(b, id);
       const [stored] = h.settings.profiles().filter((p) => p.id === "general") as [ProfileInput];
       const shipped = h.settings.profiles();
       await h.saveProfiles([...shipped, { ...stored, id: "one", name: "One" }]);
@@ -709,7 +709,7 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       await waits(`/api/prs/${b}/fix-run`, { findings: [f], wait: true });
       await waits(`/api/prs/${b}/describe?wait=true`);
       await waits(`/api/prs/${b}/reply-run`, { threads: [101], judge: { fix: false }, wait: true });
-      await waits(`/api/prs/${b}/reply-run`, { threads: [101], wait: true });
+      await waits(`/api/prs/${b}/reply-run`, { threads: [102], wait: true });
       await waits(`/api/prs/${b}/explain?wait=true`);
       await waits(`/api/prs/${b}/review`);
       await waits(`/api/prs/${c}/describe?profile=one&wait=true`);
@@ -820,12 +820,12 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
     async () => {
       const h = await setup(1);
       const [a, b, c, d] = h.prs;
-      const [f, g] = h.own(b, 2) as [number, number];
+      const [f, g, k] = h.own(b, 3) as [number, number, number];
       for (const pr of [a, c, d]) await h.ask(pr);
       await h.start(a);
       const fix = (o: object) => h.post(`/api/prs/${b}/fix-run`, { wait: true, ...o });
       const one = await fix({ findings: [g, f] });
-      expect((await fix({ findings: [g] })).body.waiting).toMatchObject({ place: 2, of: 2 });
+      expect((await fix({ findings: [k] })).body.waiting).toMatchObject({ place: 2, of: 2 });
       expect((await fix({ findings: [f, g], anyway: true })).body.waiting).toEqual({ ...one.body.waiting, of: 2 });
       await h.end(a);
       expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
@@ -867,6 +867,115 @@ test(
   },
   SLOW,
 );
+
+describe("one start of a kind works on a finding or a thread", () => {
+  test(
+    "AC-B571, AC-B573: a second Fix waits without what the first one has, and gets 409 with nothing left; a message to Claude gets 409",
+    async () => {
+      const h = await setup(1);
+      const [a, b] = h.prs;
+      const [f, g, k] = h.own(b, 3) as [number, number, number];
+      h.comment(b, 101);
+      await h.start(a);
+      const fix = (o: object) => h.post(`/api/prs/${b}/fix-run`, { wait: true, ...o });
+      expect((await fix({ findings: [f, g] })).body.waiting).not.toHaveProperty("without");
+      // The second tab.
+      const why = `Finding ${g} is already in the fix that waits.`;
+      const second = await fix({ findings: [g, k], threads: [101] });
+      expect([second.status, second.body.waiting]).toMatchObject([202, { place: 2, of: 2, without: why }]);
+      // The same click again is no third start, and its own findings do not hold it.
+      expect((await fix({ findings: [g, k], threads: [101] })).body.waiting).toEqual(second.body.waiting);
+      const before = await h.entries();
+      const none = await fix({ findings: [g] });
+      expect([none.status, none.body.error]).toEqual([409, why]);
+      const all = `Thread 101 is already in the fix that waits. Findings ${f}, ${k} are already in the fix that waits.`;
+      expect((await fix({ findings: [f, k], threads: [101], anyway: true })).body.error).toBe(all);
+      const tell = await fix({ findings: [g], tell: { text: "Keep the lock.", output: "" } });
+      expect([tell.status, tell.body.error]).toEqual([409, why]);
+      // A page that does not know waiting starts nothing twice.
+      expect((await h.post(`/api/prs/${b}/fix-run`, { findings: [g] })).body.error).toBe(why);
+      expect(await h.entries()).toEqual(before);
+
+      await h.end(a);
+      expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
+      await h.end(b);
+      expect(await waitFor(() => h.started(b).length === 2)).toBe(true);
+      const [one, two] = h.started(b);
+      expect(one?.key).toEndWith(`:finding${f}:finding${g}`);
+      expect(two?.key).toEndWith(`:101@101:finding${k}`);
+      expect(await h.left()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B572, AC-B573: a running Fix has its findings until it ends; after its end a second click leaves nothing out",
+    async () => {
+      const h = await setup(1);
+      const [, b] = h.prs;
+      const [f, g, k] = h.own(b, 3) as [number, number, number];
+      const fix = (findings: number[], o: object = {}) => h.post(`/api/prs/${b}/fix-run`, { findings, wait: true, ...o });
+      const first = await fix([f, g]);
+      expect(first.body).toMatchObject({ kind: "fix", status: "running" });
+      // The same pick is the same run.
+      expect(await fix([f, g])).toMatchObject({ status: 200, body: { id: first.body.id } });
+      const why = `Finding ${g} is already in the fix that runs.`;
+      const none = await fix([g]);
+      expect([none.status, none.body.error]).toEqual([409, why]);
+      const real = h.review.fix;
+      // fix() of jobs.ts checks an earlier fix result of the finding first (tests/review/fix.test.ts).
+      const running = { run: first.body.id, pr: b, kind: "fix" as const };
+      h.review.fix = () => ({ status: 409, conflict: { error: "Busy.", running } });
+      const tell = await fix([g], { tell: { text: "Keep the lock.", output: "" } });
+      expect([tell.status, tell.body.error]).toEqual([409, why]);
+      h.review.fix = real;
+      expect(await h.entries()).toEqual([]);
+      const rest = await fix([g, k]);
+      expect(rest.body.waiting).toMatchObject({ place: 1, without: why });
+      await h.cancel({ id: rest.body.waiting.id });
+
+      await h.end(b);
+      expect(await waitFor(async () => (await h.running()).length === 0)).toBe(true);
+      const second = await fix([g, k]);
+      expect([second.status, second.body.status]).toEqual([202, "running"]);
+      expect(h.started(b)[1]?.key).toEndWith(`:finding${g}:finding${k}`);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B574: reply drafts and Judge comments share their threads, and a start for all threads takes the rest; a Fix has its own threads",
+    async () => {
+      const h = await setup(1);
+      const [a, b] = h.prs;
+      h.own(b);
+      for (const id of [101, 102, 103]) h.comment(b, id);
+      await h.start(a);
+      const reply = (o: object) => h.post(`/api/prs/${b}/reply-run`, { wait: true, ...o });
+      expect((await reply({ threads: [101, 102] })).body.waiting).not.toHaveProperty("without");
+      expect((await reply({ threads: [102], judge: { fix: false } })).body.error).toBe(
+        "Thread 102 is already in the reply run that waits.",
+      );
+      const all = "Threads 101, 102 are already in the reply run that waits.";
+      expect((await reply({ threads: [101, 102, 103], bulk: true })).body.waiting).toMatchObject({ place: 2, without: all });
+      expect((await reply({})).body.waiting).toMatchObject({ place: 2, of: 2, without: all });
+      const held = "Threads 101, 102, 103 are already in the reply run that waits.";
+      expect((await reply({ threads: [101, 102, 103], judge: { fix: true } })).body.error).toBe(held);
+      const fix = await h.post(`/api/prs/${b}/fix-run`, { threads: [101], wait: true });
+      expect(fix.body.waiting).toMatchObject({ place: 3, of: 3 });
+      expect(fix.body.waiting).not.toHaveProperty("without");
+
+      await h.end(a);
+      expect(await waitFor(() => h.started(b).length === 1)).toBe(true);
+      await h.end(b);
+      expect(await waitFor(() => h.started(b).length === 2)).toBe(true);
+      expect(h.started(b)[0]?.key).toEndWith(":101@101:102@102");
+      // "all": the run keeps a current draft, as it does without a wait.
+      expect(h.started(b)[1]?.key).toEndWith(":103@103:all");
+    },
+    SLOW,
+  );
+});
 
 describe("the order against task steps and the confirm (wait-for-slot.md D2, D5)", () => {
   test(

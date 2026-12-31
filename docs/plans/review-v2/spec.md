@@ -3692,6 +3692,7 @@ Acceptance criteria (A1 to A4 of wait-for-slot.md section 10):
 - src/server/review/queue.ts holds one list in memory for all kinds. Each start goes through the function of its kind in jobs.ts. No `await` runs between the check, the start, and the end of the entry.
 - A review and a re-review wait while a run holds their pull request or the slots are full. Ask, Explain, Write description, reply drafts, Judge comments, Fix, and talks wait too, but only when the request asks for it: `wait: true` in the body, or `?wait=true` for Explain and Write description. Without it they get 409, because the page did not know the answer before package WS-2. "Ask your session" never waits.
 - One start waits for each button or text box: one review, Explain, description, and question for each pull request, and one message for each talk. Reply drafts, Judge comments, and Fix wait once for each pick of threads and findings. The same start again keeps its place and takes the new choices. Another text for the same box gets 409.
+- One start of a kind works on a finding or a thread. A second Fix leaves out what a waiting or a running Fix of the pull request has. Reply drafts and Judge comments share this rule. `waiting.without` names what the start left out, for example "Finding 3 is already in the fix that waits.". With nothing left, the start gets 409 with this sentence. A message to Claude about a fix gets the 409 also when only a part is taken, and so does each start without `wait` when a waiting start has a part. A start for all threads names its threads at the click, and it takes those that are left. When the first start ends, a new click takes everything again.
 - Order: the clicks first, in click order, then the reviews of "Review all waiting". Only these reviews leave one slot free. A task step that waits for a slot goes before each younger click and before all reviews of "Review all waiting". It gets 30 seconds to take the slot.
 - The start reads the head, the note, the profile, the findings, and the threads again. A finding or the item of a talk follows its re-review copies. A finding that is closed, posted, or discarded leaves the Fix. A thread that somebody resolved leaves the Fix or the reply run. `left` then gives a line with `why` and `run`, the run that started without them. With no target left, nothing starts.
 - A talk ends its wait when its item was discarded after the click. A merge or a decline ends the wait of a review, Fix, Judge comments, and Write description. An approval, "Needs work", and an archive end only the wait of a review. A usage limit, a lost login, and a missing CLI end every wait. A restart and another Bitbucket account empty the list.
@@ -3707,10 +3708,14 @@ Acceptance criteria (A5 to A14 of wait-for-slot.md section 10):
 5. AC-B564. After new commits during the wait, the run has the new head (tests/review/rereview.test.ts).
 6. AC-B565. Each end of the wait gives its reason and keeps the text in the answer (tests/review/queue.test.ts).
 7. AC-B566. A usage limit empties the list for every kind (tests/review/queue.test.ts).
-8. AC-B567. With the limit 1, an older Fix goes before a younger task step, and an older step goes before a younger Fix (tests/review/queue.test.ts).
+8. AC-B567. With the limit 1, an older Fix goes before a younger task step, and an older step goes before a younger Fix (tests/review/queue.test.ts, tests/tasks/loop.test.ts).
 9. AC-B568. A Fix goes before 10 waiting reviews of the confirm (tests/review/queue.test.ts).
 10. AC-B569. No entry starts between two steps of a Judge comments chain (tests/review/judge-comments.test.ts).
 11. AC-B570. A fourth question with `wait` waits for a question slot. Another question for the same PR gets 409, and the first one keeps its place. Without `wait`, the start gets 409 as before (tests/review/queue.test.ts).
+12. AC-B571. Two tabs start a Fix with a shared finding: the second one waits without it, and `without` names it. With nothing left, it gets 409, and the list stays as it was (tests/review/queue.test.ts).
+13. AC-B572. A running Fix has its findings until it ends. After its end, a second click leaves nothing out (tests/review/queue.test.ts).
+14. AC-B573. A message to Claude about a finding that a waiting or a running Fix has gets 409, and nothing drops it silently (tests/review/queue.test.ts).
+15. AC-B574. Reply drafts and Judge comments share their threads. A start for all threads takes the rest. A Fix of the same thread waits on its own (tests/review/queue.test.ts).
 
 ### 6.27 Advisor (docs/plans/review-v2/advisor.md)
 

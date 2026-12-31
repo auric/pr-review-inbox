@@ -1084,7 +1084,10 @@ describe("starts that waited for a re-review (wait-for-slot.md D8, D9)", () => {
       const fix = (findings: number[]) => h.post<RunWaitDto>(`/api/prs/${h.pr}/fix-run`, { findings, wait: true });
       const one = await fix([at(3).id, at(10).id, at(30).id]);
       expect([one.status, one.body.waiting.place]).toEqual([202, 1]);
-      expect((await fix([at(10).id, at(20).id])).body.waiting.place).toBe(2);
+      expect((await fix([at(10).id, at(20).id])).body.waiting).toMatchObject({
+        place: 2,
+        without: `Finding ${at(10).id} is already in the fix that waits.`,
+      });
       const said = await h.post<RunWaitDto>(`/api/items/${at(35).id}/discuss`, {
         message: "Is it so?",
         revision: at(35).revision,
@@ -1114,7 +1117,7 @@ describe("starts that waited for a re-review (wait-for-slot.md D8, D9)", () => {
       expect(some).toMatchObject({ kind: "fix", run: after[0]?.id, why: `finding ${copy(10)} is closed: a re-review found it fixed.` });
       expect(none).toMatchObject({
         kind: "fix",
-        why: `finding ${copy(10)} is closed: a re-review found it fixed. finding ${copy(20)} is closed: a re-review found it outdated.`,
+        why: `finding ${copy(20)} is closed: a re-review found it outdated.`,
       });
       expect(none).not.toHaveProperty("run");
     },

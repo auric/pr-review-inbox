@@ -1831,7 +1831,8 @@ export type ReviewQueueDto = {
   left: (QueueLine & { why: string; run?: number })[];
 };
 // The 202 body of a start that waits. place: 1 is the next one. of: the count of the entries.
-export type RunWaitDto = { waiting: { id: number; place: number; of: number; at: number } };
+// without: sentences that name the picked findings and threads that the entry leaves out, because another start of the kind has them.
+export type RunWaitDto = { waiting: { id: number; place: number; of: number; at: number; without?: string } };
 // POST /api/runs/queue, the click of the confirm. The order is the start order.
 export const reviewQueueInput = z.object({
   profile: profileId,
