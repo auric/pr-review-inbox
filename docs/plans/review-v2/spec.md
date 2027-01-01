@@ -4885,6 +4885,13 @@ task-stops.md holds the design, the transition table, the races, and the package
 36. AC-PRG377. When a program uses the folder and the removal fails, the entry and its mark stay (`task-end.test.ts`).
 37. AC-PRG378. A part can take a branch that a folder of the same task had, when that folder is gone (`worktree.test.ts`).
 38. AC-PRG379. An open that makes a folder again first saves the staged content of its old git data as a patch, and a commit of a paused rebase gets a backup ref. The notes name both. When the save fails, the open still makes the folder and says so (`worktree.test.ts`).
+39. AC-PRG380. After a move of the data folder, each part opens again, also when the folder moves back. The files of the old folder go to the patches folder. The old git data stays. When it has staged content, the note says that the app could not take it over, and names its folder. A worktree that no task made still keeps its branch (`worktree.test.ts`).
+40. AC-PRG381. The `tasks` folder can be a link to another folder: a junction on Windows, a symbolic link on Linux. The app uses the real path, so a Claude step runs there, and a part opens again after the app removed it (`worktree.test.ts`).
+41. AC-PRG382. The `tasks` folder or one task folder moves, and a link stays in its place. The next open gives the same git data. After the folder is gone, the part opens again, and another part can take its branch (`worktree.test.ts`).
+42. AC-PRG383. A repository folder that is empty counts as gone (`worktree.test.ts`).
+43. AC-PRG384. An entry with an empty HEAD or a `HEAD.lock`, and with a paused rebase, does not stop an open when its folder is gone (`worktree.test.ts`).
+44. AC-PRG385. When an open ends a paused rebase that had put changes aside (`--autostash`), the note gives the command for the stash (`worktree.test.ts`).
+45. AC-PRG386. When an open saves staged content, the note names the files with a merge conflict, which no patch can hold (`worktree.test.ts`).
 
 ## 7. UX rules check
 

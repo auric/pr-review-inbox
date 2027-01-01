@@ -1,6 +1,6 @@
 # Keep the git data of a task folder that is away
 
-Status: built, WP1 and WP2 (AC-PRG370 to AC-PRG379 in spec.md section 6.41). The git claims of section 2 were run with scripts on git 2.56.1 (Windows) and 2.55.0 (Linux).
+Status: built, WP1 and WP2 (AC-PRG370 to AC-PRG386 in spec.md section 6.41). The git claims of section 2 were run with scripts on git 2.56.1 (Windows) and 2.55.0 (Linux).
 
 ## 1. Problem
 
@@ -51,10 +51,22 @@ Decision: A. One file in the entry stops every program. B and C together still l
 | away | The app opens this part | kept (new entry) | Submodule git data moves to the patches folder, as today. WP2 also saves the staged content. Then the app makes the folder again from the branch. |
 | away | A new task continues on the branch, and the old task ended | away | The entry gives the branch away: its HEAD names the commit. It keeps its index. |
 | away | The same, but the old task is open | away | The start stops: "The open task K works on ...". |
+| away | An open needs the branch, and the entry names a folder outside the tasks folder (the data folder moved) | away | The entry gives the branch away. Its staged content stays in it, and the note names it. |
+| away | An open needs the branch, and the entry has a broken HEAD | away | The app writes the commit of the branch to HEAD. Then the entry gives the branch away. |
 | freed | The next prune of the cache | none | git deletes the entry. |
+
+Paths and broken entries:
+
+- "Away" means that the folder is not there or is empty. A program that stands in the folder on Windows can leave an empty one.
+- git writes the real path of a folder. So the app compares real paths: the nearest folder that exists, and the rest of the path. The `tasks` folder or one task folder can be a link.
+- `commondir` of an entry is absolute, so it names the old cache after a move of the data folder. One such entry stops each `git worktree add` of the cache. The prune and the release of a branch write it again.
+- A folder that is there and that no task made still stops the open. So does a missing worktree without a `hooks` folder, because the app did not make it.
 
 Limits:
 
+- After a move of the data folder, the app does not connect the moved folders to their old entries. It moves their files to the patches folder and makes each folder again from the branch.
+- When only one task folder is a link, a Claude step still stops with "The step folder is not in the task folder of the app.". The check uses the real path, so that no link leads a step to another folder.
+- When the `tasks` folder is a link, the cleanup at the first check leaves the Claude Code session folders of a crash. The target can hold projects of the user.
 - The app cannot tell a deleted folder from a folder that is away. An open makes the folder again in both cases.
 - After such an open, the old folder keeps its files. Its `.git` link can show the git data of the new folder, as today.
 
@@ -63,13 +75,13 @@ Limits:
 | Place | Change |
 |---|---|
 | workspace.ts `prepareWorkspace`, `addNested`, `taskSnapshot` (`worktree add`) | None. |
-| workspace.ts `pruneWorktrees` | The loop marks each task entry whose folder holds files, also when its `.git` is lost. It makes no link. Then the prune runs. |
+| workspace.ts `pruneWorktrees` | The loop writes a wrong `commondir` again. It marks each task entry whose folder holds files, also when its `.git` is lost. It makes no link. Then the prune runs. |
 | worktree.ts `linkGitFolder` (each open, old and new) | Writes the mark first, before any change of the link. |
 | worktree.ts `openWorktree` | Deletes the mark of the old entry of this path, directly before its prune. Entries of submodules under the folder keep their mark until their own open. |
 | worktree.ts `removeWorktree` (also for `moveWorktree`) | After the folder: deletes the mark of each entry under the part folder, in every cache (`worktreesUnder`). |
 | worktree.ts `dropSub` | The same for the submodule folder, at both exits. |
 | worktree.ts `holdersOf` | A missing folder holds its branch when its entry has the mark. |
-| worktree.ts `releaseBranch` | For a missing folder, git runs with the entry as its work folder. `rebase --quit` and `update-ref` touch no file. A missing folder of the same task gives the branch away too, with no note. |
+| worktree.ts `releaseBranch` | For a missing or empty folder, git runs with the entry as its work folder. `rebase --quit` and `update-ref` touch no file. A missing folder of the same task gives the branch away too, with no note. |
 | pointer.ts `commitGitlink` | None. It deletes the whole entry under the lock. |
 | gitstate.ts `checkGit` | None. It compares names of entries only. |
 
@@ -98,6 +110,8 @@ Use the next free AC-PRG numbers.
 9. AC-PRG147 changes: after a lost link, a prune keeps the entry and makes no link. The next open of that part makes the link (tests/tasks/update-files.test.ts).
 10. The entries of review snapshots go as before (tests/review/workspace.test.ts, no change).
 11. WP2: the folder is gone and the index has staged content. The open saves it as a patch and names it in the notes. A commit of a paused rebase gets a backup ref. When the save fails, the open still makes the folder and says so (tests/tasks/worktree.test.ts).
+
+12. The cases of "Paths and broken entries": AC-PRG380 to AC-PRG386 in spec.md (tests/tasks/worktree.test.ts).
 
 Control: without the mark in `linkGitFolder`, criteria 1 and 2 are red.
 

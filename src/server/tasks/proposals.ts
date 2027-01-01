@@ -6,8 +6,7 @@
 // it to the command list of the task (R2, task-commands.md R4). The changes of a finder run (find-commands.md section 2.4) use the same
 // checks and decisions. Nothing here writes to the project.
 import type { Database } from "bun:sqlite";
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { initialTransition, transition } from "xstate";
 import { oneLine } from "../../shared/consult";
 import { MAX_TASK_COMMANDS } from "../../shared/dto";
@@ -27,7 +26,7 @@ import {
 import { checkEnv, hostProgram, program } from "./checks";
 import { patchStep } from "./implement";
 import { type ProposalEvent, proposalMachine } from "./machine";
-import { inside } from "./worktree";
+import { inside, realOf } from "./worktree";
 
 type Change = ImplementResult["commandChange"][number];
 // clean: git tracks the file, and the part did not change it since its base. changed: the part added or changed it. untracked: git
@@ -45,23 +44,6 @@ const short = (s: string) => {
   return t.length > NOTE_ITEM ? `${t.slice(0, NOTE_ITEM)}...` : t;
 };
 const sameArgv = (a: readonly string[], b: readonly string[]) => JSON.stringify(a) === JSON.stringify(b);
-
-// The real path of p: the nearest folder that exists goes through realpath, so a link, a junction, and a Windows 8.3 name resolve.
-function realOf(p: string): string {
-  let head = p;
-  const rest: string[] = [];
-  while (!existsSync(head)) {
-    const up = dirname(head);
-    if (up === head) return p;
-    rest.unshift(basename(head));
-    head = up;
-  }
-  try {
-    return join(realpathSync.native(head), ...rest);
-  } catch {
-    return p;
-  }
-}
 
 // The command list after the given changes. A change of an approved command takes its argv and time limit. A new command gets the
 // first free ID cmd<n>, as the plan approval gives (tasks.ts plan). A new command keeps its kind. A repair run proposes only setup

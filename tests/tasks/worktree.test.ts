@@ -25,7 +25,7 @@ import {
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve, toNamespacedPath } from "node:path";
+import { basename, join, relative, resolve, toNamespacedPath } from "node:path";
 import { git, gitEnv } from "../../src/server/review/git";
 import { gitSetup, locked, pruneWorkspaces, pruneWorktrees } from "../../src/server/review/workspace";
 import { checkEnv } from "../../src/server/tasks/checks";
@@ -37,6 +37,7 @@ import { commitPointer, continueUpdate, mergeInto, type SideNotes, stageResolved
 import {
   backNote,
   branchName,
+  clearHooks,
   commitStep,
   contentHash,
   freeBranch,
@@ -47,6 +48,7 @@ import {
   headOf,
   hooksDir,
   inside,
+  keepModules,
   linksOn,
   madeNote,
   newFiles,
@@ -1141,11 +1143,11 @@ describe("the git data of a folder that is away (keep-worktrees.md)", () => {
   );
 
   // The notes of an open also go to the log, and this database has no step.
-  async function reopened(s: S) {
+  async function reopened(open: () => Promise<Worktree>) {
     const lines: string[] = [];
     const spy = spyOn(console, "log").mockImplementation((...x: unknown[]) => void lines.push(x.map(String).join(" ")));
     try {
-      return { wt: await s.open(), log: lines.join("\n") };
+      return { wt: await open(), log: lines.join("\n") };
     } finally {
       spy.mockRestore();
     }
@@ -1158,7 +1160,7 @@ describe("the git data of a folder that is away (keep-worktrees.md)", () => {
       const loose = await pausedRebase(old);
       await stage(old, "staged\n");
       rmSync(old.dir, { recursive: true, force: true, maxRetries: 3 });
-      const { wt, log } = await reopened(s);
+      const { wt, log } = await reopened(s.open);
       const [, patch] = /apply --whitespace=nowarn "([^"]+)" brings them back\./.exec(log) as unknown as [string, string];
       const [, ref] = /are at (refs\/rl\/task\/1\/backup\/\S+)\. /.exec(log) as unknown as [string, string];
       expect((await wtGit(wt, ["rev-parse", ref])).trim()).toBe(loose);
@@ -1168,7 +1170,7 @@ describe("the git data of a folder that is away (keep-worktrees.md)", () => {
       expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("staged\n");
       // Nothing is staged: no patch and no note.
       rmSync(wt.dir, { recursive: true, force: true, maxRetries: 3 });
-      expect((await reopened(s)).log).toBe("");
+      expect((await reopened(s.open)).log).toBe("");
       expect(readdirSync(join(wt.dir, "..", "patches"))).toEqual([basename(patch)]);
     },
     SLOW,
@@ -1181,9 +1183,200 @@ describe("the git data of a folder that is away (keep-worktrees.md)", () => {
       const old = await s.open();
       rmSync(old.dir, { recursive: true, force: true, maxRetries: 3 });
       writeFileSync(join(old.admin, "index"), "no index\n");
-      const { wt, log } = await reopened(s);
+      const { wt, log } = await reopened(s.open);
       expect(log).toContain("The app could not save the content that was staged there: ");
       expect(await status(wt)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  // A new branch reads the task of each holder, and a note goes to a step.
+  const tables = (db: Database) => {
+    db.run("CREATE TABLE task (id INTEGER, key TEXT, state TEXT)");
+    db.run("CREATE TABLE task_part (id INTEGER, task INTEGER, ord INTEGER)");
+    db.run("CREATE TABLE task_step (id INTEGER, task INTEGER, part INTEGER, state TEXT, detail_json TEXT)");
+    db.run("INSERT INTO task VALUES (1, 'K-1', 'implementing')");
+  };
+  const attached = async (wt: Worktree) => (await wtGit(wt, ["symbolic-ref", "HEAD"])).trim();
+  const THING = "refs/heads/feature/K-1-thing";
+  const drop = (wt: Worktree) => rmSync(wt.dir, { recursive: true, force: true, maxRetries: 3 });
+  // The folder at dir moves to <root>/big, and a junction or a symbolic link stays in its place.
+  const behindLink = (s: S, dir: string) => {
+    const to = join(s.root, "big");
+    renameSync(dir, to);
+    symlinkSync(to, dir, "junction");
+  };
+
+  test(
+    "AC-PRG380: after a move of the data folder a part opens again, and the note names the old git data",
+    async () => {
+      const s = await setup();
+      // Windows moves no folder with an open database in it.
+      const db = new Database(join(s.root, "db-test.sqlite"));
+      dbs.push(db);
+      tables(db);
+      const open = (dataDir: string, branch = "feature/K-1-thing", ord = 1) =>
+        openWorktree({ dataDir, db, project: "PROJ", repo: "repo", task: 1, ord, branch, base: s.base });
+      const old = await open(s.dataDir);
+      await open(s.dataDir, "feature/K-1-two", 2);
+      await stage(old, "staged\n");
+      s.db.close();
+      const to = join(s.root, "data2");
+      renameSync(s.dataDir, to);
+      const admin = join(to, "git", "PROJ", "repo.git", "worktrees", "repo");
+      const index = readFileSync(join(admin, "index"));
+      // An entry with no hooks folder is no worktree of a task, so it keeps its branch.
+      renameSync(join(admin, "hooks"), join(s.root, "hooks"));
+      await expect(open(to)).rejects.toThrow("no task made that folder");
+      renameSync(join(s.root, "hooks"), join(admin, "hooks"));
+      const { wt, log } = await reopened(() => open(to));
+      expect([await attached(wt), await status(wt)]).toEqual([THING, []]);
+      expect(log).toContain(
+        `The folder ${old.repo} is not there now, and the app cannot tell which task had it. The app could not take over the content that was staged there. It is still in the git data of that folder: ${admin}.`,
+      );
+      expect(log).not.toContain("had that branch");
+      expect(readFileSync(join(admin, "index")).equals(index)).toBe(true);
+      const again = await reopened(() => open(to));
+      expect([again.wt.admin, again.log]).toEqual([wt.admin, ""]);
+      // Nothing is staged, so there is nothing to name.
+      renameSync(to, join(s.root, "data3"));
+      const third = await reopened(() => open(join(s.root, "data3")));
+      expect([await attached(third.wt), third.log.includes("could not take over")]).toEqual([THING, false]);
+      // The old entries of other parts stop no part.
+      renameSync(join(s.root, "data3"), to);
+      for (const [branch, ord] of [
+        ["feature/K-1-new", 3],
+        ["feature/K-1-two", 2],
+      ] as const)
+        expect(await attached(await open(to, branch, ord))).toBe(`refs/heads/${branch}`);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG381: with a tasks folder that is a link, a part opens again after the app removed it",
+    async () => {
+      const s = await setup();
+      tables(s.db);
+      mkdirSync(join(s.root, "big"));
+      symlinkSync(join(s.root, "big"), join(s.dataDir, "tasks"), "junction");
+      const wt = await s.open();
+      // A Claude step starts only in this folder (jobs.ts), and its path there is the real one.
+      expect(inside(tasksRoot(s.dataDir), realpathSync.native(wt.dir))).toBe(true);
+      writeFileSync(join(wt.admin, "hooks", "post-commit"), "");
+      expect(clearHooks(s.dataDir, wt.dir)).toEqual(["repo/.git/hooks/post-commit"]);
+      expect((await s.open()).admin).toBe(wt.admin);
+      await removeWorktree(wt);
+      expect(existsSync(wt.admin)).toBe(false);
+      expect(await attached(await s.open())).toBe(THING);
+    },
+    SLOW,
+  );
+
+  test.each(["the tasks folder", "the task folder"])(
+    "AC-PRG382: %s moves and leaves a link: the part keeps its git data, and opens again after the folder is gone",
+    async (what) => {
+      const s = await setup();
+      tables(s.db);
+      const wt = await s.open();
+      await stage(wt, "staged\n");
+      // The data of a submodule as `git submodule update` leaves it.
+      const [sub, data] = [join(wt.repo, "sub"), join(wt.admin, "modules", "sub")];
+      mkdirSync(join(wt.admin, "modules"));
+      await git(["init", "-q", `--separate-git-dir=${data}`, sub], { env: wt.env });
+      await git(["config", "--file", join(data, "config"), "core.worktree", relative(data, sub).replaceAll("\\", "/")], { env: wt.env });
+      behindLink(s, what === "the tasks folder" ? join(s.dataDir, "tasks") : join(wt.dir, ".."));
+      const next = await s.open();
+      expect([next.admin, await wtGit(next, ["show", ":README.md"])]).toEqual([wt.admin, "staged\n"]);
+      await keepModules(next, () => {});
+      expect(statOf(join(next.repo, "sub", ".git"))?.isDirectory()).toBe(true);
+      drop(next);
+      const { wt: last, log } = await reopened(s.open);
+      expect([await attached(last), await status(last)]).toEqual([THING, []]);
+      expect(log).toContain("brings them back.");
+      expect(log).not.toContain("had that branch");
+      // git wrote the real path now. The app knows that the folder is one of this task, so the next open of part 1 takes the content over.
+      await stage(last, "staged\n");
+      drop(last);
+      const two = await reopened(() => s.open("feature/K-1-thing", 2));
+      expect([await attached(two.wt), two.log]).toEqual([THING, ""]);
+      await removeWorktree(two.wt);
+      expect(existsSync(two.wt.admin)).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG383: a repo folder that is empty counts as gone, so another part takes its branch",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      drop(wt);
+      mkdirSync(wt.repo, { recursive: true });
+      expect(await attached(await s.open("feature/K-1-thing", 2))).toBe(THING);
+    },
+    SLOW,
+  );
+
+  test.each([
+    ["an empty HEAD", "HEAD", 1],
+    ["a HEAD.lock", "HEAD.lock", 2],
+  ] as const)(
+    "AC-PRG384: a paused rebase with %s and a folder that is gone does not stop an open",
+    async (_, file, ord) => {
+      const s = await setup();
+      const old = await s.open();
+      await pausedRebase(old);
+      await stage(old, "staged\n");
+      const index = readFileSync(join(old.admin, "index"));
+      drop(old);
+      writeFileSync(join(old.admin, file), "");
+      const { wt, log } = await reopened(() => s.open("feature/K-1-thing", ord));
+      expect([await attached(wt), await status(wt)]).toEqual([THING, []]);
+      if (ord === 1) expect(log).toContain("brings them back.");
+      else expect(readFileSync(join(old.admin, "index")).equals(index)).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG385: a note names the stash when the open ends a paused rebase that had put changes aside",
+    async () => {
+      const s = await setup();
+      tables(s.db);
+      const old = await s.open();
+      writeFileSync(join(old.repo, "new.txt"), "new\n");
+      await commitStep(old, "K-1 T1.1: new", WHO, ["new.txt"]);
+      writeFileSync(join(old.repo, "README.md"), "aside\n");
+      await git(["-C", old.repo, "rebase", "--autostash", "-x", "false", "HEAD~1"], { env: { ...old.env, ...ID } }).catch(() => {});
+      expect(existsSync(join(old.admin, "rebase-merge", "autostash"))).toBe(true);
+      drop(old);
+      const { wt, log } = await reopened(s.open);
+      const [, hash] = /They are in the git stash now\. To get them, run git stash apply (\w+) in/.exec(log) as unknown as [string, string];
+      await wtGit(wt, ["stash", "apply", hash], { extra: ID });
+      expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("aside\n");
+      expect(log).not.toContain("had that branch");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG386: the note names the files with a merge conflict, which the patch leaves out",
+    async () => {
+      const s = await setup();
+      const old = await s.open();
+      const blob = (await wtGit(old, ["rev-parse", "HEAD:README.md"])).trim();
+      const conflict = `0 ${"0".repeat(40)}\tREADME.md\n${[1, 2, 3].map((n) => `100644 ${blob} ${n}\tREADME.md\n`).join("")}`;
+      const left = "The app did not save README.md, because a merge conflict was open there.";
+      await wtGit(old, ["update-index", "--index-info"], { stdin: conflict });
+      drop(old);
+      const only = await reopened(s.open);
+      expect(only.log).toContain(`so the app made it again. ${left}`);
+      writeFileSync(join(only.wt.repo, "good.txt"), "good\n");
+      await wtGit(only.wt, ["add", "good.txt"]);
+      await wtGit(only.wt, ["update-index", "--index-info"], { stdin: conflict });
+      drop(only.wt);
+      expect((await reopened(s.open)).log).toContain(`brings them back. ${left}`);
     },
     SLOW,
   );

@@ -226,7 +226,7 @@ After a step changed a path that Claude may not change, the app undoes only that
 
 Keep your own files out of the task folder beside `repo`. After the next step of Claude, the app moves them to the patches folder of the task and waits. The view names the new place.
 
-You can check out a submodule in `repo` yourself and commit in it. When the app moves its folder, your commits move too, and git works in the new place. You can move a task folder away and bring it back: the app keeps its git data. When you continue the part before that, the app makes the folder again from the branch. On Windows, delete a task folder by hand with Explorer or `rd /s /q`, not with `Remove-Item` of Windows PowerShell.
+You can check out a submodule in `repo` yourself and commit in it. When the app moves its folder, your commits move too, and git works in the new place. You can move a task folder away and bring it back: the app keeps its git data. When you continue the part before that, the app makes the folder again from the branch. The `tasks` folder in the data folder can be a link (a junction on Windows) to a folder on another drive. On Windows, delete a task folder by hand with Explorer or `rd /s /q`, not with `Remove-Item` of Windows PowerShell.
 
 ### Files from Claude
 

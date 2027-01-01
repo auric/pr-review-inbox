@@ -823,7 +823,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // runs before any task run of this process starts, because each run awaits a check first.
     if (checked.ok && !swept) {
       swept = true;
-      sweepCwdFolders(checked.projectsDir, tasksRoot(dataDir));
+      // Not tasksRoot: behind a link, the folder can hold projects of the user, and the sweep goes by the start of the name.
+      sweepCwdFolders(checked.projectsDir, join(longPath(dataDir), "tasks"));
     }
     return checked;
   }

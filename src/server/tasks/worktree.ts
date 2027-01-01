@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -42,6 +43,7 @@ import {
   longPath,
   makeGitLink,
   noUrl,
+  ownCommon,
   pruneWorktrees,
   WorkspaceError,
 } from "../review/workspace";
@@ -108,7 +110,25 @@ export function inside(root: string, p: string) {
   return !r.startsWith(`..${sep}`) && r !== ".." && !isAbsolute(r);
 }
 
-export const tasksRoot = (dataDir: string) => join(longPath(dataDir), "tasks");
+// The real path of p: the nearest folder that exists goes through realpath, so a link, a junction, and a Windows 8.3 name resolve.
+export function realOf(p: string): string {
+  let head = p;
+  const rest: string[] = [];
+  while (!existsSync(head)) {
+    const up = dirname(head);
+    if (up === head) return p;
+    rest.unshift(basename(head));
+    head = up;
+  }
+  try {
+    return join(realpathSync.native(head), ...rest);
+  } catch {
+    return p;
+  }
+}
+
+// The real path, because git writes real paths and Claude Code reports them. The tasks folder can be a link to another drive.
+export const tasksRoot = (dataDir: string) => longPath(join(longPath(dataDir), "tasks"));
 export const taskDir = (dataDir: string, db: Database, task: number) => join(tasksRoot(dataDir), dbStem(db), String(task));
 export const partDir = (dataDir: string, db: Database, task: number, ord: number) => join(taskDir(dataDir, db, task), `part-${ord}`);
 export const copiesDir = (dataDir: string, db: Database, task: number) => join(taskDir(dataDir, db, task), "patches");
@@ -186,11 +206,12 @@ export function firstFree(name: string, taken: ReadonlySet<string>, from = 1): s
 }
 
 type BranchTask = { dataDir: string; db: Database; task: number };
-type Holder = { admin: string; repo: string; task: number | null };
+type Holder = { admin: string; repo: string; task: number | null; gone: boolean };
 
 // The folders that hold a branch of a cache. A paused rebase holds its branch with a detached HEAD (git worktree.c,
 // is_worktree_being_rebased). A folder that is gone holds its branch only with the mark of keepEntry: without it, the prune before
-// `git worktree add` deletes the entry. task: null when the folder is not in the tasks folder of this database.
+// `git worktree add` deletes the entry. task: null when the folder is not in the tasks folder of this database. gone: the folder is not
+// there or is empty, as in openWorktree.
 function holdersOf(i: BranchTask, cache: string, branch: string): Holder[] {
   const root = join(cache, "worktrees");
   const own = join(tasksRoot(i.dataDir), dbStem(i.db));
@@ -208,8 +229,12 @@ function holdersOf(i: BranchTask, cache: string, branch: string): Holder[] {
     const link = read(admin, "gitdir");
     if (!link || (!existsSync(link) && !existsSync(join(admin, "locked")))) return [];
     const repo = resolve(dirname(link));
-    const id = /^(\d+)\/part-\d+\//.exec(relative(norm(own), norm(repo)).replaceAll("\\", "/"))?.[1];
-    return [{ admin, repo, task: id === undefined ? null : Number(id) }];
+    const at = realOf(repo);
+    // A task folder can be a link, so its real path can be outside own.
+    const id =
+      dirsIn(own).find((t) => /^\d+$/.test(t) && inside(realOf(join(own, t)), at)) ??
+      /^(\d+)\/part-\d+\//.exec(relative(realOf(own), at).replaceAll("\\", "/"))?.[1];
+    return [{ admin, repo, task: id === undefined ? null : Number(id), gone: !dirsIn(repo).length }];
   });
 }
 const REBASES = ["rebase-merge", "rebase-apply"];
@@ -220,10 +245,11 @@ const keyOf = (db: Database, id: number | null) =>
     ended: number;
   } | null;
 
-// The sentence when a holder is not an ended task of the app, else null. The app never changes such a folder.
+// The sentence when a holder is not an ended task of the app, else null. The app never changes such a folder. A task worktree
+// (only it has hooks) of no known task whose folder is gone stops nothing: after a move of the data folder, each old entry is one.
 function heldText(i: BranchTask, held: readonly Holder[], branch: string): string | null {
   for (const h of held) {
-    if (h.task === null)
+    if (h.task === null && !(h.gone && existsSync(hooksDir(h))))
       return `The folder ${h.repo} holds ${branch}, and no task made that folder. Start a new branch, or put that folder on another branch.`;
     const t = h.task === i.task ? null : keyOf(i.db, h.task);
     if (t && !t.ended) return `The open task ${t.key} works on ${branch}. Finish or abandon ${t.key} first, or start a new branch.`;
@@ -239,26 +265,60 @@ async function releaseBranch(i: BranchTask, cache: string, branch: string, env: 
   const stop = heldText(i, held, branch);
   if (stop) throw new WorkspaceError(stop);
   for (const h of held) {
-    const gone = !existsSync(h.repo);
+    const { gone } = h;
     if (h.task === i.task && !gone) continue;
     // git needs a work folder that exists. These commands touch no file in it.
     const wt: Worktree = { dir: dirname(h.repo), repo: gone ? h.admin : h.repo, context: "", admin: h.admin, cache, branch, env };
-    // git-rebase(1): --quit leaves HEAD, the index, and the files as they are.
-    if (REBASES.some((f) => existsSync(join(h.admin, f, "head-name")))) await wtGit(wt, ["rebase", "--quit"]);
-    await wtGit(wt, ["update-ref", "--no-deref", "HEAD", await headOf(wt)]);
-    if (h.task === i.task) continue;
+    if (gone) ownCommon(cache, h.admin);
+    const kept = await detach(wt, gone);
+    const aside: string[] = [];
+    if (kept)
+      aside.push(
+        `A paused rebase in the folder ${h.repo} had put changes aside. They are in the git stash now. To get them, run git stash apply ${kept.slice(0, 12)} in the repo folder of this task.`,
+      );
+    const index = h.task === null && existsSync(join(h.admin, "index"));
+    if (index && !(await holds((args) => wtGit(wt, args), ["diff-index", "--cached", "--quiet", "HEAD"])))
+      aside.push(
+        `The folder ${h.repo} is not there now, and the app cannot tell which task had it. The app could not take over the content that was staged there. It is still in the git data of that folder: ${h.admin}.`,
+      );
+    const told: string[] = [];
+    if (h.task !== i.task && h.task !== null) {
+      const who = keyOf(i.db, h.task)?.key;
+      told.push(
+        `This task continues on ${branch}. ${who ? `The ended task ${who}` : "An ended task"} had that branch in the folder ${h.repo}. ${gone ? "That folder is not there now. When it comes back, it is on no branch." : "The folder keeps all its files, but it is on no branch now."}`,
+      );
+    }
+    if (!told.length && !aside.length) continue;
     const step = i.db
       .query("SELECT id FROM task_step WHERE task = $task ORDER BY state IN ('waiting', 'running'), id DESC LIMIT 1")
       .get({ task: i.task }) as { id: number } | null;
-    const who = keyOf(i.db, h.task)?.key;
-    noteCopy(
-      { db: i.db, task: i.task, ord: 0, step: step?.id },
-      [
-        `This task continues on ${branch}. ${who ? `The ended task ${who}` : "An ended task"} had that branch in the folder ${h.repo}. ${gone ? "That folder is not there now. When it comes back, it is on no branch." : "The folder keeps all its files, but it is on no branch now."}`,
-      ],
-      [],
-    );
+    noteCopy({ db: i.db, task: i.task, ord: 0, step: step?.id }, [...told, ...aside], aside);
   }
+}
+
+// Takes a worktree off its branch, and ends a paused rebase, which holds the branch too. Returns the commit of an autostash that the end
+// of the rebase put into the git stash (refs/stash)
+async function detach(wt: Worktree, gone: boolean): Promise<string | null> {
+  const autostash = REBASES.map((f) => join(wt.admin, f, "autostash")).find((p) => existsSync(p));
+  const was = autostash && readFileSync(autostash, "utf8").trim();
+  // git-rebase(1): --quit leaves HEAD, the index, and the files as they are.
+  const quit = async () => {
+    if (REBASES.some((f) => existsSync(join(wt.admin, f, "head-name")))) await wtGit(wt, ["rebase", "--quit"]);
+  };
+  try {
+    await quit();
+    await wtGit(wt, ["update-ref", "--no-deref", "HEAD", await headOf(wt)]);
+  } catch (e) {
+    if (!gone) throw e;
+    // A power loss can leave an empty HEAD or a HEAD.lock. No git command works with an empty HEAD, and nobody can repair a folder that
+    // is gone. The branch has the commit that HEAD named before the rebase.
+    log(`Could not take ${wt.repo} off its branch with git: ${noUrl((e as Error).message)}`);
+    const tip = () => git([`--git-dir=${wt.cache}`, "rev-parse", "--verify", `refs/heads/${wt.branch}^{commit}`], { env: wt.env });
+    writeFileSync(join(wt.admin, "HEAD"), `${(await headOf(wt).catch(tip)).trim()}\n`);
+    await quit();
+  }
+  if (!was) return null;
+  return (await wtGit(wt, ["rev-parse", "--verify", "--quiet", "refs/stash"]).catch(() => "")).trim() === was ? was : null;
 }
 
 const localHead = async (c: (args: string[]) => Promise<string>, name: string) =>
@@ -396,15 +456,21 @@ export const wtGitSync = (wt: Worktree, args: string[], o: { stdin?: string; ext
     o.stdin,
   );
 
-// The git folder of the worktree at repo: the entry of <cache>/worktrees whose gitdir file names repo/.git. The app wrote both files.
+// The git folder of the worktree at repo: the entry of <cache>/worktrees whose gitdir file names repo/.git. The app wrote both files. git
+// writes the real path there, and a folder can move behind a link later. The text goes first, because realOf asks the disk per entry.
 export function adminOf(cache: string, repo: string): string | null {
   const root = join(cache, "worktrees");
-  if (!existsSync(root)) return null;
-  const want = norm(join(longPath(repo), ".git"));
-  for (const n of readdirSync(root)) {
+  const entries = dirsIn(root).flatMap((n) => {
     try {
-      if (norm(readFileSync(join(root, n, "gitdir"), "utf8").trim()) === want) return join(root, n);
-    } catch {}
+      return [{ admin: join(root, n), at: dirname(readFileSync(join(root, n, "gitdir"), "utf8").trim()) }];
+    } catch {
+      return [];
+    }
+  });
+  for (const f of [norm, (p: string) => norm(realOf(p))]) {
+    const want = f(repo);
+    const hit = entries.find((e) => f(e.at) === want);
+    if (hit) return hit.admin;
   }
   return null;
 }
@@ -473,7 +539,7 @@ const dirsIn = (p: string) => {
 // <dataDir>/git (cachePath), so it finds the main, submodule, and added worktrees of a part with no database row.
 export function worktreesUnder(dataDir: string, dir: string): { admin: string; link: string }[] {
   const root = join(dataDir, "git");
-  const want = `${norm(dir)}/`;
+  const real = realOf(dir);
   const out: { admin: string; link: string }[] = [];
   for (const project of dirsIn(root))
     for (const c of dirsIn(join(root, project))) {
@@ -481,7 +547,7 @@ export function worktreesUnder(dataDir: string, dir: string): { admin: string; l
       for (const n of c.endsWith(".git") ? dirsIn(entries) : []) {
         try {
           const link = readFileSync(join(entries, n, "gitdir"), "utf8").trim();
-          if (norm(link).startsWith(want)) out.push({ admin: join(entries, n), link });
+          if (inside(dir, dirname(link)) || inside(real, realOf(dirname(link)))) out.push({ admin: join(entries, n), link });
         } catch {}
       }
     }
@@ -494,7 +560,7 @@ export function clearHooks(dataDir: string, dir: string): string[] {
   const out: string[] = [];
   for (const w of worktreesUnder(dataDir, dir)) {
     const hooks = hooksDir(w);
-    const label = (n: string) => relative(dir, join(w.link, "hooks", n)).replaceAll("\\", "/");
+    const label = (n: string) => relative(realOf(dir), join(realOf(dirname(w.link)), ".git", "hooks", n)).replaceAll("\\", "/");
     const st = lstatSync(hooks, { throwIfNoEntry: false });
     if (st && (!st.isDirectory() || st.isSymbolicLink())) {
       rmSync(hooks, { force: true });
@@ -515,9 +581,7 @@ export function clearHooks(dataDir: string, dir: string): string[] {
 async function linkGitFolder(wt: Worktree, say: Say) {
   // First: a prune of git can run while the link is away.
   keepEntry(wt.admin);
-  const commondir = join(wt.admin, "commondir");
-  const common = `${wt.cache.replaceAll("\\", "/")}\n`;
-  if (!existsSync(commondir) || readFileSync(commondir, "utf8") !== common) writeFileSync(commondir, common);
+  ownCommon(wt.cache, wt.admin);
   mkdirSync(hooksDir(wt), { recursive: true });
   // GitPython is_git_dir accepts repo/.git only with an objects folder. git ignores it, because objects is a common path.
   mkdirSync(join(wt.admin, "objects"), { recursive: true });
@@ -664,6 +728,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     const old = adminOf(cache, repo);
     if (old) {
       const away: Worktree = { dir, repo, context, admin: old, cache, branch, env };
+      ownCommon(cache, old);
       if (!found) await saveAway(away, i, patch, has.trim() || i.base, note);
       await keepModules(away, note);
     }
@@ -742,12 +807,23 @@ async function saveAway(wt: Worktree, i: WorktreeInput, first: string, target: s
     for (const r of await keepHead(at, i.task, target, false, i.detach ? "head" : offName(i.ord)))
       say(`${gone} The commits that only it had are at ${r}.${i.detach ? "" : ` To get them, run git -C "${wt.repo}" merge ${r}.`}`);
     const file = freePatch(first);
-    const made = await writePatch(at, file, (tmp) => {
+    let unmerged: string[] = [];
+    const made = await writePatch(at, file, function* (tmp) {
       const index = join(tmp, "index");
       copyIndex(at, index);
-      return patchOf(index, file, tmp);
+      const rows = yield { args: ["ls-files", "--unmerged", "-z"], index };
+      unmerged = [
+        ...new Set(
+          rows
+            .split("\0")
+            .filter(Boolean)
+            .map((r) => r.slice(r.indexOf("\t") + 1)),
+        ),
+      ];
+      return yield* patchOf(index, file, tmp);
     });
-    if (made) say(`${gone} ${backNote(wt, oneCopy(first, file))}`);
+    const left = unmerged.length ? [`The app did not save ${listOf(unmerged)}, because a merge conflict was open there.`] : [];
+    if (made || left.length) say([gone, ...(made ? [backNote(wt, oneCopy(first, file))] : []), ...left].join(" "));
   } catch (e) {
     say(`${gone} The app could not save the content that was staged there: ${noUrl((e as Error).message)}`);
   }
@@ -1311,7 +1387,8 @@ async function ownSubs(wt: Worktree, only?: string) {
   for (const n of subRepos(root)) {
     const from = join(root, n);
     const dir = await subFolder(wt, from);
-    if (!dir || !inside(wt.repo, dir) || (only !== undefined && norm(dir) !== norm(join(wt.repo, only)))) continue;
+    const at = dir && realOf(dir);
+    if (!dir || !at || !inside(realOf(wt.repo), at) || (only !== undefined && norm(at) !== norm(realOf(join(wt.repo, only))))) continue;
     const file = join(dir, ".git");
     if (!statOf(file)?.isFile()) continue;
     const text = readFileSync(file, "utf8");

@@ -780,6 +780,14 @@ export function keepEntry(admin: string) {
   if (!existsSync(file)) writeFileSync(file, "PR Review Inbox: the git data of a task folder");
 }
 
+// The absolute commondir of a task entry. An old one can name a cache that moved with the data folder: then no git command works in the
+// entry, and git worktree add fails for each other worktree. It writes only a new value, because a git call can read the file now.
+export function ownCommon(cache: string, admin: string) {
+  const file = join(admin, "commondir");
+  const common = `${cache.replaceAll("\\", "/")}\n`;
+  if (!existsSync(file) || readFileSync(file, "utf8") !== common) writeFileSync(file, common);
+}
+
 // The next prune deletes the entry of a task folder that the app removed. Without the gitdir file, the entry names no folder and holds no
 // branch until then (git worktree.c get_linked_worktree). Call it after the folder is gone.
 export function freeEntry(admin: string) {
@@ -799,6 +807,9 @@ export async function pruneWorktrees(cache: string, env: Record<string, string>)
     const repo = dirname(resolve(readFileSync(file, "utf8").trim()));
     try {
       if (lstatSync(repo, { throwIfNoEntry: false })?.isDirectory() && readdirSync(repo).length) keepEntry(admin);
+      // Only a wrong one: gitstate.ts compares the text during a step.
+      const common = join(admin, "commondir");
+      if (!existsSync(common) || longPath(resolve(admin, readFileSync(common, "utf8").trim())) !== longPath(cache)) ownCommon(cache, admin);
     } catch (e) {
       log(`Could not protect the git data of ${repo}: ${noUrl((e as Error).message)}`);
       return;
