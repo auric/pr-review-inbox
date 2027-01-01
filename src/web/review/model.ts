@@ -448,6 +448,14 @@ export const RUN_TEXT: Record<RunKind, { running: string; failed: string; cancel
     doing: "building",
     now: "building a task",
   },
+  // docs/plans/review-v2/suggested-checks.md section 5.1. A busy line can name a search, and no PR view lists it.
+  checks: {
+    running: "Looking for checks…",
+    failed: "The search for checks failed.",
+    cancelled: "the search for checks",
+    doing: "looking for checks in",
+    now: "looking for checks",
+  },
 };
 
 // R14: GET /api/prs/:id/runs mixes the kinds, newest first. The newest review run drives the drafts, the summary, the brief,
@@ -511,6 +519,7 @@ export const KIND_LABEL: Record<RunKind, string> = {
   spec: "Plan",
   implement: "Build step",
   advice: "Second opinion",
+  checks: "Search for checks",
 };
 
 // The newest run of each kind, newest first. Asks and talks run side by side (spec.md section 6.26.1), so each running one shows too.
@@ -559,7 +568,8 @@ export function instructionsText(
   const files = run.instructions?.files ?? [];
   const missed = run.instructions?.notLoaded ?? [];
   if (!files.length && !missed.length) return null;
-  const label = (f: InstructionFileDto) => (f.source === "settings" ? "your text" : f.source === "global" ? `global ${f.path}` : f.path);
+  const label = (f: InstructionFileDto) =>
+    f.source === "settings" ? "your text" : f.source === "checks" ? "your checks" : f.source === "global" ? `global ${f.path}` : f.path;
   // A project can have many memories, so the short line counts them. long names each one.
   const memories = files.filter((f) => f.source === "memory").length;
   const labels = [
@@ -572,10 +582,13 @@ export function instructionsText(
     clone: "from your clone",
     settings: "from PR Review Inbox settings",
     memory: "from your feedback memories",
+    checks: "that you kept",
   } as const;
   return {
     short: files.length ? `${labels.join(", ")} (${sizeText(run.instructions?.bytes ?? 0)})` : null,
-    long: files.map((f) => `${f.source === "settings" ? "Text" : f.path} ${from[f.source]}, ${sizeText(f.bytes)}`).join("\n"),
+    long: files
+      .map((f) => `${f.source === "settings" ? "Text" : f.source === "checks" ? "Checks" : f.path} ${from[f.source]}, ${sizeText(f.bytes)}`)
+      .join("\n"),
     notLoaded: missed.length ? `Not loaded: ${missed.join("; ")}` : null,
   };
 }

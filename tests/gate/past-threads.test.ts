@@ -66,8 +66,8 @@ describe("gate:threads", () => {
     expect(value(r.out, 1, "Time")).toMatch(/^\d+\.\d s$/);
     expect(value(r.out, 2, "removed: written by a service account")).toBe("1");
     expect(value(r.out, 2, "removed: a general comment, not on a line")).toBe("1");
-    const verdicts = r.out.split("\n").filter((l) => / for suggestions: /.test(l));
-    expect(verdicts.map((l) => l.trim().split(":")[0])).toEqual(["Enough for suggestions", "Not enough for suggestions"]);
+    const verdicts = r.out.split("\n").filter((l) => / for a search: /.test(l));
+    expect(verdicts.map((l) => l.trim().split(":")[0])).toEqual(["Enough for a search", "Not enough for a search"]);
     expect(r.out).toContain("does not open the data of the app");
   });
 

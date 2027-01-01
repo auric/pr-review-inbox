@@ -857,14 +857,29 @@ export type Obligations = Record<ObligationOutcome, number> & {
 // explain: an Explain this PR run. discuss: one turn of a talk about a finding or a question (docs/plans/review-v2/spec.md sections 2 and 3).
 // interview, spec, implement: the runs of a task (spec.md section 6.2). They have pr NULL, so no PR route gives them.
 // describe: Write description, a proposed title and description for an own pull request.
-export type RunKind = "review" | "reply" | "ask" | "fix" | "session" | "explain" | "discuss" | "describe" | "advice" | TaskRunKind;
+// checks: a search for suggested checks (docs/plans/review-v2/suggested-checks.md section 5.1). It takes a run slot, but it has no
+// review_run row, so no RunDto holds it.
+export type RunKind =
+  | "review"
+  | "reply"
+  | "ask"
+  | "fix"
+  | "session"
+  | "explain"
+  | "discuss"
+  | "describe"
+  | "advice"
+  | "checks"
+  | TaskRunKind;
 // docs/plans/review-v2/wait-for-slot.md section 4: Ask and talks have their own slots, and "Runs at once" does not count them.
 export const QUESTION_SLOTS = 3;
 export const isQuestion = (k: RunKind) => k === "ask" || k === "discuss";
 // docs/plans/review-v2/spec.md section 6.26.1: true when runs of these kinds work on one pull request at the same time. An ask, explain,
 // or describe run writes only its own row and items. Two explain or two describe runs never do, because the page shows one of each.
+// A search for checks holds no pull request.
 const BESIDE: ReadonlySet<RunKind> = new Set(["ask", "explain", "describe"]);
-export const sharesPr = (a: RunKind, b: RunKind) => (a === b ? isQuestion(a) : BESIDE.has(a) || BESIDE.has(b));
+export const sharesPr = (a: RunKind, b: RunKind) =>
+  a === "checks" || b === "checks" || (a === b ? isQuestion(a) : BESIDE.has(a) || BESIDE.has(b));
 
 export type RunDto = {
   id: number;
@@ -912,7 +927,8 @@ export type RunDto = {
   // Plan r3 Feature C: the fetched tasks at the start of the run. Absent for runs made before it was stored.
   tasks?: { key: string; fetchedAt: number }[];
   // The project instruction files that the run got. Absent for runs made before it was stored.
-  instructions?: { files: InstructionFileDto[]; bytes: number; notLoaded?: string[] };
+  // checks: the IDs of the kept checks in the text (suggested-checks.md section 6). Absent: none.
+  instructions?: { files: InstructionFileDto[]; bytes: number; notLoaded?: string[]; checks?: number[] };
   // The skills that the run got. always: the profile marks the skill Always use. available: a task step got the skill, but the profile
   // does not tick it. Absent for runs made before it was stored.
   skills?: { id: string; always: boolean; available?: boolean }[];
@@ -1770,12 +1786,12 @@ export const readRefInput = z.object({
 // PrDetail.read and the PUT read-ref answer: each linked repository of the PR repository, in list order. override: the branch that
 // the user picked for this PR. null: the rule applies.
 export type PrReadRepoDto = ReadRepo & { override: string | null };
-// path: from the repository or clone root. Empty for the settings text.
+// path: from the repository or clone root. Empty for the settings text and the kept checks.
 // path: from the config folder for the global source. The file name in the memory folder for a feedback memory.
 // scope: the folder of a CLAUDE.md of a changed folder on the target branch. The file applies to <scope>/** only. Absent: all files.
 // importedBy: the path of the file that imports this file. Absent: a root file.
 export type InstructionFileDto = {
-  source: "global" | "target" | "clone" | "settings" | "memory";
+  source: "global" | "target" | "clone" | "settings" | "memory" | "checks";
   path: string;
   bytes: number;
   scope?: string;
@@ -1799,13 +1815,74 @@ export type InstructionPreviewDto = {
   notLoaded: string[];
 };
 
+// ---------- Suggested checks (docs/plans/review-v2/suggested-checks.md) ----------
+export const CHECKS_MAX = 10;
+export const CHECK_TEXT_MAX = 300;
+// A suggestion needs threads from this many PRs. With fewer PRs, the search starts no Claude run.
+export const CHECK_MIN_PRS = 2;
+// One line without invisible characters, because the text goes into the prompts of later runs.
+export const checkText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(CHECK_TEXT_MAX)
+  .refine((t) => !/[\p{C}\p{Zl}\p{Zp}]/u.test(t));
+// POST /api/repo-checks/:id/keep. text: the edited text. Absent: the check as it is.
+export const keepCheckInput = z.strictObject({ text: checkText.optional() });
+export type KeepCheckInput = z.infer<typeof keepCheckInput>;
+// One thread behind a check. pr and comment: the IDs on the server. state missed: a Claude review read the file before the comment and
+// showed nothing there. unknown: the app cannot tell. quote: the start of the comment. url: the comment on the server, null when unknown.
+export type CheckSource = {
+  pr: number;
+  comment: number;
+  path: string;
+  line: number;
+  state: "missed" | "unknown";
+  quote: string;
+  url: string | null;
+};
+// A kept check with at least one finished PR review that had it. since: the start of the first one. posted and discarded: what the user
+// did with the found ones.
+export type CheckCounts = { reviews: number; since: number; found: number; posted: number; discarded: number };
+// decidedAt: the click on Keep, Dismiss, or Remove. null: a suggestion.
+export type RepoCheckDto = {
+  id: number;
+  text: string;
+  why: string;
+  sources: CheckSource[];
+  decidedAt: number | null;
+  counts?: CheckCounts;
+};
+// toRead: the merged PRs that the search reads, 0 until it has the list. read: those that it is done with. unread: those of read that
+// failed. threads and prs: the comments that can support a check, and their PRs. covered: the comments left out, because Claude showed
+// their point. found: the suggestions that the search stored. left: those that the app left out. Each one has a log line.
+export type CheckSearchCounts = Record<"toRead" | "read" | "unread" | "threads" | "prs" | "covered" | "found" | "left", number>;
+export type CheckSearchDto = {
+  state: "running" | "done" | "failed" | "stopped";
+  errorKind: RunErrorKind | null;
+  error: string | null;
+  counts: CheckSearchCounts;
+  log: { at: number; text: string }[];
+  usage: RunUsage | null;
+  startedAt: number;
+  finishedAt: number | null;
+};
+// GET /api/repos/:project/:repo/checks. search null: no search ran yet. A search that waits for a slot is in GET /api/runs/slots.
+// proposed: the strongest first. kept: the oldest first. dismissed: the newest first.
+export type RepoChecksDto = { search: CheckSearchDto | null; proposed: RepoCheckDto[]; kept: RepoCheckDto[]; dismissed: RepoCheckDto[] };
+
 // GET /api/runs/:id. events: the run log in seq order.
 export type RunDetail = { run: RunDto; events: RunEvent[]; items: ReviewItemDto[] };
 
 // A run start gives 409 with this body while a run holds its PR or its slots are full (A14, spec.md section 6.26).
 // running: the run of the PR, else the oldest run of the full slots. pr null: a task run, and task names its task. full: the limit of
 // these slots, set only for full slots. It is the limit of the question slots when running is an ask or discuss run.
-export type RunConflict = ApiError & { running: { run: number; pr: number | null; kind: RunKind; task?: number }; full?: number };
+export type RunConflict = ApiError & {
+  running: { run: number; pr: number | null; kind: RunKind; task?: number; repo?: RepoRef };
+  full?: number;
+};
+// repo: the repository of a search for checks. Its run is 0, because it has no run row.
+export type RepoRef = { project: string; repo: string };
 export type SlotRunDto = RunConflict["running"] & { taskKey?: string };
 
 // GET /api/runs/slots (spec.md section 6.26): the run limit and the pool runs, oldest first. taskKey: the Jira key of a task run.
@@ -1825,7 +1902,17 @@ export type RunSlotsDto = {
 // absent while only a slot is missing.
 // why: the end of a sentence with its period, for example "it merged.". run: this run started without the targets that why names. Absent:
 // nothing started. Absent queue: both lists are empty.
-type QueueLine = { id: number; pr: number; kind: RunKind; judge?: true; item?: number; text?: string; output?: string };
+// pr null: a search for checks, and repo names its repository.
+type QueueLine = {
+  id: number;
+  pr: number | null;
+  repo?: RepoRef;
+  kind: RunKind;
+  judge?: true;
+  item?: number;
+  text?: string;
+  output?: string;
+};
 export type ReviewQueueDto = {
   waiting: (QueueLine & { rereview?: boolean; profile?: ProfileId; at: number; holds?: RunKind })[];
   left: (QueueLine & { why: string; run?: number })[];

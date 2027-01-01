@@ -539,7 +539,14 @@ export function CloneHints({ p, local }: { p: InstructionPreviewDto; local: read
 const sourceName = (f: InstructionFileDto) =>
   f.scope !== undefined
     ? `Changed folder ${f.scope}`
-    : { global: "Global", target: "Target branch", clone: "Clone", settings: "Your text", memory: "Feedback memory" }[f.source];
+    : {
+        global: "Global",
+        target: "Target branch",
+        clone: "Clone",
+        settings: "Your text",
+        memory: "Feedback memory",
+        checks: "Your checks",
+      }[f.source];
 
 export function Preview({ p, error }: { p: InstructionPreviewDto | undefined; error: Error | null }) {
   if (error)

@@ -15,7 +15,8 @@ export type Pick = { pr: PrRow; rereview: boolean; note: string; ticked: boolean
 export type Picks = { others: Pick[]; own: Pick[] };
 
 // The list holds the starts of each kind. This line and the badge name only the reviews (docs/plans/review-v2/wait-for-slot.md section 7).
-const reviews = <T extends { kind: string }>(l: T[] | undefined) => l?.filter((x) => x.kind === "review") ?? [];
+const reviews = <T extends { kind: string; pr: number | null }>(l: T[] | undefined) =>
+  l?.filter((x): x is T & { pr: number } => x.kind === "review" && x.pr !== null) ?? [];
 
 const reviewingPrs = (s: RunSlotsDto | undefined) => s?.running.flatMap((r) => (r.kind === "review" && r.pr !== null ? [r.pr] : [])) ?? [];
 

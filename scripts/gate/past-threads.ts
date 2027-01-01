@@ -12,7 +12,7 @@
 // --dry-run: two repositories of a loopback fake Bitbucket. It reads no secret.
 import { ForgeError } from "../../src/server/bitbucket/client";
 import { createBitbucketProvider } from "../../src/server/bitbucket/provider";
-import { type PastThread, type PastThreads, RULES, type Rule, readPastThreads } from "../../src/server/review/past-threads";
+import { enoughThreads, type PastThread, type PastThreads, RULES, type Rule, readPastThreads } from "../../src/server/review/past-threads";
 import { secureUrl } from "../../src/shared/links";
 import { parsePrUrl } from "../../src/shared/pr-url";
 import type { ForgeErrorKind, User } from "../../src/shared/types";
@@ -94,9 +94,9 @@ export function report(o: Outcome): string {
       row("Pull requests with a usable thread", prs),
       ...FACTS.map(([text, is]) => row(`  usable threads: ${text}`, r.usable.filter(is).length)),
       row("Time", `${(r.ms / 1000).toFixed(1)} s`),
-      prs >= 2
-        ? "  Enough for suggestions: two or more pull requests have a usable thread."
-        : "  Not enough for suggestions: fewer than two pull requests have a usable thread.",
+      enoughThreads(r.usable)
+        ? "  Enough for a search: two or more pull requests have a usable thread. A suggestion needs the same point in two of them."
+        : "  Not enough for a search: fewer than two pull requests have a usable thread.",
     );
   }
   if (o.stop) {

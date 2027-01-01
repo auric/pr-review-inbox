@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 79;
+const LATEST = 80;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2585,6 +2585,48 @@ test("AC-PRG309: 082_task_closed_as.sql keeps an old closed task with NULL and r
       expect(row()).toEqual([["done", 2, "ready", as]]);
     }
     for (const as of ["done", "closed", ""]) expect(() => set(as)).toThrow();
+  } finally {
+    db.close();
+  }
+});
+
+test("083_suggested_checks.sql: migration from a version-79 database keeps its rows, and the new tables refuse a wrong state", () => {
+  const path = join(dir, "v79.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "083");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec(`PRAGMA user_version = 79;
+    INSERT INTO pull_request (id, project, repo, pr_id, state) VALUES (1, 'P', 'r', 1, 'MERGED');
+    INSERT INTO repo_instructions (project, repo, extra, updated_at) VALUES ('P', 'r', 'Text', 1)`);
+  old.close();
+  const db = openDb(path);
+  try {
+    expect(db.query("PRAGMA user_version").values()).toEqual([[LATEST]]);
+    expect(db.query("SELECT p.id, i.extra FROM pull_request p JOIN repo_instructions i USING (project, repo)").values()).toEqual([
+      [1, "Text"],
+    ]);
+    const search = (status: string, end: number | null, repo = "r") =>
+      db
+        .query("INSERT INTO check_search (project, repo, status, counts_json, started_at, finished_at) VALUES ('P', ?, ?, '{}', 1, ?)")
+        .run(repo, status, end);
+    search("running", null);
+    expect(() => search("running", null)).toThrow(/UNIQUE/);
+    expect(() => search("waiting", 2, "x")).toThrow(/CHECK/);
+    expect(() => search("running", 2, "x")).toThrow(/CHECK/);
+    expect(() => search("done", null, "x")).toThrow(/CHECK/);
+    const check = (text: string, status: string, decided: number | null) =>
+      db
+        .query(
+          `INSERT INTO repo_check (project, repo, text, why, status, sources_json, created_at, decided_at)
+          VALUES ('P', 'r', ?, 'w', ?, '[]', 1, ?)`,
+        )
+        .run(text, status, decided);
+    for (const s of ["kept", "dismissed", "dismissed", "replaced"]) check("A", s, 2);
+    check("A", "proposed", null);
+    expect(() => check("A", "kept", 2)).toThrow(/UNIQUE/);
+    expect(() => check("B", "kept", null)).toThrow(/CHECK/);
+    expect(() => check("B", "proposed", 2)).toThrow(/CHECK/);
+    expect(() => check("B", "other", 2)).toThrow(/CHECK/);
   } finally {
     db.close();
   }

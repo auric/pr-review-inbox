@@ -1045,6 +1045,25 @@ export const improveResult = z.object({
   reasons: z.array(z.string().trim().min(1)).describe("One short line for each change."),
 });
 
+// ---------- Suggested checks (docs/plans/review-v2/suggested-checks.md section 7) ----------
+
+export const MAX_SUGGESTIONS = 5;
+// The app builds "When <when>, check that <look>." and drops a sentence over CHECK_TEXT_MAX of dto.ts. So when and look have no cap here:
+// a cut would change what the check says.
+export const suggestedCheck = z.object({
+  when: z.string().trim().min(1).describe('The change that the check applies to, as the words after "When". No final period.'),
+  look: z.string().trim().min(1).describe('The fact to check, as the words after "check that". No final period.'),
+  threads: z.array(z.number().int()).describe("The numbers of the threads that show the defect, from ./context/threads.md."),
+  why: z.string().trim().min(1).max(300).describe("One sentence: what these comments have in common."),
+});
+export type SuggestedCheck = z.infer<typeof suggestedCheck>;
+export const suggestResult = z.object({
+  checks: z.array(suggestedCheck).max(MAX_SUGGESTIONS).describe("The strongest first. Empty when no kind of defect repeats."),
+});
+export type SuggestResult = z.infer<typeof suggestResult>;
+
+export const suggestJsonSchema = (): Record<string, unknown> => aiJsonSchema(suggestResult);
+
 // ---------- Validator output ----------
 
 export type DiffKind = "add" | "del" | "ctx";

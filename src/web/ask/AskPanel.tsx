@@ -92,7 +92,7 @@ export function AskPanel(props: {
   const cancel = useCancelRun();
   const addDraft = useAddAskDraft(pr.id);
   const queue = useRunSlots().data?.queue;
-  const own = (x: { kind: string; pr: number }) => x.kind === "ask" && x.pr === pr.id;
+  const own = (x: { kind: string; pr: number | null }) => x.kind === "ask" && x.pr === pr.id;
   const waitBox = useWaitBox(askDraftKey(pr.id), {
     wait: () => queue?.waiting.find(own),
     // One question of a PR waits at a time, so each ask run of the PR is a run of this box.

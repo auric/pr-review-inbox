@@ -31,6 +31,7 @@ import {
   comment,
   commit,
   defaultBranch,
+  links,
   page,
   postedComment,
   pullRequest,
@@ -58,6 +59,7 @@ const mergedPr = z.object({
   closedDate: z.number().optional(),
   fromRef: z.object({ displayId: z.string() }),
   toRef: z.object({ displayId: z.string() }),
+  links,
 });
 
 // Gate G17: the commit that the MERGED activity names.
@@ -220,6 +222,8 @@ export type MergedPr = {
   target: string;
   createdDate: number;
   closedDate: number | null;
+  // As in PullRequest.
+  webUrl?: string;
 };
 // A branch restriction (Data Center 9.6 REST): type such as read-only, matcher type such as BRANCH, matcher id such as refs/heads/main.
 export type Restriction = { type: string; matcherType: string; matcherId: string };
@@ -441,6 +445,7 @@ export function createBitbucketProvider(opts: ClientOptions) {
         target: p.toRef.displayId,
         createdDate: p.createdDate,
         closedDate: p.closedDate ?? null,
+        webUrl: own(p.links?.self?.[0]?.href),
       }));
     },
 

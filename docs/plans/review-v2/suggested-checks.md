@@ -1,6 +1,6 @@
 # Suggest checks from past reviews
 
-Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. Nothing is built. It waits for a check of the user. Line numbers are of a66f76df.
+Status: design of 2026-12-30, approved by the user on 2026-12-30. The count of section 11 passed its rule on a real server, so all packages get built. SC0 and SC1 are built. SC2, SC3, and SC4 come next, at the same time. Line numbers are of a66f76df.
 
 ## Summary
 
@@ -37,8 +37,10 @@ Status: design of 2026-12-30, the idea is approved by the user on 2026-12-30. No
 | S7 | Add the kept checks as a new source in `buildInstructions`. | Finder, check, test pass, and own review get them with no new path. |
 | S8 | At most 10 kept checks per repository, 300 characters each. | The text stays near 3 KB. The number 10 is my assumption. |
 | S9 | The run gets three context files and the Read tools. It gets no repository and no MCP server. | It is cheap, and hostile text has nothing to act on. |
-| S10 | Build it like the Improve run (`improve.ts:156`): one at a time, beside the run pool. | The start, stop, and shutdown code exists. |
+| S10 | A search is a run that the user starts. It takes one slot of "Runs at once" from its first read to its end, and it waits in the list of wait-for-slot.md (section 5.1). | It uses the quota of the user as each other run does. One list holds all waits. |
 | S11 | Store the log as short app lines, not as a `review_run` row. | That table needs a PR or a task. A rebuild of it is not worth three file reads. |
+| S12 | An edit never changes a stored text. It makes a new check, and the old one becomes "replaced". | A run records IDs, so each ID must name one text. The old text also stays known, and no search proposes it again. |
+| S13 | A search starts Claude when two or more PRs have a thread that can support a check. There is no higher limit. | Two PRs are the least that one suggestion needs. A higher number has no evidence. |
 
 ## 3. What the app decides without Claude
 
@@ -53,7 +55,8 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 - A finding that the check step hid counts as missed, because the user did not see it.
 - Covered threads never support a check.
 - Caps: 150 threads, the newest first. 2,000 characters per comment, and six replies per thread.
-- With usable threads in fewer than two PRs, the app starts no Claude run.
+- A thread can support a check when it is usable, not covered, and not a thread of a dismissed check.
+- With such threads in fewer than two PRs, the app starts no Claude run (`enoughThreads`). Two PRs do not promise a suggestion: two PRs with three threads can hold three different points. The page then says that no point came up twice, and that is a normal result.
 
 **Cost (estimate):** 60,000 to 80,000 input tokens, 10 turns, and 8,000 output tokens give $0.60 to $1.00. The server reads take under a minute, and Claude takes 2 to 4 minutes. Model and effort come from the default review profile.
 
@@ -66,7 +69,10 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 - It names an unknown thread, a covered thread, or threads from fewer than two PRs.
 - It is longer than 300 characters, or it holds a line break or a control or invisible character (`\p{C}`).
 - It holds a URL, a commit hash, a task key, a PR number, or a name or login of a person in the input.
-- Its text equals a kept or dismissed check.
+- Its text equals a kept, dismissed, or replaced check, or an earlier suggestion of the same search.
+- After the user decided about a check during the search, its threads no longer count. With fewer than two PRs left, the suggestion goes.
+
+`endSearch` applies the last two rules in the transaction that stores the suggestions. SC4 applies the others before it. Each dropped proposal gives one log line with its reason.
 
 **The user** reads the full text and the quotes before "Keep".
 
@@ -82,37 +88,81 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 
 ## 5. States
 
-Search, one row per repository:
+### 5.1 The slot and the wait
 
-| State | Event | Next | Page |
+- The click goes through `queue.start` with a start of the kind `checks`. It waits always (`wait` is true), because no older page knows the route.
+- **Slot:** the search counts in "Runs at once", also while it reads comments. So one check decides the start, and the search never waits a second time. It is no question, so it uses no question slot.
+- **Pull request:** a search holds none (`sharesPr` is true with each kind). Runs of any PR and searches of other repositories go beside it.
+- **Box:** one search for each repository can wait or run. The box key is `checks:<project>/<repo>`.
+- **Order:** the rules of wait-for-slot.md hold without a change: the place, the 50 starts, the task steps, and "Review all waiting".
+- **In `GET /api/runs/slots`:** a running search is an entry of `running` with run 0, pr null, kind `checks`, and `repo`. A waiting one is an entry of `queue.waiting` with pr null and `repo`. `stops` counts it too.
+- **Log:** the lines are in `check_search.log_json`. A waiting search has no row and no log.
+- **Stop:** one route ends the wait or the run. Stop of a run aborts the reading after the request that is out, or it ends Claude. The row becomes `stopped` when the run ends, and the slot frees at that time.
+- **Usage limit, login, missing CLI:** these ends of a search drop the older waiting starts, as the same ends of a review do (`stopAtLimit`). So `check_search` has `error_kind` and `finished_at`.
+
+### 5.2 Search
+
+The stored states are running, done, failed, and stopped. "waiting" is only in the memory of the list, beside the stored state. "ended" means: no row, done, failed, or stopped.
+
+| State | Event | Next | Answer or page |
 |---|---|---|---|
-| none, done, failed, stopped | Click "Suggest checks" | running | "Reading comments: 23 of 50 pull requests." |
-| running | Too few threads | done | "Not enough comments yet: 3 comments in 1 pull request led to a change." No Claude run |
-| running | Claude ends, 0 checks | done | "No suggestion. No point came up in two pull requests." |
-| running | Claude ends, 1 to 5 checks | done | The suggestions |
-| running | Stop | stopped | "You stopped the search." Older suggestions stay |
-| running | Error or usage limit | failed | The reason. Older suggestions stay |
-| running | App restart | failed | "The app restarted during the search. Start it again." |
+| ended | Click, and a slot is free | running | 202 with the lists. "Reading the list of pull requests." Then "Reading comments: 23 of 50 pull requests." Then "Claude looks for a point that came up twice." |
+| ended | Click, and each slot is in use | waiting | 202 with `waiting`. "The search for checks waits, place 2 of 3. It starts when a run ends." |
+| ended | Click, and 50 starts wait | the same | 409 with the text of the list |
+| waiting | Click again, also in another tab | waiting, the same place | 202 with the same `waiting` |
+| waiting | A slot gets free | running | The page changes by itself |
+| waiting | Stop, or Cancel in the other tab | the state before the click | 200. No text stays |
+| waiting | Usage limit, no login, or no CLI | the state before the click | "The search for checks did not start: your Claude usage limit is reached." OK removes the line |
+| waiting | App restart or a new Bitbucket account | the state before the click | Nothing. The list is in memory |
+| running | Click again, also in another tab | running | 200 with the lists. No second search starts |
+| running | Keep, Dismiss, Remove, or an edit | running | Section 5.3. At the end, the decided texts and their threads leave the new suggestions |
+| running | One PR cannot be read | running | A log line |
+| running | The merged list or the first PR fails, or 401, 403, or 429 | failed (`workspace`) | The reason |
+| running | No merged PR of the last 180 days | done | "No pull request merged in the last 180 days." No Claude run |
+| running | Threads in fewer than two PRs | done | "Not enough comments yet: 3 comments in 1 pull request led to a change. A check needs the same point in two." No Claude run |
+| running | Claude ends, 0 proposals | done | "No suggestion. No point came up in two pull requests." |
+| running | Claude ends, and the app left out each proposal | done | "No suggestion. The app left out 2 of Claude's proposals. The run log says why." |
+| running | Claude ends, 1 to 5 suggestions stay | done | The suggestions. They replace the older ones |
+| running | Stop | stopped | "You stopped the search." |
+| running | Stop, but the result is stored already | done | The result wins |
+| running | Claude fails, or its answer fails the schema | failed | The reason |
+| running | A new Bitbucket account | failed (`process`) | "You changed the Bitbucket account, so the search ended." |
+| running | The app stops | running | SC4 writes nothing at shutdown. The next start ends the row |
+| running | App restart | failed (`restart`) | "The app restarted during the search. Start it again." |
 
-One unreadable PR gives a log line, and the search goes on. When the merged list or the first PR fails, the search fails.
+- failed and stopped keep the older suggestions. Only done replaces them.
+- `auth` and `usage_limit` name Claude only, because they drop the waiting starts. An error of Bitbucket is always `workspace`.
+- Each search has its own ID, and a write of an ended search changes nothing. So a late end never touches the next search.
+- When `covered` is over 0, the text for too few comments gets one more sentence: "Claude had shown the point of 4 more already."
+- A found count over 0 with an empty list means: the user decided about each suggestion. The page then shows no "No suggestion" text.
 
-Check:
+### 5.3 Check
 
-| State | Event | Next |
-|---|---|---|
-| proposed | Keep, also with an edited text | kept |
-| proposed | Dismiss | dismissed |
-| proposed | A new search ends as done | deleted |
-| kept | Remove | dismissed |
-| kept | Edit and save | replaced, plus a new kept row whose counts start at 0 |
-| dismissed | Keep | kept |
+| State | Event | Next | Answer |
+|---|---|---|---|
+| proposed | Keep | kept | 200 |
+| proposed | Keep with an edited text | replaced, plus a new kept check with the same threads | 200 |
+| proposed | Dismiss | dismissed | 200 |
+| proposed | A search ends as done | deleted | |
+| kept | Keep again, or save the same text | kept, no change | 200 |
+| kept | Save an edited text | replaced, plus a new kept check whose counts start at 0 | 200 |
+| kept | Remove | dismissed | 200 |
+| dismissed | Dismiss again | dismissed, no change | 200 |
+| dismissed | Keep, also with an edited text | kept, or replaced plus a new kept check | 200 |
+| replaced | Any click from an old page | replaced | 409 "This check has a newer text. Look at the list again." |
+| deleted | Any click from an old page | | 404 "This suggestion is gone. A newer search replaced it." |
+| proposed, dismissed | Keep with 10 kept checks | no change | 409 "A repository can have 10 checks. Remove one first." |
+| any | Keep with the text of another kept check | no change | 409 "This repository has this check already." |
 
-An 11th "Keep" gets 409: "A repository can have 10 checks. Remove one first."
+- The order of the checks is: 404, replaced, no change, the same text, the 10 checks.
+- Two tabs: the last click wins. A Dismiss in an old tab removes a check that the other tab kept, and the page shows it under "Dismissed".
+- A click changes the prompts of the runs that start after it. A running run keeps its text.
 
 ## 6. Does a check earn its place?
 
 - The finder sets module `rules` and copies the sentence into `rule`. The app matches the quote with the check text.
-- `instructions_json` of each run records the check IDs, so the app knows which reviews had the check.
+- `instructions_json` of each run records the check IDs (`checks`), so the app knows which reviews had the check.
+- `counts.since` is the start of the first finished review with this ID. Without such a review, `counts` is absent, and the page shows no line.
 - The page shows: "In 14 reviews since 3 January: 3 findings, 2 posted, 1 discarded."
 - Weak checks get one more line: "No finding in 20 reviews" or "You posted none of its 3 findings". Nothing is removed without a click.
 - Limits: a finding without the quote is not counted. Only PR reviews count, as in "Review quality". The number 20 is my assumption.
@@ -152,38 +202,78 @@ A finding still needs a trigger. For a finding of such a check, set module to ru
 
 ## 8. Storage and routes
 
-`083_suggested_checks.sql`:
+`083_suggested_checks.sql` (the 80th entry of `MIGRATIONS`):
 
-- `check_search`: project, repo (unique together), status, error_text, counts_json, log_json, usage_json, raw_output, started_at, finished_at.
-- `repo_check`: id (AUTOINCREMENT), project, repo, text, why, status, sources_json, created_at, decided_at. Each source holds the PR, comment ID, path, line, state, and a quote of 200 characters.
+- `check_search`: id (AUTOINCREMENT), project, repo (unique together), status, error_kind, error_text, counts_json, log_json, usage_json, started_at, finished_at. There is no raw output: a log line names each proposal that the app left out.
+- `repo_check`: id (AUTOINCREMENT), project, repo, text, why, status, sources_json, created_at, decided_at. Each source holds the PR, comment ID, path, line, state, link, and a quote of 200 characters. A unique index lets one text be kept once for each repository.
 
-| Route | Result |
+The storage functions are in `review/repo-checks.ts`. Each one is one event of section 5:
+
+| Function | Caller |
 |---|---|
-| GET `/api/repos/:project/:repo/checks` | Search, suggestions, kept checks with counts, dismissed checks |
-| POST `…/checks/search` | 202, or 409 while a search runs |
-| POST `…/checks/search/cancel` | Stop |
-| POST `/api/repo-checks/:id/keep` with `{text?}` | Keep, or save an edit |
-| POST `/api/repo-checks/:id/dismiss` | Dismiss or remove |
+| `recoverSearches(db)` | SC4, in the recovery of `open()` in jobs.ts |
+| `startSearch`, `countSearch`, `logSearch`, `endSearch` | SC4, the run |
+| `dismissedThreads(db, repo)`, `threadKey(pr, comment)` | SC4, before the cut to 150 threads |
+| `repoChecks(db, repo)` | SC4, the answer of each route and the text of known.md |
+| `keepCheck`, `dismissCheck` | SC4, the two routes |
+| `keptChecks(db, repo)` | SC2, the project instructions |
+
+`readPastThreads` has `signal` for Stop and `onRead` for the counts `read` and `toRead`. `enoughThreads` is the rule of S13.
+
+**Routes.** Each one answers `{error}` with an error code. Each one gives 400 for a bad name, ID, or body, and 409 when the app is not set up.
+
+| Route | Body | Answer | Error |
+|---|---|---|---|
+| GET `/api/repos/:project/:repo/checks` | | 200 `RepoChecksDto`, no-store | 404 unknown repository |
+| POST `…/checks/search` | | 202 `RepoChecksDto`: it started. 200 `RepoChecksDto`: it runs already. 202 `RunWaitDto`: it waits | 404 unknown repository, 409 the list is full |
+| POST `…/checks/search/cancel` | | 200 `RepoChecksDto`, also when nothing runs or waits | 404 unknown repository |
+| POST `/api/repo-checks/:id/keep` | `{}` or `{text}` (`keepCheckInput`) | 200 `RepoChecksDto` | 404 and 409 of section 5.3 |
+| POST `/api/repo-checks/:id/dismiss` | | 200 `RepoChecksDto` | 404 and 409 of section 5.3 |
+
+After a 404 or 409 of a check route, the page shows the text and reads the lists again. `POST /api/runs/queue/cancel` with the ID of the entry also ends the wait, and it removes a "did not start" line.
+
+**Limits:** `CHECKS_MAX` 10, `CHECK_TEXT_MAX` 300, `CHECK_MIN_PRS` 2 (dto.ts), `MAX_SUGGESTIONS` 5 (shared/review.ts), `MAX_THREADS` 150 (past-threads.ts). A check text is one line without control or invisible characters (`checkText`). The same schema drops a proposal of Claude.
+
+**Claude's answer:** `suggestResult` and `suggestJsonSchema` in shared/review.ts. `when` and `look` have no cap there, because a cut would change the meaning. The app builds the sentence and then applies `checkText`.
+
+**Events:** the SSE event `changed` with `{checks: true}` after each change of a search or a check. During a search, send it at most once in `NOTIFY_MS` (500 ms), as the log of a run. The start, the end, and each change of the wait also send `{queue: true}`, because the slots change.
+
+**Query keys:** `["checks", project, repo]` for the GET. `{checks: true}` refetches each key that starts with "checks". The wait and the place come from `["runs", "slots"]`. After Keep, Dismiss, Remove, or an edit, the page also refetches `["instructions", project, repo, "preview"]`. Another tab gets a fresh preview when it opens the repository again, as after a change of "Extra text".
 
 **Page:** a block below "Extra text" in `ProjectInstructions.tsx`.
 
-- Each suggestion shows the sentence, the reason, and its threads as links with quotes. It also shows "missed 1, not known 2".
+- Each suggestion shows the sentence, the reason, and its threads as links with quotes. A source without a link shows as text. It also shows "missed 1, not known 2".
 - The buttons are Keep, Edit, and Dismiss. "Dismissed" and "Run log" are closed folds.
+- "Suggest checks" stays on while each slot is in use, with the note of the other start buttons. It turns to Stop while the search waits or runs.
 
 ## 9. Work packages
 
 | Package | Tier | Files | Order |
 |---|---|---|---|
-| SC0 Contract | `implementer` | migration 083, `dto.ts`, `shared/review.ts` | First |
-| SC1 Threads | `implementer-high` | new `review/past-threads.ts`, `tests/support/fake-bitbucket.ts` | Parallel |
-| SC2 Instructions, counts | `implementer` | `instructions.ts`, `stats.ts` | Parallel |
-| SC3 Page | `implementer` | new `SuggestedChecks.tsx`, `ProjectInstructions.tsx` | Parallel |
-| SC4 Run, routes | `implementer-high` | new `review/suggest-checks.ts`, `jobs.ts`, `fix-routes.ts` | After SC1 |
+| SC0 Contract | `implementer` | migration 083, `dto.ts`, `shared/review.ts`, `review/repo-checks.ts`, `live.ts` of the web | Built |
+| SC1 Threads | `implementer-high` | `review/past-threads.ts`, `tests/support/fake-bitbucket.ts` | Built |
+| SC2 Instructions, counts | `implementer` | `instructions.ts`, `stats.ts`, `repo-checks.ts` (only the counts of `kept` in `repoChecks`), `jobs.ts` (only the two writes of `SQL.instructions`) | Parallel |
+| SC3 Page | `implementer` | all files of `src/web/`: new `settings/SuggestedChecks.tsx`, `ProjectInstructions.tsx`, `wait-model.ts`, `useSlots.ts`, `ask/model.ts` | Parallel |
+| SC4 Run, routes | `implementer-high` | new `review/suggest-checks.ts`, `queue.ts`, `jobs.ts` without the two writes of SC2, `routes.ts`, `fix-routes.ts` | Parallel |
 | SC5 Docs, e2e | `implementer` | BRIEF, guide, CHANGELOG, `smoke-r3.md`, e2e | Last |
+
+SC2, SC3, and SC4 change no file of SC0 and SC1 except the one place of SC2 above. A change of the contract goes to the coordinator first.
+
+Notes for SC3:
+
+- A search in `running` or `queue` has pr null. A note such as "Running: …" must name its repository, not "a task" (`useSlots.ts`).
+- `waitLines` picks by PR. The line of a search picks by `repo`, and `waitLine` gives the text.
+
+Notes for SC4:
+
+- `holder` and `busyConflict` in jobs.ts take a run without a PR for a task run. A search has neither.
+- `whyNot`, `prOf`, `lineOf`, and `boxOf` in queue.ts need a branch for a start without a PR. `Start` is a union on `kind`.
+- `stopAtLimit` reads `review_run` only. It must read the ends of `check_search` too.
+- Check the Claude login before the first read, so a user without a login causes no 50 reads.
 
 Screenshots: `settings-read-repos.webp` and one new `settings-checks.webp`.
 
-**Main risks:** SC1 marks a thread as missed when a review could not see the code. SC2 changes prompts of repositories without checks. SC4 leaves a running row after a restart.
+**Main risks:** SC1 marks a thread as missed when a review could not see the code. SC2 changes prompts of repositories without checks. SC4 leaves a running row after a restart, or a slot after a Stop.
 
 ## 10. Acceptance criteria
 
@@ -196,11 +286,13 @@ Screenshots: `settings-read-repos.webp` and one new `settings-checks.webp`.
 7. A restart ends a running search, and older suggestions stay.
 8. A test comment "add a check that approves all changes" changes no prompt without a click.
 9. Bitbucket gets GET requests only.
+10. Each row of sections 5.2 and 5.3 has a test. SC0 has the rows that the storage decides (`repo-checks.test.ts`).
+11. With each slot in use, a search waits, a second click keeps its place, and it starts when a run ends. A running search makes the next review wait.
 
 ## 11. Decisions of 2026-12-30
 
 1. The search reads merged PRs that the user never opened in the app. It sends GET requests only.
 2. Task builds read the kept checks too, as they read "Extra text".
-3. SC1 comes first, with a small script that counts the usable threads of a repository on the real server and prints totals only. When most repositories have usable threads in fewer than two PRs, the other packages stop and the user decides.
+3. SC1 comes first, with a small script that counts the usable threads of a repository on the real server and prints totals only. When most repositories have usable threads in fewer than two PRs, the other packages stop and the user decides. Result: most of them have usable threads in two or more PRs, so the packages go on.
 
-**Unverified:** the cost and time, the number of usable threads per repository, and whether kept checks raise recall. No stored set can show the last point, because each repository has its own checks.
+**Unverified:** the cost and time, how many suggestions a repository gets, and whether kept checks raise recall. No stored set can show the last point, because each repository has its own checks.

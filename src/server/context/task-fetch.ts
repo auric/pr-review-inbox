@@ -40,6 +40,7 @@ export const READS: Record<RunKind, "refresh" | "missing" | null> = {
   spec: null,
   implement: null,
   advice: null,
+  checks: null,
 };
 
 // The state of one key and the times that due() reads. kind: failed and refreshFailed only. at: ms of the task_fetch row.

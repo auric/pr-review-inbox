@@ -12,15 +12,18 @@ export const liveEvents = new EventTarget();
 // The diff keys stay out: diffRefresh refetches them when the source head changes. A review run fills the missing code, so an index that asks for it refetches.
 // tasks: the tasks of docs/plans/review-v2/spec.md section 6.11. PrRow.taskLine holds the task status, so a task change refetches the PR list.
 // queue: the waiting reviews of GET /api/runs/slots changed (docs/plans/review-v2/review-queue.md section 7).
-export type Changed = { prs?: number[]; runs?: number[]; tasks?: number[]; queue?: true };
+// checks: a search for suggested checks or one of its checks changed. The keys are ["checks", project, repo].
+export type Changed = { prs?: number[]; runs?: number[]; tasks?: number[]; queue?: true; checks?: true };
 export function changedFilters(data: Changed): InvalidateQueryFilters[] {
   const prs = data.prs ?? [];
   const runs = data.runs ?? [];
   const tasks = data.tasks ?? [];
   const out: InvalidateQueryFilters[] = [];
   if (data.queue) out.push({ queryKey: ["runs", "slots"] });
+  if (data.checks) out.push({ queryKey: ["checks"] });
   // A run event without PRs is a log update. The PR list does not change with it.
-  if (prs.length || (!runs.length && !tasks.length && !data.queue)) out.push({ queryKey: ["prs"] }, { queryKey: ["status"] });
+  if (prs.length || (!runs.length && !tasks.length && !data.queue && !data.checks))
+    out.push({ queryKey: ["prs"] }, { queryKey: ["status"] });
   if (tasks.length) out.push({ queryKey: ["tasks"] }, ...tasks.map((id) => ({ queryKey: ["task", id] })));
   // A task run event is a log update, so it leaves the PR list as it is.
   // PrDetail.task says which replies the task takes, so Close, Undo, and Drop of a task change the open PR, its drafts, and its post plan.

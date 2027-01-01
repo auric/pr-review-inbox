@@ -4,8 +4,8 @@
 // Review v2 contracts (docs/plans/review-v2/spec.md sections 1.5, 1.6, 2.4, 3.3). The CLI gets draft-07 with every key required.
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { aiJsonSchema } from "../../src/shared/caps";
-import { MODULE_IDS, profileInput } from "../../src/shared/dto";
+import { aiJsonSchema, parseCut } from "../../src/shared/caps";
+import { CHECK_TEXT_MAX, keepCheckInput, MODULE_IDS, profileInput, sharesPr } from "../../src/shared/dto";
 import {
   coverage,
   discussJsonSchema,
@@ -18,6 +18,8 @@ import {
   reviewJsonSchema,
   reviewResult,
   severities,
+  suggestJsonSchema,
+  suggestResult,
   verifyJsonSchema,
   verifyResult,
 } from "../../src/shared/review";
@@ -301,5 +303,53 @@ describe("profile fields of review v2 (spec.md section 1.2)", () => {
     ])
       expect(profileInput.safeParse({ ...base, ...bad }).success).toBe(false);
     expect(profileInput.parse({ ...base, verifier: { mode: "off" } }).verifier).toEqual({ mode: "off", model: null, effort: null });
+  });
+});
+
+// docs/plans/review-v2/suggested-checks.md sections 4, 7, and 8.
+describe("suggested checks", () => {
+  const entry = (o: object = {}) => ({
+    when: "a route changes",
+    look: "its schema changes too",
+    threads: [1, 2],
+    why: "Both forgot it.",
+    ...o,
+  });
+
+  test("the JSON schema asks for each key, and it names the limit of the list but none for when and look", () => {
+    const s = suggestJsonSchema() as Node & { properties: { checks: Node & { description: string } } };
+    expect([s.$schema, allRequired(s)]).toEqual([DRAFT_07, []]);
+    expect(s.properties.checks.description).toContain("At most 5 entries.");
+    expect(JSON.stringify(s)).not.toContain("maxLength");
+    expect(JSON.stringify(s.properties.checks.items?.properties?.look)).not.toContain("At most");
+  });
+
+  test("no check is a valid answer, a sixth one goes, a long sentence stays whole, and a check without a reason fails", () => {
+    expect(parseCut(suggestResult, { checks: [] }).data).toEqual({ checks: [] });
+    const many = parseCut(suggestResult, { checks: Array.from({ length: 6 }, (_, i) => entry({ threads: [i, 9] })) });
+    expect(many.data?.checks.map((c) => c.threads[0])).toEqual([0, 1, 2, 3, 4]);
+    const look = "x".repeat(CHECK_TEXT_MAX + 50);
+    expect(parseCut(suggestResult, { checks: [entry({ look })] }).data?.checks[0]?.look).toBe(look);
+    for (const bad of [{ why: " " }, { when: "" }, { threads: ["1"] }, { look: undefined }])
+      expect(parseCut(suggestResult, { checks: [entry(bad)] }).success).toBe(false);
+  });
+
+  test("Keep takes no text or one visible line of 1 to 300 characters", () => {
+    expect(keepCheckInput.parse({})).toEqual({});
+    expect(keepCheckInput.parse({ text: "  When ä, check ß.\n" })).toEqual({ text: "When ä, check ß." });
+    expect(keepCheckInput.safeParse({ text: "x".repeat(CHECK_TEXT_MAX) }).success).toBe(true);
+    for (const text of [
+      "",
+      " ",
+      "x".repeat(CHECK_TEXT_MAX + 1),
+      ...["\n", "\t", "\u0000", "\u200b", "\u202e", "\u2028"].map((c) => `a${c}b`),
+    ])
+      expect([text, keepCheckInput.safeParse({ text }).success]).toEqual([text, false]);
+    expect(keepCheckInput.safeParse({ text: "a", id: 1 }).success).toBe(false);
+  });
+
+  test("a search holds no pull request, so it and each other run go side by side", () => {
+    for (const k of ["checks", "review", "fix", "implement"] as const)
+      expect([sharesPr("checks", k), sharesPr(k, "checks")]).toEqual([true, true]);
   });
 });

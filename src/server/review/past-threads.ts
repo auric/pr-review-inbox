@@ -4,7 +4,8 @@
 // The comment threads of the merged PRs of a repository (docs/plans/review-v2/suggested-checks.md sections 2 and 3): which ones are
 // usable, and whether a Claude review missed the point. It sends GET requests only, one at a time.
 import type { Database } from "bun:sqlite";
-import type { RunSummary } from "../../shared/dto";
+import { CHECK_MIN_PRS, type RunSummary } from "../../shared/dto";
+import { commentUrl } from "../../shared/links";
 import { isMe } from "../../shared/me";
 import { displayGroup, type FindingPayload, type Side } from "../../shared/review";
 import { type Comment, type ForgeErrorKind, type Spot, threadSpot, type User } from "../../shared/types";
@@ -29,8 +30,8 @@ const STOP: ReadonlySet<ForgeErrorKind> = new Set(["auth", "forbidden", "rate"])
 export const RULES = ["general", "file", "author", "service", "unmarked", "resolved", "unchanged", "app"] as const;
 export type Rule = (typeof RULES)[number];
 
-// root.text and the reply texts are cut to MAX_TEXT. replies: at most MAX_REPLIES, the oldest first.
-export type PastThread = { pr: number; spot: Spot & { line: number }; root: Comment; replies: Comment[] };
+// root.text and the reply texts are cut to MAX_TEXT. replies: at most MAX_REPLIES, the oldest first. url: null without a server link.
+export type PastThread = { pr: number; spot: Spot & { line: number }; root: Comment; replies: Comment[]; url: string | null };
 export type PastThreads = {
   // The PRs of the merged list, then those that the search left out: closed too long ago, without a close date, or not readable.
   listed: number;
@@ -45,6 +46,10 @@ export type PastThreads = {
 
 // db: the app data. me: the username of the token user, for a caller without the app data.
 export type Known = { db: Database } | { me: string };
+
+// A suggestion needs threads from CHECK_MIN_PRS PRs, so with fewer PRs a search can find nothing. The caller gives only the threads that
+// can support a check: cut to MAX_THREADS, and without the covered threads and the threads of dismissed checks.
+export const enoughThreads = (threads: readonly Pick<PastThread, "pr">[]) => new Set(threads.map((t) => t.pr)).size >= CHECK_MIN_PRS;
 
 function ruleOf(root: Comment, author: User, posted: (c: Comment) => boolean): Rule | null {
   const spot = threadSpot(root);
@@ -66,29 +71,32 @@ const STORED = `SELECT p.id FROM pull_request p JOIN pr_merge_commit m ON m.pr =
 const POSTED = `SELECT o.remote_id AS id FROM post o JOIN pull_request p ON p.id = o.pr
   WHERE p.project = $project AND p.repo = $repo AND p.pr_id = $pr AND o.remote_id IS NOT NULL`;
 
-// Throws the ForgeError when the merged list or the first PR fails, and at each answer of STOP.
+// Throws the ForgeError when the merged list or the first PR fails, and at each answer of STOP. An abort of signal throws its reason after
+// the request that is out. onRead: the PRs that it is done with, of those that it reads. The first call comes after the merged list.
 export async function readPastThreads(o: {
   provider: Pick<ForgeProvider, "mergedPullRequests" | "listComments">;
   project: string;
   repo: string;
   known: Known;
   now?: number;
+  signal?: AbortSignal;
+  onRead?: (done: number, of: number) => void;
 }): Promise<PastThreads> {
   const { provider, project, repo, known } = o;
   const since = (o.now ?? Date.now()) - MAX_AGE_MS;
   const list = await provider.mergedPullRequests(project, repo);
   const removed = Object.fromEntries(RULES.map((r) => [r, 0])) as Record<Rule, number>;
   const out: PastThreads = { listed: list.length, old: 0, undated: 0, unread: {}, threads: 0, removed, usable: [] };
+  const reads = list.filter((pr) => {
+    if (pr.closedDate === null) out.undated++;
+    else if (pr.closedDate < since) out.old++;
+    else return true;
+    return false;
+  });
   let first = true;
-  for (const pr of list) {
-    if (pr.closedDate === null) {
-      out.undated++;
-      continue;
-    }
-    if (pr.closedDate < since) {
-      out.old++;
-      continue;
-    }
+  for (const [i, pr] of reads.entries()) {
+    o.signal?.throwIfAborted();
+    o.onRead?.(i, reads.length);
     const at = { project, repo, pr: pr.id };
     const stored = "db" in known ? (known.db.query(STORED).get(at) as { id: number } | null) : null;
     let comments: Comment[];
@@ -130,9 +138,12 @@ export async function readPastThreads(o: {
         spot: threadSpot(root) as PastThread["spot"],
         root: cut(root),
         replies: own.slice(0, MAX_REPLIES).map(cut),
+        url: pr.webUrl ? commentUrl(pr.webUrl, root.id) : null,
       });
     }
   }
+  o.signal?.throwIfAborted();
+  o.onRead?.(reads.length, reads.length);
   out.usable.sort((a, b) => b.root.createdAt - a.root.createdAt || b.root.id - a.root.id);
   return out;
 }

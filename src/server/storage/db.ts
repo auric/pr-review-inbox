@@ -81,6 +81,7 @@ import m079_merge_commit from "./migrations/079_merge_commit.sql" with { type: "
 import m080_task_part_start from "./migrations/080_task_part_start.sql" with { type: "text" };
 import m081_task_pr_earlier from "./migrations/081_task_pr_earlier.sql" with { type: "text" };
 import m082_task_closed_as from "./migrations/082_task_closed_as.sql" with { type: "text" };
+import m083_suggested_checks from "./migrations/083_suggested_checks.sql" with { type: "text" };
 
 // Index i holds the SQL that raises user_version from i to i + 1. The list order, not the file number, sets the version.
 const MIGRATIONS = [
@@ -166,6 +167,7 @@ const MIGRATIONS = [
   m080_task_part_start,
   m081_task_pr_earlier,
   m082_task_closed_as,
+  m083_suggested_checks,
 ];
 
 const tables = (db: Database) =>

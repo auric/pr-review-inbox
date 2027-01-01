@@ -9,7 +9,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createBitbucketProvider } from "../../src/server/bitbucket/provider";
 import { git } from "../../src/server/review/git";
-import { MAX_AGE_MS, type PastThread, readPastThreads, type ThreadState, threadStates } from "../../src/server/review/past-threads";
+import {
+  enoughThreads,
+  MAX_AGE_MS,
+  type PastThread,
+  readPastThreads,
+  type ThreadState,
+  threadStates,
+} from "../../src/server/review/past-threads";
 import { cachePath, gitSetup, longData } from "../../src/server/review/workspace";
 import { openDb } from "../../src/server/storage/db";
 import { FAKE_TOKEN, FAKE_USER, type PastComment, type PastPr, pastPrRoutes, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -110,6 +117,45 @@ describe("readPastThreads", () => {
     const r = await readPastThreads({ provider, ...at, known: { me: FAKE_USER } });
     expect(r).toMatchObject({ listed: 3, old: 1, undated: 1, threads: 1 });
     expect(fake.requests.filter((q) => q.includes("activities")).length).toBe(1);
+  });
+
+  test("onRead counts the PRs that it reads, the link names the comment, and a stop ends it after the request that is out", async () => {
+    const prs = [pr(1, [{ id: 100 }]), pr(2, [], { closed: undefined }), pr(3, [{ id: 300 }])];
+    const { fake, provider } = forge(prs);
+    const seen: number[][] = [];
+    const r = await readPastThreads({ provider, ...at, known: { me: FAKE_USER }, onRead: (done, of) => seen.push([done, of]) });
+    expect(seen).toEqual([
+      [0, 2],
+      [1, 2],
+      [2, 2],
+    ]);
+    expect(r.usable.map((t) => t.url)).toEqual(
+      [3, 1].map((id) => `${fake.url}/projects/PROJ/repos/repo/pull-requests/${id}/overview?commentId=${id * 100}`),
+    );
+    const none: number[][] = [];
+    await readPastThreads({ provider: forge([]).provider, ...at, known: { me: FAKE_USER }, onRead: (...x) => none.push(x) });
+    expect(none).toEqual([[0, 0]]);
+
+    const reads = () => fake.requests.filter((q) => q.includes("activities")).length;
+    const before = reads();
+    for (const last of [1, 2]) {
+      const stop = new AbortController();
+      const onRead = (done: number) => {
+        if (done === last - 1) queueMicrotask(() => stop.abort(new Error("Stopped.")));
+      };
+      await expect(readPastThreads({ provider, ...at, known: { me: FAKE_USER }, signal: stop.signal, onRead })).rejects.toThrow("Stopped.");
+    }
+    expect(reads() - before).toBe(3);
+  });
+
+  test("a search needs usable threads in two PRs, however many threads one PR has", () => {
+    expect([[], [1], [1, 1, 1], [1, 2], [1, 1, 2]].map((l) => enoughThreads(l.map((n) => ({ pr: n }))))).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 
   test("the stored comments of a merged PR replace the read only when the app read them after the merge", async () => {

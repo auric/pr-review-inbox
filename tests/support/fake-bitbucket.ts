@@ -559,17 +559,19 @@ export function pastPrRoutes(project: string, repo: string, prs: PastPr[]): Reco
     };
   };
   return {
-    [key("GET", path)]: paged(
-      prs.map((p) => ({
-        id: p.id,
-        title: `Sample title ${p.id}`,
-        author: { user: user(p.author ?? "bwhite") },
-        createdDate: 1,
-        closedDate: p.closed,
-        fromRef: { displayId: `feature/sample-${p.id}` },
-        toRef: { displayId: "main" },
-      })),
-    ),
+    [key("GET", path)]: (req) =>
+      paged(
+        prs.map((p) => ({
+          id: p.id,
+          title: `Sample title ${p.id}`,
+          author: { user: user(p.author ?? "bwhite") },
+          createdDate: 1,
+          closedDate: p.closed,
+          fromRef: { displayId: `feature/sample-${p.id}` },
+          toRef: { displayId: "main" },
+          links: { self: [{ href: `${new URL(req.url).origin}/projects/${project}/repos/${repo}/pull-requests/${p.id}` }] },
+        })),
+      ),
     ...Object.fromEntries(prs.map((p) => [key("GET", `${path}/${p.id}/activities`), p.reply ?? paged((p.comments ?? []).map(activity))])),
   };
 }

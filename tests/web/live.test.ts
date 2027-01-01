@@ -38,6 +38,12 @@ describe("live event keys", () => {
     expect(await stale(changedFilters({ queue: true }), undefined, keys)).toEqual(['["runs","slots"]']);
   });
 
+  test("a change of the suggested checks refetches the checks only", async () => {
+    const keys: QueryKey[] = [["checks", "P", "r"], ["runs", "slots"], ["prs"], ["status"], ["instructions"]];
+    expect(await stale(changedFilters({ checks: true }), undefined, keys)).toEqual(['["checks","P","r"]']);
+    expect(await stale(changedFilters({ checks: true, queue: true }), undefined, keys)).toEqual(['["checks","P","r"]', '["runs","slots"]']);
+  });
+
   test("a PR event refetches a diff index that asks for the code", async () => {
     expect(await stale(changedFilters({ prs: [1] }), { fetch: true })).toContain('["pr",1,"diff",null]');
   });

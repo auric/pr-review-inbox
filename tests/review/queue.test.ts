@@ -681,7 +681,7 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       for (const pr of [a, b, c]) await h.end(pr);
       expect(await waitFor(async () => (await h.entries()).length === 0)).toBe(true);
       // The reviews can end in any order.
-      const left = async () => (await h.left()).sort((x, y) => x.pr - y.pr);
+      const left = async () => (await h.left()).sort((x, y) => (x.pr ?? 0) - (y.pr ?? 0));
       expect(await left()).toMatchObject([
         { pr: a, kind: "discuss", item: items[0], text: "Message 0", why: "it is discarded." },
         { pr: c, kind: "discuss", item: items[2], text: "Message 2", why: "A posted question cannot change. Reply in its thread." },
@@ -805,7 +805,7 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       expect([fix?.kind, fix?.key.endsWith(`:finding${f}`)]).toEqual(["fix", true]);
       expect(reply?.key).toContain(":201@201:203@203");
       expect(h.started(c).map((r) => r.kind)).toEqual(["review"]);
-      expect((await h.left()).sort((x, y) => x.pr - y.pr)).toMatchObject([
+      expect((await h.left()).sort((x, y) => (x.pr ?? 0) - (y.pr ?? 0))).toMatchObject([
         {
           ...{ pr: a, kind: "fix", run: fix?.id },
           why: 'the finding "Finding 1." is posted. Fix its thread instead. The finding "Finding 2." is closed: it is fixed in abababab.',
