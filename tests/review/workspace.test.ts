@@ -472,7 +472,7 @@ describe("workspace", () => {
           dataDir,
           pr: { ref: { project: "PROJ", repo: "repo", id: 2 }, sourceHead: "a".repeat(40), targetHead: "b".repeat(40) },
           remote: remoteOf(`http://127.0.0.1:${hang.port}/repo.git`),
-          long: { timeoutMs: 1000 },
+          long: { timeoutMs: 5000 },
         }).catch((x: unknown) => x);
         expect(e).toBeInstanceOf(WorkspaceError);
         expect(e).toMatchObject({ stopped: true, message: "git fetch stopped: the time limit ran out." });
