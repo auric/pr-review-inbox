@@ -774,6 +774,7 @@ export function makeGitLink(admin: string, link: string) {
 
 // git-worktree(1): prune deletes the git data of each worktree with no .git. So the link of a part comes back first when its folder
 // still holds files. hooks: only the worktree of a part has this folder (tasks/worktree.ts linkGitFolder). Without the link, prune does not run.
+// Call it inside locked(cache): openWorktree takes the .git of a new part away for a moment.
 export async function pruneWorktrees(cache: string, env: Record<string, string>) {
   const root = join(cache, "worktrees");
   for (const n of existsSync(root) ? readdirSync(root) : []) {
@@ -894,9 +895,13 @@ export async function prepareCommitWorkspace(input: CommitWorkspaceInput): Promi
 // Deletes every run folder and prunes the worktree entries of every cache. Call it only when no run is active.
 export async function pruneWorkspaces(dataDir: string) {
   await removePath(join(dataDir, "runs"));
-  const { dir, env } = gitSetup(dataDir);
-  for (const project of readdirSync(dir, { withFileTypes: true }))
-    if (project.isDirectory())
-      for (const c of readdirSync(join(dir, project.name)))
-        if (c.endsWith(".git") && existsSync(join(dir, project.name, c, "HEAD"))) await pruneWorktrees(join(dir, project.name, c), env);
+  // The key of the lock is the long path of the cache.
+  const { dir, env } = gitSetup(longData(dataDir));
+  const caches = readdirSync(dir, { withFileTypes: true })
+    .filter((p) => p.isDirectory())
+    .flatMap((p) => readdirSync(join(dir, p.name)).map((c) => join(dir, p.name, c)));
+  await pruneCaches(
+    caches.filter((c) => c.endsWith(".git") && existsSync(join(c, "HEAD"))),
+    env,
+  );
 }

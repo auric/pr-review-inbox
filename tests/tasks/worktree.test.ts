@@ -27,6 +27,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, toNamespacedPath } from "node:path";
 import { git, gitEnv } from "../../src/server/review/git";
+import { gitSetup, locked, pruneWorkspaces } from "../../src/server/review/workspace";
 import { checkEnv } from "../../src/server/tasks/checks";
 import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
@@ -972,6 +973,30 @@ describe("gate G-FS1: the repo/.git link (fix-setup-checks.md section 3.6)", () 
       const second = await logged(() => s.open());
       expect(second.lines.filter((l) => l.includes("hooks folder"))).toEqual([]);
       expect(readdirSync(hooksDir(moved))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the first prune of the app waits for the lock of the cache, so it keeps the git data of a part whose .git is not made yet",
+    async () => {
+      const s = await setup();
+      const other = await setup();
+      const { env } = gitSetup(s.dataDir);
+      const repo = join(s.root, "new", "repo");
+      let pruned: Promise<void> = Promise.resolve();
+      await locked(s.cache, async () => {
+        await git([`--git-dir=${s.cache}`, "worktree", "add", "--no-checkout", "--detach", repo, s.base], { env });
+        const file = readFileSync(join(repo, ".git"));
+        rmSync(join(repo, ".git"));
+        pruned = pruneWorkspaces(s.dataDir);
+        // Without the lock, the first prune ends before two later ones of another data folder.
+        for (let k = 0; k < 2; k++) await pruneWorkspaces(other.dataDir);
+        writeFileSync(join(repo, ".git"), file);
+      });
+      await pruned;
+      expect(readdirSync(join(s.cache, "worktrees"))).toEqual(["repo"]);
+      expect((await git(["-C", repo, "rev-parse", "HEAD"], { env })).trim()).toBe(s.base);
     },
     SLOW,
   );
