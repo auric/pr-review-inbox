@@ -13,7 +13,7 @@ import { startable, syncParts } from "../../src/server/tasks/gates";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createLoop, STILL_ENDS, STILL_WORKS } from "../../src/server/tasks/loop";
 import { createTaskService, OPENING, recoverTasks, TASK_CHANGED, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
-import { copiesDir, headOf, status, type Worktree } from "../../src/server/tasks/worktree";
+import { copiesDir, headOf, status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import { TASK_ENDS, TASK_STATE_TEXT, TASK_STATES, type TaskEnd, type TaskState } from "../../src/shared/task";
 import { shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
@@ -793,6 +793,35 @@ describe("a click with git work and the end of the task at the same moment", () 
       s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
       expect((await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
       expect(trees.filter((w) => existsSync(w.dir) || existsSync(w.admin))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test.each(["Run the checks again", "Update from base", "Skip this part"])(
+    "AC-PRG387: %s after a paused rebase by hand keeps the changes that git put aside, and the page gives the command",
+    async (way) => {
+      const s = await builtTask();
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" }), "ok", {});
+      const w = await s.wt();
+      await write(w, { "README.md": "aside\n" });
+      const ids = ["-c", "user.name=U", "-c", "user.email=u@example.invalid"];
+      await expect(wtGit(w, [...ids, "rebase", "--autostash", "-x", "false", "HEAD~1"])).rejects.toThrow();
+      expect(read(w, "README.md")).not.toBe("aside\n");
+      const part = s.part().id;
+      if (way === "Skip this part") {
+        s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
+        expect((await s.loop.skip(s.db, s.task, part, version(s))).status).toBe(200);
+      } else if (way === "Update from base") {
+        await remoteCommit(s.r, "main", { "base.txt": "new\n" });
+        expect((await s.loop.update(s.db, s.task, part, version(s))).status).toBe(202);
+      } else expect(s.loop.resume(s.db, s.task, { ...version(s), option: "checks", part }).status).toBe(202);
+      await s.loop.idle(s.task);
+      const rows = s.db.query("SELECT detail_json AS d FROM task_step").all() as { d: string }[];
+      const aside = rows.flatMap((x) => (JSON.parse(x.d) as { aside?: string[] }).aside ?? []);
+      const [, commit] = /They are in the git stash now\. To get them, run git stash apply (\w+) in/.exec(
+        aside.join("\n"),
+      ) as unknown as string[];
+      expect(await git([`--git-dir=${w.cache}`, "show", `${commit}:README.md`], { env: w.env })).toBe("aside\n");
     },
     SLOW,
   );

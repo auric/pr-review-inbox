@@ -270,12 +270,9 @@ async function releaseBranch(i: BranchTask, cache: string, branch: string, env: 
     // git needs a work folder that exists. These commands touch no file in it.
     const wt: Worktree = { dir: dirname(h.repo), repo: gone ? h.admin : h.repo, context: "", admin: h.admin, cache, branch, env };
     if (gone) ownCommon(cache, h.admin);
-    const kept = await detach(wt, gone);
-    const aside: string[] = [];
-    if (kept)
-      aside.push(
-        `A paused rebase in the folder ${h.repo} had put changes aside. They are in the git stash now. To get them, run git stash apply ${kept.slice(0, 12)} in the repo folder of this task.`,
-      );
+    // A paused merge stays as it is, so only the rebase counts.
+    const aside = (await keepAutostash(wt, REBASE_AUTOSTASH)).map((c) => asideNote(h.repo, c));
+    await detach(wt, gone);
     const index = h.task === null && existsSync(join(h.admin, "index"));
     if (index && !(await holds((args) => wtGit(wt, args), ["diff-index", "--cached", "--quiet", "HEAD"])))
       aside.push(
@@ -296,11 +293,8 @@ async function releaseBranch(i: BranchTask, cache: string, branch: string, env: 
   }
 }
 
-// Takes a worktree off its branch, and ends a paused rebase, which holds the branch too. Returns the commit of an autostash that the end
-// of the rebase put into the git stash (refs/stash)
-async function detach(wt: Worktree, gone: boolean): Promise<string | null> {
-  const autostash = REBASES.map((f) => join(wt.admin, f, "autostash")).find((p) => existsSync(p));
-  const was = autostash && readFileSync(autostash, "utf8").trim();
+// Takes a worktree off its branch, and ends a paused rebase, which holds the branch too.
+async function detach(wt: Worktree, gone: boolean) {
   // git-rebase(1): --quit leaves HEAD, the index, and the files as they are.
   const quit = async () => {
     if (REBASES.some((f) => existsSync(join(wt.admin, f, "head-name")))) await wtGit(wt, ["rebase", "--quit"]);
@@ -317,9 +311,32 @@ async function detach(wt: Worktree, gone: boolean): Promise<string | null> {
     writeFileSync(join(wt.admin, "HEAD"), `${(await headOf(wt).catch(tip)).trim()}\n`);
     await quit();
   }
-  if (!was) return null;
-  return (await wtGit(wt, ["rev-parse", "--verify", "--quiet", "refs/stash"]).catch(() => "")).trim() === was ? was : null;
 }
+
+const REBASE_AUTOSTASH = REBASES.map((f) => `${f}/autostash`);
+const AUTOSTASH = [...REBASE_AUTOSTASH, "MERGE_AUTOSTASH"];
+// git-rebase(1) and git-merge(1), --autostash (also rebase.autoStash and merge.autoStash): the changes that were not committed are in a
+// commit that only these files name. Call it before the app deletes or resets a paused operation. It puts the commits into refs/stash,
+// because git applies them only at a regular end. Returns them. A commit that the cache does not have cannot come back.
+async function keepAutostash(wt: Worktree, files = AUTOSTASH): Promise<string[]> {
+  const kept: string[] = [];
+  // <cache>/worktrees/<name>. Not in the worktree: an entry can have a broken HEAD. Not wt.cache: subOf keeps the one of its parent.
+  const cache = resolve(longPath(wt.admin), "..", "..");
+  const c = (args: string[]) => git([`--git-dir=${cache}`, `--work-tree=${cache}`, ...args], { env: wt.env, cwd: cache });
+  for (const f of files) {
+    const file = join(wt.admin, f);
+    const commit = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+    if (!HEAD.test(commit) || !(await holds(c, ["rev-parse", "--verify", "--quiet", `${commit}^2^{commit}`]))) continue;
+    await c(["stash", "store", "-q", "-m", "autostash", commit]);
+    rmSync(file);
+    kept.push(commit);
+  }
+  return kept;
+}
+// The folder itself can go, for example with a skipped part.
+const asideNote = (repo: string, commit: string) =>
+  `A paused rebase or merge in the folder ${repo} had put changes aside. They are in the git stash now. To get them, run git stash apply ${commit.slice(0, 12)} in a task folder of the same repository.`;
+const asideNotes = async (wt: Worktree) => (await keepAutostash(wt)).map((c) => asideNote(wt.repo, c));
 
 const localHead = async (c: (args: string[]) => Promise<string>, name: string) =>
   (await c(["rev-parse", "--verify", "--quiet", `refs/heads/${name}^{commit}`]).catch(() => "")).trim();
@@ -786,6 +803,7 @@ async function copyOff(wt: Worktree, i: WorktreeInput, first: string, target: st
       (r) =>
         `The folder ${wt.repo} was not on its branch, and the app put it back. The commits that it had are at ${r}.${i.detach ? "" : ` To get them, run git -C "${wt.repo}" merge ${r}.`}`,
     );
+    moved.push(...(await asideNotes(wt)));
     return {
       notes: copyNotes({ patch, moved }, refs),
       aside: [...(patch ? [backNote(wt, patch)] : []), ...moved, ...lost],
@@ -1417,9 +1435,10 @@ async function relinkSubs(wt: Worktree, gitDir: string, was: string, dir: string
   }
 }
 
-// Call it before the git data of wt goes. A submodule repository without its folder moves to the patches folder. git refuses to run there
-// while core.worktree names a folder that is gone.
+// Call it before the git data of wt goes. Changes that a paused rebase or merge put aside go to the stash of git. A submodule
+// repository without its folder moves to the patches folder. git refuses to run there while core.worktree names a folder that is gone.
 export async function keepModules(wt: Worktree, say: Say) {
+  (await asideNotes(wt)).forEach(say);
   const root = join(longPath(wt.admin), "modules");
   if (!statOf(root)) return;
   try {
@@ -1634,6 +1653,7 @@ export async function guardReset(wt: Worktree, last: string, say: Say): Promise<
   try {
     if (!HEAD.test(last)) throw new WorkspaceError(`Invalid commit hash: ${last}`);
     if (!gitLinkOk(wt)) await restoreGitLink(wt, say);
+    (await asideNotes(wt)).forEach(say);
     await showEdits(wt);
     await dropLinks(wt, say, (await changedPaths(wt, "HEAD", last)).keys());
     const list = await workEntries(wt);

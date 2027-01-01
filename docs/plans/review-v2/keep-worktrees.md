@@ -59,6 +59,7 @@ Paths and broken entries:
 
 - "Away" means that the folder is not there or is empty. A program that stands in the folder on Windows can leave an empty one.
 - git writes the real path of a folder. So the app compares real paths: the nearest folder that exists, and the rest of the path. The `tasks` folder or one task folder can be a link.
+- Changes that a paused rebase or merge put aside (`--autostash`) are in a commit that only `rebase-merge/autostash`, `rebase-apply/autostash`, or `MERGE_AUTOSTASH` names. The app puts it into the git stash before it deletes the entry or resets the folder (AC-PRG387, AC-PRG388). When git refuses this, for example with a lock file that a power loss left, the open stops and shows the error of git.
 - `commondir` of an entry is absolute, so it names the old cache after a move of the data folder. One such entry stops each `git worktree add` of the cache. The prune and the release of a branch write it again.
 - A folder that is there and that no task made still stops the open. So does a missing worktree without a `hooks` folder, because the app did not make it.
 

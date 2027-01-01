@@ -4892,6 +4892,8 @@ task-stops.md holds the design, the transition table, the races, and the package
 43. AC-PRG384. An entry with an empty HEAD or a `HEAD.lock`, and with a paused rebase, does not stop an open when its folder is gone (`worktree.test.ts`).
 44. AC-PRG385. When an open ends a paused rebase that had put changes aside (`--autostash`), the note gives the command for the stash (`worktree.test.ts`).
 45. AC-PRG386. When an open saves staged content, the note names the files with a merge conflict, which no patch can hold (`worktree.test.ts`).
+46. AC-PRG387. The user leaves a rebase paused in the folder of a part, and git had put changes aside (`--autostash` or `rebase.autoStash`). The app puts the folder back on its branch, for example for "Run the checks again", "Update from base", or "Skip this part". The changes go to the git stash, and the note gives the command that brings them back. A resolved conflict that is only staged is in the patch. A paused merge on a detached HEAD gets the same (`worktree.test.ts`, `task-end.test.ts`).
+47. AC-PRG388. The app does the same before a reset with a paused merge, and before the git data of a folder goes: after a move of the folder, with a dropped submodule, and after the folder is gone (`worktree.test.ts`).
 
 ## 7. UX rules check
 

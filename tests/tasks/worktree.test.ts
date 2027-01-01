@@ -51,6 +51,7 @@ import {
   keepModules,
   linksOn,
   madeNote,
+  moveWorktree,
   newFiles,
   oneParent,
   openWorktree,
@@ -1356,6 +1357,75 @@ describe("the git data of a folder that is away (keep-worktrees.md)", () => {
       await wtGit(wt, ["stash", "apply", hash], { extra: ID });
       expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("aside\n");
       expect(log).not.toContain("had that branch");
+    },
+    SLOW,
+  );
+
+  // By hand: README.md is changed, and the operation stops at a conflict in new.txt. The user stages the resolution.
+  const conflict = async (wt: Worktree, how: string[], detach = false) => {
+    const hand = (...args: string[]) => git(["-C", wt.repo, ...args], { env: { ...wt.env, ...ID } });
+    writeFileSync(join(wt.repo, "new.txt"), "mine\n");
+    await commitStep(wt, "K-1 T1.1: new", WHO, ["new.txt"]);
+    await hand("checkout", "-q", "--detach", "HEAD~1");
+    writeFileSync(join(wt.repo, "new.txt"), "theirs\n");
+    await hand("add", "new.txt");
+    await hand("commit", "-qm", "theirs");
+    const theirs = (await hand("rev-parse", "HEAD")).trim();
+    await hand("checkout", "-q", "feature/K-1-thing");
+    if (detach) await hand("checkout", "-q", "--detach");
+    writeFileSync(join(wt.repo, "README.md"), "aside\n");
+    await expect(hand(...how, "--autostash", theirs)).rejects.toThrow();
+    writeFileSync(join(wt.repo, "new.txt"), "resolved\n");
+    await hand("add", "new.txt");
+    expect(readFileSync(join(wt.repo, "README.md"), "utf8")).not.toBe("aside\n");
+  };
+  const ASIDE = /had put changes aside\. They are in the git stash now\. To get them, run git stash apply (\w+) in a task folder/;
+  // The command of the note gives the changes back in wt.
+  const comesBack = async (wt: Worktree, said: string) => {
+    const [, commit] = ASIDE.exec(said) as unknown as [string, string];
+    await wtGit(wt, ["stash", "apply", commit], { extra: ID });
+    expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("aside\n");
+  };
+
+  test.each([
+    ["rebase", ["rebase"], false],
+    ["merge on a detached HEAD", ["merge"], true],
+  ] as const)(
+    "AC-PRG387: a folder goes back on its branch after a paused %s: the note names the changes that git put aside, and the patch has the resolution",
+    async (_, how, detach) => {
+      const s = await setup();
+      const old = await s.open();
+      await conflict(old, [...how], detach);
+      const { wt, log } = await reopened(s.open);
+      expect([wt.admin, await attached(wt), await status(wt)]).toEqual([old.admin, THING, []]);
+      expect(readFileSync(join(wt.dir, "..", "patches", "part-1.patch"), "utf8")).toContain("+resolved\n");
+      await comesBack(wt, log);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG388: a reset, a move of the folder, and an open after the folder is gone name the changes that a paused merge had put aside",
+    async () => {
+      const s = await setup();
+      let wt = await s.open();
+      const said: string[] = [];
+      const say = (n: string) => void said.push(n);
+      await conflict(wt, ["merge"]);
+      await resetWorktree(wt, s.base, [], say);
+      await comesBack(wt, said.splice(0).join("\n"));
+      await resetWorktree(wt, s.base, [], say);
+      said.length = 0;
+      await conflict(wt, ["merge"]);
+      // A submodule that goes with a reset has the cache of its parent here (subOf).
+      await moveWorktree(wt, [{ ...wt, cache: join(s.root, "parent.git") }], join(wt.dir, "..", "patches", "1.patch"), say);
+      wt = await s.open();
+      await comesBack(wt, said.join("\n"));
+      await resetWorktree(wt, s.base);
+      await conflict(wt, ["merge"]);
+      drop(wt);
+      const next = await reopened(s.open);
+      await comesBack(next.wt, next.log);
     },
     SLOW,
   );
