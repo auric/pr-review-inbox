@@ -680,7 +680,9 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       h.db.run(`UPDATE review_item SET kind = 'question', status = 'posted' WHERE id = ${items[2]}`);
       for (const pr of [a, b, c]) await h.end(pr);
       expect(await waitFor(async () => (await h.entries()).length === 0)).toBe(true);
-      expect(await h.left()).toMatchObject([
+      // The reviews can end in any order.
+      const left = async () => (await h.left()).sort((x, y) => x.pr - y.pr);
+      expect(await left()).toMatchObject([
         { pr: a, kind: "discuss", item: items[0], text: "Message 0", why: "it is discarded." },
         { pr: c, kind: "discuss", item: items[2], text: "Message 2", why: "A posted question cannot change. Reply in its thread." },
       ]);
@@ -688,7 +690,7 @@ describe("each kind of start waits (wait-for-slot.md)", () => {
       expect(h.started(b)[1]).toMatchObject({ kind: "discuss", status: "running", item: items[1] as number, question: "Message 1" });
       // OK of one line keeps the text of the other. The buttons of the review notes touch no line of another kind.
       expect((await h.cancel({ left: true })).body.queue?.left).toHaveLength(2);
-      const [line] = await h.left();
+      const [line] = await left();
       expect((await h.cancel({ id: line?.id })).body.queue?.left.map((l) => l.pr)).toEqual([c]);
     },
     SLOW,
