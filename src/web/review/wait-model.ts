@@ -3,9 +3,10 @@
 
 // Pure rules of the starts that wait (docs/plans/review-v2/wait-for-slot.md section 7): the lines, the notes of the start buttons, and
 // the text of a box whose start waits. No DOM access, so bun test runs them directly.
-import { isQuestion, type ReviewQueueDto, type RunKind, type RunSlotsDto, sharesPr } from "../../shared/dto";
+import { isQuestion, type RepoRef, type ReviewQueueDto, type RunKind, type RunSlotsDto, sharesPr } from "../../shared/dto";
+import { sameRepo } from "../../shared/noted-pr";
 import { plural } from "../../shared/outcome";
-import { busyText, fullText } from "../ask/model";
+import { busyText, fullText, runPlace } from "../ask/model";
 import { RUN_TEXT, type SlotBusy } from "./model";
 
 // judge: Judge comments, a run of the kind reply. output: the build output that the user pasted. run: this run started without the points
@@ -26,7 +27,7 @@ const poolOf = (slots: RunSlotsDto, kind: RunKind) => (isQuestion(kind) ? slots.
 const poolFull = (slots: RunSlotsDto, kind: RunKind) => poolOf(slots, kind).running.length >= poolOf(slots, kind).limit;
 
 // The entries that can start before a new start of this kind on this PR: those of the same full slots, and those that need the same PR.
-export const othersWaiting = (slots: RunSlotsDto | undefined, pr: number, kind: RunKind): number =>
+export const othersWaiting = (slots: RunSlotsDto | undefined, pr: number | null, kind: RunKind): number =>
   slots?.queue?.waiting.filter((x) => (samePool(x.kind, kind) && poolFull(slots, kind)) || (x.pr === pr && !sharesPr(kind, x.kind)))
     .length ?? 0;
 
@@ -99,14 +100,13 @@ function leftLine(l: Left): WaitLine {
   return { id: l.id, kind: l.kind, state: "left", text, short, spoken: text, ended: "", said: said(l) };
 }
 
-// The lines of one PR: the starts that wait, in start order, then the starts that did not start.
-export function waitLines(slots: RunSlotsDto | undefined, pr: number, runner: string): WaitLine[] {
+// The lines of one PR, or of the searches for checks of one repository: the starts that wait, in start order, then the starts that did not
+// start.
+export function waitLines(slots: RunSlotsDto | undefined, of: number | RepoRef, runner: string): WaitLine[] {
   const q = slots?.queue;
   if (!q) return [];
-  return [
-    ...q.waiting.filter((w) => w.pr === pr).map((w) => waitLine(slots, w, runner)),
-    ...q.left.filter((l) => l.pr === pr).map((l) => leftLine(l)),
-  ];
+  const mine = (l: Waiting | Left) => (typeof of === "number" ? l.pr === of : !!l.repo && sameRepo(l.repo, of));
+  return [...q.waiting.filter(mine).map((w) => waitLine(slots, w, runner)), ...q.left.filter(mine).map((l) => leftLine(l))];
 }
 
 // The note of a start button while its start would wait. The button stays on. others: othersWaiting. The place comes with the click, because
@@ -119,7 +119,7 @@ export function startsText(
   const own = `Your ${noun(o.kind, o.judge)} start${s(o.kind, o.judge)}`;
   const more = o.others ? ` ${plural(o.others, "other start")} ${o.others === 1 ? "waits" : "wait"} too.` : "";
   return b.kind === "pr"
-    ? `${busyText(runner, b.run.kind, o.where(b.run.pr, b.run.taskKey))} ${own} ${more ? `after ${RUN_TEXT[b.run.kind].cancelled}` : `when ${ends(b.run.kind)}`}.${more}`
+    ? `${busyText(runner, b.run.kind, runPlace(b.run, o.where))} ${own} ${more ? `after ${RUN_TEXT[b.run.kind].cancelled}` : `when ${ends(b.run.kind)}`}.${more}`
     : `${fullText(runner, b.limit, o.kind)} ${own} when a ${isQuestion(o.kind) ? "question" : "run"} ends.${more}`;
 }
 

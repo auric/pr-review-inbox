@@ -473,7 +473,7 @@ export type SlotBusy = { kind: "pr"; run: SlotRunDto } | { kind: "full"; limit: 
 export function slotBusy(
   slots: RunSlotsDto | undefined,
   prRuns: RunDto[] | undefined,
-  pr: number,
+  pr: number | null,
   kind: RunKind = "review",
 ): SlotBusy | null {
   if (!slots) return null;

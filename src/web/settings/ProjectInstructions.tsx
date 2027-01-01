@@ -37,6 +37,7 @@ import { read } from "../shell/data";
 import { useRepoSearch, useTaskRepos } from "../tasks/data";
 import { RepoField } from "../tasks/RepoField";
 import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
+import { SuggestedChecks } from "./SuggestedChecks";
 
 const reposKey = ["instructions"] as const;
 const globalKey = ["instructions", "global"] as const;
@@ -191,6 +192,7 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
     s.target && "target branch",
     s.local.length > 0 && `${s.local.length} clone ${s.local.length > 1 ? "files" : "file"}`,
     s.extra.trim() && "your text",
+    p?.files.some((f) => f.source === "checks") && "your checks",
     p?.files.some((f) => f.source === "memory") && "feedback memories",
     r.read.length > 0 && `reads ${r.read.length} other ${r.read.length > 1 ? "repositories" : "repository"}`,
   ]
@@ -314,6 +316,7 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
               onBlur={() => void saver.flush()}
             />
           </Field>
+          <SuggestedChecks r={r} id={id} open={open} />
           <TitleFormat r={r} id={id} />
           <Preview p={p} error={preview.error} />
           <ReadRepos r={r} known={known} id={id} open={open} />

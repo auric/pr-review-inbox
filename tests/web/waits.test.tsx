@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FixDto, ReviewQueueDto, RunKind, RunSlotsDto } from "../../src/shared/dto";
+import { slotNote } from "../../src/web/ask/model";
+import { slotBusy } from "../../src/web/review/model";
 import { type BoxFacts, othersWaiting, type Sent, settleBox, startOff, startsText, waitLines } from "../../src/web/review/wait-model";
 
 // src/web/api.ts reads the session token from the page when it loads, so the modules load under this stub.
@@ -259,4 +261,18 @@ test("the note has one line and one named button for each start, and the typed t
   expect(html).toContain("Why &lt;b&gt;?");
   // Only a new line is read, not the whole region.
   expect(html).toMatch(/role="status" aria-atomic="false"/);
+});
+
+test("a search for checks is named by its repository, never as a task", () => {
+  const s: RunSlotsDto = {
+    ...slots([]),
+    limit: 1,
+    running: [{ run: 0, pr: null, kind: "checks", repo: { project: "DEMO", repo: "shop" } }],
+  };
+  const busy = slotBusy(s, undefined, 1, "fix");
+  if (!busy) throw new Error("the slots are not full");
+  expect(slotNote("Claude", busy, (_, task) => task ?? "a task")).toBe(
+    "Claude runs 1 run at once, your limit. Running: Search for checks of DEMO/shop.",
+  );
+  expect(othersWaiting(s, null, "checks")).toBe(0);
 });

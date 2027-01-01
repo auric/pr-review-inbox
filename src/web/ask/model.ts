@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Pure Ask rules (plan r2 UI-ASK). No DOM access, so bun test runs them directly.
-import { type AskDto, isQuestion, type RunConflict, type RunKind } from "../../shared/dto";
+import { type AskDto, isQuestion, type RunConflict, type RunKind, type SlotRunDto } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import { MAX_QUESTION } from "../../shared/review";
 import { coverageRows, KIND_LABEL, limitText, RUN_TEXT, type SlotBusy, tokenTotal } from "../review/model";
@@ -38,6 +38,10 @@ export function askView(a: AskDto, runner: string): AskView {
   }
 }
 
+// A search for checks has no pull request and no task, so its repository names it.
+export const runPlace = (r: SlotRunDto, where: (pr: number | null, task?: string) => string) =>
+  where(r.pr, r.taskKey ?? (r.repo && `${r.repo.project}/${r.repo.repo}`));
+
 // docs/plans/review-v2/parallel-runs.md section 3.5, W1 to W3. where: "this pull request", the PR key, or the task key.
 // W1: a run holds the PR of the start control (docs/plans/review-v2/spec.md section 6.26.1).
 export const busyText = (runner: string, kind: RunKind, where: string) => `${runner} is ${RUN_TEXT[kind].doing} ${where}.`;
@@ -71,15 +75,17 @@ export const fullText = (runner: string, limit: number, kind: RunKind) =>
 
 // The note under a start control. W2 names at most 3 runs that hold the slots.
 export function slotNote(runner: string, b: SlotBusy, where: (pr: number | null, task?: string) => string): string {
-  if (b.kind === "pr") return busyText(runner, b.run.kind, where(b.run.pr, b.run.taskKey));
-  const names = b.running.slice(0, 3).map((s) => `${KIND_LABEL[s.kind]} of ${where(s.pr, s.taskKey)}`);
+  if (b.kind === "pr") return busyText(runner, b.run.kind, runPlace(b.run, where));
+  const names = b.running.slice(0, 3).map((s) => `${KIND_LABEL[s.kind]} of ${runPlace(s, where)}`);
   if (b.running.length > 3) names.push(`${b.running.length - 3} more`);
   return `${fullText(runner, b.limit, b.running[0]?.kind ?? "review")} Running: ${listText(names)}.`;
 }
 
 // A refused start (409): W1, or W3 with the next step.
-export const refusedText = (runner: string, c: RunConflict, where: (pr: number | null) => string) =>
-  c.full ? `${fullText(runner, c.full, c.running.kind)} Try again when one ends.` : busyText(runner, c.running.kind, where(c.running.pr));
+export const refusedText = (runner: string, c: RunConflict, where: (pr: number | null, task?: string) => string) =>
+  c.full
+    ? `${fullText(runner, c.full, c.running.kind)} Try again when one ends.`
+    : busyText(runner, c.running.kind, runPlace(c.running, where));
 
 // docs/plans/review-v2/spec.md section 2.15: the conversations of the listed asks, from their parent links inside the list. Each one is
 // oldest first. The conversations sort by their newest run, newest first. A parent outside the list starts its group.
