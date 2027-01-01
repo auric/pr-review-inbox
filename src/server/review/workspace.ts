@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -772,24 +773,34 @@ export function makeGitLink(admin: string, link: string) {
   guardGitLink(link);
 }
 
-// git-worktree(1): prune deletes the git data of each worktree with no .git. So the link of a part comes back first when its folder
-// still holds files. hooks: only the worktree of a part has this folder (tasks/worktree.ts linkGitFolder). Without the link, prune does not run.
-// Call it inside locked(cache): openWorktree takes the .git of a new part away for a moment.
+// keep-worktrees.md: the git folder of a task worktree stays also when its folder is away. gitrepository-layout(5): `locked` stops each
+// prune of git, also the one of its maintenance, and the file can hold a reason.
+export function keepEntry(admin: string) {
+  const file = join(admin, "locked");
+  if (!existsSync(file)) writeFileSync(file, "PR Review Inbox: the git data of a task folder");
+}
+
+// The next prune deletes the entry of a task folder that the app removed. Without the gitdir file, the entry names no folder and holds no
+// branch until then (git worktree.c get_linked_worktree). Call it after the folder is gone.
+export function freeEntry(admin: string) {
+  rmSync(join(admin, "locked"), { force: true });
+  rmSync(join(admin, "gitdir"), { force: true });
+}
+
+// git-worktree(1): prune deletes the git data of each worktree with no .git. So each task entry whose folder holds files gets its mark
+// first: an older version made none. hooks: only a task worktree has this folder (tasks/worktree.ts linkGitFolder). Without the mark,
+// prune does not run. Call it inside locked(cache): openWorktree takes the .git of a new part away for a moment.
 export async function pruneWorktrees(cache: string, env: Record<string, string>) {
   const root = join(cache, "worktrees");
   for (const n of existsSync(root) ? readdirSync(root) : []) {
     const admin = join(root, n);
     const file = join(admin, "gitdir");
     if (!existsSync(join(admin, "hooks")) || !existsSync(file)) continue;
-    const link = resolve(readFileSync(file, "utf8").trim());
-    const repo = dirname(link);
-    if (lstatSync(link, { throwIfNoEntry: false }) || !lstatSync(repo, { throwIfNoEntry: false })?.isDirectory()) continue;
-    if (!readdirSync(repo).length) continue;
+    const repo = dirname(resolve(readFileSync(file, "utf8").trim()));
     try {
-      makeGitLink(admin, link);
-      log(`The .git link of ${repo} was gone. The app made it again.`);
+      if (lstatSync(repo, { throwIfNoEntry: false })?.isDirectory() && readdirSync(repo).length) keepEntry(admin);
     } catch (e) {
-      log(`Could not make the .git link of ${repo} again: ${noUrl((e as Error).message)}`);
+      log(`Could not protect the git data of ${repo}: ${noUrl((e as Error).message)}`);
       return;
     }
   }

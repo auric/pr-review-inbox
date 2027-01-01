@@ -36,6 +36,7 @@ import {
 } from "../../src/server/tasks/worktree";
 import { patchText, sendOf, shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
+import { IDENTITY } from "./fixture";
 import { builtTask, cleanup, headOf, ignoresCase, multiTask, remoteCommit, SLOW, until, WHO, write } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/update", "tasks/worktree"])
@@ -529,6 +530,27 @@ test(
 );
 
 test(
+  "AC-PRG374: after the drop of a submodule and one prune, its entry is gone, with and without work in its folder",
+  async () => {
+    const s = await multiTask({});
+    const lib = (await s.tree("lib")).wt as Worktree;
+    await wtGit(lib, ["rm", "-q", "--cached", "deep"]);
+    await wtGit(lib, ["commit", "-qm", "No deep"], { extra: IDENTITY });
+    const last = await headOf(lib);
+    for (const work of [true, false]) {
+      await wtGit(lib, ["reset", "-q", "HEAD~1"]);
+      const deep = (await s.tree("lib/deep")).wt as Worktree;
+      expect(existsSync(join(deep.admin, "locked"))).toBe(true);
+      if (work) await write(deep, { "mine.txt": "mine\n" });
+      await resetWorktree(lib, last);
+      await pruneWorktrees(deep.cache, deep.env);
+      expect([work, existsSync(deep.repo), existsSync(deep.admin)]).toEqual([work, false, false]);
+    }
+  },
+  SLOW,
+);
+
+test(
   "the base removes a submodule: the work in it is in a patch, and its ignored file stays",
   async () => {
     const s = await multiTask({});
@@ -817,7 +839,7 @@ test(
 );
 
 test(
-  "AC-PRG147: git stash keeps the .git link of the part, and a lost link comes back when the app opens another part or prunes for a review",
+  "AC-PRG147: git stash keeps the .git link of the part, a prune keeps the git data after a lost link, and the next open makes the link again",
   async () => {
     const s = await builtTask();
     const w = await s.wt();
@@ -841,20 +863,13 @@ test(
     // Only the link is read-only, not the git folder behind it.
     expect((statSync(w.admin).mode & 0o200) !== 0).toBe(true);
 
-    const lost = async (f: () => Promise<unknown>) => {
-      rmSync(link);
-      await f();
-      expect([isLink(), existsSync(join(w.admin, "HEAD"))]).toEqual([true, true]);
-    };
+    rmSync(link);
     const o = { dataDir: s.dataDir, db: s.db, project: "PROJ", repo: "repo", task: s.task, base: s.base };
-    await lost(() => openWorktree({ ...o, ord: 2, branch: "feature/TU-1-part-2" }));
-    await lost(() => pruneWorktrees(w.cache, w.env));
-    await lost(() => s.wt());
-    expect([read(w, "src/feature.ts"), existsSync(patchesOf(w))]).toEqual(["my edit\n", false]);
-    // A folder that is gone loses its git data, as before.
-    renameSync(w.dir, join(s.root, "away"));
+    await openWorktree({ ...o, ord: 2, branch: "feature/TU-1-part-2" });
     await pruneWorktrees(w.cache, w.env);
-    expect(existsSync(w.admin)).toBe(false);
+    expect([isLink(), existsSync(join(w.admin, "HEAD"))]).toEqual([false, true]);
+    expect([(await s.wt()).admin, isLink()]).toEqual([w.admin, true]);
+    expect([read(w, "src/feature.ts"), existsSync(patchesOf(w))]).toEqual(["my edit\n", false]);
   },
   SLOW,
 );

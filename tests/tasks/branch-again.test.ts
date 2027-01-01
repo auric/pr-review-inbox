@@ -4,10 +4,10 @@
 // spec.md section 6.41, AC-PRG318 to AC-PRG320: a new task continues on the branch that the folder of an ended task holds. The fake CLI
 // writes real files, and temp bare remotes hold the repositories. No test starts the real CLI or reaches a forge.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git } from "../../src/server/review/git";
-import { cachePath } from "../../src/server/review/workspace";
+import { cachePath, pruneWorktrees } from "../../src/server/review/workspace";
 import { taskRepos } from "../../src/server/tasks/repos";
 import { createTaskService, REOPEN_AGAIN, REOPEN_OTHER, type TaskRow, taskRow } from "../../src/server/tasks/tasks";
 import {
@@ -184,6 +184,48 @@ describe("a branch that the folder of another task holds (spec.md section 6.41)"
       s.db.query("UPDATE task SET repo = 'other', key = 'K-9', state = 'ready' WHERE id = $id").run({ id: s.task });
       await stops(s, s.again(), `The open task K-9 works on ${s.branch}. Finish or abandon K-9 first, or start a new branch.`);
       expect(await attached(s.old)).toBe(ref);
+    },
+    SLOW,
+  );
+
+  const away = async (s: First) => {
+    rmSync(s.old.dir, { recursive: true, force: true, maxRetries: 3 });
+    await pruneWorktrees(s.cache, s.old.env);
+  };
+
+  test.each([false, true])(
+    "AC-PRG375: a new task continues on the branch of an ended task whose folder is gone, with a paused rebase: %p",
+    async (paused) => {
+      const s = await first();
+      if (paused) await git(["-C", s.old.repo, "rebase", "-x", "false", "HEAD~1"], { env: s.old.env }).catch(() => {});
+      expect(await attached(s.old)).toBe(paused ? "" : `refs/heads/${s.branch}`);
+      put(s.old, "src/left.ts", "left\n");
+      await wtGit(s.old, ["add", "src/left.ts"]);
+      const head = await headOf(s.old);
+      const index = readFileSync(join(s.old.admin, "index"));
+      await s.end(s.task);
+      await away(s);
+      const id = s.again();
+      await s.build(id);
+      expect([s.blocked(id), s.part(id).state, s.part(id).branch]).toEqual([null, "self_reviewed", s.branch]);
+      expect(readFileSync(join(s.old.admin, "HEAD"), "utf8").trim()).toBe(head);
+      expect(readFileSync(join(s.old.admin, "index")).equals(index)).toBe(true);
+      expect(existsSync(s.old.dir)).toBe(false);
+      expect(s.notes(id).filter((n) => n.includes("continues on"))).toEqual([
+        `This task continues on ${s.branch}. The ended task ${KEY} had that branch in the folder ${s.old.repo}. That folder is not there now. When it comes back, it is on no branch.`,
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG376: a new task stops when an open task has the branch in a folder that is gone",
+    async () => {
+      const s = await first();
+      await away(s);
+      s.db.query("UPDATE task SET repo = 'other', key = 'K-9', state = 'ready' WHERE id = $id").run({ id: s.task });
+      await stops(s, s.again(), `The open task K-9 works on ${s.branch}. Finish or abandon K-9 first, or start a new branch.`);
+      expect(readFileSync(join(s.old.admin, "HEAD"), "utf8").trim()).toBe(`ref: refs/heads/${s.branch}`);
     },
     SLOW,
   );

@@ -34,8 +34,10 @@ import { GitError, git, gitEnv, gitFailed, worktreeConfig } from "../review/git"
 import {
   type BranchRemote,
   cachePath,
+  freeEntry,
   gitSetup,
   guardGitLink,
+  keepEntry,
   locked,
   longPath,
   makeGitLink,
@@ -187,8 +189,8 @@ type BranchTask = { dataDir: string; db: Database; task: number };
 type Holder = { admin: string; repo: string; task: number | null };
 
 // The folders that hold a branch of a cache. A paused rebase holds its branch with a detached HEAD (git worktree.c,
-// is_worktree_being_rebased). A folder that is gone holds nothing, because the prune before `git worktree add` deletes its entry. task:
-// null when the folder is not in the tasks folder of this database.
+// is_worktree_being_rebased). A folder that is gone holds its branch only with the mark of keepEntry: without it, the prune before
+// `git worktree add` deletes the entry. task: null when the folder is not in the tasks folder of this database.
 function holdersOf(i: BranchTask, cache: string, branch: string): Holder[] {
   const root = join(cache, "worktrees");
   const own = join(tasksRoot(i.dataDir), dbStem(i.db));
@@ -204,7 +206,7 @@ function holdersOf(i: BranchTask, cache: string, branch: string): Holder[] {
     const admin = join(root, n);
     if (read(admin, "HEAD") !== `ref: ${ref}` && !REBASES.some((f) => read(admin, f, "head-name") === ref)) return [];
     const link = read(admin, "gitdir");
-    if (!link || !existsSync(link)) return [];
+    if (!link || (!existsSync(link) && !existsSync(join(admin, "locked")))) return [];
     const repo = resolve(dirname(link));
     const id = /^(\d+)\/part-\d+\//.exec(relative(norm(own), norm(repo)).replaceAll("\\", "/"))?.[1];
     return [{ admin, repo, task: id === undefined ? null : Number(id) }];
@@ -237,11 +239,14 @@ async function releaseBranch(i: BranchTask, cache: string, branch: string, env: 
   const stop = heldText(i, held, branch);
   if (stop) throw new WorkspaceError(stop);
   for (const h of held) {
-    if (h.task === i.task) continue;
-    const wt: Worktree = { dir: dirname(h.repo), repo: h.repo, context: "", admin: h.admin, cache, branch, env };
+    const gone = !existsSync(h.repo);
+    if (h.task === i.task && !gone) continue;
+    // git needs a work folder that exists. These commands touch no file in it.
+    const wt: Worktree = { dir: dirname(h.repo), repo: gone ? h.admin : h.repo, context: "", admin: h.admin, cache, branch, env };
     // git-rebase(1): --quit leaves HEAD, the index, and the files as they are.
     if (REBASES.some((f) => existsSync(join(h.admin, f, "head-name")))) await wtGit(wt, ["rebase", "--quit"]);
     await wtGit(wt, ["update-ref", "--no-deref", "HEAD", await headOf(wt)]);
+    if (h.task === i.task) continue;
     const step = i.db
       .query("SELECT id FROM task_step WHERE task = $task ORDER BY state IN ('waiting', 'running'), id DESC LIMIT 1")
       .get({ task: i.task }) as { id: number } | null;
@@ -249,7 +254,7 @@ async function releaseBranch(i: BranchTask, cache: string, branch: string, env: 
     noteCopy(
       { db: i.db, task: i.task, ord: 0, step: step?.id },
       [
-        `This task continues on ${branch}. ${who ? `The ended task ${who}` : "An ended task"} had that branch in the folder ${h.repo}. The folder keeps all its files, but it is on no branch now.`,
+        `This task continues on ${branch}. ${who ? `The ended task ${who}` : "An ended task"} had that branch in the folder ${h.repo}. ${gone ? "That folder is not there now. When it comes back, it is on no branch." : "The folder keeps all its files, but it is on no branch now."}`,
       ],
       [],
     );
@@ -508,6 +513,8 @@ export function clearHooks(dataDir: string, dir: string): string[] {
 // relative commondir that git writes names a folder of the part (gate G-FS1). Each write runs only when its value differs, because a
 // git call in the worktree can read the file at the same time.
 async function linkGitFolder(wt: Worktree, say: Say) {
+  // First: a prune of git can run while the link is away.
+  keepEntry(wt.admin);
   const commondir = join(wt.admin, "commondir");
   const common = `${wt.cache.replaceAll("\\", "/")}\n`;
   if (!existsSync(commondir) || readFileSync(commondir, "utf8") !== common) writeFileSync(commondir, common);
@@ -655,7 +662,11 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     }
     // The prune below deletes this git data.
     const old = adminOf(cache, repo);
-    if (old) await keepModules({ dir, repo, context, admin: old, cache, branch, env }, note);
+    if (old) {
+      const away: Worktree = { dir, repo, context, admin: old, cache, branch, env };
+      if (!found) await saveAway(away, i, patch, has.trim() || i.base, note);
+      await keepModules(away, note);
+    }
     // A .git that is a real folder is a repository of the user.
     if (dirsIn(repo).some((n) => n !== ".git" || !!statOf(join(repo, n))?.isDirectory())) {
       const to = filesOf(freePatch(patch));
@@ -667,6 +678,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
       note(`The app could not use the git data of the folder ${repo}. It moved the files to ${basename(to)} in the patches folder.`);
     }
     await removePath(repo);
+    if (old) freeEntry(old);
     await pruneWorktrees(cache, env);
     await c(["worktree", "add", "--no-checkout", ...(i.detach ? ["--detach", repo, i.base] : [repo, branch])]);
     const admin = adminOf(cache, repo);
@@ -715,6 +727,29 @@ async function copyOff(wt: Worktree, i: WorktreeInput, first: string, target: st
     };
   } catch (e) {
     throw copyFailed(e, wt.repo);
+  }
+}
+
+// keep-worktrees.md WP2: the folder of wt is gone, and the open replaces its git data. The index can hold staged content, and a paused
+// rebase can hold a commit, that nothing else has. target: the commit of the new folder. A save that fails does not stop the open,
+// because the folder can be gone for ever.
+async function saveAway(wt: Worktree, i: WorktreeInput, first: string, target: string, say: Say) {
+  if (!existsSync(join(wt.admin, "index"))) return;
+  // git needs a work folder that exists. These commands read no file in it.
+  const at = { ...wt, repo: wt.admin };
+  const gone = `The folder ${wt.repo} was not there, so the app made it again.`;
+  try {
+    for (const r of await keepHead(at, i.task, target, false, i.detach ? "head" : offName(i.ord)))
+      say(`${gone} The commits that only it had are at ${r}.${i.detach ? "" : ` To get them, run git -C "${wt.repo}" merge ${r}.`}`);
+    const file = freePatch(first);
+    const made = await writePatch(at, file, (tmp) => {
+      const index = join(tmp, "index");
+      copyIndex(at, index);
+      return patchOf(index, file, tmp);
+    });
+    if (made) say(`${gone} ${backNote(wt, oneCopy(first, file))}`);
+  } catch (e) {
+    say(`${gone} The app could not save the content that was staged there: ${noUrl((e as Error).message)}`);
   }
 }
 
@@ -1593,11 +1628,15 @@ async function dropSub(wt: Worktree, p: string, say: Say) {
   const sub = subOf(wt, p);
   if (!statOf(sub.repo)?.isDirectory()) return;
   if (isTree(wt, p)) await keepModules(sub, say);
-  if (!(await holdsWork(sub))) return removePath(sub.repo);
+  if (!(await holdsWork(sub))) {
+    await removePath(sub.repo);
+    return freeEntries(wt.cache, sub.repo);
+  }
   await ownSubs(wt, p);
   const to = partFiles(wt);
   if (isTree(wt, p)) await rm(sub.admin, { force: true });
   await moveAside(sub.repo, join(to, p));
+  freeEntries(wt.cache, sub.repo);
   say(`The app moved ${p.replace(/\/$/, "")} to ${basename(to)} in the patches folder, because it has files that no commit holds.`);
 }
 
@@ -1680,9 +1719,15 @@ export async function restorePaths(wt: Worktree, paths: readonly string[], say: 
   await wtGit(wt, ["sparse-checkout", "reapply"]);
 }
 
+// Takes the mark of each worktree under dir away, in every cache, after the app removed dir. cache: <dataDir>/git/<project>/<repo>.git.
+function freeEntries(cache: string, dir: string) {
+  for (const w of worktreesUnder(resolve(cache, "..", "..", ".."), dir)) freeEntry(w.admin);
+}
+
 // Deletes the part folder and its worktree entry. The branch stays in the cache.
 export async function removeWorktree(wt: Worktree) {
   await removePath(wt.dir);
+  freeEntries(wt.cache, wt.dir);
   await locked(wt.cache, () => pruneWorktrees(wt.cache, wt.env));
 }
 

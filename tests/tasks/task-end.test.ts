@@ -18,7 +18,7 @@ import { TASK_ENDS, TASK_STATE_TEXT, TASK_STATES, type TaskEnd, type TaskState }
 import { shownView } from "../../src/web/tasks/model";
 import { readRecords } from "../support/fake-claude";
 import { CLEAN, cleanupAll, FIXED, point, QUESTION, review, SLOW, setup, TEST_FILE, TICK, TODO, until, WORKS } from "./loop-fixture";
-import { BRANCH, builtTask, cleanup, remoteCommit, write } from "./update-fixture";
+import { BRANCH, builtTask, cleanup, multiTask, remoteCommit, write } from "./update-fixture";
 
 for (const m of ["tasks/routes", "tasks/loop", "tasks/tasks", "review/jobs"])
   console.log(`task-end.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -782,6 +782,21 @@ describe("a click with git work and the end of the task at the same moment", () 
     SLOW,
   );
 
+  test.each([false, true])(
+    "AC-PRG374: Skip of a part with submodules leaves no entry of it in any cache, with a file that git ignores: %p",
+    async (ignored) => {
+      const s = await multiTask();
+      const trees = (await s.trees()).flatMap((t) => (t.wt ? [t.wt] : []));
+      expect(new Set(trees.map((w) => w.cache)).size).toBeGreaterThan(1);
+      for (const w of trees) expect(existsSync(join(w.admin, "locked"))).toBe(true);
+      if (ignored) await write(trees[0] as Worktree, { "mine/.gitignore": "*\n", "mine/notes.txt": "my notes\n" });
+      s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
+      expect((await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      expect(trees.filter((w) => existsSync(w.dir) || existsSync(w.admin))).toEqual([]);
+    },
+    SLOW,
+  );
+
   test(
     "AC-PRG337: Skip while a program uses the folder leaves the folder whole, and the answer names it",
     async () => {
@@ -806,6 +821,8 @@ describe("a click with git work and the end of the task at the same moment", () 
         expect(read(w, "mine/notes.txt")).toBe("my notes\n");
         expect((await folder(w)).head).toBe(s.part().head as string);
         expect(existsSync(join(w.repo, ".git"))).toBe(true);
+        // AC-PRG377: the mark of the git data stays too.
+        expect(existsSync(join(w.admin, "locked"))).toBe(true);
         const said = "task" in r ? r.task?.steps.find((x) => x.id === step)?.detail.aside.join(" ") : "";
         expect(said).toContain(w.dir);
       } finally {

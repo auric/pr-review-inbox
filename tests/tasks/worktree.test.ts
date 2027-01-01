@@ -25,9 +25,9 @@ import {
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, toNamespacedPath } from "node:path";
+import { basename, join, resolve, toNamespacedPath } from "node:path";
 import { git, gitEnv } from "../../src/server/review/git";
-import { gitSetup, locked, pruneWorkspaces } from "../../src/server/review/workspace";
+import { gitSetup, locked, pruneWorkspaces, pruneWorktrees } from "../../src/server/review/workspace";
 import { checkEnv } from "../../src/server/tasks/checks";
 import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
@@ -182,7 +182,12 @@ describe("task worktree", () => {
       expect(gitLinkOk(wt)).toBe(true);
       expect(existsSync(join(s.clone, ".git", "HEAD"))).toBe(true);
       rmSync(wt.dir, { recursive: true, force: true, maxRetries: 3 });
+      // AC-PRG373: a prune keeps the entry, and the open replaces it.
+      await pruneWorktrees(s.cache, wt.env);
+      expect(existsSync(wt.admin)).toBe(true);
       const made = await s.open();
+      expect(readdirSync(join(s.cache, "worktrees"))).toEqual([basename(made.admin)]);
+      expect(existsSync(join(made.admin, "locked"))).toBe(true);
       expect(await headOf(made)).toBe(head as string);
       expect(readFileSync(join(made.repo, "README.md"), "utf8")).toBe("v2\n");
       for (const p of HIDDEN) expect(existsSync(join(made.repo, p))).toBe(false);
@@ -1038,6 +1043,152 @@ describe("gate G-FS1: the repo/.git link (fix-setup-checks.md section 3.6)", () 
 });
 
 // spec.md AC-PRG146. git writes the index at the end of a checkout, so a git that ends early leaves a part of the files and no index.
+describe("the git data of a folder that is away (keep-worktrees.md)", () => {
+  type S = Awaited<ReturnType<typeof setup>>;
+  // The prune of the app, and the ones that a user or the maintenance of git runs.
+  async function prunes(s: S, wt: Worktree) {
+    await pruneWorktrees(s.cache, wt.env);
+    const c = (args: string[]) => git([`--git-dir=${s.cache}`, ...args], { env: s.r.env });
+    await c(["worktree", "prune", "--expire=now"]);
+    await c(["-c", "gc.worktreePruneExpire=now", "gc", "-q"]);
+  }
+  const ID = { GIT_AUTHOR_NAME: WHO.name, GIT_AUTHOR_EMAIL: WHO.email, GIT_COMMITTER_NAME: WHO.name, GIT_COMMITTER_EMAIL: WHO.email };
+  // A rebase that stops at its failed command, then a commit that is on no branch. Returns that commit.
+  async function pausedRebase(wt: Worktree) {
+    writeFileSync(join(wt.repo, "README.md"), "v2\n");
+    await commitStep(wt, "K-1 T1.1: v2", WHO, []);
+    await git(["-C", wt.repo, "rebase", "-x", "false", "HEAD~1"], { env: { ...wt.env, ...ID } }).catch(() => {});
+    expect(existsSync(join(wt.admin, "rebase-merge"))).toBe(true);
+    writeFileSync(join(wt.repo, "loose.txt"), "loose\n");
+    await wtGit(wt, ["add", "loose.txt"]);
+    await wtGit(wt, ["commit", "-qm", "In the rebase"], { extra: ID });
+    return headOf(wt);
+  }
+  const stage = async (wt: Worktree, text: string) => {
+    writeFileSync(join(wt.repo, "README.md"), text);
+    await wtGit(wt, ["add", "README.md"]);
+  };
+
+  test(
+    "AC-PRG370: staged content, a submodule commit, and a paused rebase survive each prune while the folder is away",
+    async () => {
+      const s = await setup();
+      const a = await s.open();
+      const b = await s.open("feature/K-1-two", 2);
+      await stage(a, "staged\n");
+      const sub = join(a.repo, "sub");
+      mkdirSync(join(a.admin, "modules"));
+      const inSub = (args: string[]) => git(["-C", sub, ...args], { env: { ...a.env, ...ID } });
+      await git(["init", "-q", `--separate-git-dir=${join(a.admin, "modules", "sub")}`, sub], { env: a.env });
+      await inSub(["commit", "-q", "--allow-empty", "-m", "own commit"]);
+      const own = await inSub(["rev-parse", "HEAD"]);
+      const loose = await pausedRebase(b);
+      const index = readFileSync(join(a.admin, "index"));
+      for (const wt of [a, b]) renameSync(wt.dir, `${wt.dir}-away`);
+      await prunes(s, a);
+      for (const wt of [a, b]) renameSync(`${wt.dir}-away`, wt.dir);
+      expect(readFileSync(join(a.admin, "index")).equals(index)).toBe(true);
+      expect(await inSub(["rev-parse", "HEAD"])).toBe(own);
+      expect([await headOf(b), existsSync(join(b.admin, "rebase-merge"))]).toEqual([loose, true]);
+      expect((await s.open()).admin).toBe(a.admin);
+      expect(await wtGit(a, ["show", ":README.md"])).toBe("staged\n");
+      expect(existsSync(join(a.dir, "..", "patches"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG371: each prune keeps an entry with no index",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      rmSync(join(wt.admin, "index"));
+      renameSync(wt.dir, join(s.root, "away"));
+      await prunes(s, wt);
+      expect(existsSync(join(wt.admin, "HEAD"))).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG372: an entry of an older version gets its mark at the next prune, also without its link, and at the next open",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const mark = join(wt.admin, "locked");
+      for (const f of [() => s.open(), () => pruneWorktrees(s.cache, wt.env), () => pruneWorktrees(s.cache, wt.env)]) {
+        rmSync(mark);
+        await f();
+        expect(existsSync(mark)).toBe(true);
+        rmSync(join(wt.repo, ".git"), { force: true });
+      }
+      expect((await s.open()).admin).toBe(wt.admin);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG378: a part takes a branch that a folder of the same task had, when that folder is gone",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      rmSync(wt.dir, { recursive: true, force: true, maxRetries: 3 });
+      const next = await s.open("feature/K-1-thing", 2);
+      expect((await wtGit(next, ["symbolic-ref", "HEAD"])).trim()).toBe("refs/heads/feature/K-1-thing");
+      expect(existsSync(join(wt.admin, "index"))).toBe(true);
+    },
+    SLOW,
+  );
+
+  // The notes of an open also go to the log, and this database has no step.
+  async function reopened(s: S) {
+    const lines: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation((...x: unknown[]) => void lines.push(x.map(String).join(" ")));
+    try {
+      return { wt: await s.open(), log: lines.join("\n") };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  test(
+    "AC-PRG379: the open that makes a folder again saves the staged content and the commit of a paused rebase first",
+    async () => {
+      const s = await setup();
+      const old = await s.open();
+      const loose = await pausedRebase(old);
+      await stage(old, "staged\n");
+      rmSync(old.dir, { recursive: true, force: true, maxRetries: 3 });
+      const { wt, log } = await reopened(s);
+      const [, patch] = /apply --whitespace=nowarn "([^"]+)" brings them back\./.exec(log) as unknown as [string, string];
+      const [, ref] = /are at (refs\/rl\/task\/1\/backup\/\S+)\. /.exec(log) as unknown as [string, string];
+      expect((await wtGit(wt, ["rev-parse", ref])).trim()).toBe(loose);
+      expect((await wtGit(wt, ["symbolic-ref", "HEAD"])).trim()).toBe("refs/heads/feature/K-1-thing");
+      expect(await status(wt)).toEqual([]);
+      await wtGit(wt, ["apply", "--whitespace=nowarn", patch]);
+      expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("staged\n");
+      // Nothing is staged: no patch and no note.
+      rmSync(wt.dir, { recursive: true, force: true, maxRetries: 3 });
+      expect((await reopened(s)).log).toBe("");
+      expect(readdirSync(join(wt.dir, "..", "patches"))).toEqual([basename(patch)]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-PRG379: a save that fails does not stop the open, and the note says so",
+    async () => {
+      const s = await setup();
+      const old = await s.open();
+      rmSync(old.dir, { recursive: true, force: true, maxRetries: 3 });
+      writeFileSync(join(old.admin, "index"), "no index\n");
+      const { wt, log } = await reopened(s);
+      expect(log).toContain("The app could not save the content that was staged there: ");
+      expect(await status(wt)).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
 describe("a first checkout that ended early (AC-PRG146)", () => {
   async function cutOpen() {
     const s = await setup();

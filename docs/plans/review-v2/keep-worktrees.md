@@ -1,6 +1,6 @@
 # Keep the git data of a task folder that is away
 
-Status: designed, not built.
+Status: built, WP1 and WP2 (AC-PRG370 to AC-PRG379 in spec.md section 6.41). The git claims of section 2 were run with scripts on git 2.56.1 (Windows) and 2.55.0 (Linux).
 
 ## 1. Problem
 
@@ -36,7 +36,7 @@ Decision: A. One file in the entry stops every program. B and C together still l
 
 - The app writes the mark itself, as it writes `commondir`. This needs no git call. The text is "PR Review Inbox: the git data of a task folder".
 - Only task worktrees get the mark. Review snapshots stay unmarked, so their prune works as before.
-- An intended removal deletes the folder first, then the mark. The next prune then deletes the entry, as today. When the folder does not go, the mark stays.
+- An intended removal deletes the folder first, then the mark and the file `gitdir` of the entry. Without `gitdir`, the entry holds no branch, and no later prune marks it again when other files take the place of the folder. The next prune then deletes the entry, as today. When the folder does not go, the mark stays.
 - The prune no longer makes a lost `.git` link again. That step existed only to save the entry. The next open of the part makes the link, as today.
 
 | Entry | Event | Next | Effect |
@@ -63,13 +63,13 @@ Limits:
 | Place | Change |
 |---|---|
 | workspace.ts `prepareWorkspace`, `addNested`, `taskSnapshot` (`worktree add`) | None. |
-| workspace.ts `pruneWorktrees` | The loop marks each task entry whose `.git` is there. It makes no link. Then the prune runs. |
+| workspace.ts `pruneWorktrees` | The loop marks each task entry whose folder holds files, also when its `.git` is lost. It makes no link. Then the prune runs. |
 | worktree.ts `linkGitFolder` (each open, old and new) | Writes the mark first, before any change of the link. |
 | worktree.ts `openWorktree` | Deletes the mark of the old entry of this path, directly before its prune. Entries of submodules under the folder keep their mark until their own open. |
 | worktree.ts `removeWorktree` (also for `moveWorktree`) | After the folder: deletes the mark of each entry under the part folder, in every cache (`worktreesUnder`). |
 | worktree.ts `dropSub` | The same for the submodule folder, at both exits. |
 | worktree.ts `holdersOf` | A missing folder holds its branch when its entry has the mark. |
-| worktree.ts `releaseBranch` | For a missing folder, git runs with the entry as its work folder. `rebase --quit` and `update-ref` touch no file. |
+| worktree.ts `releaseBranch` | For a missing folder, git runs with the entry as its work folder. `rebase --quit` and `update-ref` touch no file. A missing folder of the same task gives the branch away too, with no note. |
 | pointer.ts `commitGitlink` | None. It deletes the whole entry under the lock. |
 | gitstate.ts `checkGit` | None. It compares names of entries only. |
 
@@ -77,7 +77,7 @@ Limits:
 
 ## 6. Existing folders
 
-No upgrade step is necessary. The first prune of the new version marks each task entry whose `.git` is there, and each open marks its part. Two cases stay as today until the next open: a folder that is away at the first prune, and a part with no `hooks` folder (not opened since 2026-12-04).
+No upgrade step is necessary. The first prune of the new version marks each task entry whose folder holds files, and each open marks its part. Two cases stay as today until the next open: a folder that is away at the first prune, and a part with no `hooks` folder (not opened since 2026-12-04).
 
 ## 7. Disk use
 
@@ -87,7 +87,7 @@ An entry stays when the user deletes a task folder by hand and no open follows. 
 
 Use the next free AC-PRG numbers.
 
-1. A part has staged content, a paused rebase, and a submodule with an own commit. Its folder moves away. The prune of the app, `git worktree prune --expire=now`, and `git gc` with `gc.worktreePruneExpire=now` run. The folder comes back. The index has the same bytes, and the rebase and the submodule commit are there. The next open gives the same entry and writes no patch (tests/tasks/worktree.test.ts).
+1. A part has staged content, a paused rebase, and a submodule with an own commit. Its folder moves away. The prune of the app, `git worktree prune --expire=now`, and `git gc` with `gc.worktreePruneExpire=now` run. The folder comes back. The index has the same bytes, and the rebase and the submodule commit are there. The next open gives the same entry and writes no patch (tests/tasks/worktree.test.ts). The test uses two parts, because an open ends a paused rebase and saves its work as a patch.
 2. The same prunes keep an entry with no index (tests/tasks/worktree.test.ts).
 3. An entry without the mark gets it at the next prune and at the next open (tests/tasks/worktree.test.ts).
 4. The user deletes the part folder. The next open makes it again from the branch. One marked entry exists for that path (tests/tasks/worktree.test.ts, extend "a deleted folder is made again from the branch").
