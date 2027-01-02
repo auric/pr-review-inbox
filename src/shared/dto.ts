@@ -1820,13 +1820,16 @@ export const CHECKS_MAX = 10;
 export const CHECK_TEXT_MAX = 300;
 // A suggestion needs threads from this many PRs. With fewer PRs, the search starts no Claude run.
 export const CHECK_MIN_PRS = 2;
-// One line without invisible characters, because the text goes into the prompts of later runs.
+// The characters that a page does not show: controls, bidi marks, default-ignorable characters, and the empty Braille pattern.
+export const INVISIBLE = /[\p{C}\p{Zl}\p{Zp}\p{DI}\u2800]/u;
+// One line without invisible characters, because the text goes into the prompts of later runs. An emoji can end with U+FE0F, so that goes.
 export const checkText = z
   .string()
+  .overwrite((t) => t.replaceAll("\ufe0f", ""))
   .trim()
   .min(1)
   .max(CHECK_TEXT_MAX)
-  .refine((t) => !/[\p{C}\p{Zl}\p{Zp}]/u.test(t));
+  .refine((t) => !INVISIBLE.test(t));
 // POST /api/repo-checks/:id/keep. text: the edited text. Absent: the check as it is.
 export const keepCheckInput = z.strictObject({ text: checkText.optional() });
 export type KeepCheckInput = z.infer<typeof keepCheckInput>;

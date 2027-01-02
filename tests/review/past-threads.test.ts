@@ -3,7 +3,7 @@
 
 // docs/plans/review-v2/suggested-checks.md sections 2 and 3: the usable threads of merged PRs and their state. A fake Bitbucket and a
 // synthetic cache repository.
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -303,6 +303,36 @@ describe("threadStates", () => {
     expect(await state([{ head: "f".repeat(40) }])).toBe("unknown");
     expect(await state([{}], { toHash: "f".repeat(40) })).toBe("unknown");
     expect(await state([{}], { toHash: "--all" })).toBe("unknown");
+  });
+  test("one git call reads the files of all threads, also of a path with a line break, and a stop ends it", async () => {
+    const db = openDb(":memory:");
+    storedPr(db, 7, 1);
+    db.run(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, merge_base, range_base, status, started_at, summary_json)
+      VALUES (7, 'review', 'general', '', 'k', '${c}', 't', 'base', 'base', 'completed', 1, '{"volume":"balanced"}')`);
+    const thread = (path: string) =>
+      ({
+        pr: 1,
+        spot: { path, side: "new", line: 5, lineEnd: 5 },
+        root: { id: 1, createdAt: AT, anchor: { toHash: a } },
+        replies: [],
+      }) as never;
+    const spawn = spyOn(Bun, "spawn");
+    try {
+      const o = {
+        db,
+        dataDir,
+        project: "PROJ",
+        repo: "repo",
+        threads: ["src/a.ts", "src/no\nfile.ts", "src/b.ts", "src/a.ts"].map(thread),
+      };
+      expect(await threadStates(o)).toEqual(["missed", "unknown", "unknown", "missed"]);
+      expect(spawn.mock.calls).toHaveLength(1);
+      await expect(threadStates({ ...o, signal: AbortSignal.abort(new Error("stopped")) })).rejects.toThrow("stopped");
+      expect(spawn.mock.calls).toHaveLength(1);
+    } finally {
+      spawn.mockRestore();
+      db.close();
+    }
   });
   test("a run that is no finished full review of the file never proves a miss", async () => {
     expect(await state([{ status: "failed" }, { status: "running" }, { profile: "explain" }, { kind: "ask" }])).toBe("unknown");

@@ -44,7 +44,7 @@ Status: design of 2026-12-30, approved by the user on 2026-12-30. The count of s
 
 ## 3. What the app decides without Claude
 
-For each usable thread, the app looks for a finished review of that PR. The review must have started before the comment. The file must be identical at both commits (`git rev-parse <commit>:<path>`).
+For each usable thread, the app looks for a finished review of that PR. The review must have started before the comment. The file must be identical at both commits (one `git cat-file --batch-check` with `<commit>:<path>` of all threads).
 
 | State | Rule |
 |---|---|
@@ -54,13 +54,13 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 
 - A finding that the check step hid counts as missed, because the user did not see it.
 - Covered threads never support a check.
-- Caps: 150 threads, the newest first, and 300,000 characters of comments in total. 2,000 characters per comment, and six replies per thread. `findings.md` holds the newest 200 findings. A log line says how many older comments the search left out.
+- Caps: at most 30 threads per PR, then 150 threads, the newest first, and 300,000 characters of comments in total. 2,000 characters per comment, and six replies per thread. `findings.md` holds the newest 200 findings. A log line says how many older comments the search left out.
 - A thread can support a check when it is usable, not covered, and not a thread of a dismissed check.
 - With such threads in fewer than two PRs, the app starts no Claude run (`enoughThreads`). Two PRs do not promise a suggestion: two PRs with three threads can hold three different points. The page then says that no point came up twice, and that is a normal result.
 
 **Cost (estimate):** 60,000 to 80,000 input tokens, 10 turns, and 8,000 output tokens give $0.60 to $1.00. The server reads take under a minute, and Claude takes 2 to 4 minutes. Model and effort come from the default review profile.
 
-**Limits of one search:** one Claude run with at most 20 turns and 15 minutes. The reads before it take at most 10 minutes, and each request at most 30 seconds. So a search holds its slot for about 25 minutes at most. After a limit, the search fails with the reason, and the older suggestions stay. Stop ends it at once.
+**Limits of one search:** one Claude run with at most 20 turns and 15 minutes. The reads before it, with the states of the threads, take at most 10 minutes, and each request at most 30 seconds. So a search holds its slot for about 25 minutes at most. After a limit, the search fails with the reason, and the older suggestions stay. Stop ends it at once, also during the login check and the git call.
 
 ## 4. How bad checks stay out
 
@@ -68,11 +68,19 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 
 **The app drops a proposal** when one of these holds:
 
-- It names an unknown thread, one thread twice, a covered thread, or threads from fewer than two PRs.
-- It is longer than 300 characters, or it holds a line break or a control or invisible character (`\p{C}`).
-- It holds a URL, a commit hash, a task key, a PR number, or a name or login of a person in the input. The input names a person as the author of a comment. A name of a standard, such as UTF-8 or SHA-256, has the form of a task key and is allowed.
+- It names an unknown thread, or one thread twice.
+- Without its covered threads, its threads are from fewer than two PRs. The app removes the covered threads from a proposal that stays.
+- It is longer than 300 characters, or it holds a line break or an invisible character (`INVISIBLE` in dto.ts: `\p{C}`, `\p{DI}`, and U+2800). An emoji can hold U+FE0F, so the app removes only that one. The app also removes all these characters from the reason and the quotes.
+- It holds an address: a scheme, `www.`, `//host/x`, or a host and a path such as `a.example.com/x`. A host without a scheme needs three labels, or the end `com` or `org`, because `main.cpp/x` has the form of a host.
+- It holds a commit hash that occurs in the comments, or the number of a PR of the threads after "#" or "PR".
+- It holds a task key of a known Jira project, in any case and with any hyphen. Known are the projects of the stored task keys of the repository, and of the keys in the titles and branches of the read PRs. So AVX-512 stays, unless a title has it.
+- It holds a name or login of a person: an author of a comment, or a person after "@" in a comment. A mention counts when it has quotes or a dot, or when the app has a PR or a comment of this login. Another mention can be code, such as `@Override`.
 - Its text equals a kept, dismissed, or replaced check, or an earlier suggestion of the same search.
 - After the user decided about a check during the search, its threads no longer count. With fewer than two PRs left, the suggestion goes.
+
+The app removes a second "When" and "check that", and the final periods, from the words of Claude.
+
+**Known limits:** a token that changes during the read makes the search fail once, and the next click works. Comments of a service account from a stored PR count as comments of a person. "Not enough comments" ends as done. An @login without a dot that the app does not know is not found as a person.
 
 `endSearch` applies the last two rules in the transaction that stores the suggestions. SC4 applies the others before it. Each dropped proposal gives one log line with its reason.
 
@@ -151,7 +159,8 @@ The stored states are running, done, failed, and stopped. "waiting" is only in t
 | kept | Remove | dismissed | 200 |
 | dismissed | Dismiss again | dismissed, no change | 200 |
 | dismissed | Keep, also with an edited text | kept, or replaced plus a new kept check | 200 |
-| replaced | Any click from an old page | replaced | 409 "This check has a newer text. Look at the list again." |
+| replaced | The same edit from a second page | replaced | 200. The list has the text one time |
+| replaced | Any other click from an old page | replaced | 409 "This check has a newer text. Look at the list again." |
 | deleted | Any click from an old page | | 404 "This suggestion is gone. A newer search replaced it." |
 | proposed, dismissed | Keep with 10 kept checks | no change | 409 "A repository can have 10 checks. Remove one first." |
 | any | Keep with the text of another kept check | no change | 409 "This repository has this check already." |

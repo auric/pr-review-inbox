@@ -9,10 +9,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cutText, parseCut } from "../../shared/caps";
 import { indentBlock, oneLine } from "../../shared/consult";
-import { CHECK_MIN_PRS, CHECK_TEXT_MAX, type CheckSource, checkText, type RepoRef, type Volume } from "../../shared/dto";
+import { CHECK_MIN_PRS, CHECK_TEXT_MAX, type CheckSource, checkText, INVISIBLE, type RepoRef, type Volume } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import { displayGroup, type FindingPayload, type SuggestedCheck, suggestJsonSchema, suggestResult } from "../../shared/review";
-import type { User } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { log } from "../log";
@@ -21,6 +20,7 @@ import { type Profile, RUNNER } from "./catalog";
 import type { AgentSpec, ReviewRunner, RunnerCheck } from "./claude";
 import { projectInstructions } from "./instructions";
 import { issuesText, usageOf } from "./judge";
+import { within } from "./notes";
 import {
   enoughThreads,
   MAX_THREADS,
@@ -39,6 +39,8 @@ export const SEARCH_MS = 15 * 60_000;
 export const READ_MS = 10 * 60_000;
 // The text of the threads in threads.md. 150 threads of the full length are seven times this size.
 const THREADS_CHARS = 300_000;
+// One PR with many comments must not hide the others.
+const PR_THREADS = 30;
 const FINDINGS = 200;
 const FINDING_CHARS = 200;
 
@@ -136,7 +138,7 @@ async function knownFile(db: Database, dataDir: string, { project, repo }: RepoR
     "",
     "## Checks that the user dismissed. Never propose them again.",
     "",
-    ...list(dismissed),
+    ...list(dismissed.filter((d) => !kept.some((c) => c.text === d.text))),
     "",
     "## Project instructions",
     "",
@@ -147,37 +149,91 @@ async function knownFile(db: Database, dataDir: string, { project, repo }: RepoR
 
 // ---------- The drop rules (section 4) ----------
 
-// Standards whose names have the form of a task key, such as UTF-8 and SHA-256.
-const STANDARD = /^(?:AES|CVE|CWE|IEC|IEEE|ISO|MD|RFC|SHA|UCS|UTF)-/;
-const word = (s: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu");
+const word = (s: string, after = "") =>
+  new RegExp(`(?<![\\p{L}\\p{N}_])${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${after}(?![\\p{L}\\p{N}_])`, "iu");
+const KEY = /(?<![\p{L}\p{N}_])([A-Z][A-Z0-9_]+)-[0-9]+/gu;
+// An address: a scheme, www., //host/path or //host.name, or host/path. A file or a member such as main.cpp/x and a.b has the form of a
+// host with two labels, so a host without a scheme needs three labels, or the end com or org.
+const ADDRESS = new RegExp(
+  [
+    "[a-z][a-z0-9+.-]*://",
+    "\\bwww\\.",
+    "(?<![\\p{L}\\p{N}_/.-])//[^\\s/]+[/.]\\S",
+    "(?<![\\p{L}\\p{N}_/.-])(?:(?:[a-z0-9-]+\\.){2,}[a-z]{2,}|[a-z0-9-]+\\.(?:com|org))/\\p{L}",
+  ].join("|"),
+  "iu",
+);
+const HASH = /(?<![\p{L}\p{N}_])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,64}(?![\p{L}\p{N}_])/giu;
+const PR = /(?:#|(?<![\p{L}\p{N}_])(?:PRs?|pull requests?)(?:\s+(?:no\.?|number))?[\s\p{Pd}#]*)([0-9]+)(?![\p{L}\p{N}_])/giu;
+// @"login", @login of a known user, and @first.last. Another mention can be code, such as @Override.
+const MENTION = /(?<![\p{L}\p{N}_])@(?:"([^"\n]+)"|([\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*)(?![\p{L}\p{N}_(-]))/gu;
+// The same characters as in checkText go, so that the page shows all of the text.
+const visible = (s: string) => s.replace(/\s+/gu, " ").replace(new RegExp(INVISIBLE, "gu"), "").trim();
 
-// The reason that the app leaves out a proposal, or its check. threads and states: what threads.md holds, in its order.
-function judge(
-  c: SuggestedCheck,
-  threads: readonly PastThread[],
-  states: readonly ThreadState[],
-  people: readonly RegExp[],
-): string | NewCheck {
+const TASK_KEYS = `SELECT DISTINCT t.key FROM pr_task t JOIN pull_request p ON p.id = t.pr WHERE p.project = $project AND p.repo = $repo`;
+const USERS = "SELECT LOWER(author_slug) AS slug FROM comment UNION SELECT LOWER(author_slug) FROM pull_request";
+// What the input holds and a check must not name. text: the comments, in lower case. prs: the pull requests of the threads.
+type Input = {
+  threads: readonly PastThread[];
+  states: readonly ThreadState[];
+  text: string;
+  prs: Set<string>;
+  keys: RegExp[];
+  people: RegExp[];
+};
+function inputOf(
+  db: Database,
+  { project, repo }: RepoRef,
+  threads: PastThread[],
+  states: ThreadState[],
+  reads: PastThreads["reads"],
+): Input {
+  const comments = threads.flatMap((t) => [t.root, ...t.replies]);
+  const text = comments.map((c) => c.text).join("\n");
+  const tasks = (db.query(TASK_KEYS).all({ project, repo }) as { key: string }[]).map((t) => t.key);
+  const found = [...[...tasks, ...reads.flatMap((p) => [p.title, p.branch])].join("\n").matchAll(KEY)].map((m) => m[1] as string);
+  const users = new Set((db.query(USERS).all() as { slug: string | null }[]).map((u) => u.slug));
+  for (const p of reads) users.add(p.author.slug.toLowerCase());
+  const mentioned = [...text.matchAll(MENTION)].flatMap(([, quoted, plain = ""]) =>
+    quoted ? [quoted] : plain.includes(".") || users.has(plain.toLowerCase()) ? [plain] : [],
+  );
+  const names = [...comments.flatMap(({ author: a }) => [a.slug, a.name, a.login]), ...mentioned];
+  return {
+    ...{ threads, states, text: text.toLowerCase(), prs: new Set(threads.map((t) => String(t.pr))) },
+    keys: [...new Set(found)].map((k) => word(k, "[\\p{Pd}\\u2212][0-9]+")),
+    people: [...new Set(names.filter(Boolean))].map((n) => word(n)),
+  };
+}
+
+// Claude can repeat the words that the app adds.
+const sentence = (c: SuggestedCheck) => {
+  const end = (s: string) => s.replace(/\.$/, "");
+  return `When ${end(c.when.replace(/^when\s+/i, ""))}, check that ${end(c.look.replace(/^check that\s+/i, ""))}.`;
+};
+
+// The reason that the app leaves out a proposal, or its check.
+function judge(c: SuggestedCheck, { threads, states, text: input, prs, keys, people }: Input): string | NewCheck {
   const unknown = c.threads.find((n) => !threads[n - 1]);
   if (unknown !== undefined) return `It names thread ${unknown}, and no thread has this number.`;
   if (new Set(c.threads).size < c.threads.length) return "It names a thread twice.";
-  const covered = c.threads.find((n) => states[n - 1] === "covered");
-  if (covered !== undefined) return `It names thread ${covered}, and a ${RUNNER.short} review showed this point.`;
-  const picked = c.threads.map((n) => ({ t: threads[n - 1] as PastThread, state: states[n - 1] as CheckSource["state"] }));
-  if (!enoughThreads(picked.map((x) => x.t))) return `It needs comments from ${CHECK_MIN_PRS} pull requests.`;
-  const text = `When ${c.when}, check that ${c.look.replace(/\.$/, "")}.`;
+  const open = c.threads.filter((n) => states[n - 1] !== "covered");
+  const picked = open.map((n) => ({ t: threads[n - 1] as PastThread, state: states[n - 1] as CheckSource["state"] }));
+  if (!enoughThreads(picked.map((x) => x.t)))
+    return `It needs comments from ${CHECK_MIN_PRS} pull requests that no ${RUNNER.short} review showed.`;
+  const text = sentence(c);
   if (text.length > CHECK_TEXT_MAX) return `Its text is over ${CHECK_TEXT_MAX} characters.`;
-  if (!checkText.safeParse(text).success) return "Its text holds a line break or an invisible character.";
-  if (/[a-z][a-z0-9+.-]*:\/\/|\bwww\./i.test(text)) return "Its text holds a URL.";
-  if (/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,64}\b/i.test(text)) return "Its text holds a commit hash.";
-  if ([...text.matchAll(/\b[A-Z][A-Z0-9_]+-[0-9]+\b/g)].some(([key]) => !STANDARD.test(key))) return "Its text holds a task key.";
-  if (/#[0-9]+|\b(?:PRs?|pull requests?)\s*[0-9]+/i.test(text)) return "Its text holds the number of a pull request.";
+  const parsed = checkText.safeParse(text);
+  if (!parsed.success) return "Its text holds a line break or an invisible character.";
+  if (ADDRESS.test(text)) return "Its text holds an address of the web.";
+  if ([...text.matchAll(HASH)].some(([h]) => input.includes(h.toLowerCase()))) return "Its text holds a commit hash.";
+  if (keys.some((k) => k.test(text))) return "Its text holds a task key.";
+  if ([...text.matchAll(PR)].some(([, n]) => prs.has(n as string))) return "Its text holds the number of a pull request.";
   if (people.some((p) => p.test(text))) return "Its text names a person.";
   const sources = picked.map(({ t, state }) => ({
     ...{ pr: t.pr, comment: t.root.id, path: t.spot.path, line: t.spot.line, state },
-    ...{ quote: t.root.text, url: t.url },
+    ...{ quote: visible(t.root.text), url: t.url },
   }));
-  return { text, why: oneLine(c.why), sources };
+  return { text: parsed.data, why: visible(c.why), sources };
 }
 
 // ---------- The search ----------
@@ -220,14 +276,15 @@ export async function suggestChecks(i: {
   };
   const failed = (kind: Extract<SearchEnd, { status: "failed" }>["kind"], text: string): SearchEnd => ({ status: "failed", kind, text });
 
-  const c = await i.check();
-  signal.throwIfAborted();
+  const c = await within(i.check(), signal);
   if (!c.ok) return failed(c.kind === "auth" ? "auth" : "process", c.message);
 
   const limit = AbortSignal.timeout(readMs);
+  const reading = AbortSignal.any([signal, limit]);
+  const tooLong = `The comments took longer than ${readMs / 60_000} minutes. Try again.`;
   let past: PastThreads;
   try {
-    const provider = await i.provider(AbortSignal.any([signal, limit]));
+    const provider = await i.provider(reading);
     signal.throwIfAborted();
     if (!provider) return failed("workspace", "Configure the Bitbucket URL and token first.");
     say("Reading the list of pull requests.");
@@ -236,12 +293,12 @@ export async function suggestChecks(i: {
       ...repo,
       known: { db },
       now: i.now(),
-      signal: AbortSignal.any([signal, limit]),
+      signal: reading,
       onRead: (read, toRead) => count({ read, toRead }),
     });
   } catch (e) {
     signal.throwIfAborted();
-    return failed("workspace", limit.aborted ? `Bitbucket took longer than ${readMs / 60_000} minutes. Try again.` : readProblem(e, repo));
+    return failed("workspace", limit.aborted ? tooLong : readProblem(e, repo));
   }
   signal.throwIfAborted();
   const gaps = Object.entries(past.unread);
@@ -253,15 +310,29 @@ export async function suggestChecks(i: {
 
   const gone = dismissedThreads(db, repo);
   const usable = past.usable.filter((t) => !gone.has(threadKey(t.pr, t.root.id)));
+  const ofPr = new Map<number, number>();
+  const spread = usable.filter((t) => {
+    const n = (ofPr.get(t.pr) ?? 0) + 1;
+    ofPr.set(t.pr, n);
+    return n <= PR_THREADS;
+  });
   let chars = 0;
-  const threads = usable.slice(0, MAX_THREADS).filter((t) => {
+  const threads = spread.slice(0, MAX_THREADS).filter((t) => {
     chars += charsOf(t);
     return chars <= THREADS_CHARS;
   });
   if (threads.length < usable.length)
-    say(`Left out: ${plural(usable.length - threads.length, "older comment")}. The search takes the newest ${threads.length}.`);
-  const states = await threadStates({ db, dataDir, ...repo, threads });
-  signal.throwIfAborted();
+    say(
+      `Left out: ${plural(usable.length - threads.length, "older comment")}. The search takes the newest ${threads.length}, and at most ${PR_THREADS} of one pull request.`,
+    );
+  let states: ThreadState[];
+  try {
+    states = await threadStates({ db, dataDir, ...repo, threads, signal: reading });
+  } catch (e) {
+    signal.throwIfAborted();
+    if (limit.aborted) return failed("workspace", tooLong);
+    throw e;
+  }
   const open = threads.filter((_, n) => states[n] !== "covered");
   const prs = new Set(open.map((t) => t.pr)).size;
   count({ threads: open.length, prs, covered: threads.length - open.length });
@@ -271,7 +342,7 @@ export async function suggestChecks(i: {
   const files = {
     "threads.md": threadsFile(threads, states),
     "findings.md": findingsFile(db, repo),
-    "known.md": await knownFile(db, dataDir, repo),
+    "known.md": await within(knownFile(db, dataDir, repo), signal),
   };
   signal.throwIfAborted();
   const run = join(dataDir, "runs", `checks-${search}`);
@@ -302,13 +373,12 @@ export async function suggestChecks(i: {
     if (!r.success)
       return { ...failed("schema", `The result does not match the schema of the checks. ${issuesText(r.error.issues)}`), ...usage };
     for (const note of r.cuts) say(note);
-    const names = threads.flatMap((t) => [t.root, ...t.replies]).flatMap(({ author: a }: { author: User }) => [a.slug, a.name, a.login]);
-    const people = [...new Set(names.filter(Boolean))].map(word);
+    const input = inputOf(db, repo, threads, states, past.reads);
     const checks: NewCheck[] = [];
     for (const p of r.data.checks) {
-      const v = judge(p, threads, states, people);
+      const v = judge(p, input);
       if (typeof v !== "string") checks.push(v);
-      else say(`Left out: "${short(oneLine(`When ${p.when}, check that ${p.look}`), CHECK_TEXT_MAX)}" ${v}`);
+      else say(`Left out: "${short(oneLine(sentence(p)), CHECK_TEXT_MAX)}" ${v}`);
     }
     count({ left: r.data.checks.length - checks.length });
     return { status: "done", checks, ...usage };

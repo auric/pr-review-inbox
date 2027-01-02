@@ -10,7 +10,7 @@ import { isMe } from "../../shared/me";
 import { displayGroup, type FindingPayload, type Side } from "../../shared/review";
 import { type Comment, type ForgeErrorKind, type Spot, threadSpot, type User } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
-import type { ForgeProvider } from "../bitbucket/provider";
+import type { ForgeProvider, MergedPr } from "../bitbucket/provider";
 import { git } from "./git";
 import { commentsOf } from "./run-rows";
 import { cachePath, gitSetup, longData } from "./workspace";
@@ -38,6 +38,8 @@ export type PastThreads = {
   old: number;
   undated: number;
   unread: Partial<Record<ForgeErrorKind | "cursor" | "page_limit", number>>;
+  // The PRs that the search reads.
+  reads: MergedPr[];
   threads: number;
   removed: Record<Rule, number>;
   // The newest first, not capped.
@@ -86,14 +88,15 @@ export async function readPastThreads(o: {
   const since = (o.now ?? Date.now()) - MAX_AGE_MS;
   const list = await provider.mergedPullRequests(project, repo);
   const removed = Object.fromEntries(RULES.map((r) => [r, 0])) as Record<Rule, number>;
-  const out: PastThreads = { listed: list.length, old: 0, undated: 0, unread: {}, threads: 0, removed, usable: [] };
-  const reads = list.filter((pr) => {
+  const out: PastThreads = { listed: list.length, old: 0, undated: 0, unread: {}, reads: [], threads: 0, removed, usable: [] };
+  out.reads = list.filter((pr) => {
     if (pr.closedDate === null) out.undated++;
     else if (pr.closedDate < since) out.old++;
     else return true;
     return false;
   });
   let first = true;
+  const { reads } = out;
   for (const [i, pr] of reads.entries()) {
     o.signal?.throwIfAborted();
     o.onRead?.(i, reads.length);
@@ -166,39 +169,42 @@ function readFile(run: Run, s: RunSummary | null, path: string): boolean {
   return (s.unreadFiles ?? 0) <= unread.length && !unread.includes(path);
 }
 
-// Section 3: one state for each thread, in the same order. It reads the database and the app copy of the repository, and fetches nothing.
+// Section 3: one state for each thread, in the same order. It reads the database and the app copy of the repository, and fetches nothing. An
+// abort of signal ends the git call that is out, and it throws its reason.
 export async function threadStates(o: {
   db: Database;
   dataDir: string;
   project: string;
   repo: string;
   threads: readonly PastThread[];
+  signal?: AbortSignal;
 }): Promise<ThreadState[]> {
   const { db, project, repo } = o;
   const dataDir = longData(o.dataDir);
   const cache = cachePath(dataDir, { project, repo, id: 0 });
   const { env } = gitSetup(dataDir);
-  const blobs = new Map<string, Promise<string | null>>();
-  // null: the commit is not in the copy, or it has no such file.
-  const blob = (commit: unknown, path: string): Promise<string | null> => {
-    if (typeof commit !== "string" || !HASH.test(commit)) return Promise.resolve(null);
-    const spec = `${commit}:${path}`;
-    const got =
-      blobs.get(spec) ??
-      git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", spec], { env }).then(
-        (t) => t.trim() || null,
-        () => null,
-      );
-    blobs.set(spec, got);
-    return got;
-  };
+  // git reads one spec per line. Its option -Z needs git 2.42.
+  const spec = (commit: unknown, path: string) =>
+    typeof commit === "string" && HASH.test(commit) && !path.includes("\n") ? `${commit}:${path}` : null;
+  const runsOf = (t: PastThread) => (db.query(RUNS).all({ project, repo, pr: t.pr }) as Run[]).filter((run) => run.at < t.root.createdAt);
+  const rows = o.threads.map((t) => ({ ...t, runs: runsOf(t), mine: spec((t.root.anchor as { toHash?: unknown }).toHash, t.spot.path) }));
+  const asked = rows.flatMap(({ runs, mine, spot }) => (runs.length ? [mine, ...runs.map((run) => spec(run.head, spot.path))] : []));
+  const specs = [...new Set(asked.filter((x) => x !== null))];
+  // The object of each spec. Without one: the commit is not in the copy, or it has no such file.
+  const blobs = new Map<string | null, string>();
+  if (specs.length) {
+    const args = [`--git-dir=${cache}`, "cat-file", "--batch-check=%(objectname)"];
+    // Without a copy of the repository, git fails and each state is unknown.
+    const lines = await git(args, { env, stdin: specs.map((x) => `${x}\n`).join(""), signal: o.signal }).catch(() => "");
+    for (const [i, id] of lines.split("\n").entries()) if (HASH.test(id)) blobs.set(specs[i] as string, id);
+  }
+  o.signal?.throwIfAborted();
   const out: ThreadState[] = [];
-  for (const { pr, spot, root } of o.threads) {
+  for (const { spot, runs, mine } of rows) {
     let state: ThreadState = "unknown";
-    for (const run of db.query(RUNS).all({ project, repo, pr }) as Run[]) {
-      if (run.at >= root.createdAt) continue;
-      const mine = await blob((root.anchor as { toHash?: unknown }).toHash, spot.path);
-      if (mine === null || mine !== (await blob(run.head, spot.path))) continue;
+    for (const run of runs) {
+      const blob = blobs.get(mine);
+      if (!blob || blob !== blobs.get(spec(run.head, spot.path))) continue;
       const summary = run.summary ? (JSON.parse(run.summary) as RunSummary) : null;
       const shown = (db.query(FINDINGS).all({ run: run.id }) as Found[]).filter(
         (f) => displayGroup(JSON.parse(f.payload) as FindingPayload, summary?.volume) !== "hidden",

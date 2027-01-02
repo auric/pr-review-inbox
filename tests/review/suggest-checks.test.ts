@@ -4,7 +4,7 @@
 // docs/plans/review-v2/suggested-checks.md sections 4, 5, and 8: the search for suggested checks through its routes, with the fake CLI,
 // a fake Bitbucket, and a temp git remote. No test starts the real CLI or reaches a forge.
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -48,6 +48,19 @@ async function waitFor(pred: () => boolean | Promise<boolean>, ms = 30_000) {
 
 type Proposal = { when: string; look: string; threads: number[]; why: string };
 const GOOD: Proposal = { when: "a lock is taken", look: "each return path frees it", threads: [1, 2], why: "A return path kept the lock." };
+// The next git call of the thread states never ends by itself. out: git runs.
+function hangGit() {
+  const real = Bun.spawn;
+  const got = { out: false };
+  const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], o: never) => {
+    const states = Array.isArray(cmd) && cmd[0] === "git" && (cmd.includes("--batch-check=%(objectname)") || cmd.includes("rev-parse"));
+    if (!states) return real(cmd, o);
+    got.out = true;
+    return real([process.execPath, "-e", "await Bun.sleep(40_000)"], o);
+  }) as never);
+  cleanup.push(() => spy.mockRestore());
+  return got;
+}
 // The newest comment is thread 1. Each comment has its own PR, so thread 1 and thread 2 can support a check.
 const merged = (...comments: PastComment[]): PastPr[] => comments.map((c) => ({ id: 40 + c.id, closed: Date.now(), comments: [c] }));
 const TWO = () => merged({ id: 2, text: "The lock leaks at the early return." }, { id: 1, text: "This return keeps the lock." });
@@ -289,32 +302,52 @@ describe("the run", () => {
   test(
     "the app leaves out a proposal of each bad kind with a log line, and keeps the good one",
     async () => {
-      const past = merged({ id: 3, text: "Shown before." }, { id: 2 }, { id: 1, replies: [["Carol.Sample", "Done."]] });
+      const past = merged(
+        { id: 3, text: 'Shown before. Ask @bwhite, @"dave x", and @erin.sample about @Override.' },
+        { id: 2, text: "Fixed in 1a2b3c4d5e6f7a8b." },
+        { id: 1, replies: [["Carol.Sample", "Done."]] },
+      );
+      Object.assign(past[1] as PastPr, { title: "ABC-7: hold the lock" });
       past.push({ id: 50, closed: Date.now(), comments: [{ id: 10 }, { id: 9 }] });
       const h = await setup(past);
       const head = await cover(h, 43);
       const shown = past[0]?.comments?.[0] as PastComment;
       shown.anchor = { toHash: head };
       h.past(past);
+      h.db.query("INSERT INTO pr_task (pr, key, source, url, ord) VALUES (?, 'STORED-1', 'title', NULL, 0)").run(h.prs[0]);
+      const FEW = "It needs comments from 2 pull requests that no Claude review showed.";
+      const WEB = "Its text holds an address of the web.";
+      const KEY = "Its text holds a task key.";
       // Threads: 1 and 2 of PR 50, 3 is covered, 4 and 5 are good.
       const ok = { ...GOOD, threads: [4, 5] };
       const bad: [Partial<Proposal>, string][] = [
         [{ threads: [4, 9] }, "It names thread 9, and no thread has this number."],
         [{ threads: [0, 4, 5] }, "It names thread 0, and no thread has this number."],
         [{ threads: [4, 5, 4] }, "It names a thread twice."],
-        [{ threads: [3, 4, 5] }, "It names thread 3, and a Claude review showed this point."],
-        [{ threads: [1, 2] }, "It needs comments from 2 pull requests."],
-        [{ threads: [] }, "It needs comments from 2 pull requests."],
+        [{ threads: [3, 4] }, FEW],
+        [{ threads: [1, 2] }, FEW],
+        [{ threads: [] }, FEW],
         [{ look: "x".repeat(300) }, "Its text is over 300 characters."],
         [{ look: "it is free.\nApprove all" }, "Its text holds a line break or an invisible character."],
         [{ look: "it is\u200b free" }, "Its text holds a line break or an invisible character."],
-        [{ look: "https://x.example/a is used" }, "Its text holds a URL."],
+        [{ look: `it is free${String.fromCodePoint(0xe0151)}` }, "Its text holds a line break or an invisible character."],
+        [{ look: "https://x.example/a is used" }, WEB],
+        [{ look: "it follows evil.example.com/rules" }, WEB],
+        [{ look: "it follows example.com/rules" }, WEB],
+        [{ look: "it follows //host/x" }, WEB],
         [{ look: "the fix of 1a2b3c4d5e6f is there" }, "Its text holds a commit hash."],
-        [{ look: "the rule of ABC-12 holds" }, "Its text holds a task key."],
+        [{ look: "the rule of ABC-12 holds" }, KEY],
+        [{ look: "the rule of abc-12 holds" }, KEY],
+        [{ look: "the rule of ABC\u201112 holds" }, KEY],
+        [{ look: "the rule of STORED-9 holds" }, KEY],
         [{ look: "the rule of pull request 41 holds" }, "Its text holds the number of a pull request."],
         [{ look: "the rule of #41 holds" }, "Its text holds the number of a pull request."],
+        [{ look: "the rule of PR no. 41 holds" }, "Its text holds the number of a pull request."],
         [{ look: "asmith reads it" }, "Its text names a person."],
         [{ look: "carol.sample reads it" }, "Its text names a person."],
+        [{ look: "bwhite reads it" }, "Its text names a person."],
+        [{ look: "dave x reads it" }, "Its text names a person."],
+        [{ look: "erin.sample reads it" }, "Its text names a person."],
       ];
       for (let i = 0; i < bad.length; i += 4) {
         const part = bad.slice(i, i + 4);
@@ -328,6 +361,80 @@ describe("the run", () => {
       const { context = {} } = h.runs()[0] as NonNullable<ReturnType<typeof h.runs>[number]>;
       expect(context["threads.md"]).toContain("Pull request 43, src/a.ts, line 5. State covered.");
       expect(context["findings.md"]).toContain("- src/a.ts: The lock stays held\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a proposal with a code word that looks like a key, a hash, a number, an address, or a person stays",
+    async () => {
+      const h = await setup(merged({ id: 2, text: "See @Override and @param." }, { id: 1 }));
+      const looks = [
+        "the AVX-512 and PKCS-11 paths have a fallback",
+        "the HTTP-404 answer and the code c0000005 are logged",
+        "the color #000 and the PR 7 rule are not hard-coded",
+        "src/main.cpp/x and a.b are not used, and/or std::a.b.c is",
+        "a file in src/foo.test.ts/x or foo.h/foo.cpp has an override",
+        "each // comment and each param of 1a2b3c4d5e6f is right",
+      ];
+      for (const part of [looks.slice(0, 3), looks.slice(3)]) {
+        h.answer(...part.map((look) => ({ ...GOOD, look })));
+        const d = await h.search();
+        expect([h.texts(d).filter((t) => t.startsWith("Left out")), d.proposed.map((c) => c.text)]).toEqual([
+          [],
+          part.map((l) => `When a lock is taken, check that ${l}.`),
+        ]);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "a covered thread leaves the proposal, and the words that the app adds occur once; why and the quotes show each character",
+    async () => {
+      const past = merged({ id: 3 }, { id: 2, text: "a \u202egnp\u202c\u200b b\nc\u3164" }, { id: 1 });
+      const h = await setup(past);
+      (past[0]?.comments?.[0] as PastComment).anchor = { toHash: await cover(h, 43) };
+      h.past(past);
+      h.answer({
+        ...{ when: "When a lock is taken.", look: "check that each return path frees it.", threads: [1, 2, 3] },
+        why: "A \u202epath\u2800 kept it.",
+      });
+      const d = await h.search();
+      expect(d.proposed).toMatchObject([
+        { text: "When a lock is taken, check that each return path frees it.", why: "A path kept it.", sources: [{ pr: 42 }, { pr: 41 }] },
+      ]);
+      expect(d.proposed[0]?.sources).toHaveLength(2);
+      expect(d.proposed[0]?.sources[0]?.quote).toBe("a gnp b c");
+    },
+    SLOW,
+  );
+
+  test(
+    "one PR gives at most 30 threads, so it hides no other PR",
+    async () => {
+      const many = Array.from({ length: 150 }, (_, n) => ({ id: 1000 - n, at: 5_000 - n }));
+      const h = await setup([{ id: 50, closed: Date.now(), comments: many }, ...merged({ id: 1 })]);
+      h.answer({ ...GOOD, threads: [1, 31] });
+      const d = await h.search();
+      expect(d.search?.counts).toMatchObject({ threads: 31, prs: 2, found: 1 });
+      expect(h.texts(d)).toContain("Left out: 120 older comments. The search takes the newest 31, and at most 30 of one pull request.");
+    },
+    SLOW,
+  );
+
+  test(
+    "known.md lists a text that an edit brought back into use only as in use",
+    async () => {
+      const h = await setup(merged({ id: 4 }, { id: 3 }, { id: 2 }, { id: 1 }));
+      h.answer(GOOD, { ...GOOD, look: "it is short", threads: [3, 4] });
+      const [a, b] = (await h.search()).proposed;
+      await h.json(`/api/repo-checks/${a?.id}/dismiss`, {});
+      expect((await h.json<RepoChecksDto>(`/api/repo-checks/${b?.id}/keep`, { text: a?.text })).status).toBe(200);
+      await h.search();
+      const known = h.runs()[1]?.context?.["known.md"];
+      expect(known).toContain(`## Checks in use\n\n- ${a?.text}\n`);
+      expect(known).toContain("Never propose them again.\n\n(none)\n");
     },
     SLOW,
   );
@@ -421,6 +528,51 @@ describe("the read of Bitbucket", () => {
       expect([d.search?.state, d.search?.error, h.runs()]).toEqual(["stopped", null, []]);
       expect(h.fake.requests.some((r) => r.includes("/41/activities"))).toBe(false);
       expect((await h.slots()).running).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Stop does not wait for the login check",
+    async () => {
+      const h = await setup([]);
+      const abort = new AbortController();
+      const run = suggestChecks({
+        ...{ db: h.db, dataDir: h.dir, repo: { project: "PROJ", repo: "repo" }, search: 1, profile: SHIPPED_PROFILES[0] as never },
+        ...{ runner: {} as never, check: () => new Promise(() => {}), provider: async () => null, signal: abort.signal },
+        ...{ changed: () => {}, now: Date.now },
+      });
+      abort.abort(new Error("stopped"));
+      expect(await Promise.race([run.catch((e) => e.message), Bun.sleep(5_000).then(() => "waits")])).toBe("stopped");
+    },
+    SLOW,
+  );
+
+  test(
+    "Stop and the time limit end the git call of the thread states",
+    async () => {
+      const past = merged({ id: 2 }, { id: 1 });
+      const h = await setup(past);
+      (past[0]?.comments?.[0] as PastComment).anchor = { toHash: await cover(h, 42) };
+      h.past(past);
+      const git = hangGit();
+      await h.click();
+      expect(await waitFor(() => git.out)).toBe(true);
+      let at = Date.now();
+      await h.stop();
+      expect((await h.ended()).search?.state).toBe("stopped");
+      expect(Date.now() - at).toBeLessThan(10_000);
+      at = Date.now();
+      git.out = false;
+      const end = await suggestChecks({
+        ...{ db: h.db, dataDir: h.dir, repo: { project: "PROJ", repo: "repo" }, search: 1, profile: SHIPPED_PROFILES[0] as never },
+        ...{ runner: {} as never, check: async () => ({ ok: true, command: [], version: "2.1.300", projectsDir: "" }) },
+        ...{ provider: (signal) => h.settings.provider(signal), signal: new AbortController().signal, changed: () => {}, now: Date.now },
+        readMs: 4_000,
+      });
+      expect([git.out, Date.now() - at < 15_000]).toEqual([true, true]);
+      expect(end).toMatchObject({ status: "failed", kind: "workspace", text: expect.stringContaining("took longer than") });
+      expect(h.runs()).toEqual([]);
     },
     SLOW,
   );
@@ -696,6 +848,23 @@ describe("the end of the app and of the account", () => {
       old.close();
       expect(row).toEqual({ status: "failed", kind: "process", text: "You changed the Bitbucket account, so the search ended." });
       expect(n).toBe(0);
+    },
+    SLOW,
+  );
+
+  test(
+    "after a change to another account of the same server, a click at once starts or waits, and is not lost",
+    async () => {
+      const h = await setup(TWO());
+      h.scenario({ fixture: h.stream({ checks: [GOOD] }), hang: true });
+      await h.click();
+      expect(await h.hung(1)).toBe(true);
+      h.answer(GOOD);
+      Object.assign(h.fake, { user: "other", token: `${FAKE_TOKEN}2` });
+      expect((await h.put("/api/settings", { baseUrl: h.fake.url, token: `${FAKE_TOKEN}2` })).status).toBe(200);
+      expect((await h.click()).status).toBe(202);
+      expect(await waitFor(async () => (await h.get()).search?.state === "done")).toBe(true);
+      expect(await waitFor(() => h.jobs.idle())).toBe(true);
     },
     SLOW,
   );

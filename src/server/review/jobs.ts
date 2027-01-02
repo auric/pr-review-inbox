@@ -3515,7 +3515,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   function startChecks(db: Database, { project, repo }: RepoRef): SearchStart {
     const k = { project, repo };
     const key = `checks:${project}/${repo}`;
-    if ([...active].some((j) => j.db === db && j.key === key)) return { status: 200, search: k };
+    // ended: the account changed, and the process of the old search still ends.
+    if ([...active].some((j) => j.db === db && j.key === key && !("ended" in j && j.ended))) return { status: 200, search: k };
     const busy = poolFull("checks");
     if (busy) return { status: 409, conflict: busy };
     const search = startSearch(db, k, now());

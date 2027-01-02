@@ -187,6 +187,8 @@ export const keepCheck = (db: Database, id: number, text?: string, now = Date.no
   db.transaction((): Decision => {
     const r = db.query(SQL.check).get({ id }) as CheckRow | null;
     if (!r) return GONE;
+    // The same edit from a second page.
+    if (r.status === "replaced" && keptChecks(db, r).some((c) => c.text === text)) return { status: 200, repo: key(r) };
     if (r.status === "replaced") return EDITED;
     const edited = text !== undefined && text !== r.text;
     if (r.status === "kept" && !edited) return { status: 200, repo: key(r) };

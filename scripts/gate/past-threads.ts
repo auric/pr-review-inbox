@@ -109,7 +109,7 @@ export function report(o: Outcome): string {
 // The same report with zeros: a sensitive value that also occurs here is a word of the fixed text, and no leak.
 function blank(o: Outcome): string {
   const removed = Object.fromEntries(RULES.map((r) => [r, 0])) as Record<Rule, number>;
-  const none = { listed: 0, old: 0, undated: 0, unread: {}, threads: 0, removed, ms: 0 };
+  const none = { listed: 0, old: 0, undated: 0, unread: {}, reads: [], threads: 0, removed, ms: 0 };
   const thread = (pr: number) => ({ pr, root: { anchor: {} }, replies: [] }) as unknown as PastThread;
   const zeros = (usable: PastThread[]) => report({ ...o, repos: o.repos.map((r) => ("failed" in r ? r : { ...none, usable })) });
   return `${zeros([])}\n${zeros([thread(1), thread(2)])}`;

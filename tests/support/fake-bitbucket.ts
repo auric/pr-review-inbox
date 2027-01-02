@@ -499,7 +499,7 @@ export type PastComment = {
   state?: string;
   replies?: [by: string, text: string][];
 };
-export type PastPr = { id: number; author?: string; closed?: number; comments?: PastComment[]; reply?: Reply };
+export type PastPr = { id: number; title?: string; author?: string; closed?: number; comments?: PastComment[]; reply?: Reply };
 
 // The GET routes of the merged PRs of a repository: the list and the activities of each PR, shaped as fixtures/bitbucket/activities-u12-orphaned-range.json.
 // closed: absent gives no closedDate. reply: the answer of the activities in place of the comments.
@@ -563,7 +563,7 @@ export function pastPrRoutes(project: string, repo: string, prs: PastPr[]): Reco
       paged(
         prs.map((p) => ({
           id: p.id,
-          title: `Sample title ${p.id}`,
+          title: p.title ?? `Sample title ${p.id}`,
           author: { user: user(p.author ?? "bwhite") },
           createdDate: 1,
           closedDate: p.closed,

@@ -196,6 +196,14 @@ describe("a check", () => {
       expect(r).toEqual({ status: 409, error: "This check has a newer text. Look at the list again." });
   });
 
+  test("the same edit from two pages is a success, and it gives one check", () => {
+    search(10, [A]);
+    const id = idOf("proposed");
+    for (let i = 0; i < 2; i++) expect(keepCheck(db, id, "Mine.")).toMatchObject({ status: 200 });
+    expect(lists()).toEqual({ proposed: [], kept: ["Mine."], dismissed: [] });
+    expect(keepCheck(db, id, "Other.").status).toBe(409);
+  });
+
   test("a suggestion that a newer search replaced gets 404", () => {
     search(10, [A]);
     const old = idOf("proposed");
