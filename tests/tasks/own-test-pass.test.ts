@@ -8,11 +8,13 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SHIPPED_PROFILES, TEST_PASS_LINES, TEST_PASS_MIN_LINES } from "../../src/server/review/catalog";
 import { CRITIC_TASK } from "../../src/server/review/prompt";
+import { repoChecks } from "../../src/server/review/repo-checks";
 import { renderLevel, toPlan } from "../../src/server/tasks/plan";
 import { taskDto } from "../../src/server/tasks/tasks";
 import type { ProfileInput, RunDetail, Variant } from "../../src/shared/dto";
 import { runningText, testPassText } from "../../src/web/review/model";
 import { taskView } from "../../src/web/tasks/model";
+import { CHECKS_SECTION, NOT_IN_USE, seedChecks } from "../support/kept-checks";
 import { addedTask, creates, held, poke, setGrant, wire } from "./grant-fixture";
 import { type Call, CLEAN, cleanupAll, FIXED, MAX_TURNS, review, type Setup, SLOW, setup, TICK, until, WORKS } from "./loop-fixture";
 import { cleanup, implement, KEY, SPEC } from "./update-fixture";
@@ -160,6 +162,25 @@ describe("the test pass in an own review (test-pass-more.md section 4)", () => {
         return [c.stdin.replace(/\b[0-9a-f]{40}\b/g, "<sha>"), c.agents];
       };
       for (const k of ["critic", "find"]) expect(call(on, k)).toEqual(call(off, k));
+    },
+    SLOW,
+  );
+
+  // docs/plans/review-v2/suggested-checks.md section 10, criterion 5.
+  test(
+    "the build step, the critic, and the own review with its pass and its check get the kept checks and no suggestion, and the counts leave them out",
+    async () => {
+      const s = await small([{ review: CLEAN }, { review: review([point(3, "minor", "MINOR")]) }]);
+      const ids = seedChecks(s.db);
+      await s.build();
+      expect(kinds(s)).toEqual(["critic", "find", "tests", "verify"]);
+      expect(s.runCalls().length).toBeGreaterThan(4);
+      for (const c of s.runCalls()) {
+        expect(c.stdin).toContain(`\n${CHECKS_SECTION}`);
+        expect(c.stdin).not.toMatch(NOT_IN_USE);
+      }
+      expect(runOf(s, ownSteps(s)[0]?.run ?? null).run.instructions?.checks).toEqual(ids);
+      expect(repoChecks(s.db, { project: "PROJ", repo: "repo" }).kept.map((c) => c.counts)).toEqual([undefined, undefined]);
     },
     SLOW,
   );

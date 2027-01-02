@@ -5,12 +5,14 @@
 // from the existing rows. No table of its own.
 import type { Database } from "bun:sqlite";
 import {
+  type CheckCounts,
   DECISION_KEYS,
   type DecisionRow,
   type DecisionSplit,
   type DecisionStatsDto,
   DISCARD_REASONS,
   type PostOutcomes,
+  type RepoRef,
   type ReviewStatsDto,
   type RunSummary,
   type RunUsage,
@@ -20,6 +22,7 @@ import {
 import { type Carried, displayGroup, type FindingPayload, type SessionMark, severities } from "../../shared/review";
 import { fileKind } from "./file-kind";
 import { NOT_REVISION } from "./run-rows";
+import { collapse } from "./validate";
 
 const DAY_MS = 86_400_000;
 
@@ -73,6 +76,17 @@ const SQL = {
   decided: `SELECT i.id, i.status, i.path, i.payload_json, json_extract(r.summary_json, '$.volume') AS volume
     FROM review_item i JOIN review_run r ON r.id = i.run
     WHERE i.kind = 'finding' AND r.pr IS NOT NULL AND r.kind = 'review' AND r.status IN ('completed', 'incomplete') AND r.started_at >= $since
+    ORDER BY i.id`,
+  // suggested-checks.md section 6: the finished PR reviews of a repository that had kept checks, and the findings of all its PR reviews,
+  // because a later review can hold the copy of a finding.
+  checkRuns: `SELECT r.id, r.started_at, json_extract(r.instructions_json, '$.checks') AS checks
+    FROM review_run r JOIN pull_request p ON p.id = r.pr
+    WHERE p.project = $project AND p.repo = $repo AND r.kind = 'review' AND r.status IN ('completed', 'incomplete')
+      AND json_extract(r.instructions_json, '$.checks') IS NOT NULL
+    ORDER BY r.started_at, r.id`,
+  checkItems: `SELECT i.id, i.run, i.status, i.path, i.payload_json, json_extract(r.summary_json, '$.volume') AS volume
+    FROM review_item i JOIN review_run r ON r.id = i.run JOIN pull_request p ON p.id = r.pr
+    WHERE i.kind = 'finding' AND p.project = $project AND p.repo = $repo AND r.kind = 'review' AND r.status IN ('completed', 'incomplete')
     ORDER BY i.id`,
   copied: `SELECT DISTINCT json_extract(payload_json, '$.carried.from') AS id FROM review_item
     WHERE kind = 'finding' AND json_extract(payload_json, '$.carried.from') IS NOT NULL`,
@@ -301,17 +315,27 @@ export function reviewStats(db: Database, days: number, now = Date.now()): Revie
 type DecidedRow = { id: number; status: string; path: string | null; payload_json: string; volume: Volume | null };
 const VERDICT: Partial<Record<string, string>> = { confirmed: "confirmed", unsure: "unsure", question: "unsure", refuted: "refuted" };
 
-// The decisions of the user per check outcome, severity, file kind, and check. days 0: all time.
-export function decisionStats(db: Database, days: number, now = Date.now()): DecisionStatsDto {
-  const since = days === 0 ? 0 : now - days * DAY_MS;
-  const items = (db.query(SQL.decided).all({ since }) as DecidedRow[]).map((r) => ({
-    ...r,
-    p: JSON.parse(r.payload_json) as StatsPayload,
-  }));
+// Each finding that the user saw or decided about, once. did: the decision about its newest copy, or null. rows: in the order of the IDs.
+function decisions<T extends DecidedRow>(db: Database, rows: T[]) {
+  const items = rows.map((r) => ({ ...r, p: JSON.parse(r.payload_json) as StatsPayload }));
   const ids = (sql: string) => new Set((db.query(sql).all() as { id: number }[]).map((r) => r.id));
   const copied = ids(SQL.copied);
   const withdrawn = ids(SQL.withdrawn);
   const last = lastCopy(items);
+  return items
+    .filter((i) => !i.p.carried && i.p.revises === undefined)
+    .map((i) => {
+      const end = last(i);
+      const drop = end.status === "posted" ? withdrawn.has(end.id) : end.status === "discarded" && userDiscard(end.p, copied.has(end.id));
+      const did = drop ? ("discarded" as const) : end.status === "posted" ? ("posted" as const) : null;
+      return { i, did, shown: displayGroup(i.p, i.volume ?? undefined) === "main" };
+    })
+    .filter((x) => x.shown || x.did);
+}
+
+// The decisions of the user per check outcome, severity, file kind, and check. days 0: all time.
+export function decisionStats(db: Database, days: number, now = Date.now()): DecisionStatsDto {
+  const since = days === 0 ? 0 : now - days * DAY_MS;
   const splits = Object.keys(DECISION_KEYS) as DecisionSplit[];
   const out = Object.fromEntries(
     splits.map((s) => [
@@ -319,13 +343,7 @@ export function decisionStats(db: Database, days: number, now = Date.now()): Dec
       DECISION_KEYS[s].map((key): DecisionRow => ({ key, shown: 0, posted: 0, discarded: 0, more: { posted: 0, discarded: 0 } })),
     ]),
   ) as DecisionStatsDto;
-  for (const i of items) {
-    if (i.p.carried || i.p.revises !== undefined) continue;
-    const end = last(i);
-    const drop = end.status === "posted" ? withdrawn.has(end.id) : end.status === "discarded" && userDiscard(end.p, copied.has(end.id));
-    const did = drop ? "discarded" : end.status === "posted" ? "posted" : null;
-    const shown = displayGroup(i.p, i.volume ?? undefined) === "main";
-    if (!shown && !did) continue;
+  for (const { i, did, shown } of decisions(db, db.query(SQL.decided).all({ since }) as DecidedRow[])) {
     // The finder writes module, so it can hold any text.
     const module = i.p.module ?? "core";
     const keys: Record<DecisionSplit, string> = {
@@ -342,5 +360,40 @@ export function decisionStats(db: Database, days: number, now = Date.now()): Dec
     }
   }
   for (const s of splits) out[s] = out[s].filter((r) => r.shown + r.more.posted + r.more.discarded > 0);
+  return out;
+}
+
+// suggested-checks.md section 6: what each check gave, by its ID. A check without a finished PR review has no entry. checks: each check of
+// the repository, also one that is not in use now, because a run names the checks of its time.
+export function checkCounts(
+  db: Database,
+  { project, repo }: RepoRef,
+  checks: readonly { id: number; text: string }[],
+): Map<number, CheckCounts> {
+  const out = new Map<number, CheckCounts>();
+  const had = new Map<number, number[]>();
+  for (const r of db.query(SQL.checkRuns).all({ project, repo }) as { id: number; started_at: number; checks: string }[]) {
+    const ids = JSON.parse(r.checks) as number[];
+    had.set(r.id, ids);
+    for (const id of ids) {
+      const c = out.get(id);
+      if (c) c.reviews++;
+      else out.set(id, { reviews: 1, since: r.started_at, found: 0, posted: 0, discarded: 0 });
+    }
+  }
+  if (!out.size) return out;
+  // The prompt shows a check as a list item, with each "@" path in a code span. The quote can hold or leave out both marks.
+  const plain = (s: string) => collapse(s.replaceAll("`", ""));
+  const texts = new Map(checks.map((c) => [c.id, plain(`- ${c.text}`)]));
+  for (const { i, did } of decisions(db, db.query(SQL.checkItems).all({ project, repo }) as (DecidedRow & { run: number })[])) {
+    const rule = i.p.module === "rules" ? plain(i.p.rule ?? "") : "";
+    if (!rule) continue;
+    // A quote that two checks of the run hold names none of them.
+    const [id, ...more] = (had.get(i.run) ?? []).filter((x) => texts.get(x)?.includes(rule));
+    const c = id !== undefined && !more.length ? out.get(id) : undefined;
+    if (!c) continue;
+    c.found++;
+    if (did) c[did]++;
+  }
   return out;
 }

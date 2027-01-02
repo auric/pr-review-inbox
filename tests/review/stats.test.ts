@@ -8,10 +8,12 @@ import { createLive } from "../../src/server/live";
 import { triage } from "../../src/server/review/items";
 import type { ReviewJobs } from "../../src/server/review/jobs";
 import type { ReviewQueue } from "../../src/server/review/queue";
+import { dismissCheck, keepCheck, repoChecks } from "../../src/server/review/repo-checks";
 import { createReviewRoutes } from "../../src/server/review/routes";
 import { decisionStats, postOutcome, reviewStats } from "../../src/server/review/stats";
 import { openDb } from "../../src/server/storage/db";
 import type { DecisionStatsDto, ReviewStatsDto } from "../../src/shared/dto";
+import { seedChecks } from "../support/kept-checks";
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -561,5 +563,114 @@ describe("decisionStats", () => {
     expect(await nits("")).toBe(0);
     expect((await app.request("/stats/decisions?days=366")).status).toBe(400);
     expect(await (await app.request("/stats/decisions?days=0")).text()).not.toMatch(/PROJ|repo|\.ts/);
+  });
+});
+
+// docs/plans/review-v2/suggested-checks.md section 6.
+describe("the counts of a kept check", () => {
+  const k = { project: "PROJ", repo: "repo" };
+  const ONE = "When KEPT-ONE changes, check that the reader of `@docs/one.md` still works.";
+  const TWO = "When KEPT-TWO changes, check that its lock is held.";
+  const rule = (text: string, o = {}) => ({ module: "rules", rule: text, ...o });
+  function kept() {
+    const s = setup();
+    const ids = seedChecks(s.db, k);
+    const run = (started: number, checks: number[] = ids, status = "completed") => {
+      const id = s.run({ started, status });
+      s.db
+        .query("UPDATE review_run SET instructions_json = $json WHERE id = $id")
+        .run({ id, json: JSON.stringify({ files: [], bytes: 0, notLoaded: [], ...(checks.length && { checks }) }) });
+      return id;
+    };
+    const counts = () => repoChecks(s.db, k).kept.map((c) => c.counts);
+    return { ...s, ids: ids as [number, number], run, counts };
+  }
+
+  test("no finished review gives no counts; since is the start of the first finished one, and running and failed runs count nowhere", () => {
+    const s = kept();
+    expect(s.counts()).toEqual([undefined, undefined]);
+    s.run(NOW - 9 * DAY, s.ids, "running");
+    s.finding(s.run(NOW - 8 * DAY, s.ids, "failed"), "posted", rule(ONE));
+    s.run(NOW - 7 * DAY, []);
+    expect(s.counts()).toEqual([undefined, undefined]);
+    const later = s.run(NOW - DAY);
+    s.run(NOW - 2 * DAY, [s.ids[1]], "incomplete");
+    const zero = { found: 0, posted: 0, discarded: 0 };
+    expect(s.counts()).toEqual([
+      { reviews: 1, since: NOW - DAY, ...zero },
+      { reviews: 2, since: NOW - 2 * DAY, ...zero },
+    ]);
+    // A deleted run takes its review and its findings with it.
+    s.finding(later, "posted", rule(ONE));
+    expect(s.counts()[0]).toMatchObject({ reviews: 1, found: 1, posted: 1 });
+    s.db.query("DELETE FROM review_item WHERE run = $id").run({ id: later });
+    s.db.query("DELETE FROM review_run WHERE id = $id").run({ id: later });
+    expect(s.counts()).toEqual([undefined, { reviews: 1, since: NOW - 2 * DAY, ...zero }]);
+  });
+
+  test("a finding counts for the check that its rule quotes: with or without the list mark and the code span, and only when the run had the check", () => {
+    const s = kept();
+    const r = s.run(NOW - DAY);
+    s.finding(r, "new", rule(ONE));
+    s.finding(r, "posted", rule(`- ${ONE.replaceAll("`", "")}`));
+    s.finding(r, "discarded", rule(TWO));
+    // Another rule, no module, no quote, and words that both checks hold.
+    s.finding(r, "posted", rule("Name each lock."));
+    s.finding(r, "posted", { module: "core", rule: ONE });
+    s.finding(r, "posted", rule(""));
+    s.finding(r, "posted", rule("changes, check that"));
+    s.finding(s.run(NOW - DAY, [s.ids[1]]), "posted", rule(ONE));
+    const since = NOW - DAY;
+    expect(s.counts()).toEqual([
+      { reviews: 1, since, found: 2, posted: 1, discarded: 0 },
+      { reviews: 2, since, found: 1, posted: 0, discarded: 1 },
+    ]);
+  });
+
+  test("a finding that the check hid counts only after the user took it back and posted it, and a discard of the app is no discard of the user", () => {
+    const s = kept();
+    const r = s.run(NOW - DAY);
+    const hidden = s.finding(r, "discarded", rule(ONE, { verify: { verdict: "refuted" }, discardedBy: "verify" }));
+    expect(s.counts()[0]).toMatchObject({ found: 0, posted: 0, discarded: 0 });
+    s.db.query("UPDATE review_item SET status = 'posted' WHERE id = $id").run({ id: hidden });
+    expect(s.counts()[0]).toMatchObject({ found: 1, posted: 1, discarded: 0 });
+    // The user discards it, and then takes the discard back.
+    const open = s.finding(r, "discarded", rule(TWO));
+    expect(s.counts()[1]).toMatchObject({ found: 1, discarded: 1 });
+    s.db.query("UPDATE review_item SET status = 'new' WHERE id = $id").run({ id: open });
+    expect(s.counts()[1]).toMatchObject({ found: 1, discarded: 0 });
+    s.finding(r, "discarded", rule(TWO, { fixed: { id: 1, commit: "c", short: "c", was: "new" } }));
+    expect(s.counts()[1]).toMatchObject({ found: 2, discarded: 0 });
+  });
+
+  test("a re-review that carries a finding counts it once, by its newest copy, also when that run had no check", () => {
+    const s = kept();
+    const from = s.finding(s.run(NOW - 2 * DAY), "discarded", rule(ONE));
+    const copy = (run: number, of: number, status: string) =>
+      s.finding(run, status, rule(ONE, { carried: { from: of, verdict: "open", reason: "", since: "h" } }));
+    const first = copy(s.run(NOW - DAY, []), from, "posted");
+    expect(s.counts()[0]).toEqual({ reviews: 1, since: NOW - 2 * DAY, found: 1, posted: 1, discarded: 0 });
+    copy(s.run(NOW), first, "new");
+    expect(s.counts()[0]).toEqual({ reviews: 2, since: NOW - 2 * DAY, found: 1, posted: 0, discarded: 0 });
+  });
+
+  test("an edit starts at zero, the old runs keep the ID of the old text, and a check that comes back has its counts again", () => {
+    const s = kept();
+    const [one, two] = s.ids;
+    s.finding(s.run(NOW - 2 * DAY), "posted", rule(ONE));
+    keepCheck(s.db, one, "When KEPT-ONE changes, check that the reader of `@docs/one.md` still works. Also the writer.", NOW);
+    expect(repoChecks(s.db, k).kept.find((c) => c.text.endsWith("writer."))?.counts).toBeUndefined();
+    dismissCheck(s.db, two, NOW);
+    expect(s.counts()).toEqual([undefined]);
+    expect(repoChecks(s.db, k).dismissed.every((c) => c.counts === undefined)).toBe(true);
+    keepCheck(s.db, two, undefined, NOW + 1);
+    expect(repoChecks(s.db, k).kept.find((c) => c.id === two)?.counts).toMatchObject({ reviews: 1, found: 0 });
+  });
+
+  test("a run of a pull request in another repository counts nothing", () => {
+    const s = kept();
+    s.finding(s.run(NOW - DAY), "posted", rule(ONE));
+    s.db.run("UPDATE pull_request SET repo = 'other'");
+    expect(s.counts()).toEqual([undefined, undefined]);
   });
 });

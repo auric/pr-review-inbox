@@ -23,8 +23,10 @@ import type { RunOutcome } from "../../src/server/review/claude";
 import { candidatesFile } from "../../src/server/review/context-files";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
+import { saveInstructionSettings } from "../../src/server/review/instructions";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { type Found, mergeFound } from "../../src/server/review/judge";
+import { dismissCheck } from "../../src/server/review/repo-checks";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import type { ProfileInput, RunDetail, RunDto, Variant } from "../../src/shared/dto";
@@ -34,6 +36,7 @@ import { testPassText, whatElseText } from "../../src/web/review/model";
 import { EXPERIMENTAL, OPT_INS } from "../../src/web/settings/profiles";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
+import { CHECKS_SECTION, NOT_IN_USE, seedChecks } from "../support/kept-checks";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -545,4 +548,61 @@ describe("mergeFound (focused-passes.md section 4.4)", () => {
     const a = candidatesFile([{ n: 1, finding: finding(1), group: null, from: null }]).file.text;
     expect(candidatesFile([{ n: 1, finding: finding(1, { pass: 2 }), group: null, from: null }]).file.text).toBe(a);
   });
+});
+
+// docs/plans/review-v2/suggested-checks.md section 10, criteria 4, 5, and 8. recheck.test.ts has the other runs of a PR, and
+// own-test-pass.test.ts has the runs of a task part.
+describe("the kept checks of the repository in a review", () => {
+  const sent = (c: Call) => JSON.stringify([c.stdin, c.agents]).replace(/\b[0-9a-f]{40}\b/g, "<sha>");
+  const inJson = JSON.stringify(`\n${CHECKS_SECTION}\n`).slice(1, -1);
+
+  for (const profile of ["on", "twice"])
+    test(
+      `${profile}: each CLI call gets the section once per project instructions, and the prompts differ in nothing else`,
+      async () => {
+        const prompts = async (checks: boolean) => {
+          const h = await setup();
+          saveInstructionSettings(h.db, { project: "PROJ", repo: "repo" }, { target: true, local: [], extra: "EXTRA-CANARY" });
+          const ids = checks ? seedChecks(h.db) : [];
+          h.reviews({ fixture: h.stream(RESULT([F(3, "ONE")])) });
+          const d = await h.run(profile);
+          expect(d.run.status).toBe("completed");
+          expect(d.run.instructions?.checks).toEqual(checks ? ids : undefined);
+          expect(d.run.instructions?.files.map((f) => f.source)).toEqual(["target", "settings", ...(checks ? ["checks" as const] : [])]);
+          return { kinds: h.kinds().sort(), sent: h.calls().map(sent).sort() };
+        };
+        const off = await prompts(false);
+        const on = await prompts(true);
+        expect(on.kinds).toEqual(off.kinds);
+        expect(new Set(on.kinds)).toEqual(new Set(profile === "on" ? ["find", "tests", "verify"] : ["find", "verify"]));
+        for (const s of on.sent) {
+          expect(s).toContain(inJson);
+          expect(s.split(inJson).length).toBe(s.split("# Project instructions\\n").length);
+          expect(s).not.toMatch(NOT_IN_USE);
+        }
+        expect(on.sent.map((s) => s.replaceAll(inJson, "")).sort()).toEqual(off.sent);
+      },
+      SLOW,
+    );
+
+  test(
+    "a check that the user removes during a review stays in the later calls of that review, and the next review runs without it",
+    async () => {
+      const h = await setup();
+      const ids = seedChecks(h.db);
+      h.reviews({ fixture: h.stream(RESULT([F(3, "ONE")])) });
+      const id = h.start("on");
+      const end = Date.now() + 30_000;
+      while (h.calls().length < 1 && Date.now() < end) await Bun.sleep(5);
+      for (const c of ids) expect(dismissCheck(h.db, c).status).toBe(200);
+      const d = await h.done(id);
+      expect(h.kinds()).toEqual(["find", "tests", "verify"]);
+      for (const c of h.calls()) expect(c.stdin + JSON.stringify(c.agents)).toContain("KEPT-TWO");
+      expect(d.run.instructions?.checks).toEqual(ids);
+      const next = await h.run("on");
+      expect(next.run.instructions?.checks).toBeUndefined();
+      for (const c of h.calls().slice(3)) expect(sent(c)).not.toContain("KEPT-");
+    },
+    SLOW,
+  );
 });

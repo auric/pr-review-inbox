@@ -23,6 +23,7 @@ import type { PostPlanDto, ProfileInput, ReviewItemDto, RunDetail, RunDto } from
 import { type Carried, MAX_EARLIER, type ReplyPayload } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
+import { CHECKS_SECTION, NOT_IN_USE, seedChecks } from "../support/kept-checks";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 
 console.log(`recheck.test.ts imported jobs.ts from ${Bun.resolveSync("../../src/server/review/jobs", import.meta.dir)}`);
@@ -791,6 +792,54 @@ describe("the re-check phase of a review run", () => {
         `2 older posted findings got no re-check. One run checks at most ${MAX_EARLIER}.`,
       );
       expect(replies(d)).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/suggested-checks.md section 10, criterion 5: each run of a PR reads the kept checks as it reads "Extra text".
+describe("the kept checks in the other runs of a pull request", () => {
+  test(
+    "the re-check, the re-review, and the ask, explain, reply, talk, describe, and fix runs get the section, and no suggestion",
+    async () => {
+      const h = await setup();
+      const ids = seedChecks(h.db);
+      const base = await h.run("review");
+      const [first, second] = base.items as [ReviewItemDto, ReviewItemDto];
+      h.post(base.run.id, first.id, 9001);
+      const pr = `/api/prs/${h.pr}`;
+      const seen: [string, string[]][] = [];
+      const runs = async (name: string, path: string, body: unknown = {}) => {
+        const before = h.calls().length;
+        const r = await h.json<RunDto>(path, body);
+        expect([name, r.status]).toEqual([name, 202]);
+        const d = await h.finish(r.body.id);
+        const mine = h.calls().slice(before);
+        expect(mine.length).toBeGreaterThan(0);
+        for (const c of mine) {
+          // The check, the re-check, and the main call of each run.
+          expect(c.stdin).toContain(`\n${CHECKS_SECTION}`);
+          expect(c.stdin).not.toMatch(NOT_IN_USE);
+        }
+        expect(d.run.instructions?.checks).toEqual(ids);
+        seen.push([d.run.kind, mine.map(kindOf)]);
+      };
+      h.runner.write({ fixture: h.stream(EMPTY), recheck: { rechecked: [R(first.id, "open")] } });
+      await runs("review", `${pr}/review`);
+      await h.push(h.s2);
+      await runs("rereview", `${pr}/rereview`);
+      await runs("ask", `${pr}/ask`, { question: "Why?" });
+      await runs("explain", `${pr}/explain`);
+      await runs("discuss", `/api/items/${second.id}/discuss`, { message: "Why?", revision: 0 });
+      // The user's own PR, with a comment of another person.
+      h.db.query("UPDATE pull_request SET author_slug = $me, my_role = 'AUTHOR' WHERE id = $pr").run({ me: FAKE_USER, pr: h.pr });
+      h.comment(9500, 9500, "asmith", 50);
+      await runs("reply", `${pr}/reply-run`, { threads: [9500] });
+      await runs("describe", `${pr}/describe`);
+      await runs("fix", `${pr}/fix-run`, { threads: [9500] });
+      expect(seen.map(([kind]) => kind)).toEqual(["review", "review", "ask", "explain", "discuss", "reply", "describe", "fix"]);
+      expect(seen[0]?.[1]).toContain("recheck");
+      expect(seen[1]?.[1]).toContain("rereview");
     },
     SLOW,
   );

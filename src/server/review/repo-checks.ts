@@ -17,6 +17,7 @@ import {
   type RunUsage,
 } from "../../shared/dto";
 import type { RunErrorKind } from "../../shared/run-log";
+import { checkCounts } from "./stats";
 
 const QUOTE_MAX = 200;
 const RESTART_TEXT = "The app restarted during the search. Start it again.";
@@ -156,6 +157,7 @@ export const keptChecks = (db: Database, k: RepoRef): { id: number; text: string
 export function repoChecks(db: Database, k: RepoRef): RepoChecksDto {
   const s = db.query(SQL.search).get(key(k)) as SearchRow | null;
   const rows = rowsOf(db, k);
+  const counts = checkCounts(db, k, rows);
   const of = (status: CheckState) =>
     rows
       .filter((r) => r.status === status)
@@ -173,7 +175,9 @@ export function repoChecks(db: Database, k: RepoRef): RepoChecksDto {
       finishedAt: s.finished_at,
     },
     proposed: of("proposed"),
-    kept: of("kept").sort(byTime),
+    kept: of("kept")
+      .map((c) => ({ ...c, counts: counts.get(c.id) }))
+      .sort(byTime),
     dismissed: of("dismissed").sort((a, b) => byTime(b, a)),
   };
 }

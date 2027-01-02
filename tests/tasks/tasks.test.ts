@@ -65,6 +65,7 @@ import { rowStatus } from "../../src/shared/task-status";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { attachmentPath, ISSUE_KEY, JIRA_TOKEN, pngOf, startFakeJira } from "../support/fake-jira";
+import { CHECKS_SECTION, NOT_IN_USE, seedChecks } from "../support/kept-checks";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 import { commitOnMain, IDENTITY } from "./fixture";
 import { bareRepo } from "./repos-fixture";
@@ -756,6 +757,7 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
         body: { target: true, local: [], extra: "TEST-COMMAND-CANARY: run build/unittests, never ctest." },
       });
       expect(put.status).toBe(200);
+      seedChecks(h.db);
       const c = await h.create({ project: "PROJ", repo: "repo", key: "ABC-43" });
       expect(c.body.originPr).toBeNull();
       await h.settle();
@@ -767,6 +769,9 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
         expect(section).toContain("## From the target branch: CLAUDE.md");
         expect(section).toContain("Name each lock after the data it guards.");
         expect(section).toContain("TEST-COMMAND-CANARY: run build/unittests, never ctest.");
+        // suggested-checks.md section 11 answer 2: a task reads the kept checks as it reads "Extra text".
+        expect(section).toContain(`\n${CHECKS_SECTION}`);
+        expect(call.stdin).not.toMatch(NOT_IN_USE);
       }
       // A repository that only a task names shows in the list with no PR and saves by its key.
       h.db

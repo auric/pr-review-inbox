@@ -1243,9 +1243,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       settings.feedbackMemories() ? (opts.claudeConfigDir ?? claudeConfigDir()) : null,
     );
     if (instructions.text) writeFileSync(join(ws.work, "CLAUDE.md"), instructions.text);
-    j.db
-      .query(SQL.instructions)
-      .run({ id: j.id, json: JSON.stringify({ files: instructions.files, bytes: instructions.bytes, notLoaded: instructions.notLoaded }) });
+    j.db.query(SQL.instructions).run({
+      id: j.id,
+      json: JSON.stringify({
+        files: instructions.files,
+        bytes: instructions.bytes,
+        notLoaded: instructions.notLoaded,
+        ...(instructions.checks.length && { checks: instructions.checks }),
+      }),
+    });
     for (const g of instructions.notLoaded) log(`Review run ${j.id}: project instructions not loaded: ${g}.`);
     if (instructions.skipped.length) log(`Review run ${j.id}: feedback memories skipped: ${instructions.skipped.join("; ")}.`);
     if (instructions.files.length)
@@ -1267,6 +1273,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     let bytes = 0;
     const notLoaded: string[] = [];
     const skipped: string[] = [];
+    const checks: number[] = [];
     for (const [k, r] of repos.entries()) {
       const b = await projectInstructions(
         j.db,
@@ -1284,6 +1291,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const where = r.path === null ? "" : `${r.path}/`;
       files.push(...b.files.map((f) => ({ ...f, path: f.source === "target" ? `${where}${f.path}` : f.path })));
       bytes += b.bytes;
+      checks.push(...b.checks);
       notLoaded.push(...b.notLoaded.map((g) => (r.path === null ? g : `${r.project}/${r.repo}: ${g}`)));
       skipped.push(...b.skipped.map((g) => (r.path === null ? g : `${r.project}/${r.repo}: ${g}`)));
       if (!b.text) continue;
@@ -1294,7 +1302,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           : `## Repository ${r.project}/${r.repo} at ./repo/${r.path}: these instructions apply to the files under ./repo/${r.path}/ only\n\n${body}`,
       );
     }
-    j.db.query(SQL.instructions).run({ id: j.id, json: JSON.stringify({ files, bytes, notLoaded }) });
+    j.db.query(SQL.instructions).run({ id: j.id, json: JSON.stringify({ files, bytes, notLoaded, ...(checks.length && { checks }) }) });
     for (const g of notLoaded) log(`Task run ${j.id}: project instructions not loaded: ${g}.`);
     if (skipped.length) log(`Task run ${j.id}: feedback memories skipped: ${skipped.join("; ")}.`);
     if (files.length)

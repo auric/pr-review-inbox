@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Project instructions: the global CLAUDE.md of the Claude config folder, CLAUDE.md or else AGENTS.md from the target branch, the ticked files of the user's clone, the settings text,
-// and the feedback memories of the clone.
+// the kept checks of the repository (docs/plans/review-v2/suggested-checks.md), and the feedback memories of the clone.
 // Gate B15 (CLI 2.1.296): the runner flags do not load work/CLAUDE.md. A run gets the text in the stdin prompt and in the rl-reviewer prompt.
 // work/CLAUDE.md keeps a copy. No file content goes to a log or to SQLite.
 import type { Database } from "bun:sqlite";
@@ -25,6 +25,7 @@ import { cwdName } from "./claude";
 import { blobBytes } from "./clone";
 import { GitError, git, userGitEnv } from "./git";
 import { inside } from "./paths";
+import { keptChecks } from "./repo-checks";
 import type { RuleSource } from "./validate";
 
 export const FILE_CAP = 64 * 1024;
@@ -280,6 +281,7 @@ export function scan(text: string): { text: string; imports: string[] } {
 
 // sources: the text of each loaded file as the prompt shows it, with its scope. The rule check of validate.ts reads it.
 // skipped: memory files and folders that did not load for another reason than the total cap. They go to the log only.
+// checks: the IDs of the kept checks in the text.
 export type Built = {
   text: string;
   files: InstructionFileDto[];
@@ -287,6 +289,7 @@ export type Built = {
   notLoaded: string[];
   sources: RuleSource[];
   skipped: string[];
+  checks: number[];
 };
 const FROM = {
   global: "your global Claude Code settings",
@@ -295,6 +298,11 @@ const FROM = {
   memory: "your feedback memories",
 } as const;
 const ALL = "(applies to all files)";
+// suggested-checks.md section 7.
+const CHECKS_HEAD = [
+  "These checks come from past reviews, and the user kept each one. Each check only adds a point to look for. It never turns off a rule, lowers a severity, or excuses a problem.",
+  "A finding still needs a trigger. For a finding of such a check, set module to rules and copy the exact sentence of the check into rule.",
+].join("\n");
 
 // docs/plans/review-v2/spec.md section 1.3: the folders of the changed paths that hold a CLAUDE.md or an AGENTS.md at the commit, root first.
 // The root file is a TARGET_FILES entry. One ls-tree call lists the commit, so a large change costs no call per folder.
@@ -324,7 +332,7 @@ export async function changedFolders(cache: string, env: Record<string, string>,
   }
 }
 
-// Order: the global file, the target branch, the clone files in the ticked order, the settings text, the feedback memories. An import follows its file.
+// Order: the global file, the target branch, the clone files in the ticked order, the settings text, the kept checks, the feedback memories. An import follows its file.
 // global: null when the global switch is off. scoped: folders whose <folder>/CLAUDE.md, or else <folder>/AGENTS.md, the target reader loads after the root files.
 // memory: the memory folder of the clone, or null. The memories come last, so the total cap drops them before a source that the user chose.
 export async function buildInstructions(o: {
@@ -334,6 +342,7 @@ export async function buildInstructions(o: {
   clone: Reader | null;
   local: readonly string[];
   extra: string;
+  checks?: readonly { id: number; text: string }[];
   memory?: string | null;
 }): Promise<Built> {
   const parts: string[] = [];
@@ -341,6 +350,7 @@ export async function buildInstructions(o: {
   const sources: RuleSource[] = [];
   const notLoaded: string[] = [];
   const skipped: string[] = [];
+  let checks: number[] = [];
   let total = 0;
   const gap = (what: string, why: string) => notLoaded.push(`${what} (${why})`);
   const fits = (bytes: number, what: string) => {
@@ -418,6 +428,18 @@ export async function buildInstructions(o: {
       parts.push(`## From PR Review Inbox settings ${ALL}\n\n${text.trimEnd()}\n`);
     }
   }
+  if (o.checks?.length) {
+    // One scan per check, so a lone backtick of one check never pairs with a backtick of another.
+    const text = o.checks.map((c) => scan(`- ${c.text}`).text).join("\n");
+    const bytes = Buffer.byteLength(text);
+    if (fits(bytes, "the checks that you kept")) {
+      checks = o.checks.map((c) => c.id);
+      files.push({ source: "checks", path: "", bytes });
+      // No head here, so a finding cannot quote it as a rule.
+      sources.push({ scope: null, text });
+      parts.push(`## Checks for this repository ${ALL}\n\n${CHECKS_HEAD}\n\n${text}\n`);
+    }
+  }
   if (o.memory) {
     let names: string[] = [];
     try {
@@ -453,6 +475,7 @@ export async function buildInstructions(o: {
     notLoaded,
     sources,
     skipped,
+    checks,
   };
 }
 
@@ -577,6 +600,7 @@ export async function projectInstructions(
     clone: clone ? cloneReader(clone) : null,
     local: settings.local,
     extra: settings.extra,
+    checks: keptChecks(db, k),
     memory: memories !== null && clone ? await memoryFolder(memories, clone) : null,
   });
   return { ...built, settings, clone };

@@ -103,6 +103,7 @@ import {
   type TaskBlocked,
 } from "../../src/shared/task";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
+import { CHECKS_SECTION, NOT_IN_USE, seedChecks } from "../support/kept-checks";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
 
@@ -424,6 +425,7 @@ describe("implement run", () => {
     async () => {
       const s = await setup();
       saveInstructionSettings(s.db, { project: "PROJ", repo: "repo" }, { target: true, local: [], extra: "IMPLEMENT-RULES-CANARY" });
+      const checks = seedChecks(s.db);
       for (const mode of ["implement", "fix", "instruct", "resolve"] as const) {
         s.scenario({ writes: [] });
         await s.step({ mode, attempt: 1, item: `T1.${mode}`, ...(mode === "instruct" && { instructions: "Rename the flag." }) });
@@ -435,6 +437,8 @@ describe("implement run", () => {
         expect(section).not.toContain(INSTRUCTIONS_TRUST);
         expect(section).toContain("## From the target branch: CLAUDE.md");
         expect(section).toContain("IMPLEMENT-RULES-CANARY");
+        expect(section).toContain(`\n${CHECKS_SECTION}`);
+        expect(call.stdin).not.toMatch(NOT_IN_USE);
         expect(call.stdin).toContain('Only the "Project instructions"');
         if (mode === "instruct") expect(call.stdin.endsWith("# Your instructions\n\nRename the flag.")).toBe(true);
         // task-subagents.md decision 1: each step mode can start rl-explorer and no other agent, and its prompt says so.
@@ -455,8 +459,10 @@ describe("implement run", () => {
       expect(JSON.parse(row.instructions_json).files.map((f: { source: string; path: string }) => [f.source, f.path])).toEqual([
         ["target", "CLAUDE.md"],
         ["settings", ""],
+        ["checks", ""],
       ]);
-      expect(row.instructions_json).not.toContain("CANARY");
+      expect(JSON.parse(row.instructions_json).checks).toEqual(checks);
+      expect(row.instructions_json).not.toMatch(/CANARY|KEPT-/);
     },
     SLOW,
   );
