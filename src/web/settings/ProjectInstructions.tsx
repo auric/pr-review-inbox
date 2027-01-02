@@ -447,7 +447,7 @@ function ReadRepos({ r, known, id, open }: { r: InstructionRepoDto; known: Instr
   const hint = full ? `${id}-read-full` : error ? `${id}-read-error` : undefined;
 
   return (
-    <fieldset data-read-repos aria-describedby={help} className="m-0 grid gap-1.5 border-0 p-0">
+    <fieldset data-read-repos aria-describedby={help} className="m-0 grid min-w-0 grid-cols-1 gap-1.5 border-0 p-0">
       <legend className="mb-1 text-sm font-medium">Repositories {runner} may read</legend>
       <p id={help} className="m-0 max-w-[72ch] text-xs text-muted-foreground">
         Runs of pull requests in <span translate="no">{self}</span> get a read copy of each repository here. A copy is the head of the
@@ -455,7 +455,7 @@ function ReadRepos({ r, known, id, open }: { r: InstructionRepoDto; known: Instr
         pull request view can pick another branch for one pull request. {runner} never changes a copy and never reads your local clones.
       </p>
       {list.length ? (
-        <ul className="m-0 grid list-none gap-1 p-0">
+        <ul className="m-0 grid list-none grid-cols-1 gap-1 p-0">
           {list.map((x) => {
             const key = repoKey(x);
             return (

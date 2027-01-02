@@ -575,3 +575,13 @@ export function pastPrRoutes(project: string, repo: string, prs: PastPr[]): Reco
     ...Object.fromEntries(prs.map((p) => [key("GET", `${path}/${p.id}/activities`), p.reply ?? paged((p.comments ?? []).map(activity))])),
   };
 }
+
+// Adds the merged PRs of a repository to routes that hold its open-PR list (prLists). The list route answers state=MERGED with them.
+export function addPastPrs(routes: Record<string, Route>, project: string, repo: string, prs: PastPr[]) {
+  const list = key("GET", `/rest/api/1.0/projects/${project}/repos/${repo}/pull-requests`);
+  const past = pastPrRoutes(project, repo, prs);
+  const [merged, open] = [past[list], routes[list]];
+  if (typeof merged !== "function" || typeof open !== "function") throw new Error(`No list route of ${project}/${repo}.`);
+  Object.assign(routes, past);
+  routes[list] = (req) => (new URL(req.url).searchParams.get("state") === "MERGED" ? merged : open)(req);
+}

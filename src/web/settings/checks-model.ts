@@ -63,7 +63,9 @@ export function sourcesText(sources: readonly CheckSource[], runner: string): st
   const unknown = sources.length - missed;
   const parts = [`${plural(sources.length, "comment")} in ${plural(new Set(sources.map((s) => s.pr)).size, "pull request")}.`];
   if (missed) parts.push(`${runner} missed ${missed === sources.length ? "the point each time" : `${missed} of them`}.`);
-  if (unknown) parts.push(missed ? `Not known for ${unknown}.` : `Not known if ${runner} missed the point.`);
+  // A review can also have read another version of the file, so the text does not say that there was no review.
+  if (unknown)
+    parts.push(`Not known ${missed ? `for ${unknown}` : `if ${runner} missed the point`}: this app has no finished review that shows it.`);
   return parts.join(" ");
 }
 

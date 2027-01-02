@@ -29,6 +29,7 @@ import { insertStep, patchStep } from "../src/server/tasks/implement";
 import { type Docs, renderDocs, toPlan } from "../src/server/tasks/plan";
 import { repoAskText, specResult } from "../src/shared/task";
 import {
+  addPastPrs,
   buildStatuses,
   FAKE_TOKEN,
   FAKE_USER,
@@ -693,6 +694,23 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   interview: TASK_INTERVIEW,
   spec: TASK_SPEC,
   planCheck: CHECK_MINOR,
+  // suggested-checks.md section 7: the search for checks of PROJ2/web-app. The newest comment is thread 1.
+  suggest: {
+    checks: [
+      {
+        when: "a change adds a request to another server",
+        look: "the request has a time limit",
+        threads: [3, 4],
+        why: "Without a limit, the page waits for a server that does not answer.",
+      },
+      {
+        when: "a view shows a list from the server",
+        look: "an empty list has its own text",
+        threads: [1, 2],
+        why: "The user could not tell an empty list from a list that still loads.",
+      },
+    ],
+  },
   // find-commands.md section 2.3: "Find the commands" proposes the lint command of the CI configuration.
   findCommands: {
     summary: "The CI configuration runs the tests and the lint. The list of the task lacks the lint.",
@@ -891,7 +909,10 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   ],
   // The task runs and the re-check of posted findings get no subagent, as the verify phase.
   bySchema: Object.fromEntries(
-    (["verify", "interview", "spec", "planCheck", "findCommands", "implement", "recheck"] as const).map((k) => [k, { fixture: NO_AGENTS }]),
+    (["verify", "interview", "spec", "planCheck", "findCommands", "suggest", "implement", "recheck"] as const).map((k) => [
+      k,
+      { fixture: NO_AGENTS },
+    ]),
   ),
 };
 runner.write(SCENARIO);
@@ -1509,6 +1530,24 @@ jira.attach("ABC-10688", { id: "10102", filename: "flush-hang.dmp", mimeType: "a
 // A task builds on the default branch of the repository (spec.md section 6.16.3), the target of the recorded PRs.
 const taskWrites = repoWrites(fake, "PROJ1", "sample-repo-4", { defaultBranch: "topic/sample-4" });
 Object.assign(fake.routes, prLists(fake, [...activities.keys()].map(pathOf)));
+// suggested-checks.md section 3: the merged PRs of PROJ2/web-app, each with one comment whose line changed later.
+addPastPrs(
+  fake.routes,
+  "PROJ2",
+  "web-app",
+  (
+    [
+      [188, "src/api/releases.ts", 42, "This request has no time limit. When the build server hangs, the page never loads."],
+      [195, "src/api/statuses.ts", 18, "Same as for the release list: please add a time limit to this call."],
+      [201, "src/ui/TagPicker.tsx", 77, 'An empty answer shows a blank list. Please show "No tags yet".'],
+      [204, "src/ui/BuildList.tsx", 31, "Without builds, this shows nothing. I cannot tell if it still loads."],
+    ] as const
+  ).map(([id, path, line, text]) => ({
+    id,
+    closed: Date.now(),
+    comments: [{ id: 8600 + id, text, anchor: { path, line }, excerpt: false }],
+  })),
+);
 delete fake.routes[key("GET", taskWrites.path)];
 // A real server answers a PR create with the pushed commit and the time. Without them, the new PR looks old, and "Description may be out of
 // date" shows.

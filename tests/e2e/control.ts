@@ -218,6 +218,8 @@ export type ClaudeScenario = {
   planCheck?: unknown;
   // find-commands.md section 2.3: the result of "Find the commands". Absent: a search with no change.
   findCommands?: unknown;
+  // suggested-checks.md section 7: the result of a search for checks.
+  suggest?: unknown;
   implement?: unknown;
   review?: unknown;
   // docs/plans/review-v2/recheck-findings.md section 6.6: the re-check result. Absent: an open verdict per posted finding.

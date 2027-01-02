@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings: "Suggest checks" is new for each repository, under "Extra text". Claude reads old review comments that led to a code change and suggests checks for mistakes that came up in two or more pull requests. Keep, edit, or dismiss each one. Your next reviews and task builds of the repository use the checks that you keep. A search uses some of your Claude limit and only reads from Bitbucket.
 - Review profiles: "Extra pass over changed tests" is new and on by default. When a pull request changes 200 or more test lines, one extra run reads only the changed tests and finds more defects in them. In our measurement, it raised the usage by 29% on average. "Thorough review" turns it off. The shipped Review profile gets it also when you changed other fields, and each new profile has it. Your own profiles keep their setting. Clear the box in the profile to turn it off.
 - Build a Jira task: the extra pass over the changed tests now also runs in Claude's own review of a part, when a repository of the part has 200 or more changed test lines. It raises the usage of such a review. The app fixes a confirmed major problem in a test by itself, and the other points wait under the part. The Log tab shows what the pass found. It is on by default, also with "Thorough review" on. Clear "Extra pass over changed tests" in the profile to turn it off.
 - Review profiles: the Experimental switch "What else?" is gone, because our measurements showed no clear gain. A profile that had it on loses it and keeps all its other settings. Old reviews still open.

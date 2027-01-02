@@ -15,7 +15,6 @@ import {
   CHECKS_MAX,
   type CheckSource,
   checkText,
-  type KeepCheckInput,
   type RepoChecksDto,
   type RepoRef,
   type RunWaitDto,
@@ -46,24 +45,8 @@ import {
   sourcesText,
 } from "./checks-model";
 
-type Res = Promise<Response>;
-type Repo = { param: RepoRef };
-// The routes of suggested-checks.md section 5.1.
-const checksApi = api.api as unknown as {
-  repos: {
-    ":project": {
-      ":repo": { checks: { $get: (a: Repo) => Res; search: { $post: (a: Repo) => Res; cancel: { $post: (a: Repo) => Res } } } };
-    };
-  };
-  "repo-checks": {
-    ":id": {
-      keep: { $post: (a: { param: { id: string }; json: KeepCheckInput }) => Res };
-      dismiss: { $post: (a: { param: { id: string } }) => Res };
-    };
-  };
-};
-const ofRepo = checksApi.repos[":project"][":repo"].checks;
-const ofCheck = checksApi["repo-checks"][":id"];
+const ofRepo = api.api.repos[":project"][":repo"].checks;
+const ofCheck = api.api["repo-checks"][":id"];
 
 const checksKey = (r: RepoRef) => ["checks", r.project, r.repo] as const;
 const linkish = "rl-hit inline-flex w-fit max-w-full items-center gap-1 rounded text-xs font-medium text-pen hover:underline";

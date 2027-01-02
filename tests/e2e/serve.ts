@@ -20,6 +20,7 @@ import { createSettings } from "../../src/server/settings";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import type { PrRef } from "../../src/shared/types";
 import {
+  addPastPrs,
   buildStatuses,
   FAKE_USER,
   type FakeBuild,
@@ -196,13 +197,19 @@ function setClaude(c: ClaudeScenario) {
     spec: c.spec,
     planCheck: c.planCheck,
     findCommands: c.findCommands,
+    suggest: c.suggest,
     implement: c.implement,
     review: c.review,
     recheck: c.recheck,
     seq: usageSeq(c.seq, c.usageAt),
     match: c.match,
     // The re-check phase has no Agent tool either (docs/plans/review-v2/recheck-findings.md section 6.2).
-    bySchema: c.bySchema ?? { verify: { fixture: CHECK_STREAM }, recheck: { fixture: CHECK_STREAM } },
+    // A search for checks has none too, and it can meet the usage limit itself.
+    bySchema: c.bySchema ?? {
+      verify: { fixture: CHECK_STREAM },
+      recheck: { fixture: CHECK_STREAM },
+      ...(c.stream !== "limit" && { suggest: { fixture: CHECK_STREAM } }),
+    },
     byCwd: c.byCwd,
     authMethod: c.login,
     mcpStatus: c.mcpStatus ?? CONNECTOR_STATUS,
@@ -579,6 +586,13 @@ const taskRepo = repoWrites(fake, "PROJ1", "sample-repo-2", {
 // (/__control/subtasks).
 const listTaskPrs = r[key("GET", `${taskRepo.path}/pull-requests`)];
 const inboxLists = prLists(fake, [A.path, B.path, C.path, D.path]);
+// suggested-checks.md section 3: the merged PRs of PROJ1/sample-repo-3, each with one comment whose line changed later. The newest comment,
+// 9003, is thread 1 of a search.
+addPastPrs(inboxLists, "PROJ1", "sample-repo-3", [
+  { id: 901, closed: Date.now(), comments: [{ id: 9001, text: "The default is missing when an **older** file has no key." }] },
+  { id: 902, closed: Date.now(), comments: [{ id: 9002, text: "This return keeps the lock. Use `finally`." }] },
+  { id: 903, closed: Date.now(), comments: [{ id: 9003, text: "The lock leaks here: <b>see</b> [the guide](https://example.test)." }] },
+]);
 Object.assign(r, inboxLists);
 delete r[key("GET", taskRepo.path)];
 const createTaskPr = r[key("POST", `${taskRepo.path}/pull-requests`)];

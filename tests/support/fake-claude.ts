@@ -70,6 +70,8 @@ export type FakeScenario = {
   planCheck?: unknown;
   // find-commands.md section 2.3: the result of "Find the commands" (properties.changes). Absent: a search with no change.
   findCommands?: unknown;
+  // suggested-checks.md section 7: the result of a search for checks (properties.checks). Absent: the result of the fixture.
+  suggest?: unknown;
   // Part 6 (spec.md section 6.7): the implement result (properties.specChange). Absent: the echo. writes: the files that the run
   // writes before its stream, by path relative to the cwd. A path outside the cwd is refused, as --restricted refuses it (Gate B17), and
   // the record gets { refused: path }. junction: a folder link to that target in place of a file. stream: the file_path of the
@@ -157,6 +159,7 @@ export type SchemaKind =
   | "spec"
   | "planCheck"
   | "findCommands"
+  | "suggest"
   | "implement"
   | "review"
   | "matcher"
@@ -196,7 +199,9 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
                               ? "advice"
                               : props.changes !== undefined
                                 ? "findCommands"
-                                : null;
+                                : props.checks !== undefined
+                                  ? "suggest"
+                                  : null;
 
 // AC-B333: a critic run is a review run whose stdin holds the critic task line. This is a copy of CRITIC_TASK of
 // src/server/review/prompt.ts, so a run does not load the prompt modules. tests/review/fake-claude.test.ts checks that both are equal.
@@ -871,6 +876,7 @@ async function main() {
     if (kind === "spec") return s.spec ?? echoSpec();
     if (kind === "planCheck") return s.planCheck ?? { summary: "Echo: the plan fits the code.", problems: [], coverage: NO_COVERAGE };
     if (kind === "findCommands") return s.findCommands ?? { summary: "Echo: the list is complete.", changes: [], coverage: NO_COVERAGE };
+    if (kind === "suggest") return s.suggest;
     if (kind === "implement") {
       const r = (s.implement ?? (key === "implement:look" ? echoLook(context["ci-log.md"] ?? "") : echoImplement())) as {
         points?: unknown[];
@@ -903,9 +909,9 @@ async function main() {
   };
   const rewrite = (l: string) => {
     const e = JSON.parse(l);
-    // A resume or an implement run with --tools and --strict-mcp-config: init lists those tools and StructuredOutput. Gates B16 and B17
+    // A resume, an implement run, or a search for checks with --tools and --strict-mcp-config: init lists those tools and StructuredOutput. Gates B16 and B17
     // check the real CLI. An implement run with --mcp-config lists each server of that file as connected.
-    if (e.type === "system" && e.subtype === "init" && (resume !== undefined || kind === "implement")) {
+    if (e.type === "system" && e.subtype === "init" && (resume !== undefined || kind === "implement" || kind === "suggest")) {
       const servers = kind === "implement" && mcp ? Object.keys(mcp) : [];
       return JSON.stringify({
         ...e,

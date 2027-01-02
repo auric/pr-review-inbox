@@ -514,6 +514,16 @@ async function shots(browser: Browser) {
   await webApp.locator("[data-read-repo]").first().waitFor();
   await rest();
   await save(page, "settings-read-repos", webApp.locator("[data-read-repos]"));
+  // Suggested checks (docs/plans/review-v2/suggested-checks.md section 8): one search, and one suggestion that the user keeps.
+  const checks = webApp.locator("[data-checks]");
+  await checks.locator("[data-checks-search]").click();
+  await checks.getByRole("button", { name: "Keep suggestion 1" }).click({ timeout: RUN_MS });
+  const kept = checks.locator("[data-checks-group='kept'] [data-check]");
+  await kept.waitFor();
+  await page.setViewportSize({ width: WIDE.width, height: 1400 });
+  await rest();
+  await save(page, "settings-checks", checks);
+  await page.setViewportSize(WIDE);
   // The page marks the new message of this PR as read after about 1 s, so the inbox shots below have no unread row on top.
   await page.goto(`${BASE}/`);
   await openPr(page, "Drop the legacy export endpoint");

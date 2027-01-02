@@ -9,6 +9,7 @@ Open Settings, Instructions and linked repositories. Each run can read these sou
 - The CLAUDE.md files of the target branch.
 - The files that you tick in your clone.
 - Extra text from Settings.
+- The checks that you keep (see [Suggested checks](#suggested-checks)).
 - Your global CLAUDE.md.
 - Your feedback memories (see [Feedback memories](#feedback-memories)).
 
@@ -25,6 +26,24 @@ Settings lists each loaded file with its source, its size, and the file that imp
 The list also shows the repositories of your Build tasks, also when the inbox has no pull request of that repository. Without a clone folder, "Set a clone folder…" opens the clone dialog of the repository. It needs a pull request of that repository in the inbox.
 
 Build a Jira task gives the same instructions to the interview, the plan, the own review, and every Claude step of the build.
+
+### Suggested checks
+
+Claude can look for mistakes that your team pointed out more than once. Open Settings, Instructions and linked repositories, and open a repository. Click "Suggest checks" under "Extra text".
+
+1. The app reads the 50 newest pull requests that merged in the last 180 days. It takes the comments whose line changed later. It only reads from Bitbucket and posts nothing.
+2. Claude reads these comments and suggests at most 5 checks. Each one needs the same point in two pull requests. This takes a few minutes and uses some of your Claude limit.
+3. You decide on each suggestion: "Keep", "Edit", or "Dismiss". Its links open the comments in Bitbucket.
+
+![Settings, Suggested checks: one suggestion with links to its comments, and one check in use](../screenshots/settings-checks.webp)
+
+- Only the checks that you keep go into runs. The next reviews and task builds of this repository use them.
+- A repository can have 10 checks. "Edit" and "Remove" change them at any time. "Dismissed" holds the checks that you dismissed or removed, and "Keep" brings one back.
+- Under a kept check, the page shows its reviews and its findings, and how many of them you posted or discarded. It tells you when a check brought nothing.
+- "Claude missed 1 of them" means: a review by Claude read the same file before the comment and did not show the point. "Not known" means: the app has no finished review that shows it. Most often the app did not review that pull request.
+- Many repositories get no suggestion. The page then says why, and "Run log" names each suggestion that the app left out.
+- A new search replaces the suggestions that you did not decide on. Kept and dismissed checks stay.
+- The search uses a place of "Runs at once". When each place is in use, the search waits, and "Cancel" ends the wait.
 
 ### Feedback memories
 

@@ -1,6 +1,6 @@
 # Suggest checks from past reviews
 
-Status: design of 2026-12-30, approved by the user on 2026-12-30. The count of section 11 passed its rule on a real server, so all packages get built. SC0 and SC1 are built. SC2, SC3, and SC4 come next, at the same time. Line numbers are of a66f76df.
+Status: design of 2026-12-30, approved by the user on 2026-12-30. The count of section 11 passed its rule on a real server, so all packages get built. SC0, SC1, SC3, SC4, and SC5 are built. SC2 is in work. Line numbers are of a66f76df.
 
 ## Summary
 
@@ -244,7 +244,7 @@ After a 404 or 409 of a check route, the page shows the text and reads the lists
 
 **Page:** a block below "Extra text" in `ProjectInstructions.tsx`.
 
-- Each suggestion shows the sentence, the reason, and its threads as links with quotes. A source without a link shows as text. It also shows "missed 1, not known 2".
+- Each suggestion shows the sentence, the reason, and its threads as links with quotes. A source without a link shows as text. It also shows how many of them Claude missed. For the others it says "Not known", with the reason: this app has no finished review that shows it.
 - The buttons are Keep, Edit, and Dismiss. "Dismissed" and "Run log" are closed folds.
 - "Suggest checks" stays on while each slot is in use, with the note of the other start buttons. It turns to Stop while the search waits or runs.
 
@@ -255,9 +255,9 @@ After a 404 or 409 of a check route, the page shows the text and reads the lists
 | SC0 Contract | `implementer` | migration 083, `dto.ts`, `shared/review.ts`, `review/repo-checks.ts`, `live.ts` of the web | Built |
 | SC1 Threads | `implementer-high` | `review/past-threads.ts`, `tests/support/fake-bitbucket.ts` | Built |
 | SC2 Instructions, counts | `implementer` | `instructions.ts`, `stats.ts`, `repo-checks.ts` (only the counts of `kept` in `repoChecks`), `jobs.ts` (only the two writes of `SQL.instructions`) | Parallel |
-| SC3 Page | `implementer` | all files of `src/web/`: new `settings/SuggestedChecks.tsx`, `ProjectInstructions.tsx`, `wait-model.ts`, `useSlots.ts`, `ask/model.ts` | Parallel |
+| SC3 Page | `implementer` | all files of `src/web/`: new `settings/SuggestedChecks.tsx`, `ProjectInstructions.tsx`, `wait-model.ts`, `useSlots.ts`, `ask/model.ts` | Built |
 | SC4 Run, routes | `implementer-high` | new `review/suggest-checks.ts`, `queue.ts`, `jobs.ts` without the two writes of SC2, `routes.ts`, `fix-routes.ts`, and the abort signal in `bitbucket/client.ts` and `settings.ts` | Built |
-| SC5 Docs, e2e | `implementer` | BRIEF, guide, CHANGELOG, `smoke-r3.md`, e2e | Last |
+| SC5 Docs, e2e | `implementer` | BRIEF, guide, CHANGELOG, `smoke-r3.md`, e2e | Built, except the e2e case of the next review, which needs SC2 |
 
 SC2, SC3, and SC4 change no file of SC0 and SC1 except the one place of SC2 above. A change of the contract goes to the coordinator first.
 

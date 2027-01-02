@@ -95,10 +95,12 @@ describe("state of the search (section 5.2)", () => {
 describe("one check", () => {
   test("the line of the comments counts the pull requests and what the reviews missed", () => {
     expect(sourcesText([source(), source({ pr: 8, state: "unknown" }), source({ pr: 8, comment: 71, state: "unknown" })], "Claude")).toBe(
-      "3 comments in 2 pull requests. Claude missed 1 of them. Not known for 2.",
+      "3 comments in 2 pull requests. Claude missed 1 of them. Not known for 2: this app has no finished review that shows it.",
     );
     expect(sourcesText([source(), source({ pr: 8 })], "Claude")).toEndWith("Claude missed the point each time.");
-    expect(sourcesText([source({ state: "unknown" })], "Claude")).toEndWith("Not known if Claude missed the point.");
+    expect(sourcesText([source({ state: "unknown" })], "Claude")).toEndWith(
+      "Not known if Claude missed the point: this app has no finished review that shows it.",
+    );
   });
   test("the counts of a kept check, and the line of a weak one", () => {
     const now = new Date(2026, 5, 1).getTime();

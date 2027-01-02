@@ -368,6 +368,18 @@ Part T checks docs/plans/review-v2/wait-for-slot.md. It needs one of your own op
 5. Make a question wait again. Close the app and start it. Expect the text in the open box, no waiting line, and no run that started by itself. (real CLI) [ ] pass [ ] fail
 6. Wait for the end of the review. Expect the two judge runs one after the other, each with its own comments. (real CLI) [ ] pass [ ] fail
 
+## U. Suggested checks
+
+Part U checks docs/plans/review-v2/suggested-checks.md. It needs a repository with many merged pull requests and review comments. Nothing posts. "(real CLI)" marks a step that runs `claude`.
+
+1. Open Settings, Instructions and linked repositories, and open the repository. Click "Suggest checks". Expect the count of read pull requests, then "Claude looks for a point that came up twice." (real CLI) [ ] pass [ ] fail
+2. Wait for the end. Expect suggestions, or a sentence that says why there are none. Open "Run log". Expect a reason for each left-out suggestion. [ ] pass [ ] fail
+3. Open two links of a suggestion. Expect the comment in Bitbucket, with the same text as the quote. [ ] pass [ ] fail
+4. Read each suggestion. Note whether it is a mistake that your team would want a review to find. [ ] pass [ ] fail
+5. Keep one suggestion, edit and keep another one, and dismiss the rest. Expect each one in its list, and "Your checks" in the line of the sources below. [ ] pass [ ] fail
+6. Review a pull request of the repository. Expect "your checks" in the inputs of the run. (real CLI) [ ] pass [ ] fail
+7. Open the repository in Settings again. Expect the count of reviews under each kept check. [ ] pass [ ] fail
+
 ## H. Record
 
 - The build commit from the startup line.
@@ -380,6 +392,7 @@ Part T checks docs/plans/review-v2/wait-for-slot.md. It needs one of your own op
 - From part Q: the time of each run step of step 3. Record the result of step 9 and the notification count of step 6. Record no text.
 - From part R: the result of each step, and the answers of steps 3, 5, and 7. Update U117 in integration-check.md and section 9 of docs/plans/diff-since-review.md.
 - From part S: the result of each step, and the usage text of step 2 against the real usage of the reviews. Record no title.
+- From part U: the time of the search, its usage, the counts of suggested, kept, and dismissed checks, and the result of step 4. Record no text of a comment or a check.
 - From part K: the item count and the size of the copy, the count of entries per verdict, and the count of skipped rows. From steps 14 to 17: the count of listed sessions, the size and the token estimate of the picked session, the token count of the session run (hint of its time), and the count of new transcripts. Record no text and no path.
 - From part L: the gate lines of steps 2 and 4. Update U62 to U67 in integration-check.md.
 - From part N: the result of each step and the `src` path form of step 4. Update U75 to U81 in integration-check.md.

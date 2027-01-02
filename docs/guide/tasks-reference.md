@@ -23,7 +23,7 @@ About "Run time limit":
 
 About "Runs at once":
 
-- Reviews, Explain, Write description, Fix, reply drafts, and task steps share it.
+- Reviews, Explain, Write description, Fix, reply drafts, searches for checks, and task steps share it.
 - Questions and talks do not use it. Claude answers up to 3 of them at once.
 - Builds of 2 or more sub-tasks at once run beside it.
 - More runs use your Claude usage faster.
