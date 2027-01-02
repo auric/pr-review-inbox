@@ -5,7 +5,7 @@
 // Runs against serve.ts only: the fake Bitbucket with three merged pull requests, and the fake Claude Code CLI.
 import { expect, type Page, test } from "@playwright/test";
 import type { RepoChecksDto } from "../../src/shared/dto";
-import { type ClaudeScenario, control, E2E_TOKEN, FAKE_URL, openApp, writes } from "./control";
+import { type ClaudeScenario, control, E2E_TOKEN, FAKE_URL, openApp, runStdin, writes } from "./control";
 
 const REPO = "PROJ1/sample-repo-3";
 const OTHER = "PROJ1/sample-repo-2";
@@ -249,4 +249,57 @@ test("a restart and the usage limit: the page shows the reason of each search", 
   await left.getByRole("button", { name: "OK" }).click();
   await expect(left).toHaveCount(0);
   await expect(button(page, /^Suggest checks/, OTHER)).toBeFocused();
+});
+
+test("Keep: the sources list Your checks, the next review gets the check, and Settings shows what it found", async ({ page }) => {
+  await connect(page, answers(LOCK));
+  await searched(page, answers(LOCK));
+  await openChecks(page);
+  const files = page.locator(`[data-instructions="${REPO}"] [data-instructions-files]`);
+  await expect(files).toHaveCount(0);
+  await button(page, "Keep suggestion 1").click();
+  // The page reads the sources again after the click.
+  await expect(files).toContainText("Your checks");
+
+  // Two findings of the review come from the check.
+  const finding = (line: number, anchorText: string, body: string) => ({
+    ...{ path: "src/cache/flush.ts", side: "new", line, lineEnd: null, anchorText, severity: "major", category: "Concurrency" },
+    ...{ body, evidence: "", evidenceStatus: "code", confidence: "high", agent: null, module: "rules", rule: LOCK },
+    trigger: "`write()` throws. The lock stays taken, and the next flush waits forever.",
+  });
+  const findings = [
+    finding(3, "const lock = cache.lock();", "The lock covers one entry at a time. Take it once."),
+    finding(6, "lock.release();", "The lock stays taken when `write()` throws. Release it in `finally`."),
+  ];
+  const coverage = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
+  await control("claude", {
+    stream: "tree",
+    review: { summary: "The lock moves into the loop.", risks: [], questions: [], findings, coverage },
+  });
+  const pr = (await call<{ id: number; prId: number }[]>(page, "GET", "/api/prs")).find((p) => p.prId === 77);
+  const { id } = await call<{ id: number }>(page, "POST", `/api/prs/${pr?.id}/review`, {});
+  type Detail = { run: { status: string }; items: { id: number; kind: string; revision: number }[] };
+  let detail: Detail | undefined;
+  await expect(async () => {
+    detail = await call<Detail>(page, "GET", `/api/runs/${id}`);
+    expect(detail.run.status).toBe("completed");
+  }).toPass({ timeout: RUN_MS });
+  expect(await runStdin()).toContain(`- ${LOCK}`);
+
+  // The inputs of the run name the checks.
+  await page.goto("/reviewing");
+  await page.locator("[data-row]", { hasText: "Drop the legacy export endpoint" }).first().click();
+  await page.getByRole("button", { name: /^How this review ran/ }).click();
+  await expect(page.locator("[data-run-kind='review'] [data-run-instructions]")).toContainText("your checks");
+
+  await openChecks(page);
+  const kept = card(page, "kept", LOCK);
+  await expect(kept).toContainText(/In 1 review since [^:]+: 2 findings, 0 posted, 0 discarded\./);
+  const items = detail?.items.filter((i) => i.kind === "finding") ?? [];
+  expect(items).toHaveLength(2);
+  for (const i of items) await call(page, "POST", `/api/items/${i.id}`, { action: "discard", revision: i.revision });
+  await page.reload();
+  await page.locator(`[data-instructions="${REPO}"] summary`).first().click();
+  await expect(kept).toContainText("2 findings, 0 posted, 2 discarded.");
+  await expect(kept).toContainText("You posted none of its 2 findings.");
 });

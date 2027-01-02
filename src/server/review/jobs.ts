@@ -793,6 +793,10 @@ const commitShare = (keys: Set<string>, points: FixPoint[]): "none" | "some" | "
 
 const toCheckDto = (c: RunnerCheck): RunnerCheckDto => (c.ok ? { ok: true, version: c.version } : c);
 
+// The name of a source of the project instructions in the server log.
+const sourceText = (f: InstructionFileDto) =>
+  f.source === "settings" ? "settings text" : f.source === "checks" ? "kept checks" : `${f.path} from ${f.source}`;
+
 export function createReviewJobs(opts: ReviewJobsOptions) {
   const { settings, live } = opts;
   const now = opts.now ?? Date.now;
@@ -1255,11 +1259,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     for (const g of instructions.notLoaded) log(`Review run ${j.id}: project instructions not loaded: ${g}.`);
     if (instructions.skipped.length) log(`Review run ${j.id}: feedback memories skipped: ${instructions.skipped.join("; ")}.`);
     if (instructions.files.length)
-      log(
-        `Review run ${j.id} project instructions: ${instructions.files
-          .map((f) => `${f.source === "settings" ? "settings text" : `${f.path} from ${f.source}`} (${f.bytes} bytes)`)
-          .join(", ")}.`,
-      );
+      log(`Review run ${j.id} project instructions: ${instructions.files.map((f) => `${sourceText(f)} (${f.bytes} bytes)`).join(", ")}.`);
     return instructions;
   }
 
@@ -1305,12 +1305,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.db.query(SQL.instructions).run({ id: j.id, json: JSON.stringify({ files, bytes, notLoaded, ...(checks.length && { checks }) }) });
     for (const g of notLoaded) log(`Task run ${j.id}: project instructions not loaded: ${g}.`);
     if (skipped.length) log(`Task run ${j.id}: feedback memories skipped: ${skipped.join("; ")}.`);
-    if (files.length)
-      log(
-        `Task run ${j.id} project instructions: ${files
-          .map((f) => `${f.source === "settings" ? "settings text" : `${f.path} from ${f.source}`} (${f.bytes} bytes)`)
-          .join(", ")}.`,
-      );
+    if (files.length) log(`Task run ${j.id} project instructions: ${files.map((f) => `${sourceText(f)} (${f.bytes} bytes)`).join(", ")}.`);
     return parts.length ? `# Project instructions\n\n${IMPLEMENT_TRUST}\n\n${parts.join("\n")}` : "";
   }
 

@@ -81,7 +81,9 @@ export function countsText(c: CheckCounts, now: number): { line: string; weak: s
         ? `No finding in ${c.reviews} reviews.`
         : null
       : c.discarded === c.found
-        ? `You posted none of its ${plural(c.found, "finding")}.`
+        ? c.found === 1
+          ? "You did not post its finding."
+          : `You posted none of its ${c.found} findings.`
         : null;
   return { line: `In ${plural(c.reviews, "review")} since ${since}: ${found}.`, weak };
 }

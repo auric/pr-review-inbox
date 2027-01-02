@@ -374,11 +374,11 @@ Part U checks docs/plans/review-v2/suggested-checks.md. It needs a repository wi
 
 1. Open Settings, Instructions and linked repositories, and open the repository. Click "Suggest checks". Expect the count of read pull requests, then "Claude looks for a point that came up twice." (real CLI) [ ] pass [ ] fail
 2. Wait for the end. Expect suggestions, or a sentence that says why there are none. Open "Run log". Expect a reason for each left-out suggestion. [ ] pass [ ] fail
-3. Open two links of a suggestion. Expect the comment in Bitbucket, with the same text as the quote. [ ] pass [ ] fail
+3. Open two links of a suggestion. Expect the comment in Bitbucket. The quote shows its start as one line of at most 200 characters. [ ] pass [ ] fail
 4. Read each suggestion. Note whether it is a mistake that your team would want a review to find. [ ] pass [ ] fail
 5. Keep one suggestion, edit and keep another one, and dismiss the rest. Expect each one in its list, and "Your checks" in the line of the sources below. [ ] pass [ ] fail
 6. Review a pull request of the repository. Expect "your checks" in the inputs of the run. (real CLI) [ ] pass [ ] fail
-7. Open the repository in Settings again. Expect the count of reviews under each kept check. [ ] pass [ ] fail
+7. Open the repository in Settings again. Expect the count of reviews and findings under each kept check. [ ] pass [ ] fail
 
 ## H. Record
 

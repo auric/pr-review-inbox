@@ -111,6 +111,7 @@ describe("one check", () => {
     expect(c({ found: 0, posted: 0, discarded: 0 })).toMatchObject({ weak: null });
     expect(c({ reviews: 20, found: 0, posted: 0, discarded: 0 }).weak).toBe("No finding in 20 reviews.");
     expect(c({ posted: 0, discarded: 3 }).weak).toBe("You posted none of its 3 findings.");
+    expect(c({ found: 1, posted: 0, discarded: 1 }).weak).toBe("You did not post its finding.");
     // A finding that waits for the click of the user says nothing about the check.
     expect(c({ posted: 0, discarded: 2 }).weak).toBeNull();
   });

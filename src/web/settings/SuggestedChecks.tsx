@@ -538,12 +538,14 @@ function CheckEdit(props: {
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => input.current?.focus(), []);
   const trimmed = text.trim();
-  const bad = trimmed !== "" && !checkText.safeParse(trimmed).success;
-  const off = busy || row.gone || limit !== null || bad || trimmed === "";
+  // The server keeps the text in this form, for example without U+FE0F of an emoji.
+  const clean = checkText.safeParse(text).data;
+  const bad = trimmed !== "" && clean === undefined;
+  const off = busy || row.gone || limit !== null || clean === undefined;
   const count = countText(text.length, CHECK_TEXT_MAX);
   const help = `${dom}-edit-help`;
   const save = () => {
-    if (!off) props.onKeep(trimmed === row.check.text ? undefined : trimmed);
+    if (!off) props.onKeep(clean === row.check.text ? undefined : clean);
   };
   return (
     <form

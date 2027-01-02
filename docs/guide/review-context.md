@@ -31,9 +31,9 @@ Build a Jira task gives the same instructions to the interview, the plan, the ow
 
 Claude can look for mistakes that your team pointed out more than once. Open Settings, Instructions and linked repositories, and open a repository. Click "Suggest checks" under "Extra text".
 
-1. The app reads the 50 newest pull requests that merged in the last 180 days. It takes the comments whose line changed later. It only reads from Bitbucket and posts nothing.
+1. The app reads the 50 newest pull requests that merged in the last 180 days. It takes the comments whose line changed later, and at most 30 of one pull request. It only reads from Bitbucket and posts nothing.
 2. Claude reads these comments and suggests at most 5 checks. Each one needs the same point in two pull requests. This takes a few minutes and uses some of your Claude limit.
-3. You decide on each suggestion: "Keep", "Edit", or "Dismiss". Its links open the comments in Bitbucket.
+3. You decide on each suggestion: "Keep", "Edit", or "Dismiss". Its links open the comments in Bitbucket, and each quote shows the start of a comment.
 
 ![Settings, Suggested checks: one suggestion with links to its comments, and one check in use](../screenshots/settings-checks.webp)
 
