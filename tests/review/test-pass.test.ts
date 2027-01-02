@@ -574,7 +574,7 @@ describe("the kept checks of the repository in a review", () => {
         const off = await prompts(false);
         const on = await prompts(true);
         expect(on.kinds).toEqual(off.kinds);
-        expect(new Set(on.kinds)).toEqual(new Set(profile === "on" ? ["find", "tests", "verify"] : ["find", "verify"]));
+        expect(new Set<string>(on.kinds)).toEqual(new Set(profile === "on" ? ["find", "tests", "verify"] : ["find", "verify"]));
         for (const s of on.sent) {
           expect(s).toContain(inJson);
           expect(s.split(inJson).length).toBe(s.split("# Project instructions\\n").length);

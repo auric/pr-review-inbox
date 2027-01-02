@@ -264,7 +264,7 @@ describe("waitStarted", () => {
   test("a 409 names a run, or it is an error with the text of the server", async () => {
     const conflict = { error: "busy", running: { run: 1, pr: 2, kind: "ask" } };
     expect(await waitStarted(res(409, conflict))).toEqual({ conflict } as never);
-    expect(waitStarted(res(409, { error: "50 reviews wait already. Start this one later." }))).rejects.toThrow(
+    await expect(waitStarted(res(409, { error: "50 reviews wait already. Start this one later." }))).rejects.toThrow(
       "50 reviews wait already. Start this one later.",
     );
   });

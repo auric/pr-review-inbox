@@ -239,7 +239,7 @@ test(
     expect(existsSync(at)).toBe(true);
     rmSync(at, { recursive: true, force: true });
     // The part changed the repository, so a folder that is not there is not as the app left it.
-    expect(look()).rejects.toThrow();
+    await expect(look()).rejects.toThrow();
     s.db.query("DELETE FROM task_pr").run();
     expect(await look()).toHaveLength(1);
     expect(existsSync(at)).toBe(false);

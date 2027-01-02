@@ -446,7 +446,7 @@
 - Review profiles: the turn cap of a profile now goes up to 2000 turns, for reviews of very large PRs.
 - Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.
-- Security: the server uses hono 4.13.26, and release builds use Bun 1.4.5. Both fix security advisories.
+- Security: the server uses hono 4.13.26, and release builds use Bun 1.5.0. Both fix security advisories.
 - Settings: a new Jira URL also moves the "Task link" setting when the link starts with the old Jira URL. Task links in the Task view and the task chips of each PR then open the new Jira. A link to another host stays.
 - Attachments: after a move to another Jira, the app reads the issue again before it downloads a file. Thus an old attachment ID never gets the wrong file. When the file list changed, the app shows "The attachment list changed in Jira. Pick the file again." and the new list. Files that you downloaded before stay.
 - Settings: the Task IDs preview shows "The task worker did not start in time. Try again" when the task worker does not start. The server log no longer shows an error stack for it.
@@ -666,7 +666,7 @@
 - The app is now named PR Review Inbox. Its old name was Kierto. The repository is now github.com/auric/pr-review-inbox. Your data, settings, and stored tokens stay.
 - An Ask answer now shows Mermaid flowchart, sequence, and class diagrams as pictures, with "Show code" and "Copy code". A diagram that does not render shows its code and the first error line. Other diagram types show as code.
 - Ask now keeps a conversation. The "Follow up" box under the newest answer sends the last three questions and answers with your question, so Claude knows what "it" means. "New question" starts fresh. Earlier conversations show under "Earlier questions".
-- The app now builds and runs on Bun 1.4.4. The third-party notices in Settings show the Bun 1.4.4 license. A database upgrade step that fails now stops the upgrade and keeps all data.
+- The app now builds and runs on Bun 1.5.0. The third-party notices in Settings show the Bun 1.5.0 license. A database upgrade step that fails now stops the upgrade and keeps all data.
 - "Include in runs" on a Jira attachment asks about your company AI policy only the first time. The new switch "Ask before Claude reads a Jira attachment" in Settings, Jira, brings the question back.
 - The review brief shows the profile picker only when you have two or more review profiles. Explain has its own page.
 - "Keep" and "Dismiss" of a note suggestion on a reply draft now stay together on one line.
