@@ -39,7 +39,8 @@ function exceptionOf(text: string): string | undefined {
   }
 }
 
-export type ClientOptions = { baseUrl: string; token: string; caFile?: string; timeoutMs?: number };
+// signal: an abort ends each request of this client at once, and no later request starts.
+export type ClientOptions = { baseUrl: string; token: string; caFile?: string; timeoutMs?: number; signal?: AbortSignal };
 
 // The PRs of the token user. The read needs a valid token and no permission.
 export const DASHBOARD = "/rest/api/1.0/dashboard/pull-requests";
@@ -93,7 +94,7 @@ export function createClient(opts: ClientOptions) {
         res = await fetch(base + path, {
           method,
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]),
           headers: {
             Authorization: `Bearer ${opts.token}`,
             Accept: "application/json",

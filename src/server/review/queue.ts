@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite";
 import {
   type FixTellInput,
   isQuestion,
+  type RepoRef,
   type ReviewQueueDto,
   type ReviewQueueInput,
   type RunSetup,
@@ -22,7 +23,7 @@ import { log } from "../log";
 import type { Settings } from "../settings";
 import { profileOf, RUNNER } from "./catalog";
 import { findingItem } from "./discuss";
-import type { ReviewJobs, StartResult } from "./jobs";
+import type { ReviewJobs, SearchStart, StartResult } from "./jobs";
 import { listed, type Point, pointName, reasons, upper } from "./point-name";
 import { type PointState, pointState, settledSince } from "./point-state";
 import { copyOf } from "./rereview";
@@ -35,7 +36,7 @@ const FULL_LIST = `${MAX_WAITING} runs wait already. Start this one later.`;
 
 // One click. profile: the profile that the user picked, else the function of the kind finds it.
 type OfPr = { pr: number; profile?: string };
-export type Start =
+export type PrStart =
   | (OfPr & { kind: "review"; rereview: boolean; setup: RunSetup })
   | (OfPr & { kind: "ask"; question: string; parent?: number })
   | (OfPr & { kind: "explain" | "describe" })
@@ -43,6 +44,9 @@ export type Start =
   | (OfPr & { kind: "fix"; threads?: number[]; findings?: number[]; anyway?: boolean; tell?: FixTellInput })
   // pr 0: an unknown item. discuss() refuses it.
   | (OfPr & { kind: "discuss"; item: number; message: string; revision: number });
+// A search for checks (suggested-checks.md section 5.1). It has no pull request, and it reads the default profile at its start.
+export type Start = PrStart | { kind: "checks"; pr: null; repo: RepoRef; profile?: undefined };
+type Waits = { status: 202 } & RunWaitDto;
 
 type PrState = {
   state: string | null;
@@ -66,12 +70,14 @@ type Entry = {
   at: number;
   // The PR at the click. Only a change after the click ends the wait.
   // resolved: the picked threads that were resolved already. discarded: the item of the talk was.
-  // points: the state of each picked thread and finding.
-  was: Omit<PrState, "source_head" | "reviewed"> & {
-    resolved?: number[];
-    discarded?: boolean;
-    points?: (Point & { state: PointState })[];
-  };
+  // points: the state of each picked thread and finding. null: a search for checks.
+  was:
+    | null
+    | (Omit<PrState, "source_head" | "reviewed"> & {
+        resolved?: number[];
+        discarded?: boolean;
+        points?: (Point & { state: PointState })[];
+      });
 };
 type Line = ReviewQueueDto["left"][number];
 type Step = { id: number; at: number };
@@ -81,7 +87,8 @@ const SQL = {
       WHERE r.pr = p.id AND r.kind = 'review' AND r.source_head = p.source_head AND ${hasResult("r")}) AS reviewed
     FROM pull_request p WHERE p.id = $id`,
   // process: a run that failed because the CLI is unavailable.
-  stops: `SELECT error_kind AS kind, MAX(finished_at) AS at FROM review_run
+  stops: `SELECT error_kind AS kind, MAX(finished_at) AS at
+    FROM (SELECT error_kind, finished_at FROM review_run UNION ALL SELECT error_kind, finished_at FROM check_search)
     WHERE (error_kind IN ('usage_limit', 'auth') OR ($unavailable AND error_kind = 'process'))
     GROUP BY error_kind ORDER BY at DESC`,
   // The steps that wait for a slot, with the time of their wait. A step that asks for the cause of a red build writes no blocked_json
@@ -109,6 +116,7 @@ const WAITS_ALREADY: Partial<Record<Start["kind"], string>> = {
   discuss: "Another message in this talk waits already. Cancel it first, or send this one after the answer.",
   fix: "Another message for this fix waits already. Cancel it first, or send this one after the fix.",
 };
+const searchBox = (r: RepoRef) => `checks:${r.project}/${r.repo}`;
 type Held = { threads?: number[]; findings?: number[]; judge?: unknown };
 const pickOf = (s: Start): Held => (s.kind === "fix" || s.kind === "reply" ? s : {});
 // The words of the button that started the other run.
@@ -157,14 +165,15 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     if (s.kind === "discuss") return { ...s, item: copyOf(db, s.item) };
     return s.kind === "fix" && s.findings ? { ...s, findings: s.findings.map((f) => copyOf(db, f)) } : s;
   }
-  function statesOf(db: Database, s: Start) {
+  function statesOf(db: Database, s: PrStart) {
     const { threads = [], findings = [] } = pickOf(s);
     const points: Point[] = [...threads.map((thread) => ({ thread })), ...findings.map((finding) => ({ finding }))];
     return points.map((p) => ({ ...p, state: pointState(db, s.pr, me(), p) }));
   }
   // Names the button or the text box of a start. One start for each box can wait.
   function boxOf(db: Database, was: Start): string {
-    const s = follow(db, was);
+    if (was.kind === "checks") return searchBox(was.repo);
+    const s = follow(db, was) as PrStart;
     const box: (string | number)[] = [s.pr, s.kind];
     if (s.kind === "discuss") {
       const it = findingItem(db, s.item);
@@ -203,6 +212,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     kind: e.s.kind,
     ...(e.s.kind === "reply" && e.s.judge && { judge: true as const }),
     ...(e.s.kind === "discuss" && { item: e.s.item }),
+    ...(e.s.kind === "checks" && { repo: e.s.repo }),
     ...typed(e.s),
   });
   // The end of a wait. why: the start did not start, or run started without a part of its targets.
@@ -249,6 +259,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
   // (profileOf).
   function whyNot(db: Database, e: Entry): string | null {
     const { s, was } = e;
+    if (s.kind === "checks" || !was) return null;
     const p = prOf(db, s.pr);
     if (!p) return "Pull request not found.";
     const open = s.kind === "review" || s.kind === "fix" || s.kind === "describe" || (s.kind === "reply" && s.judge);
@@ -295,8 +306,10 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     else stepsUntil ||= Date.now() + stepMs;
   }
 
-  function go(db: Database, s: Start): StartResult {
+  function go(db: Database, s: Start): StartResult | SearchStart {
     switch (s.kind) {
+      case "checks":
+        return review.startChecks(db, s.repo);
       case "review":
         return s.rereview ? review.rereview(db, s.pr, s.profile, s.setup) : review.review(db, s.pr, s.profile, s.setup);
       case "ask":
@@ -323,7 +336,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     const s = follow(db, e.s);
     if (s.kind === "discuss") {
       const it = findingItem(db, s.item);
-      if (it?.status !== "discarded" || e.was.discarded) return { s: { ...s, revision: it?.revision ?? s.revision }, why: [] };
+      if (it?.status !== "discarded" || e.was?.discarded) return { s: { ...s, revision: it?.revision ?? s.revision }, why: [] };
       const p = JSON.parse(it.payload_json) as { carried?: Carried; fixed?: FixedMark };
       const closed = p.carried && p.carried.verdict !== "open" ? `a re-review found it ${p.carried.verdict}.` : "it is discarded.";
       return { s: null, why: [p.fixed ? `it is fixed in ${p.fixed.short}.` : closed] };
@@ -331,9 +344,9 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     if ((s.kind !== "fix" && s.kind !== "reply") || (s.kind === "reply" && s.bulk)) return { s, why: [] };
     const findings = s.kind === "fix" ? s.findings : undefined;
     if (!s.threads && !findings) return { s, why: [] };
-    const t = review.targets(db, s.pr, { threads: s.threads, findings }, s.kind === "fix" && !!s.tell, e.was.resolved);
+    const t = review.targets(db, s.pr, { threads: s.threads, findings }, s.kind === "fix" && !!s.tell, e.was?.resolved);
     const goes = (p: Point) => {
-      const was = e.was.points?.find((x) => (p.finding === undefined ? x.thread === p.thread : copyOf(db, x.finding ?? 0) === p.finding));
+      const was = e.was?.points?.find((x) => (p.finding === undefined ? x.thread === p.thread : copyOf(db, x.finding ?? 0) === p.finding));
       const name = pointName(db, s.pr, me(), p);
       const why = was && settledSince(was.state, pointState(db, s.pr, me(), p), name, usesOf(s));
       if (why) t.why.push(why);
@@ -360,7 +373,7 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       }
       mine = new Set(slots.running.map((r) => r.run).filter((id) => mine.has(id)));
       if (e.confirm && mine.size >= Math.max(1, slots.limit - 1)) continue;
-      let r: StartResult;
+      let r: StartResult | SearchStart;
       let why: string[];
       try {
         const n = fresh(db, e);
@@ -379,7 +392,8 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
       if ("run" in r) {
         if (e.confirm && r.status === 202) mine.add(r.run.id);
         drop(db, e, why.length ? lower(reasons(why)) : undefined, r.run.id);
-      } else if ("error" in r) drop(db, e, r.error);
+      } else if ("search" in r) drop(db, e);
+      else if ("error" in r) drop(db, e, r.error);
       // Another run holds the PR: the entry keeps its place.
     }
   }
@@ -402,69 +416,76 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
     if (list !== before) changed();
   }
 
+  // A click. The run starts now, or it waits while another run holds its PR or every slot of its kind is in use.
+  // wait false: the page does not know waiting, so it gets the 409 of the start.
+  function click(db: Database, asked: Start, wait: boolean): StartResult | SearchStart | Waits {
+    const box = boxOf(db, asked);
+    const waits = list.find((e) => boxOf(db, e.asked) === box);
+    // Only one start of a kind works on a finding or a thread. A message to Claude is a wish of its own, and an old page cannot show
+    // what a start leaves out, so both get the 409.
+    const whole = !wait || (asked.kind === "fix" && !!asked.tell);
+    // A start for all threads names them now, so that the other starts know what it has. bulk: a named thread counts as a pick without it.
+    let all = asked;
+    if (asked.kind === "fix" && !asked.threads && !asked.findings) all = { ...asked, threads: review.allThreads(db, asked.pr, "fix") };
+    if (asked.kind === "reply" && !asked.threads) all = { ...asked, threads: review.allThreads(db, asked.pr, "reply"), bulk: true };
+    const others = list.filter((e) => e !== waits && e.s.kind === asked.kind && e.s.pr === asked.pr);
+    const free = without(
+      db,
+      all,
+      others.map((e) => pickOf(e.s)),
+      "waits",
+    );
+    if (!free.s || (free.why && whole)) return { status: 409, error: free.why };
+    const r = go(db, free.s);
+    if (!("run" in r) && r.status === 404) return r;
+    const s = free.s;
+    const other = waits !== undefined && said(waits.s) !== said(s);
+    // A review always names its profile: without one, the brief can change it during the wait.
+    const profileId = s.kind === "review" ? (s.profile ?? review.brief(db, s.pr)?.profile) : s.profile;
+    const picked = profileId === undefined ? undefined : profileOf(settings.profiles(), profileId);
+    // An Explain run gives no review, so it never waits as a review and it never ends the wait of one.
+    const explains = s.kind === "review" && picked?.explain;
+    const cleared = left.delete(box);
+    const starts = ("run" in r || "search" in r) && !explains && !other && waits;
+    if (starts) drop(db, starts);
+    const part = "run" in r && free.why;
+    if (part) left.set(box, { ...lineOf({ id: ++ids, s }), why: lower(free.why), run: r.run.id });
+    if (starts || cleared || part) changed();
+    if (!("conflict" in r) || explains || !wait || stopped) return r;
+    if (other) return { status: 409, error: WAITS_ALREADY[s.kind] as string };
+    const rest = s.kind === "fix" || s.kind === "reply" ? without(db, s, review.works(db, s.pr, s.kind), "runs") : { s, why: "" };
+    if (!rest.s || (rest.why && whole)) return { status: 409, error: rest.why };
+    if (!waits && list.length >= MAX_WAITING) return { status: 409, error: FULL_LIST };
+    const e = put(
+      {
+        id: ++ids,
+        s: rest.s.kind === "review" ? { ...rest.s, profile: profileId } : rest.s,
+        asked,
+        ...(picked && { profile: { id: picked.id, name: picked.name } }),
+        confirm: false,
+        at: Date.now(),
+        was:
+          s.pr === null
+            ? null
+            : {
+                ...(prOf(db, s.pr) as PrState),
+                ...((s.kind === "fix" || s.kind === "reply") && { points: statesOf(db, rest.s as PrStart) }),
+                ...(s.kind === "reply" && s.threads && { resolved: review.targets(db, s.pr, s, false).resolved }),
+                ...(s.kind === "discuss" && { discarded: findingItem(db, copyOf(db, s.item))?.status === "discarded" }),
+              },
+      },
+      waits,
+    );
+    changed();
+    tick();
+    const why = [free.why, rest.why].filter(Boolean).join(" ");
+    return { status: 202, waiting: { id: e.id, place: list.indexOf(e) + 1, of: list.length, at: e.at, ...(why && { without: why }) } };
+  }
+
   return {
-    // A click. The run starts now, or it waits while another run holds its PR or every slot of its kind is in use.
-    // wait false: the page does not know waiting, so it gets the 409 of the start.
-    start(db: Database, asked: Start, wait = true): StartResult | ({ status: 202 } & RunWaitDto) {
-      const box = boxOf(db, asked);
-      const waits = list.find((e) => boxOf(db, e.asked) === box);
-      // Only one start of a kind works on a finding or a thread. A message to Claude is a wish of its own, and an old page cannot show
-      // what a start leaves out, so both get the 409.
-      const whole = !wait || (asked.kind === "fix" && !!asked.tell);
-      // A start for all threads names them now, so that the other starts know what it has. bulk: a named thread counts as a pick without it.
-      let all = asked;
-      if (asked.kind === "fix" && !asked.threads && !asked.findings) all = { ...asked, threads: review.allThreads(db, asked.pr, "fix") };
-      if (asked.kind === "reply" && !asked.threads) all = { ...asked, threads: review.allThreads(db, asked.pr, "reply"), bulk: true };
-      const others = list.filter((e) => e !== waits && e.s.kind === asked.kind && e.s.pr === asked.pr);
-      const free = without(
-        db,
-        all,
-        others.map((e) => pickOf(e.s)),
-        "waits",
-      );
-      if (!free.s || (free.why && whole)) return { status: 409, error: free.why };
-      const r = go(db, free.s);
-      if (!("run" in r) && r.status === 404) return r;
-      const s = free.s;
-      const other = waits !== undefined && said(waits.s) !== said(s);
-      // A review always names its profile: without one, the brief can change it during the wait.
-      const profileId = s.kind === "review" ? (s.profile ?? review.brief(db, s.pr)?.profile) : s.profile;
-      const picked = profileId === undefined ? undefined : profileOf(settings.profiles(), profileId);
-      // An Explain run gives no review, so it never waits as a review and it never ends the wait of one.
-      const explains = s.kind === "review" && picked?.explain;
-      const cleared = left.delete(box);
-      const starts = "run" in r && !explains && !other && waits;
-      if (starts) drop(db, starts);
-      const part = "run" in r && free.why;
-      if (part) left.set(box, { ...lineOf({ id: ++ids, s }), why: lower(free.why), run: r.run.id });
-      if (starts || cleared || part) changed();
-      if (!("conflict" in r) || explains || !wait || stopped) return r;
-      if (other) return { status: 409, error: WAITS_ALREADY[s.kind] as string };
-      const rest = s.kind === "fix" || s.kind === "reply" ? without(db, s, review.works(db, s.pr, s.kind), "runs") : { s, why: "" };
-      if (!rest.s || (rest.why && whole)) return { status: 409, error: rest.why };
-      if (!waits && list.length >= MAX_WAITING) return { status: 409, error: FULL_LIST };
-      const e = put(
-        {
-          id: ++ids,
-          s: rest.s.kind === "review" ? { ...rest.s, profile: profileId } : rest.s,
-          asked,
-          ...(picked && { profile: { id: picked.id, name: picked.name } }),
-          confirm: false,
-          at: Date.now(),
-          was: {
-            ...(prOf(db, s.pr) as PrState),
-            ...((s.kind === "fix" || s.kind === "reply") && { points: statesOf(db, rest.s) }),
-            ...(s.kind === "reply" && s.threads && { resolved: review.targets(db, s.pr, s, false).resolved }),
-            ...(s.kind === "discuss" && { discarded: findingItem(db, copyOf(db, s.item))?.status === "discarded" }),
-          },
-        },
-        waits,
-      );
-      changed();
-      tick();
-      const why = [free.why, rest.why].filter(Boolean).join(" ");
-      return { status: 202, waiting: { id: e.id, place: list.indexOf(e) + 1, of: list.length, at: e.at, ...(why && { without: why }) } };
-    },
+    start: (db: Database, asked: PrStart, wait = true) => click(db, asked, wait) as StartResult | Waits,
+    // The click on "Suggest checks". It always knows waiting.
+    search: (db: Database, repo: RepoRef) => click(db, { kind: "checks", pr: null, repo }, true) as SearchStart | Waits,
 
     // The click of the confirm. false: the profile is unknown, or it is an Explain profile.
     startAll(db: Database, input: ReviewQueueInput): boolean {
@@ -504,8 +525,13 @@ export function createReviewQueue(opts: { review: ReviewJobs; settings: Settings
 
     // It never ends a running run. id: any entry or line. The other inputs come from the review notes, so they touch only reviews: a
     // line with a text stays until its own OK.
-    cancel(input: { id?: number; pr?: number; left?: true }) {
-      if (input.id !== undefined) {
+    // search: the wait and the line of the search of one repository.
+    cancel(input: { id?: number; pr?: number; left?: true; search?: RepoRef }) {
+      if (input.search) {
+        const box = searchBox(input.search);
+        list = list.filter((e) => e.s.kind !== "checks" || searchBox(e.s.repo) !== box);
+        left.delete(box);
+      } else if (input.id !== undefined) {
         list = list.filter((e) => e.id !== input.id);
         for (const [box, l] of left) if (l.id === input.id) left.delete(box);
       } else {

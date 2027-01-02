@@ -37,6 +37,7 @@ import {
   type MovedConflict,
   type PrTask,
   QUESTION_SLOTS,
+  type RepoRef,
   type ReviewItemDto,
   type RunConflict,
   type RunDetail,
@@ -318,6 +319,7 @@ import {
   type ReplyThread,
 } from "./prompt";
 import { copyList, type ReadCopy, readCopies, readGaps, readRelated, reposFile } from "./read-repos";
+import { endSearch, recoverSearches, type SearchEnd, startSearch } from "./repo-checks";
 import { type Carry, carryOver, carryTalk, current, DISCARD_PROPOSAL, type PostedFinding, recheckProposals } from "./rereview";
 import {
   commentsOf,
@@ -347,6 +349,7 @@ import {
   submoduleContext,
   submoduleRun,
 } from "./submodules";
+import { suggestChecks } from "./suggest-checks";
 import { claudeJsonPath, McpListError, takenIds, userServers } from "./user-mcp";
 import { type AskedThread, type CheckedRecheck, validateRechecked } from "./validate";
 import {
@@ -535,6 +538,8 @@ const DESCRIPTION_STALE = "Someone changed this pull request in Bitbucket after 
 type Job = {
   id: number;
   pr: number;
+  // Only a task run has one (TaskJob).
+  t?: undefined;
   kind: RunKind;
   key: string;
   db: Database;
@@ -734,6 +739,29 @@ type TaskJob = {
   runner: Runner;
 };
 
+// A search for checks in a pool slot (docs/plans/review-v2/suggested-checks.md section 5). It has no pull request, no task, and no
+// review_run row, so its id is 0. search: its check_search row.
+type SearchJob = {
+  id: 0;
+  pr: null;
+  kind: "checks";
+  key: string;
+  db: Database;
+  repo: RepoRef;
+  search: number;
+  // The row ended before the job, or the app stops. The end of the job then writes nothing.
+  ended: boolean;
+  cancelled: boolean;
+  done: Promise<void>;
+  phase?: undefined;
+  abort: AbortController;
+  t?: undefined;
+  runner: Runner;
+};
+type PoolJob = Job | TaskJob | SearchJob;
+export type SearchStart = { status: 200 | 202; search: RepoRef } | { status: 409; conflict: RunConflict } | { status: 409; error: string };
+const ACCOUNT_TEXT = "You changed the Bitbucket account, so the search ended.";
+
 // done: resolves after the run end and its effect.
 export type TaskStartResult = { status: 202; run: number; done: Promise<void> } | { status: 409; conflict: RunConflict };
 
@@ -783,7 +811,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   const docServers = createDocServers(opts.listTools);
   const recovered = new WeakSet<Database>();
   // docs/plans/review-v2/spec.md section 6.26: the run pool. Insertion order: the first run is the oldest.
-  const active = new Set<Job | TaskJob>();
+  const active = new Set<PoolJob>();
   // Settings > App > Run limits "Runs at once", read at each start.
   const limit = () => runLimitsOf(settings.config()?.runLimits).runsAtOnce;
   // docs/plans/review-v2/spec.md section 6.20.6: the steps of a task that builds two or more parts at the same time run beside the pool.
@@ -804,6 +832,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         db.query(SQL.recover).run({ text: STOPPED_TEXT, now: now() });
         db.query(JUDGE_RECOVER).run({ text: STOPPED_TEXT });
         db.query(JUDGE_ROW_RECOVER).run({ text: STOPPED_TEXT });
+        recoverSearches(db, now());
       })();
       // A failed recovery runs again at the next open.
       recovered.add(db);
@@ -846,7 +875,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // ---------- SSE ----------
-  const pending = { prs: new Set<number>(), runs: new Set<number>(), tasks: new Set<number>() };
+  const pending = { prs: new Set<number>(), runs: new Set<number>(), tasks: new Set<number>(), checks: false };
   let timer: ReturnType<typeof setTimeout> | null = null;
   let sentAt = 0;
   // Each resolves after the next broadcast.
@@ -855,7 +884,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     timer = null;
     sentAt = Date.now();
     const tasks = [...pending.tasks];
-    live.broadcast("changed", { prs: [...pending.prs], runs: [...pending.runs], ...(tasks.length && { tasks }) });
+    live.broadcast("changed", {
+      prs: [...pending.prs],
+      runs: [...pending.runs],
+      ...(tasks.length && { tasks }),
+      ...(pending.checks && { checks: true }),
+    });
     try {
       const db = tasks.length ? settings.db() : null;
       if (db && noteTaskWaits(db, tasks, now())) live.broadcast("events", { count: 1 });
@@ -866,6 +900,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     pending.prs.clear();
     pending.runs.clear();
     pending.tasks.clear();
+    pending.checks = false;
     for (const r of flushed.splice(0)) r();
   }
   // A timer can fire some milliseconds early, so the callback checks the spacing again.
@@ -878,7 +913,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     pending.runs.add(run);
     if (pr !== undefined) pending.prs.add(pr);
     if (task !== undefined) pending.tasks.add(task);
+    plan();
+  }
+  function plan() {
     if (!timer) timer = setTimeout(tick, Math.max(0, sentAt + NOTIFY_MS - Date.now()));
+  }
+  function notifyChecks() {
+    pending.checks = true;
+    plan();
   }
 
   // ---------- Pipeline ----------
@@ -2258,7 +2300,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     };
     // No await between this check and run(), so a later Cancel reaches the new process.
     if (j.cancelled) return { events: [], usage, found: null };
-    const task = "t" in j ? j.t.task : undefined;
+    const task = j.t?.task;
     j.phase = "testing";
     j.db.transaction(() => upsertEvents(j.db, j.id, events))();
     notify(j.id, undefined, task);
@@ -2490,7 +2532,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.checkRisks = (j.checkRisks ?? 0) + risks;
     j.checkObligations ||= obligations;
     // The Task view then leaves "Reading the changed tests" (tasks.ts stepDtos).
-    const taskId = "t" in j ? j.t.task : undefined;
+    const taskId = j.t?.task;
     notify(j.id, undefined, taskId);
     const offset = o.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
     const pre = CHECK_EVENT + (r.prefix ?? "");
@@ -3370,7 +3412,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   };
 
   // Cancels the pool runs and the runs beside the pool that pick selects. false: pick selects none.
-  function cancelWhere(pick: (j: Job | TaskJob) => boolean) {
+  function cancelWhere(pick: (j: PoolJob) => boolean) {
     let n = 0;
     for (const j of [...active, ...extras])
       if (pick(j)) {
@@ -3388,12 +3430,19 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   // before the save keeps the old token, so it can fail with an auth error.
   settings.onSettingsChanged((s) => {
     if (!s.accountChanged) return;
+    // The database of a search closes after this listener, so its row ends here.
+    for (const j of active)
+      if ("search" in j) {
+        j.ended = true;
+        endSearch(j.db, j.search, { status: "failed", kind: "process", text: ACCOUNT_TEXT }, now());
+      }
     cancelWhere(() => true);
     live.broadcast("reset", {});
   });
 
   // A run as RunConflict and RunSlotsDto name it. taskKey: the Jira key of the task of a task run.
-  function holder(j: Job | TaskJob): SlotRunDto {
+  function holder(j: PoolJob): SlotRunDto {
+    if ("search" in j) return { run: j.id, pr: null, kind: j.kind, repo: j.repo };
     if (j.pr !== null) return { run: j.id, pr: j.pr, kind: j.kind };
     const key = (j.db.query("SELECT key FROM task WHERE id = $id").get({ id: j.t.task }) as { key: string } | null)?.key;
     return { run: j.id, pr: null, kind: j.kind, task: j.t.task, ...(key !== undefined && { taskKey: key }) };
@@ -3401,16 +3450,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // docs/plans/review-v2/spec.md section 6.26. n: the limit of a full pool, absent for the run of the same PR. AC-B18: a task step names
   // its task. PS5-S2 removed Pause, and Hold works only on a build or fix run, so the text names the end of the step.
-  const busyConflict = (j: Job | TaskJob, n?: number): RunConflict => {
+  const busyConflict = (j: PoolJob, n?: number): RunConflict => {
     const { taskKey, ...running } = holder(j);
-    const error =
-      j.pr === null
-        ? `Claude is building ${taskKey ?? `task ${j.t.task}`}. Start your run when its step ends.`
-        : n === undefined
-          ? "A run is working on this pull request. Start yours when it ends."
-          : isQuestion(j.kind)
-            ? `Claude answers ${plural(n, "question")} at once. Start yours when one ends.`
-            : `Claude runs ${plural(n, "run")} at once, your limit. Start yours when one ends.`;
+    const error = j.t
+      ? `Claude is building ${taskKey ?? `task ${j.t.task}`}. Start your run when its step ends.`
+      : n === undefined
+        ? "A run is working on this pull request. Start yours when it ends."
+        : isQuestion(j.kind)
+          ? `Claude answers ${plural(n, "question")} at once. Start yours when one ends.`
+          : `Claude runs ${plural(n, "run")} at once, your limit. Start yours when one ends.`;
     return { error, running, ...(n !== undefined && { full: n }) };
   };
   // wait-for-slot.md section 4: the runs in the question slots, or the runs that "Runs at once" counts. Oldest first.
@@ -3460,6 +3508,61 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (talk !== undefined && same.some((j) => j.discuss && talkKey(j.discuss) === talk)) return { status: 409, error: DISCUSS_TURN_RUNS };
     const busy = poolFull(kind);
     return busy ? { status: 409, conflict: busy } : null;
+  }
+
+  // suggested-checks.md section 5: one search of a repository runs at a time. It takes its slot before the first read, and it never
+  // waits again. 200: it runs already.
+  function startChecks(db: Database, { project, repo }: RepoRef): SearchStart {
+    const k = { project, repo };
+    const key = `checks:${project}/${repo}`;
+    if ([...active].some((j) => j.db === db && j.key === key)) return { status: 200, search: k };
+    const busy = poolFull("checks");
+    if (busy) return { status: 409, conflict: busy };
+    const search = startSearch(db, k, now());
+    // Only a write that failed at the end of a search leaves such a row.
+    if (search === null) return { status: 409, error: "The app could not store the end of the last search. Restart the app." };
+    const j: SearchJob = {
+      ...{ id: 0, pr: null, kind: "checks", key, db, repo: k, search, ended: false, cancelled: false },
+      ...{ done: Promise.resolve(), abort: new AbortController(), runner: newRunner() },
+    };
+    active.add(j);
+    j.done = runSearch(j).finally(() => {
+      active.delete(j);
+      notifyChecks();
+      live.broadcast("changed", { queue: true });
+      wake();
+      if (timer) return new Promise<void>((r) => flushed.push(r));
+    });
+    notifyChecks();
+    live.broadcast("changed", { queue: true });
+    return { status: 202, search: k };
+  }
+
+  async function runSearch(j: SearchJob): Promise<void> {
+    let end: SearchEnd;
+    log(`Search ${j.search} for checks started.`);
+    try {
+      await prune();
+      j.abort.signal.throwIfAborted();
+      end = await suggestChecks({
+        ...{ db: j.db, dataDir, repo: j.repo, search: j.search, runner: j.runner, now, check },
+        profile: profileOf(settings.profiles(), DEFAULT_PROFILE),
+        provider: (signal) => settings.provider(signal),
+        signal: j.abort.signal,
+        changed: notifyChecks,
+      });
+    } catch (e) {
+      const text = noUrl((e as Error).message);
+      if (!j.cancelled) log(`Search ${j.search} for checks failed: ${text}`);
+      end = { status: "failed", kind: "process", text };
+    }
+    if (j.cancelled) end = { status: "stopped" };
+    log(`Search ${j.search} for checks ended: ${end.status}.`);
+    try {
+      if (!j.ended) endSearch(j.db, j.search, end, now());
+    } catch (e) {
+      log(`Could not end search ${j.search} for checks: ${(e as Error).message}`);
+    }
   }
 
   // Takes a slot and starts the run in the background.
@@ -3963,6 +4066,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     async stop() {
       const runs = [...active, ...extras].map((x) => x.done);
       const loops = [...stoppers].map((f) => f());
+      // The next start ends the row of a search (recoverSearches).
+      for (const j of active) if ("search" in j) j.ended = true;
       cancelWhere(() => true);
       await Promise.all([...runs, improve.stop(), ...loops]);
       // The caller closes the database after stop(), so the pending flush runs now.
@@ -4438,24 +4543,30 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return cancelWhere((j) => j.db === db && j.id === run) ? "cancelled" : "not_running";
     },
 
+    startChecks,
+    // Stop of the search of a repository. The row ends when the job ends. false: none runs.
+    cancelChecks: (db: Database, { project, repo }: RepoRef): boolean =>
+      cancelWhere((j) => "search" in j && j.db === db && j.repo.project === project && j.repo.repo === repo),
+    // A check of the user changed (keepCheck and dismissCheck of repo-checks.ts), or the wait of a search.
+    checksChanged: notifyChecks,
+
     // The task Stop only. cancel() finds no task run, because runRow joins pull_request and a task run has pr NULL. It cancels every run
     // of the task: the runs in the pool and the runs beside it.
     cancelTask(db: Database, task: number): boolean {
-      return cancelWhere((j) => j.pr === null && j.db === db && j.t.task === task);
+      return cancelWhere((j) => j.db === db && j.t?.task === task);
     },
     // task-stops.md section 3.5: a run of the task did not end yet, a side run too.
-    taskBusy: (db: Database, task: number): boolean =>
-      [...active, ...extras].some((j) => j.pr === null && j.db === db && j.t.task === task),
+    taskBusy: (db: Database, task: number): boolean => [...active, ...extras].some((j) => j.db === db && j.t?.task === task),
 
     // part-session.md section 2.12, Hold: cancels only the runs of one part, by the key prefix task:<id>:part:<part>: of its steps and
     // own reviews (implement.ts startStep, loop.ts reviewRun).
     // pushback.md section 6.23.12: Stop of a second opinion cancels only that run of the task.
     cancelTaskRun(db: Database, task: number, run: number): boolean {
-      return cancelWhere((j) => j.pr === null && j.db === db && j.t.task === task && j.id === run);
+      return cancelWhere((j) => j.db === db && j.t?.task === task && j.id === run);
     },
 
     cancelPart(db: Database, task: number, part: number): boolean {
-      return cancelWhere((j) => j.pr === null && j.db === db && j.t.task === task && j.key.startsWith(`task:${task}:part:${part}:`));
+      return cancelWhere((j) => j.db === db && j.t?.task === task && j.key.startsWith(`task:${task}:part:${part}:`));
     },
 
     // part-session.md section 2.9: writes text as a user message to the stdin of the running implement run of one part. note: the Log
@@ -4463,7 +4574,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     sendPart(db: Database, task: number, part: number, text: string, note?: string): boolean {
       if (!gates.live) return false;
       for (const j of [...active, ...extras]) {
-        if (j.pr !== null || j.db !== db || j.t.task !== task || j.t.kind !== "implement") continue;
+        if (j.db !== db || j.t?.task !== task || j.t.kind !== "implement") continue;
         if (!j.key.startsWith(`task:${task}:part:${part}:`) || !j.runner.send(text)) continue;
         const t = j.t;
         if (note !== undefined) j.db.transaction(() => t.note?.(j.db, note, true))();

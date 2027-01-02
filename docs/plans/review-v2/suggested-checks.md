@@ -54,11 +54,13 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 
 - A finding that the check step hid counts as missed, because the user did not see it.
 - Covered threads never support a check.
-- Caps: 150 threads, the newest first. 2,000 characters per comment, and six replies per thread.
+- Caps: 150 threads, the newest first, and 300,000 characters of comments in total. 2,000 characters per comment, and six replies per thread. `findings.md` holds the newest 200 findings. A log line says how many older comments the search left out.
 - A thread can support a check when it is usable, not covered, and not a thread of a dismissed check.
 - With such threads in fewer than two PRs, the app starts no Claude run (`enoughThreads`). Two PRs do not promise a suggestion: two PRs with three threads can hold three different points. The page then says that no point came up twice, and that is a normal result.
 
 **Cost (estimate):** 60,000 to 80,000 input tokens, 10 turns, and 8,000 output tokens give $0.60 to $1.00. The server reads take under a minute, and Claude takes 2 to 4 minutes. Model and effort come from the default review profile.
+
+**Limits of one search:** one Claude run with at most 20 turns and 15 minutes. The reads before it take at most 10 minutes, and each request at most 30 seconds. So a search holds its slot for about 25 minutes at most. After a limit, the search fails with the reason, and the older suggestions stay. Stop ends it at once.
 
 ## 4. How bad checks stay out
 
@@ -66,9 +68,9 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 
 **The app drops a proposal** when one of these holds:
 
-- It names an unknown thread, a covered thread, or threads from fewer than two PRs.
+- It names an unknown thread, one thread twice, a covered thread, or threads from fewer than two PRs.
 - It is longer than 300 characters, or it holds a line break or a control or invisible character (`\p{C}`).
-- It holds a URL, a commit hash, a task key, a PR number, or a name or login of a person in the input.
+- It holds a URL, a commit hash, a task key, a PR number, or a name or login of a person in the input. The input names a person as the author of a comment. A name of a standard, such as UTF-8 or SHA-256, has the form of a task key and is allowed.
 - Its text equals a kept, dismissed, or replaced check, or an earlier suggestion of the same search.
 - After the user decided about a check during the search, its threads no longer count. With fewer than two PRs left, the suggestion goes.
 
@@ -97,7 +99,7 @@ For each usable thread, the app looks for a finished review of that PR. The revi
 - **Order:** the rules of wait-for-slot.md hold without a change: the place, the 50 starts, the task steps, and "Review all waiting".
 - **In `GET /api/runs/slots`:** a running search is an entry of `running` with run 0, pr null, kind `checks`, and `repo`. A waiting one is an entry of `queue.waiting` with pr null and `repo`. `stops` counts it too.
 - **Log:** the lines are in `check_search.log_json`. A waiting search has no row and no log.
-- **Stop:** one route ends the wait or the run. Stop of a run aborts the reading after the request that is out, or it ends Claude. The row becomes `stopped` when the run ends, and the slot frees at that time.
+- **Stop:** one route ends the wait or the run. Stop of a run ends the request that is out and sends no other, or it ends Claude. The row becomes `stopped` when the run ends, and the slot frees at that time.
 - **Usage limit, login, missing CLI:** these ends of a search drop the older waiting starts, as the same ends of a review do (`stopAtLimit`). So `check_search` has `error_kind` and `finished_at`.
 
 ### 5.2 Search
@@ -218,7 +220,7 @@ The storage functions are in `review/repo-checks.ts`. Each one is one event of s
 | `keepCheck`, `dismissCheck` | SC4, the two routes |
 | `keptChecks(db, repo)` | SC2, the project instructions |
 
-`readPastThreads` has `signal` for Stop and `onRead` for the counts `read` and `toRead`. `enoughThreads` is the rule of S13.
+`readPastThreads` has `signal` for Stop and `onRead` for the counts `read` and `toRead`. `settings.provider(signal)` also ends the request that is out. `enoughThreads` is the rule of S13.
 
 **Routes.** Each one answers `{error}` with an error code. Each one gives 400 for a bad name, ID, or body, and 409 when the app is not set up.
 
@@ -254,7 +256,7 @@ After a 404 or 409 of a check route, the page shows the text and reads the lists
 | SC1 Threads | `implementer-high` | `review/past-threads.ts`, `tests/support/fake-bitbucket.ts` | Built |
 | SC2 Instructions, counts | `implementer` | `instructions.ts`, `stats.ts`, `repo-checks.ts` (only the counts of `kept` in `repoChecks`), `jobs.ts` (only the two writes of `SQL.instructions`) | Parallel |
 | SC3 Page | `implementer` | all files of `src/web/`: new `settings/SuggestedChecks.tsx`, `ProjectInstructions.tsx`, `wait-model.ts`, `useSlots.ts`, `ask/model.ts` | Parallel |
-| SC4 Run, routes | `implementer-high` | new `review/suggest-checks.ts`, `queue.ts`, `jobs.ts` without the two writes of SC2, `routes.ts`, `fix-routes.ts` | Parallel |
+| SC4 Run, routes | `implementer-high` | new `review/suggest-checks.ts`, `queue.ts`, `jobs.ts` without the two writes of SC2, `routes.ts`, `fix-routes.ts`, and the abort signal in `bitbucket/client.ts` and `settings.ts` | Built |
 | SC5 Docs, e2e | `implementer` | BRIEF, guide, CHANGELOG, `smoke-r3.md`, e2e | Last |
 
 SC2, SC3, and SC4 change no file of SC0 and SC1 except the one place of SC2 above. A change of the contract goes to the coordinator first.

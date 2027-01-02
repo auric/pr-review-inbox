@@ -39,6 +39,7 @@ import {
   READ_REPOS_MAX,
   REPO_NAME,
   type ReadRepo,
+  type RepoRef,
   readRefInput,
   readReposInput,
   titleFormatInput,
@@ -232,11 +233,13 @@ const positiveId = (what: string) =>
 const prParam = positiveId("pull request");
 const runParam = positiveId("run");
 const commitParam = positiveId("fix commit");
-const repoParam = validator("param", (v: Record<string, string>, c) =>
+export const repoParam = validator("param", (v: Record<string, string>, c) =>
   REPO_NAME.test(v.project ?? "") && REPO_NAME.test(v.repo ?? "")
     ? { project: v.project as string, repo: v.repo as string }
     : c.json<ApiError>({ error: "Invalid repository." }, 400),
 );
+// A repository of a stored pull request or of a task.
+export const isKnownRepo = (db: Database, k: RepoRef) => db.query(SQL.known).get({ project: k.project, repo: k.repo }) !== null;
 const openQuery = validator("query", (v, c) => {
   const r = cloneOpenQuery.safeParse(v);
   return r.success ? r.data : c.json<ApiError>({ error: "Invalid query." }, 400);

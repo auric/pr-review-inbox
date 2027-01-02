@@ -6,6 +6,7 @@
 // mutation of PR data broadcasts `changed`.
 // Improve prompt: a new start replaces the running proposal. Nothing saves until the user applies the proposal.
 // Write description: the start and Discard post nothing. Only POST /prs/:id/description writes to Bitbucket.
+import type { Database } from "bun:sqlite";
 import { type Env, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { validator } from "hono/validator";
@@ -15,6 +16,7 @@ import {
   askDraftInput,
   askInput,
   briefInput,
+  CHECK_TEXT_MAX,
   type DescriptionConflict,
   decisionStatsInput,
   describeUpdateInput,
@@ -23,10 +25,15 @@ import {
   type ItemConflict,
   improveInput,
   itemActionInput,
+  keepCheckInput,
   type MovedConflict,
   queueCancelInput,
+  type RepoChecksDto,
+  type RepoRef,
+  type RunConflict,
   type RunSetup,
   type RunSlotsDto,
+  type RunWaitDto,
   replyRunInput,
   reviewQueueInput,
   reviewRunInput,
@@ -40,10 +47,12 @@ import type { Live } from "../live";
 import { keepDescription } from "./description-head";
 import { findingItem } from "./discuss";
 import { riskDraft } from "./explain-draft";
+import { isKnownRepo, repoParam } from "./fix-routes";
 import { threadHistory } from "./history";
 import { triage } from "./items";
 import type { ReviewJobs } from "./jobs";
 import type { ReviewQueue } from "./queue";
+import { type Decision, dismissCheck, keepCheck, repoChecks } from "./repo-checks";
 import { decisionStats, reviewStats } from "./stats";
 
 const positiveId = (what: string) =>
@@ -55,6 +64,7 @@ const prParam = positiveId("pull request");
 const runParam = positiveId("run");
 const itemParam = positiveId("item");
 const proposalParam = positiveId("proposal");
+const checkParam = positiveId("check");
 const riskParams = z.object({ id: z.coerce.number().int().positive(), risk: z.coerce.number().int().nonnegative() });
 const riskParam = validator("param", (v: Record<string, string>, c) => {
   const r = riskParams.safeParse(v);
@@ -100,6 +110,17 @@ const parseJson = (text: string): unknown => {
 export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueue; live: Live }) {
   const { review, queue, live } = opts;
   const slots = (): RunSlotsDto => ({ ...review.slots(review.open()), ...queue.dto() });
+  // The database, or the refusal of a route of docs/plans/review-v2/suggested-checks.md section 8.
+  const repoDb = (k: RepoRef) => {
+    const db = review.open();
+    if (!db) return { refused: unconfigured, status: 409 as const };
+    return isKnownRepo(db, k) ? { db } : { refused: notFound("Repository"), status: 404 as const };
+  };
+  const decided = (db: Database, d: Decision) => {
+    if (d.status !== 200) return { error: d.error, status: d.status };
+    review.checksChanged();
+    return repoChecks(db, d.repo);
+  };
   return new Hono()
     .get("/prs/:id/brief", prParam, (c) => {
       const db = review.open();
@@ -510,5 +531,52 @@ export function createReviewRoutes(opts: { review: ReviewJobs; queue: ReviewQueu
       if (r === null) return c.json(notFound("Run"), 404);
       if (r === "not_running") return c.json({ error: "The run is not running." }, 409);
       return c.json({ cancelling: true }, 202);
+    })
+    .get("/repos/:project/:repo/checks", repoParam, (c) => {
+      const k = c.req.valid("param");
+      const r = repoDb(k);
+      if (!r.db) return c.json<ApiError>(r.refused, r.status);
+      c.header("Cache-Control", "no-store");
+      return c.json<RepoChecksDto>(repoChecks(r.db, k), 200);
+    })
+    .post("/repos/:project/:repo/checks/search", repoParam, (c) => {
+      const k = c.req.valid("param");
+      const r = repoDb(k);
+      if (!r.db) return c.json<ApiError>(r.refused, r.status);
+      const s = queue.search(r.db, k);
+      if ("waiting" in s) return c.json<RunWaitDto>({ waiting: s.waiting }, 202);
+      if ("conflict" in s) return c.json<RunConflict>(s.conflict, 409);
+      if ("error" in s) return c.json<ApiError>({ error: s.error }, 409);
+      return c.json<RepoChecksDto>(repoChecks(r.db, k), s.status);
+    })
+    .post("/repos/:project/:repo/checks/search/cancel", repoParam, (c) => {
+      const k = c.req.valid("param");
+      const r = repoDb(k);
+      if (!r.db) return c.json<ApiError>(r.refused, r.status);
+      queue.cancel({ search: k });
+      review.cancelChecks(r.db, k);
+      return c.json<RepoChecksDto>(repoChecks(r.db, k), 200);
+    })
+    .post(
+      "/repo-checks/:id/keep",
+      checkParam,
+      validator("json", (v, c) => {
+        const r = keepCheckInput.safeParse(v);
+        return r.success
+          ? r.data
+          : c.json<ApiError>({ error: `Write one line of 1 to ${CHECK_TEXT_MAX} characters, without invisible characters.` }, 400);
+      }),
+      (c) => {
+        const db = review.open();
+        if (!db) return c.json(unconfigured, 409);
+        const r = decided(db, keepCheck(db, c.req.valid("param").id, c.req.valid("json").text));
+        return "error" in r ? c.json<ApiError>({ error: r.error }, r.status) : c.json<RepoChecksDto>(r, 200);
+      },
+    )
+    .post("/repo-checks/:id/dismiss", checkParam, (c) => {
+      const db = review.open();
+      if (!db) return c.json(unconfigured, 409);
+      const r = decided(db, dismissCheck(db, c.req.valid("param").id));
+      return "error" in r ? c.json<ApiError>({ error: r.error }, r.status) : c.json<RepoChecksDto>(r, 200);
     });
 }

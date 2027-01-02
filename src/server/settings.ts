@@ -594,10 +594,11 @@ export function createSettings(
     // The database of the configured origin, or null before the first valid PUT.
     db: currentDb,
     // A provider for the current settings, or null without config or token. Throws a plain Error for an unreadable CA file.
-    async provider(): Promise<ForgeProvider | null> {
+    // signal: an abort ends each request of this provider.
+    async provider(signal?: AbortSignal): Promise<ForgeProvider | null> {
       const c = current();
       const token = c && (await secrets.get());
-      return c && token ? createBitbucketProvider({ baseUrl: c.baseUrl, token, caFile: c.caFile }) : null;
+      return c && token ? createBitbucketProvider({ baseUrl: c.baseUrl, token, caFile: c.caFile, signal }) : null;
     },
     saveJira,
     // The global instruction switch. Off without a config.
