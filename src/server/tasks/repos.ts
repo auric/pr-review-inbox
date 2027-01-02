@@ -543,7 +543,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
         steps.some(
           (s) => s.kind === "push" && s.item === item && (JSON.parse(s.detail_json) as { sent?: string }).sent === p.source_head,
         ))) &&
-    db.query("SELECT 1 FROM task WHERE id = $id AND state NOT IN ('done', 'failed')").get({ id: t.id }) !== null;
+    db.query("SELECT 1 FROM task WHERE id = $id AND state <> 'done'").get({ id: t.id }) !== null;
   const holds = (mark: LandedMark | null, to: string) => mark !== null && (mark.to === to || mark.end === "final");
   const prs = db
     .query("SELECT t.*, p.source_head FROM task_pr t LEFT JOIN pull_request p ON p.id = t.pr WHERE t.part = $part")

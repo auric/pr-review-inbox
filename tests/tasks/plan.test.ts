@@ -956,7 +956,7 @@ describe("step strip (spec.md section 6.12)", () => {
       stepStrip({ size: "large", state: "implementing", stoppedFrom: null, parts: [part("pr_open"), part("planned")], planReview: "self" }),
     ).toEqual({ steps: ["Questions", "Plan", "Build parts (1 of 2)", "Done"], current: 2 });
     expect(stepStrip({ size: "small", state: "stopped", stoppedFrom: "spec_draft", parts: [] }).current).toBe(1);
-    expect(stepStrip({ size: "small", state: "failed", stoppedFrom: null, parts: [] }).current).toBe(-1);
+    expect(stepStrip({ size: "small", state: "stopped", stoppedFrom: null, parts: [] }).current).toBe(-1);
     expect(stepStrip({ size: "small", state: "done", stoppedFrom: null, parts: [] }).current).toBe(3);
   });
 });

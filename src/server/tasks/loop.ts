@@ -1127,7 +1127,7 @@ const Q = {
     AND json_extract(detail_json, '$.update.result') = 'restart' AND COALESCE(json_extract(detail_json, '$.update.recovered'), 0) = 0`,
   // AC-PRG330: the folders of an ended task belong to the user.
   restartTasks: `SELECT DISTINCT s.task FROM task_step s JOIN task t ON t.id = s.task WHERE s.kind = 'update'
-    AND t.state NOT IN ('done', 'failed') AND json_extract(s.detail_json, '$.update.result') = 'restart'
+    AND t.state <> 'done' AND json_extract(s.detail_json, '$.update.result') = 'restart'
     AND COALESCE(json_extract(s.detail_json, '$.update.recovered'), 0) = 0`,
   baseCommit: "UPDATE task SET base_commit = $base WHERE id = $id",
   // spec.md section 6.20.8: the base commit of a part with its own base.
@@ -7285,7 +7285,7 @@ export function createLoop(opts: LoopOptions) {
       try {
         const t = load(db, id, input.version, true);
         if ("status" in t) return t;
-        if (t.state === "done" || t.state === "failed") return close(t.version);
+        if (t.state === "done") return close(t.version);
         // AC-PRG72: a push or a create that started before a Stop still reaches the server.
         if (opts.opening?.(id)) return conflict(db, id, OPENING);
         if (input.as === "finished") {
@@ -8007,7 +8007,7 @@ export function createLoop(opts: LoopOptions) {
     undoPlanChange(db: Database, id: number, change: number, input: { version: number }): TaskResult {
       const t = load(db, id, input.version, true);
       if ("status" in t) return t;
-      if (t.state === "done" || t.state === "failed") return conflict(db, id, TASK_STATE_TEXT[t.state]);
+      if (t.state === "done") return conflict(db, id, TASK_STATE_TEXT[t.state]);
       if (drivers.has(id)) return conflict(db, id, WORKING);
       const c = userChanges(db, id).find((x) => x.id === change);
       if (c && partEnded(db, id, c.part)) return conflict(db, id, "The PR of this change merged or was declined, so Undo is not possible.");

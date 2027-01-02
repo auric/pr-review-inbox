@@ -33,7 +33,7 @@ import {
 import { ROUND_PRS } from "./repos";
 import { committedPlan, partDocsOf, shownAnswers, sliced, taskRow } from "./tasks";
 
-// A live task PR: the PR of a task_part or task_pr row whose part is not adopted and whose task is not done or failed. The newest
+// A live task PR: the PR of a task_part or task_pr row whose part is not adopted and whose task is not done. The newest
 // part wins. main: the PR is task_part.pr, so its branch holds the plan files. plan: the repository paths of the plan files.
 export type LiveTaskPart = { task: number; key: string; part: number; main: boolean; plan: string[] };
 
@@ -41,7 +41,7 @@ export type LiveTaskPart = { task: number; key: string; part: number; main: bool
 const LIVE = `SELECT t.id AS task, t.key, p.id AS part, p.kind, p.pr = $pr AS main, COALESCE(p.spec_dir, t.spec_dir) AS specDir, t.size,
     t.subtasks, t.settings_json, (SELECT json_group_array(d.key) FROM json_each(t.docs_json) d) AS docs
   FROM task_part p JOIN task t ON t.id = p.task
-  WHERE p.adopted = 0 AND t.state NOT IN ('done', 'failed')
+  WHERE p.adopted = 0 AND t.state <> 'done'
     AND (p.pr = $pr OR EXISTS (SELECT 1 FROM ${ROUND_PRS} x WHERE x.part = p.id AND x.pr = $pr))
   ORDER BY p.id DESC LIMIT 1`;
 

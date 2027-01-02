@@ -317,29 +317,23 @@ stateDiagram-v2
   interview --> interview: ASKED
   interview --> spec_draft: ANSWERED
   interview --> stopped: STOP
-  interview --> failed: FAIL
   spec_draft --> implementing: APPROVE if sized
   spec_draft --> stopped: STOP
-  spec_draft --> failed: FAIL
   implementing --> implementing: PART_READY
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
-  implementing --> failed: FAIL
   ready --> done: ALL_MERGED if nothingLeft
   ready --> done: CLOSE
   ready --> implementing: START_BUILDING
   ready --> stopped: STOP
-  ready --> failed: FAIL
   stopped --> interview: RESUME if stoppedFrom interview
   stopped --> spec_draft: RESUME if stoppedFrom spec_draft
   stopped --> implementing: RESUME if stoppedFrom implementing
   stopped --> ready: RESUME if stoppedFrom ready
   stopped --> done: CLOSE
-  stopped --> failed: FAIL
   done --> done: CLOSE
   done --> ready: REOPEN if closedFrom ready
   done --> stopped: REOPEN if closedFrom stopped
-  failed --> [*]
 ```
 
 </details>

@@ -366,7 +366,6 @@ export const endWord = (as: TaskEnd | null | undefined) => (as ? END_WORDS[as] :
 export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
   const p = r.progress;
   if (r.state === "done") return { text: r.closedAt === null ? "Done" : endWord(r.closedAs), needsYou: false };
-  if (r.state === "failed") return { text: "Failed", needsYou: false };
   if (r.state === "stopped") return { text: "Stopped", needsYou: true };
   if (r.blocked) {
     if (r.state === "interview") return { text: "Needs you: answer the questions", needsYou: true };

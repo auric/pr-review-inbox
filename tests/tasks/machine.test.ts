@@ -78,13 +78,12 @@ const BASE: TaskContext = { size: "large", stoppedFrom: "implementing", closedFr
 
 // spec.md section 6.2, main transitions. A pair that the table leaves out is refused.
 const TASK_TABLE: Record<TaskState, Partial<Record<TaskEventType, TaskState>>> = {
-  interview: { ASKED: "interview", ANSWERED: "spec_draft", STOP: "stopped", FAIL: "failed" },
-  spec_draft: { APPROVE: "implementing", STOP: "stopped", FAIL: "failed" },
-  implementing: { PART_READY: "implementing", LAST_PR_OPEN: "ready", STOP: "stopped", FAIL: "failed" },
-  ready: { ALL_MERGED: "done", CLOSE: "done", START_BUILDING: "implementing", STOP: "stopped", FAIL: "failed" },
+  interview: { ASKED: "interview", ANSWERED: "spec_draft", STOP: "stopped" },
+  spec_draft: { APPROVE: "implementing", STOP: "stopped" },
+  implementing: { PART_READY: "implementing", LAST_PR_OPEN: "ready", STOP: "stopped" },
+  ready: { ALL_MERGED: "done", CLOSE: "done", START_BUILDING: "implementing", STOP: "stopped" },
   done: { CLOSE: "done", REOPEN: "ready" },
-  failed: {},
-  stopped: { RESUME: "implementing", CLOSE: "done", FAIL: "failed" },
+  stopped: { RESUME: "implementing", CLOSE: "done" },
 };
 
 // Part states (spec.md section 6.2): planned → implementing → self_reviewed → pr_open → changes_requested → approved → merged, with
@@ -286,7 +285,7 @@ describe("task machine", () => {
   test("RESUME goes back to the state in stopped_from and refuses any other value", () => {
     for (const from of ["interview", "spec_draft", "implementing", "ready"] as const)
       expectTask("stopped", "RESUME", from, { ...BASE, stoppedFrom: from });
-    for (const from of [null, "done", "failed", "stopped"] as const) expectTask("stopped", "RESUME", null, { ...BASE, stoppedFrom: from });
+    for (const from of [null, "done", "stopped"] as const) expectTask("stopped", "RESUME", null, { ...BASE, stoppedFrom: from });
   });
 
   test("AC-TB7: ALL_MERGED waits while a checklist row is open (task-builder-v2.md section 11.1)", () => {
@@ -875,8 +874,8 @@ describe("reachability and dead ends (part-session.md section 9.7, invariants 1 
       states: TASK_STATES,
       events: TASK_EVENTS,
       contexts: () => TASK_CONTEXTS,
-      // spec.md section 6.35: done has REOPEN edges, so only failed is a terminal.
-      terminals: ["failed"],
+      // spec.md section 6.35: done has REOPEN edges, so no state is a terminal.
+      terminals: [],
     },
     {
       name: "part",
@@ -1179,29 +1178,23 @@ describe("machineMermaid", () => {
   interview --> interview: ASKED
   interview --> spec_draft: ANSWERED
   interview --> stopped: STOP
-  interview --> failed: FAIL
   spec_draft --> implementing: APPROVE if sized
   spec_draft --> stopped: STOP
-  spec_draft --> failed: FAIL
   implementing --> implementing: PART_READY
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
-  implementing --> failed: FAIL
   ready --> done: ALL_MERGED if nothingLeft
   ready --> done: CLOSE
   ready --> implementing: START_BUILDING
   ready --> stopped: STOP
-  ready --> failed: FAIL
   stopped --> interview: RESUME if stoppedFrom interview
   stopped --> spec_draft: RESUME if stoppedFrom spec_draft
   stopped --> implementing: RESUME if stoppedFrom implementing
   stopped --> ready: RESUME if stoppedFrom ready
   stopped --> done: CLOSE
-  stopped --> failed: FAIL
   done --> done: CLOSE
   done --> ready: REOPEN if closedFrom ready
-  done --> stopped: REOPEN if closedFrom stopped
-  failed --> [*]`);
+  done --> stopped: REOPEN if closedFrom stopped`);
   });
 
   test("the part machine diagram", () => {
@@ -1389,7 +1382,7 @@ describe("advance", () => {
     expect(row(id)).toMatchObject({ state: "spec_draft", stopped_from: null });
   });
 
-  // spec.md section 6.35: what CLOSE and REOPEN write. A held part row stays through both; FAIL and ALL_MERGED still clear it.
+  // spec.md section 6.35: what CLOSE and REOPEN write. A held part row stays through both; ALL_MERGED still clears it.
   test("AC-B471: CLOSE stores closed_from and keeps stopped_from and a held part; REOPEN gives all back; CLOSE of done keeps closed_from", () => {
     const id = newTask("implementing", "small");
     const held = JSON.stringify({ kind: "held", step: null, text: "On hold." });

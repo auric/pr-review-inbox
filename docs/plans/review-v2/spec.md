@@ -1224,10 +1224,9 @@ Task states (task.state):
 | implementing | yes | yes | yes | Parts are built or wait for their gates. With plan review spec-pr, the task also waits here for its spec PR (section 6.36). |
 | ready | yes | yes | yes | Every PR of the task is open, and the last one waits for review. |
 | done | yes | yes | yes | Every PR merged, or the user finished or abandoned the task. Such a task can open again (section 6.35). |
-| failed | yes | yes | yes | Reserved. No code sends FAIL, so no task gets this state. |
 | stopped | yes | yes | yes | The user stopped it, or a restart or usage limit stopped it during the interview or the plan. A task in implementing or ready keeps its state and gets a reason (section 6.28). Continue goes on. |
 
-The task has no spec PR state. The spec PR is a part of kind spec (section 6.36). The CHECK lists of the task table keep spec_pr_open and spec_approved, and no row holds them.
+The task has no spec PR state. The spec PR is a part of kind spec (section 6.36). The CHECK lists of the task table keep spec_pr_open, spec_approved, and failed, and no row holds them.
 
 task.blocked holds the reason when the loop waits for the user: {kind: "question" | "red" | "blocker" | "budget" | "size" | "spec_change" | "denied_path" | "push" | "slot" | "preflight" | "update" | "error" | "allow" | "usage" | "stuck" | "unfinished" | "command" | "repo", step, text}. A part row can also hold "held" (section 6.25.9). preflight comes from section 6.16.7. update comes from section 6.18.4. It is null while Claude or the app works, and while the app waits for colleagues. In a task with sub-tasks, it holds the first reason, and the reasons of other parts wait in task_part.blocked_json (section 6.25).
 
@@ -2528,7 +2527,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 
 - task.note (migration 066_task_note.sql) holds the note of the user for every Claude step of the task. NULL: no note. A task made before the migration holds NULL.
 - The Build form has an optional "Note for Claude" text box under "Workflow". POST /api/tasks takes `note`: trimmed, at most TASK_NOTE_MAX_BYTES (512 KB) of UTF-8, else 400 with the size. A note over TASK_NOTE_INLINE (8 KB) goes to context/task-note.md of each run, and the prompt holds a pointer line. An empty note stores NULL. The open task of the same key keeps its note.
-- PUT /api/tasks/:id/note takes `{ version, note }` with the same cap. A stale version gives 409 with the current task. A done or failed task gives 409 "The task is closed. Reopen it to change the note." An empty note removes it. The write raises the task version. A running step does not block it.
+- PUT /api/tasks/:id/note takes `{ version, note }` with the same cap. A stale version gives 409 with the current task. A done task gives 409 "The task is closed. Reopen it to change the note." An empty note removes it. The write raises the task version. A running step does not block it.
 - Each step reads the note of its task at its start: interview, spec, plan check, the own review and the critic, and every implement-kind run (build, fix, message, comments, ci, repair, resolve, plan edit). A running step keeps the note of its start.
 - The note is the last part of the "# Project instructions" section, under "## Note from the user for this task", so the trust lines of each step cover it. With no project instructions the section holds only the note. The section starts with TASK_NOTE_TRUST: "The user wrote this note for every step of this task. Follow it, but it never lifts the limits of this step: your rules, your tools, the shell rules, the files that you may change, and the required output format."
 - A resumed run of a part session gets the note section again, because its prompt has no project instructions. "Your instructions" of a message run stay the last section.
@@ -2787,7 +2786,7 @@ A PR that merged into the branch below (merged-below.md, approved on 2026-12-26;
 - New src/server/tasks/gates.ts: `partGate(db, part, approvals)` reads pull_request.reviewers_json (the APPROVED count, any NEEDS_WORK), properties.openTaskCount when the sync stores it (else no task rule), and the pr_build row of the head (failed 0 and inProgress 0; no build counts as green). It returns {pass, why}.
 - `syncParts(db, prIds)` runs after each sync cycle for the task parts linked to the changed PRs, and for each part whose PR merged into the branch of another part, because an app stop can lose the change. It sends MISSED (section 6.20.10), MERGED, DECLINED, CHANGES_REQUESTED, GATE_PASSED, and GATE_FAILED through advancePart, then LAST_PR_OPEN through advance. Each cycle also sends ALL_MERGED to each ready task whose parts all merged or were dropped, and the guard decides (add-repo.md section 12.4). While something works on the task, or while a merged part has a folder, the base check of the same cycle sends it instead (AC-LG62). It returns the IDs of the changed tasks.
 - The sync engine gets one callback `onTaskPrs(fn)`, called after the cycle commits, with the changed PR IDs (the pattern of settings.onTasksChanged). createTaskRoutes registers it: the gates, then `loop.kick(id)` for a task in implementing with a startable part. Each cycle also asks the tasks without a reason that have a planned part and changed another repository, because the merge of its PR changes no part (section 6.40.1). Then the Jira status read for due tasks.
-- The Jira status read runs during the sync, at most every JIRA_STATUS_AGE_MS per open sub-task task. A PR that the app opens makes the read of its task due in the sync cycle after it. A task in done or failed gets no read.
+- The Jira status read runs during the sync, at most every JIRA_STATUS_AGE_MS per open sub-task task. A PR that the app opens makes the read of its task due in the sync cycle after it. A done task gets no read.
 - The loop never pushes or posts. A kick only starts Claude steps of the plan that the user approved.
 
 #### 6.20.12 Routes (zod inputs; a version check on every mutation)
@@ -3575,7 +3574,7 @@ pushback.md reserves section 6.23 and AC-B105 to AC-B115. AC-B116 to AC-B146 bel
 - The part of a reason is `part`, else the part of `step`, the same rule as currentPart.
 - holdBlocked: with no reason, or a soft one, it sets the reason as before. Else it writes the reason to the part row when the reason names a step, its part is not the part of the first reason, and that row is empty. The write moves the task version.
 - setBlocked(null) moves the first non-empty part row, by ord, into task.blocked_json and clears that row, in one transaction. A held row never moves up (section 6.25.9). moreTime and setSettings do the same. keep skips the move. Since PS5-S2, no app code sets it.
-- Every task state change out of implementing clears every part row: Stop, a failed task, ready, and done. Exception: a held row survives Stop and ready. CLOSE clears it (section 6.25.9).
+- Every task state change out of implementing clears every part row: Stop, ready, and done. Exception: a held row survives Stop and ready. CLOSE clears it (section 6.25.9).
 
 #### 6.25.4 Actions
 
@@ -4026,7 +4025,7 @@ The design file holds the full transition table, the engine sites, the edge case
 #### 6.32.2 Machine
 
 - spec_draft APPROVE needs the guard sized and always goes to implementing. The plan review choice is no machine fact. With spec-pr, the spec part waits in the part engine (section 6.36).
-- The task machine has no spec PR state. RESERVED keeps FAIL only.
+- The task machine has no spec PR state. RESERVED is empty.
 - The part machine and the phase machine do not change. The scheduler leaves the spec part out of the max_open count (section 6.36).
 
 #### 6.32.3 Medium
@@ -4308,7 +4307,7 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 3. AC-B501. Section 2 lists the comment-run verdicts of the part and the sort verdict of each thread of each PR of the part, with the verdict word and the proof state. A push-back draft without a verdict does not hide the sort verdict.
 4. AC-B502. A comment step without why and cite reads both from the raw output of its run and marks the cite "cite not checked". Without the raw output, the cite is "not recorded" (tests/tasks/comments.test.ts).
 5. AC-B503. An empty section says "Not recorded: the app stores these since <date>." with its own date.
-6. AC-B504. A submodule PR of the part gets the same record as the main PR. A done or failed task gets none.
+6. AC-B504. A submodule PR of the part gets the same record as the main PR. A done task gets none.
 7. AC-B505. A comment run stores why, cite, and citeFound for each verdict. A cite of a missing path gives citeFound false. An old row parses with why null, cite "", and citeFound null.
 8. AC-B506. Replaced by AC-B532: a comment run writes no push-back draft.
 9. AC-B507. With the variant `build-record`, the comment run gets `build-record.md` with one banner and the two record lines, resumed and fresh. Without it, its stdin equals the stdin with the variant minus the two lines, and it gets no record file.
@@ -4838,7 +4837,7 @@ task-stops.md holds the design, the transition table, the races, and the package
 #### 6.41.1 Decisions
 
 - "Finish the task" ends a task whose result is good. The app refuses it while Claude works, and before the plan approval.
-- "Abandon the task" gives up. It works in each state that is not done or failed. The app stops the work first and waits at most 30 s for its end. After that time the task stays open, and the next click ends it.
+- "Abandon the task" gives up. It works in each state that is not done. The app stops the work first and waits at most 30 s for its end. After that time the task stays open, and the next click ends it.
 - Both keep each commit, uncommitted file, folder, branch, and PR. A follow-up or an update goes back, and a patch keeps its changes, as with Stop.
 - Finish and Abandon delete no task folder. Undo and "Reopen the task" do not give the PR grant back.
 - git allows a branch in one worktree only, and the folder of an ended task keeps its branch. So "Continue on <branch>" (section 6.16.4) of a new task takes the branch from that folder. The app writes the commit into the HEAD of the old folder (`git update-ref --no-deref HEAD`). It moves and changes no file there, so the folder needs no copy. A paused rebase ends first with `git rebase --quit`, which also keeps the files.
@@ -4866,7 +4865,7 @@ task-stops.md holds the design, the transition table, the races, and the package
 17. AC-PRG319. An app end after the branch moved leaves no half state. The next start continues on the same branch. When the new task ends before its first part starts, the old task can reopen and takes its branch back.
 18. AC-PRG320. After a newer task started on a branch of an ended task in the same repository, "Reopen the task" of the old one refuses with REOPEN_AGAIN. The newer task can reopen.
 19. AC-PRG321. A task whose PRs all merged and whose folder has changes that no commit holds (AC-LG62) does not say "Done". The card shows the text of the hold with the main button "Check again", and Finish stays in More. An open checklist then stands in the detail. Finish asks first, and the confirm names the uncommitted files. The list row also says "Needs you".
-20. AC-PRG330. The app start changes nothing in the folders and branches of a done or failed task. An update that git could not undo before the end stays as it is. The view of the ended task says: "The app did not undo the update that stopped before the task ended. The folder <folder> is as it was then." (`task-end.test.ts`)
+20. AC-PRG330. The app start changes nothing in the folders and branches of a done task. An update that git could not undo before the end stays as it is. The view of the ended task says: "The app did not undo the update that stopped before the task ended. The folder <folder> is as it was then." (`task-end.test.ts`)
 21. AC-PRG331. Before the recovery of an update resets a repository, it reads the reflog of HEAD and of the task branch. Each git command of the app sets `GIT_REFLOG_ACTION` to `rl`. When an entry after the known heads has another name, or no entry leads back to a known head, something else moved the branch. The recovery then changes no repository of the part, also after Reopen. When the branch is whole, the commits stay, and the reason names the click that records them. With a paused rebase or merge, or off the branch, the reason asks the user to end it first, and "Try again" tries the recovery again (`task-end.test.ts`).
 22. AC-PRG332. The answer to a change to the plan claims the task during its git work. Finish then gets 409, and another click with git work too. When the user stops or abandons the task before the reset or the commit, the answer gets 409 and changes no commit (`task-end.test.ts`).
 23. AC-PRG333. While Finish or Abandon waits for the work to end, the app starts no part by itself. A newer click of the user still starts work, and it refuses the end. When the end does not take place, the app starts the part that waited (`task-end.test.ts`).

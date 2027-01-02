@@ -83,7 +83,7 @@ describe("the end of a task that rests (task-stops.md section 4)", () => {
         const r = await end(as);
         const name = `${x.state} ${x.from ?? x.closed ?? ""} ${as}`;
         const early = x.state === "interview" || x.state === "spec_draft";
-        if (x.state === "failed" || (early && as === "finished")) {
+        if (early && as === "finished") {
           expect([name, ...said(r)]).toEqual([name, 409, TASK_STATE_TEXT[x.state]]);
           expect(row(s)).toEqual(before);
           continue;

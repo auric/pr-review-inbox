@@ -64,7 +64,7 @@ Delta against self-approved-plans.md section 4.2:
 | spec_draft | APPROVE | sized | implementing | route plan | CHANGED: one row replaces noSpecPr (to implementing) and specPr (to spec_draft) |
 | spec_draft | OPEN_SPEC_PR | specPr | spec_pr_open | none (reserved) | REMOVED |
 | spec_pr_open | SPEC_GATE_PASSED, OVERRIDE, CLOSE, STOP, FAIL | as before | as before | no edge reaches the state | REMOVED with the state |
-| spec_approved | START_BUILDING, STOP, FAIL | none | as before | no edge reaches the state | REMOVED with the state |
+| spec_approved | START_BUILDING, STOP | none | as before | no edge reaches the state | REMOVED with the state |
 | stopped | RESUME | stoppedFrom spec_pr_open or spec_approved | that state | none | REMOVED |
 | done | REOPEN | closedFrom spec_pr_open | spec_pr_open | none | REMOVED |
 | implementing | PART_READY | none | implementing | loop runPart | The sender also runs for the spec part |
@@ -77,25 +77,19 @@ Full table after the change:
 | interview | ASKED | none | interview | tasks | question reason |
 | interview | ANSWERED | none | spec_draft | route answers; tasks | spec run |
 | interview | STOP | none | stopped | route stop; tasks | part-session.md 9.3.1 |
-| interview | FAIL | none | failed | reserved | none |
 | spec_draft | APPROVE | sized | implementing | route plan | One transaction: repository row, settings (planReview, maxOpen), size, docs approved, APPROVE, external rows, part rows (section 4.1). After the commit: loop.build |
 | spec_draft | STOP | none | stopped | route stop | as 9.3.1 |
-| spec_draft | FAIL | none | failed | reserved | none |
 | implementing | PART_READY | none | implementing | loop runPart after REVIEWED | base check |
 | implementing | LAST_PR_OPEN | none | ready | sync, route drop, approval with tracked PRs | clear waiting part rows |
 | implementing | STOP | none | stopped | route stop | as 9.3.1 |
-| implementing | FAIL | none | failed | reserved | none |
 | ready | ALL_MERGED | nothingLeft | done | sync, route drop | delete transcripts; end CI mode |
 | ready | CLOSE | none | done | route close | closed_from ready |
 | ready | START_BUILDING | none | implementing | tasks.ts:2951 (a part added to the plan) | loop.build |
 | ready | STOP | none | stopped | route stop | as 9.3.1 |
-| ready | FAIL | none | failed | reserved | none |
 | stopped | RESUME | stoppedFrom X, X in interview, spec_draft, implementing, ready | X | route resume | Continue rule, then GO per building part |
 | stopped | CLOSE | none | done | route close | closed_from stopped |
-| stopped | FAIL | none | failed | reserved | none |
 | done | CLOSE | none | done | route close | closed_at only |
 | done | REOPEN | closedFrom X, X in ready, stopped | X | route reopen | as spec.md 6.35 |
-| failed | none | none | final | none | none |
 
 - The machine refuses every other pair and writes nothing.
 - A task that waits for its spec PR is in implementing. implementing takes no CLOSE, as for a self stack today (Q8).
@@ -169,7 +163,7 @@ No change (machine.ts:275-334). factsOf (loop.ts:2707-2724) gives a spec part `{
 
 - TASK_TABLE follows section 3.2. In the APPROVE grid, small, medium, and large go to implementing, and size null is refused.
 - No test asks for OPEN_SPEC_PR, SPEC_GATE_PASSED, OVERRIDE, spec_pr_open, or spec_approved.
-- Reachability, dead ends, senders, RESERVED (FAIL only), purity, and the Mermaid snapshot pass. The README.md diagram equals machineMermaid(taskMachine) (readme.test.ts).
+- Reachability, dead ends, senders, RESERVED (empty), purity, and the Mermaid snapshot pass. The README.md diagram equals machineMermaid(taskMachine) (readme.test.ts).
 - The REOPEN table has only ready and stopped.
 
 ## 4. Build details

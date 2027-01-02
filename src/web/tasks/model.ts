@@ -281,7 +281,7 @@ export function sendOf(kind: ActionKind, part: number | null): TaskAction | null
 }
 
 // screen: the content under the header. questions: the Questions form. plan: the plan approval. change: the spec change review.
-// build: the progress of the build. ready: the part that waits for its PR. pr: the open PR. end: done, failed, or closed.
+// build: the progress of the build. ready: the part that waits for its PR. pr: the open PR. end: done or closed.
 export type Screen = "questions" | "plan" | "change" | "build" | "ready" | "pr" | "end";
 
 export type TaskView = {
@@ -953,7 +953,7 @@ const leftNote = (t: Pick<TaskDto, "state" | "steps" | "parts">) => {
 };
 // AC-PRG330: the app changes nothing in the folders of an ended task, so an update that it could not undo stays there.
 const stuckNotes = (t: Pick<TaskDto, "state" | "steps" | "parts">) =>
-  t.state !== "done" && t.state !== "failed"
+  t.state !== "done"
     ? []
     : t.steps.flatMap((s) => {
         const u = s.kind === "update" ? s.detail.update : null;
@@ -1680,7 +1680,6 @@ export function taskView(
   });
   const b = t.blocked;
 
-  if (t.state === "failed") return { ...base, status: b ? `The task failed: ${b.text}` : "The task failed.", primary: null, screen: "end" };
   if (t.state === "done") {
     // spec.md section 6.35: only a task that the user ended before its merge opens again.
     if (t.closedAt !== null)
@@ -2331,7 +2330,7 @@ export function works(t: TaskDto, v: Pick<TaskView, "running">): boolean {
 }
 // task-stops.md section 3.2: Finish and Abandon are the last items of More of each open task. Before the plan approval, only Abandon.
 function withEnds(t: TaskDto, v: TaskView): TaskView {
-  if (t.state === "done" || t.state === "failed") return v;
+  if (t.state === "done") return v;
   const at = t.state === "stopped" ? t.stoppedFrom : t.state;
   const finish = at !== "interview" && at !== "spec_draft" && !works(t, v) && v.primary?.kind !== "finish";
   return { ...v, more: [...v.more.filter((a) => a.kind !== "finish"), ...(finish ? [CLOSE] : []), ABANDON] };
@@ -3163,7 +3162,7 @@ export const noteEditHelp = (runner: string) =>
 export const NOTE_FOLD = 160;
 export const noteFolds = (note: string) => note.length > NOTE_FOLD || note.includes("\n");
 // PUT /api/tasks/:id/note refuses a closed task, so its header shows the note without the edit action.
-export const noteEditable = (t: Pick<TaskDto, "state">) => t.state !== "done" && t.state !== "failed";
+export const noteEditable = (t: Pick<TaskDto, "state">) => t.state !== "done";
 
 // ---------- Pick a base branch (spec.md section 6.16.7) ----------
 
@@ -3748,8 +3747,8 @@ export function leftPoints(t: Pick<TaskDto, "state">, part: TaskPartDto | null, 
 
 // spec-pr-path.md sections 3.3 and 7: the view of the spec part, from the view of a code part in its state. The words name the plan.
 // "Build without a spec PR" shows where the server drops or skips the part, and "Start without approval" starts code part 1 while
-// colleagues review. Stop stays, so a task that waits for its spec PR can stop and close (Q8). "Open the PR again" of a declined spec PR
-// has no route, so Build without a spec PR is the primary there.
+// colleagues review. Stop stays. Finish and Abandon need no Stop first (withEnds). "Open the PR again" of a declined spec PR has no
+// route, so Build without a spec PR is the primary there.
 function specView(t: TaskDto, p: TaskPartDto, v: TaskView, forge: string): TaskView {
   const relabel = (a: Action): Action =>
     a.kind === "go-pr" ? { ...a, label: GO_SPEC } : a.kind === "drop" || a.kind === "skip" ? { ...a, label: BUILD_WITHOUT } : a;
@@ -4056,10 +4055,10 @@ export function startBranch(prefix: string, s: Pick<Start, "n" | "keys" | "title
 // spec.md section 6.20.2: "Continue on <branch>" needs the key of the part and the push name rule (<prefix><KEY>-).
 export const continuable = (prefix: string, key: string, branch: string) => branch.startsWith(`${prefix}${key}-`);
 
-// The open tasks first, newest first. Done and failed tasks follow.
+// The open tasks first, newest first. Done tasks follow.
 export function taskGroups(rows: TaskRowDto[]): { id: "open" | "done"; label: string; rows: TaskRowDto[] }[] {
-  const open = rows.filter((r) => r.state !== "done" && r.state !== "failed");
-  const done = rows.filter((r) => r.state === "done" || r.state === "failed");
+  const open = rows.filter((r) => r.state !== "done");
+  const done = rows.filter((r) => r.state === "done");
   return [
     ...(open.length ? [{ id: "open" as const, label: "Open", rows: open }] : []),
     ...(done.length ? [{ id: "done" as const, label: "Done", rows: done }] : []),

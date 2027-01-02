@@ -29,7 +29,7 @@ export function Checklist({ t, runner }: { t: TaskDto; runner: string }) {
   });
   if (!t.external.length) return null;
   const open = t.external.filter((x) => x.state === "open").length;
-  const locked = act.isPending || t.state === "done" || t.state === "failed";
+  const locked = act.isPending || t.state === "done";
   return (
     <section aria-labelledby="task-checklist" className="grid gap-2">
       <div className="flex flex-wrap items-baseline gap-2">

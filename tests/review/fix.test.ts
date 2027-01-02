@@ -1386,15 +1386,13 @@ describe("task PR (AC-B386, AC-B396)", () => {
       for (const line of [...PLAN_REPLY_RULES, ...RECORD_REPLY_RULES]) expect(rlMain(rec)).toContain(line);
       expect(flag(rec.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true, true)));
 
-      // Section 14 D: a done or failed task gives no record and no plan.
-      for (const state of ["done", "failed"]) {
-        h.db.query("UPDATE task SET state = $state WHERE id = $task").run({ state, task });
-        const { rec: closed } = await replyRun(h);
-        expect(closed.context[RECORD_FILE]).toBeUndefined();
-        expect(closed.context["task.md"]).toBeUndefined();
-        for (const line of [...PLAN_REPLY_RULES, ...RECORD_REPLY_RULES]) expect(rlMain(closed)).not.toContain(line);
-        expect(flag(closed.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true)));
-      }
+      // Section 14 D: a done task gives no record and no plan.
+      h.db.query("UPDATE task SET state = 'done' WHERE id = $task").run({ task });
+      const { rec: closed } = await replyRun(h);
+      expect(closed.context[RECORD_FILE]).toBeUndefined();
+      expect(closed.context["task.md"]).toBeUndefined();
+      for (const line of [...PLAN_REPLY_RULES, ...RECORD_REPLY_RULES]) expect(rlMain(closed)).not.toContain(line);
+      expect(flag(closed.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true)));
     },
     SLOW,
   );

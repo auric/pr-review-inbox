@@ -33,7 +33,6 @@ export const TASK_EVENTS = [
   "ALL_MERGED",
   "STOP",
   "RESUME",
-  "FAIL",
   "CLOSE",
   // spec.md section 6.35: Undo of Close, and "Reopen the task".
   "REOPEN",
@@ -64,7 +63,7 @@ export type PartEvent = { type: (typeof PART_EVENTS)[number] };
 
 // The user's Stop, or an error that no reason covers, stops a task in any of these states. Resume goes back to the state in stopped_from.
 const RESUMABLE = ["interview", "spec_draft", "implementing", "ready"] as const satisfies TaskState[];
-const halt = { STOP: "stopped", FAIL: "failed" } as const;
+const halt = { STOP: "stopped" } as const;
 // spec.md section 6.35: the states whose CLOSE goes to done. REOPEN goes back to the state in closed_from.
 export const CLOSABLE = ["ready", "stopped"] as const satisfies TaskState[];
 
@@ -94,7 +93,6 @@ export const taskMachine = setup({
       on: {
         RESUME: RESUMABLE.map((state) => ({ guard: { type: "stoppedFrom" as const, params: { state } }, target: state })),
         CLOSE: "done",
-        FAIL: "failed",
       },
     },
     // Close of a done task sets closed_at only. A done task whose PRs merged has no closed_from, so it takes no REOPEN.
@@ -104,7 +102,6 @@ export const taskMachine = setup({
         REOPEN: CLOSABLE.map((state) => ({ guard: { type: "closedFrom" as const, params: { state } }, target: state })),
       },
     },
-    failed: { type: "final" },
   },
 });
 
@@ -418,9 +415,7 @@ export const phaseMachine = setup({
 });
 
 // part-session.md section 9.7, invariant 7: the events that no code sends yet, and the package that adds the sender.
-export const RESERVED: Partial<Record<TaskEvent["type"] | PartEvent["type"] | PhaseEvent["type"], string>> = {
-  FAIL: "none: part-session.md section 9.3.1 names no package",
-};
+export const RESERVED: Partial<Record<TaskEvent["type"] | PartEvent["type"] | PhaseEvent["type"], string>> = {};
 
 type GuardConfig = string | { type: string; params?: Record<string, unknown> };
 type TransitionConfig = string | { target: string; guard?: GuardConfig };

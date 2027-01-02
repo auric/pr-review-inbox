@@ -55,10 +55,6 @@ describe("the note of a task in the web", () => {
     expect(html(null)).toContain("Add a note for Claude");
     expect(html("Keep it.", false)).not.toContain("Edit the note");
     expect(html(null, false)).toBe("");
-    expect([noteEditable({ state: "implementing" }), noteEditable({ state: "done" }), noteEditable({ state: "failed" })]).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    expect([noteEditable({ state: "implementing" }), noteEditable({ state: "done" })]).toEqual([true, false]);
   });
 });

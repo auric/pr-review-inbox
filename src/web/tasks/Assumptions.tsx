@@ -43,7 +43,7 @@ export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
     onError: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
   });
   if (!t.assumptions.length) return null;
-  const final = t.state === "done" || t.state === "failed";
+  const final = t.state === "done";
   const locked = act.isPending || final;
   const changeable = t.state === "implementing" || t.state === "ready";
   const open = !final && t.assumptions.some((a) => a.state === "assumed");

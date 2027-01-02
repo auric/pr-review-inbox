@@ -240,7 +240,7 @@ function holdersOf(i: BranchTask, cache: string, branch: string): Holder[] {
 const REBASES = ["rebase-merge", "rebase-apply"];
 
 const keyOf = (db: Database, id: number | null) =>
-  db.query("SELECT key, state IN ('done', 'failed') AS ended FROM task WHERE id = $id").get({ id }) as {
+  db.query("SELECT key, state = 'done' AS ended FROM task WHERE id = $id").get({ id }) as {
     key: string;
     ended: number;
   } | null;

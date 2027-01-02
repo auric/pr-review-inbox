@@ -4,6 +4,8 @@
 // docs/plans/review-v2/spec.md sections 6.12 and 7.1 (WP-B5, AC-UX1, AC-UX3, AC-UX9): one test per state row of the Task view table for
 // small tasks, the status line of a Tasks row, and the plain-word helpers. WP-MR3 adds the rows of several repositories (section 6.16).
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -33,6 +35,7 @@ import {
   PATCH_LOST,
   REASON_EXITS,
   REPAIR_REASONS,
+  type ReasonExit,
   type StepDetail,
   stepDetail,
   stepStrip,
@@ -862,11 +865,6 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       }
     expect(sendOf("reopen", null)).toEqual({ kind: "reopen" });
   });
-
-  test("failed: the reason and no action", () => {
-    const v = view(building({ state: "failed", blocked: { kind: "error", step: null, text: "The repository is gone." } }));
-    expect(shape(v)).toMatchObject({ status: "The task failed: The repository is gone.", primary: null, more: [] });
-  });
 });
 
 describe("rules over every row (spec.md section 7.1)", () => {
@@ -1258,7 +1256,6 @@ describe("AC-B52: the Tell Claude box shows in the states of spec.md section 6.1
       "blocked push": blockedAs("push"),
       "blocked error": blockedAs("error"),
       stopped: building({ state: "stopped", stoppedFrom: "implementing", parts: [part({ state: "self_reviewed" })] }),
-      failed: building({ state: "failed", parts: [part({ state: "self_reviewed" })] }),
       done: building({ state: "done", parts: [part({ ...PR_PART, state: "merged" })] }),
       "ready, every PR merged": building({ state: "ready", parts: [part({ ...PR_PART, state: "merged", prState: "MERGED" })] }),
       "implementing, no part yet": building({ parts: [] }),
@@ -3781,10 +3778,10 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     "POST /tasks/:id/stop": ["stop"],
   };
   const late = { name: "venv", argv: ["python"], exit: null, ms: 1, tail: "", timedOut: true, timeoutSec: 600 };
-  const seeded = (key: string): TaskView => {
+  const seeded = (key: string, more: Partial<TaskDto> = {}): TaskView => {
     const [kind, cause] = key.split("/") as [TaskBlocked["kind"], string | undefined];
     const s4 = step({ id: 4, kind: "implement", part: 7 });
-    if (kind === "held") return view(building({ parts: [part({ blocked: HELD })] }));
+    if (kind === "held") return view(building({ parts: [part({ blocked: HELD })], ...more }));
     if (kind === "usage")
       return view(building({ blocked: { kind, step: 4, text: "x", resumeAt: NOW + MIN, armed: cause === "armed" }, steps: [s4] }));
     const b = { kind, ...(cause && { cause }), step: 4, text: `Needs you: ${key}.` } as TaskBlocked;
@@ -3820,7 +3817,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     if (kind === "command") o.commandAsk = { step: 4, proposals: [{ ...PROPOSAL, stale: false }] };
     if (kind === "repo") o.repoAsk = { step: 4, repo: "PROJ/lib", why: "The parser is there." };
     if (kind === "slot") o.steps = [{ ...s4, state: "waiting", endedAt: null }];
-    return view(building(o));
+    return view(building({ ...o, ...more }));
   };
 
   test("each key gives a primary that maps to its exit route, or no primary for an app exit", () => {
@@ -3829,6 +3826,36 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
       return [key, want.includes(seeded(key).primary?.kind ?? null)];
     });
     expect(got).toEqual(Object.keys(REASON_EXITS).map((key) => [key, true]));
+  });
+
+  test("each exit label is a button text of the page for its key", () => {
+    const button = (e: ReasonExit) =>
+      !("app" in e) && !["POST /tasks/:id/parts/:part/skip-check", "POST /tasks/:id/instructions"].includes(e.route);
+    const onHold = building({ size: "large", settings: { planReview: "self" }, parts: [part({ blocked: HELD })] });
+    const texts = (key: string) => {
+      const [kind, cause] = key.split("/") as [TaskBlocked["kind"], string | undefined];
+      const b = { kind, ...(cause && { cause }), step: 4, text: "x" } as TaskBlocked;
+      const views = [
+        seeded(key),
+        seeded(key, { state: "ready", parts: [part(PR_PART)] }),
+        seeded(key, { canUndoUpdate: true }),
+        ...(kind === "preflight" ? [seeded(key, { blocked: { ...b, base: { taskRepo: 1, branch: "gone" } } })] : []),
+        // A reset time adds "at <time>" to the label.
+        ...(key === "usage" ? [view(building({ blocked: b }))] : []),
+        // "Skip this part" needs a plan with parts.
+        ...(key === "held" ? [subtaskView(onHold, onHold.parts[0] as TaskPartDto, SUB_OPTS)] : []),
+      ];
+      return new Set(views.flatMap((v) => [v.primary, v.second, ...v.more]).map((a) => a?.label));
+    };
+    const wrong = Object.entries(REASON_EXITS).flatMap(([key, e]) => {
+      const page = texts(key);
+      return [e.primary, ...e.other].filter((x) => button(x) && !page.has(x.label)).map((x) => `${key}: ${x.label}`);
+    });
+    expect(wrong).toEqual([]);
+    // The two exits that are no Action: the button of a red check, and the message box.
+    const source = (f: string) => readFileSync(join(import.meta.dir, `../../src/web/tasks/${f}.tsx`), "utf8");
+    expect(source("SkipChecks")).toContain('"Skip for this part"');
+    expect(source("TellClaude")).toContain("Tell {runner}");
   });
 
   test("AC-B366: each seeded row has at most one primary, no primary also in More, and Stop", () => {
@@ -5368,10 +5395,8 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(ends(task({ state: "stopped", stoppedFrom: state }))).toEqual(["abandon"]);
     }
     expect(ends(building({ state: "stopped", stoppedFrom: "implementing" }))).toEqual(["finish", "abandon"]);
-    for (const state of ["done", "failed"] as const) {
-      const v = shownView(building({ state }), null, o).view;
-      expect([v.primary, v.more]).toEqual([null, []]);
-    }
+    const v = shownView(building({ state: "done" }), null, o).view;
+    expect([v.primary, v.more]).toEqual([null, []]);
   });
 
   test("AC-PRG315: the confirm names each fact that applies and no other, and a merged task finishes at once", () => {

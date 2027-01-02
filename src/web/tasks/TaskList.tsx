@@ -63,7 +63,7 @@ export function TaskList(props: {
 }) {
   const now = useMinute();
   const groups = taskGroups(props.rows ?? []);
-  const count = props.rows?.filter((r) => r.state !== "done" && r.state !== "failed").length ?? 0;
+  const count = props.rows?.filter((r) => r.state !== "done").length ?? 0;
   return (
     <section
       aria-labelledby="view-name"

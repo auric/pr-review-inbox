@@ -819,11 +819,9 @@ This section audits the code before PS1. The headings of 9.1.2 and 9.1.3 and the
 | ready | CLOSE | none | done | tasks.ts:2564 |
 | ready | START_BUILDING | none | implementing | a sub-task added to the plan (tasks.ts:2263) |
 | interview to ready | STOP | none | stopped | user Stop (loop.ts:2584); stopForRun (tasks.ts:612-617) from implement.ts:1042, loop.ts:1030, :1446, :1881, and tasks.ts:1443; recoverTasks (tasks.ts:258) |
-| interview to ready, stopped | FAIL | none | failed | none |
 | stopped | RESUME | stoppedFrom X | X | loop.ts:2616 for implementing; tasks.ts:2534 for the others (routes.ts:301-302) |
 | stopped | CLOSE | none | done | tasks.ts:2564 |
 | done | CLOSE | none | done | tasks.ts:2564. It clears task.blocked_json and the waiting part rows, and adds 2 to the version (advance tasks.ts:2564, patch :2566). closed_at keeps its first value (COALESCE, :2567). |
-| failed | none | none | final | none |
 
 #### 9.1.3 Part machine (machine.ts:106-135)
 
@@ -886,7 +884,7 @@ syncParts sends one event per changed PR and ignores a refusal (gates.ts:86-88).
 | ID | Gap | Evidence |
 |---|---|---|
 | G1 | OPEN_SPEC_PR, SPEC_GATE_PASSED, and OVERRIDE have no sender. spec_pr_open and spec_approved are unreachable in the app. An approved medium or large plan waits with no primary. | search of src/server, 2026-11-12; model.ts:457-464, :475-482 |
-| G2 | FAIL has no sender. failed is unreachable in the app. | search of src/server, 2026-11-12 |
+| G2 | Closed: the event FAIL and the state failed are removed. FAIL had no sender, so no task got the state. | search of src/server, 2026-11-12 |
 | G3 | changes_requested refuses GATE_FAILED. syncParts sends it when no reviewer asks for changes and the gate fails. So a withdrawn "Needs work" keeps the chip "Changes asked". Not verified by a test. | machine.ts:120; gates.ts:66-68 |
 | G4 | PR_OPENED can be refused after the PR exists on the server. linkMain then only logs. The REOPENED result is not read. | pr.ts:387-393, :857-862 |
 | G5 | One STOP covers many causes: user Stop, a failed or cut run, the usage limit, a failed review, an allow cut, and a restart. Each STOP clears every waiting part row. So one failed run of one part drops the waiting reasons of other parts. | implement.ts:1041-1042; loop.ts:1026-1034, :1446; tasks.ts:223, :258 |
@@ -957,7 +955,6 @@ Owners: route (routes.ts handler), loop (loop.ts driver), tasks (tasks.ts servic
 | ready | CLOSE | none | done | route close | closed_from, closed_at; delete transcripts; the reason and the held part rows stay (tasks) | PS3 side effect; spec.md 6.35: closed_from, keep |
 | ready | START_BUILDING | none | implementing | tasks, sub-task added | loop.build | none |
 | interview to ready | STOP | none | stopped | route stop; loop failed() for an error that no reason covers; tasks for a failed or cut interview or spec run | cancel runs and abort checks (route); clear the first reason and every part row except held (route, tasks) | fewer senders (9.3.4) |
-| non-final | FAIL | none | failed | reserved | clear the part rows (tasks) | no sender |
 | stopped | RESUME | stoppedFrom X | X | route resume | Continue rule, then GO for each building part (loop). For stoppedFrom ready, loop.resume sends RESUME, then the all-merged check (partsDone, gap 18) in the same transaction, and starts no driver | PS5-S2: loop.resume takes stoppedFrom ready |
 | stopped | CLOSE | none | done | route close | closed_from, closed_at; delete transcripts; stopped_from, the reason, and the held part rows stay | PS3 side effect; spec.md 6.35: closed_from, keep |
 | done | CLOSE | none | done | route close | closed_from stays. Without closed_from: clear task.blocked_json and the waiting part rows, version + 2. closed_at keeps its first value | spec.md 6.35 |
@@ -1189,29 +1186,23 @@ stateDiagram-v2
   interview --> interview: ASKED
   interview --> spec_draft: ANSWERED
   interview --> stopped: STOP
-  interview --> failed: FAIL
   spec_draft --> implementing: APPROVE if noSpecPr
   spec_draft --> spec_draft: APPROVE if specPr
   spec_draft --> spec_pr_open: OPEN_SPEC_PR if specPr
   spec_draft --> stopped: STOP
-  spec_draft --> failed: FAIL
   spec_pr_open --> spec_approved: SPEC_GATE_PASSED if gate
   spec_pr_open --> spec_approved: OVERRIDE
   spec_pr_open --> done: CLOSE
   spec_pr_open --> stopped: STOP
-  spec_pr_open --> failed: FAIL
   spec_approved --> implementing: START_BUILDING
   spec_approved --> stopped: STOP
-  spec_approved --> failed: FAIL
   implementing --> implementing: PART_READY
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
-  implementing --> failed: FAIL
   ready --> done: ALL_MERGED
   ready --> done: CLOSE
   ready --> implementing: START_BUILDING
   ready --> stopped: STOP
-  ready --> failed: FAIL
   stopped --> interview: RESUME if stoppedFrom interview
   stopped --> spec_draft: RESUME if stoppedFrom spec_draft
   stopped --> spec_pr_open: RESUME if stoppedFrom spec_pr_open
@@ -1219,9 +1210,7 @@ stateDiagram-v2
   stopped --> implementing: RESUME if stoppedFrom implementing
   stopped --> ready: RESUME if stoppedFrom ready
   stopped --> done: CLOSE
-  stopped --> failed: FAIL
   done --> done: CLOSE
-  failed --> [*]
 ```
 
 Part machine. Changes: RESTART, and GATE_FAILED in changes_requested.
@@ -1435,7 +1424,7 @@ Every reason has a primary exit. Stop is also an exit for every reason. The reas
 | ready or PR states, CI mode on, no step | nothing | BUILD_WAIT timer rebuilt |
 | PR states, idle | nothing; the sync goes on | same |
 | stopped | kept | kept, with held rows |
-| done, failed | kept | kept |
+| done | kept | kept |
 
 After a restart, each Continue runs GO. GO picks the next phase by the guard order of 9.3.3.
 
@@ -1509,7 +1498,7 @@ The phase comes from the open row that the shared `phaseRow` (src/shared/task-st
 | Base waits | derived waits 3 to 5 and 12 | spec.md 6.18.5 rows | "Update from <base>" | per row |
 | CI outside the code (PS7a) | the newest ci run: cause infra or unknown, no change | "Claude says the build failed outside the code: <quote>." | "Go to the build" | Go to the PR |
 | Declined | part declined | "The PR was declined on the server." (model.ts:495-496) | "Close the task" | Open the PR again, Drop |
-| Done, closed, failed | task done or failed | model.ts:419-429, :488-494 | per row | none |
+| Done, closed | task done | model.ts:419-429, :488-494 | per row | none |
 | Unpushed, no replies | derived wait 6 | "Part 2 has new commits that are not on the server yet." | "Push to <branch>" | Show the diff, Go to the PR, Close the task |
 
 Unpushed with no replies: POST /parts/:part/push fits this row (PS5-C). For this row, pr.ts pushNow refuses only for a first reason, a running step or driver, or a merged lower part. Its generic checks also refuse a stale version, a PR open in progress, an adopted part, a part with no built head, and a failed pre-flight.

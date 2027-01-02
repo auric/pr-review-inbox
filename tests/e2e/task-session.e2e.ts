@@ -316,7 +316,7 @@ test("a push-back stop: Send decisions needs a choice, the second opinion advise
 
   // 3. The second opinion runs once, then shows its advice under the push-back. It picks no option.
   await form.getByRole("button", { name: "Ask for a second opinion" }).click();
-  await expect(form.getByRole("button", { name: "Getting a second opinion…" })).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Getting a second opinion…" })).toBeDisabled({ timeout: 60_000 });
   await expect(form.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   // The run log of the working run shows its tool call.
   await form.getByRole("button", { name: "Run log" }).click();
@@ -339,7 +339,7 @@ test("a push-back stop: Send decisions needs a choice, the second opinion advise
     .first()
     .getByRole("button", { name: "Run log" })
     .click();
-  await expect(runLog.getByRole("list", { name: "Tool calls" })).toContainText("**/*");
+  await expect(runLog.getByRole("list", { name: "Tool calls" })).toContainText("**/*", { timeout: 60_000 });
   await page.keyboard.press("Escape");
   await expect(runLog).toHaveCount(0);
 

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { aiJsonSchema, exact } from "./caps";
 import { coverage, MAX_FINDINGS, MAX_QUESTION } from "./review";
 
-export const TASK_STATES = ["interview", "spec_draft", "implementing", "ready", "done", "failed", "stopped"] as const;
+export const TASK_STATES = ["interview", "spec_draft", "implementing", "ready", "done", "stopped"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 // task-stops.md section 3.2: how the user ends a task.
 export const TASK_ENDS = ["finished", "abandoned"] as const;
@@ -454,7 +454,7 @@ export function subtaskTally(
   };
 }
 
-// spec.md section 6.12: the step strip of the Task view. current: the index of the current step, -1 for a failed task.
+// spec.md section 6.12: the step strip of the Task view. current: the index of the current step, -1 without a stoppedFrom.
 // A task without a size shows the small strip. Large counts the code parts: the first one that did not merge is the current one.
 // subtasks (spec.md section 6.20.13): the done and all code parts of a task that builds its Jira sub-tasks (subtaskTally). planReview
 // (spec-pr-path.md section 4.7): a medium or large plan for a spec PR has the spec review step. It is the current step while the spec
@@ -489,7 +489,6 @@ export function stepStrip(t: {
     implementing: steps.length - (reviewing ? 3 : 2),
     ready: steps.length - 2,
     done: steps.length - 1,
-    failed: -1,
     stopped: -1,
   };
   return { steps, current: state === null ? -1 : at[state] };
@@ -502,7 +501,6 @@ export const TASK_STATE_TEXT: Record<TaskState, string> = {
   implementing: "The build runs or waits for you.",
   ready: "All PRs of the task are open.",
   done: "The task is done.",
-  failed: "The task failed.",
   stopped: "The task is stopped.",
 };
 
@@ -600,16 +598,16 @@ export type TaskBlocked = z.infer<typeof taskBlocked>;
 export const clickReason = (b: TaskBlocked | null | undefined): b is TaskBlocked & { part: number } =>
   b?.kind === "preflight" && b.part !== undefined;
 
-// An exit of a reason (part-session.md section 9.4). route: "<METHOD> <path>" of src/server/tasks/routes.ts, or a new route of section
-// 9.3.6. option: the resume option or input field of the exit. planned: the package that adds the route or the option. app: the driver
-// that takes the exit with no click.
+// An exit of a reason (part-session.md section 9.4). label: the button text of the page (tests/web/tasks-model.test.ts). Claude stands for
+// the runner. route: "<METHOD> <path>" of src/server/tasks/routes.ts, or a new route of section 9.3.6. option: the resume option or input
+// field of the exit. planned: the package that adds the route or the option. app: the driver that takes the exit with no click.
 export type ReasonExit = { label: string; route: string; option?: string; planned?: string } | { label: string; app: "loop" | "timer" };
 const exit = (label: string, route: string, more: { option?: string; planned?: string } = {}): ReasonExit => ({ label, route, ...more });
 const CONTINUE = exit("Continue", "POST /tasks/:id/resume");
 const STOP = exit("Stop", "POST /tasks/:id/stop");
 // The log tab and the PR link come from the task DTO.
 const SEE_WHY = exit("See why", "GET /tasks/:id");
-const LEAVE = exit("Leave it (ready only)", "POST /tasks/:id/resume", { option: "leave" });
+const LEAVE = exit("Leave it", "POST /tasks/:id/resume", { option: "leave" });
 const AGAIN = exit("Start this part again", "POST /tasks/:id/parts/:part/restart");
 const RUN_ENDS = { primary: CONTINUE, other: [AGAIN, SEE_WHY, STOP, LEAVE] };
 const KEPT = { primary: CONTINUE, other: [AGAIN, STOP, LEAVE] };
@@ -626,7 +624,7 @@ const SKIP_CHECK = exit("Skip for this part", "POST /tasks/:id/parts/:part/skip-
 // Key: "<kind>/<cause>", or "<kind>" for a kind without a cause. "usage/armed" is the usage reason with armed true.
 export const REASON_EXITS = {
   "question/claude": {
-    primary: exit("Answer", "POST /tasks/:id/answers"),
+    primary: exit("Send answers", "POST /tasks/:id/answers"),
     other: [exit("Use the recommended answers", "POST /tasks/:id/answers"), STOP],
   },
   "question/red_before": { primary: REPAIR, other: [CONTINUE, RERUN, SKIP_CHECK, SEE_WHY, STOP, LEAVE] },
@@ -663,9 +661,9 @@ export const REASON_EXITS = {
   },
   spec_change: {
     primary: exit("Accept the change", "POST /tasks/:id/spec-change/:step"),
-    other: [exit("Reject the change", "POST /tasks/:id/spec-change/:step"), STOP],
+    other: [exit("Reject", "POST /tasks/:id/spec-change/:step"), STOP],
   },
-  allow: { primary: exit("Allow", "POST /tasks/:id/allow"), other: [STOP] },
+  allow: { primary: exit("Continue", "POST /tasks/:id/allow"), other: [STOP] },
   // fix-setup-checks.md section 6.4: Continue sends Approve or Discard for each command change.
   command: { primary: CONTINUE_COMMANDS, other: [SEE_WHY, STOP] },
   // add-repo.md section 5.2: Continue answers 409.
@@ -678,11 +676,12 @@ export const REASON_EXITS = {
   "denied_path/commit": { primary: CONTINUE, other: [SEE_WHY, STOP] },
   preflight: { primary: exit("Try again", "POST /tasks/:id/resume"), other: [exit("Pick a base branch", "PUT /tasks/:id/base"), STOP] },
   update: {
-    primary: CONTINUE,
+    primary: exit("Try again", "POST /tasks/:id/resume"),
     other: [
       exit("Go to the PR", "GET /tasks/:id"),
       exit("Show the diff", "GET /tasks/:id/parts/:part/diff"),
-      exit("Stop (implementing only)", "POST /tasks/:id/stop"),
+      // Only in implementing. In ready, LEAVE replaces it.
+      STOP,
       LEAVE,
     ],
   },
@@ -697,7 +696,7 @@ export const REASON_EXITS = {
   "size/budget": PLAIN,
   push: PLAIN,
   slot: { primary: { label: "The run slot frees", app: "loop" }, other: [STOP] },
-  usage: { primary: exit("Resume at the reset time", "POST /tasks/:id/resume"), other: [STOP] },
+  usage: { primary: exit("Resume", "POST /tasks/:id/resume"), other: [STOP] },
   "usage/armed": {
     primary: { label: "The reset time comes", app: "timer" },
     other: [exit("Cancel the resume", "POST /tasks/:id/resume", { option: "disarm" }), STOP],

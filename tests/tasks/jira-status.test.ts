@@ -127,12 +127,10 @@ describe("the status read of the sync (spec.md section 6.20.11, AC-B85)", () => 
     expect(dto.subtasks?.find((s) => s.key === "ABC-12")?.status).toBe("Done");
   });
 
-  test("a done or failed task gets no read", async () => {
+  test("a done task gets no read", async () => {
     const h = await setup();
-    for (const state of ["done", "failed"]) {
-      h.db.query("UPDATE task SET state = $state WHERE id = $id").run({ id: h.id, state });
-      await h.sync.syncNow();
-    }
+    h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: h.id });
+    await h.sync.syncNow();
     expect(h.reads()).toBe(0);
     expect(h.posts()).toEqual([]);
   });

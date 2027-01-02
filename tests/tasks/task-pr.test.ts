@@ -80,7 +80,7 @@ function setup() {
 }
 
 describe("liveTaskPart (ps6-ps7-plan.md section 1 item 11)", () => {
-  test("the main PR and a task_pr PR of a live part; an adopted part and a done or failed task give null", () => {
+  test("the main PR and a task_pr PR of a live part; an adopted part and a done task give null", () => {
     const h = setup();
     const [main, sub, other] = [h.prRow(1), h.prRow(2), h.prRow(3)];
     const t = h.task();
@@ -90,11 +90,9 @@ describe("liveTaskPart (ps6-ps7-plan.md section 1 item 11)", () => {
     expect(liveTaskPart(h.db, main)).toEqual({ task: t.id, key: t.key, part: p, main: true, plan: [] });
     expect(liveTaskPart(h.db, sub)).toEqual({ task: t.id, key: t.key, part: p, main: false, plan: [] });
     expect(liveTaskPart(h.db, other)).toBeNull();
-    for (const state of ["done", "failed"]) {
-      h.db.query("UPDATE task SET state = $state WHERE id = $id").run({ state, id: t.id });
-      expect(liveTaskPart(h.db, main)).toBeNull();
-      expect(liveTaskPart(h.db, sub)).toBeNull();
-    }
+    h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: t.id });
+    expect(liveTaskPart(h.db, main)).toBeNull();
+    expect(liveTaskPart(h.db, sub)).toBeNull();
     h.db.query("UPDATE task SET state = 'stopped' WHERE id = $id").run({ id: t.id });
     expect(liveTaskPart(h.db, main)?.part).toBe(p);
     h.db.query("UPDATE task_part SET adopted = 1 WHERE id = $id").run({ id: p });
@@ -212,7 +210,6 @@ describe("the replies that a live task takes from the PR view", () => {
     expect(both()).toEqual([task, task]);
     for (const [out, back] of [
       ["UPDATE task SET state = 'done'", "UPDATE task SET state = 'implementing'"],
-      ["UPDATE task SET state = 'failed'", "UPDATE task SET state = 'stopped'"],
       ["UPDATE task_part SET state = 'abandoned'", "UPDATE task_part SET state = 'pr_open'"],
       ["UPDATE task_part SET state = 'merged'", "UPDATE task_part SET state = 'pr_open'"],
     ] as const) {

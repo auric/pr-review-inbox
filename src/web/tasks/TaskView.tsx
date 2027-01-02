@@ -578,7 +578,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // PR, and the task.
   const [talks, setTalks] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState({ text: "", n: 0 });
-  const openPart = !!part && !closedPart(part) && t.state !== "done" && t.state !== "failed";
+  const openPart = !!part && !closedPart(part) && t.state !== "done";
   const takesTalks = (c: PartCommentsDto) => {
     const own = rows.find((r) => r.project === c.project && r.repo === c.repo)?.state;
     return openPart && own !== "merged" && own !== "declined";

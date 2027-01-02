@@ -35,10 +35,10 @@ const SQL = {
   // The parts of open tasks that follow one of the changed PRs, and each part whose PR merged into the branch of another part, because an
   // app stop can lose the change (merged-below.md rule 2).
   linked: `SELECT p.id, p.task, p.pr, p.kind, p.state, p.adopted, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
-    WHERE t.state NOT IN ('done', 'failed') AND (p.pr IN (SELECT value FROM json_each($prs)) OR (r.state = 'MERGED'
+    WHERE t.state <> 'done' AND (p.pr IN (SELECT value FROM json_each($prs)) OR (r.state = 'MERGED'
       AND EXISTS (SELECT 1 FROM task_part l WHERE l.task = p.task AND l.id <> p.id AND l.branch = r.target_branch))) ORDER BY p.task, p.ord`,
   // The parts of open tasks that have no main PR, while another repository has one (no-main-pr.md).
-  others: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.pr IS NULL
+  others: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state <> 'done' AND p.pr IS NULL
     AND p.state IN ('self_reviewed', 'pr_open', 'changes_requested', 'approved', 'declined')
     AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND (x.pr IS NOT NULL OR x.earlier_json IS NOT NULL)) ORDER BY p.task, p.ord`,
   // The parts that can start a round of a repository, or that have one without a push (library-again.md section 4). $task null: every task.
@@ -47,7 +47,7 @@ const SQL = {
     AND EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id
       AND (x.state = 'merged' OR (x.earlier_json IS NOT NULL AND x.pushed IS NULL AND x.remote_pr IS NULL))) ORDER BY p.task, p.ord`,
   // The merged parts of open tasks with a mark (StepDetail.landed).
-  marked: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state NOT IN ('done', 'failed') AND p.state = 'merged'
+  marked: `SELECT p.id, p.task FROM task_part p JOIN task t ON t.id = p.task WHERE t.state <> 'done' AND p.state = 'merged'
     AND EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.kind = 'push' AND json_extract(s.detail_json, '$.landed') IS NOT NULL)`,
   // The branch of another part of the task.
   inStack: "SELECT 1 FROM task_part WHERE task = $task AND id <> $part AND branch = $branch",

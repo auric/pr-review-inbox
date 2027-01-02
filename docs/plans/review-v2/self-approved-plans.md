@@ -101,30 +101,26 @@ User answers of 2026-11-19: D1-D7 as recommended.
 | interview | ASKED | none | interview | tasks | question reason (tasks) | none |
 | interview | ANSWERED | none | spec_draft | route answers; tasks | spec run (tasks) | none |
 | interview | STOP | none | stopped | route stop; tasks | as 9.3.1 | none |
-| interview | FAIL | none | failed | reserved | clear part rows | none |
 | spec_draft | APPROVE | noSpecPr | implementing | route plan | small and medium: loop.build, then ensureParts makes one part. Large with self: approveParts writes the stack in the same transaction, then loop.build and startPart (route, loop) | CHANGED: was small |
 | spec_draft | APPROVE | specPr | spec_draft | route plan | docs approved; nothing else | CHANGED: was planReview (medium or large) |
 | spec_draft | OPEN_SPEC_PR | specPr | spec_pr_open | reserved, WP-B8 | push and PR create (pr) | CHANGED guard: was planReview |
 | spec_draft | STOP | none | stopped | route stop | as 9.3.1 | none |
-| spec_draft | FAIL | none | failed | reserved | clear part rows | none |
 | spec_pr_open | SPEC_GATE_PASSED | gate | spec_approved | reserved, WP-B8 | notification | none |
 | spec_pr_open | OVERRIDE | none | spec_approved | reserved, WP-B8 | none | none |
 | spec_pr_open | CLOSE | none | done | route close | closed_at (tasks) | none |
-| spec_pr_open | STOP, FAIL | none | stopped, failed | as above | as above | none |
+| spec_pr_open | STOP | none | stopped | as above | as above | none |
 | spec_approved | START_BUILDING | none | implementing | no sender for this state | loop.build | none |
-| spec_approved | STOP, FAIL | none | stopped, failed | as above | as above | none |
+| spec_approved | STOP | none | stopped | as above | as above | none |
 | implementing | PART_READY | none | implementing | loop, after REVIEWED | base check (loop) | none |
 | implementing | LAST_PR_OPEN | none | ready | pr, sync, route drop, tasks | clear waiting part rows | none |
-| implementing | STOP, FAIL | none | stopped, failed | as above | as above | none |
+| implementing | STOP | none | stopped | as above | as above | none |
 | ready | ALL_MERGED | none | done | sync, route drop | delete transcripts; end CI mode | none |
 | ready | CLOSE | none | done | route close | closed_at; delete transcripts | none |
 | ready | START_BUILDING | none | implementing | tasks, sub-task added | loop.build | none |
-| ready | STOP, FAIL | none | stopped, failed | as above | as above | none |
+| ready | STOP | none | stopped | as above | as above | none |
 | stopped | RESUME | stoppedFrom X, X in interview, spec_draft, spec_pr_open, spec_approved, implementing, ready | X | route resume | Continue rule, then GO per building part (loop) | none |
 | stopped | CLOSE | none | done | route close | closed_at; delete transcripts | none |
-| stopped | FAIL | none | failed | reserved | clear part rows | none |
 | done | CLOSE | none | done | route close | clear blocked and waiting rows; version + 2 | none |
-| failed | none | none | final | none | none | none |
 
 - Every other pair is refused and writes nothing.
 - No edge goes from implementing back to a spec PR state. A self approval is final for that plan.

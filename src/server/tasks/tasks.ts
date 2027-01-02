@@ -300,7 +300,7 @@ const SQL = {
   // docs/plans/review-v2/part-session.md section 2.5: the Claude steps whose run the restart cut. A resolve step has no snapshot.
   cut: `SELECT id, task, part, run, kind, item, cut_json AS cut FROM task_step WHERE state = 'running' AND run IS NOT NULL
     AND part IS NOT NULL AND kind IN ('tests', 'implement', 'fix', 'instruct')
-    AND (SELECT t.state FROM task t WHERE t.id = task_step.task) NOT IN ('done', 'failed')`,
+    AND (SELECT t.state FROM task t WHERE t.id = task_step.task) <> 'done'`,
   // fix-setup-checks.md section 3.3: every Claude step whose run the restart cut, also a resolve step, gets its hooks folders emptied.
   cutHooks: `SELECT id, task, part FROM task_step WHERE state = 'running' AND run IS NOT NULL AND part IS NOT NULL
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')`,
@@ -450,13 +450,13 @@ export function advance(db: Database, ref: TaskRef, event: TaskEvent, _facts: Fa
     const closed = event.type === "CLOSE" ? (row.state === "done" ? row.closed_from : row.state) : null;
     const stopped = keep ? row.stopped_from : state === "stopped" ? row.state : null;
     write(db, SQL.setTask, { id: ref.task, version: ref.version, state, stopped, closed, now });
-    // ps4-plan.md section 2.6: Stop and ready keep a held part row. CLOSE and FAIL clear it. spec.md section 6.35: a CLOSE that REOPEN
+    // ps4-plan.md section 2.6: Stop and ready keep a held part row. ALL_MERGED clears it. spec.md section 6.35: a CLOSE that REOPEN
     // can undo keeps it.
     const all = state === "stopped" || state === "ready" || closed !== null ? 0 : 1;
     if (state !== "implementing") db.query(SQL.clearWaits).run({ id: ref.task, all });
     if (state === "stopped") stopSends(db, ref.task, null, now);
-    // fix-setup-checks.md section 6.3: Close, the last merge, and a failure drop the open command changes too.
-    if (state === "done" || state === "failed") dropProposals(db, ref.task, null);
+    // fix-setup-checks.md section 6.3: Close and the last merge drop the open command changes too.
+    if (state === "done") dropProposals(db, ref.task, null);
     // part-session.md section 9.3.1: ALL_MERGED and CLOSE delete the transcripts of the task.
     if (state === "done") dropSessions(db, { task: ref.task });
     return { status: 200, state, version: ref.version + 1 };
@@ -566,7 +566,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
     for (const s of cut) keepCut(db, dataDir as string, s);
     for (const { id } of tasks) {
       const t = taskRow(db, id);
-      // A done or failed task refuses STOP and keeps its state.
+      // A done task refuses STOP and keeps its state.
       if (t?.state !== "implementing" && t?.state !== "ready") {
         if (t && advance(db, { task: id, version: t.version }, { type: "STOP" }, {}, now).status === 200)
           db.query(SQL.noteRestart).run({ task: id, ref: `${RESTART_REF}@${now}`, now });
@@ -736,11 +736,12 @@ export type TaskRow = {
 
 const Q = {
   row: "SELECT * FROM task WHERE id = $id",
+  // No task has the state failed. The list equals the WHERE of the index task_open (033_task.sql), so SQLite can use it.
   open: "SELECT * FROM task WHERE project = $project AND repo = $repo AND key = $key AND state NOT IN ('done', 'failed')",
   sameBranch: `SELECT n.task AS id, n.branch FROM task_part n JOIN task_part o ON o.branch = n.branch
     WHERE o.task = $task AND n.task > $task AND o.adopted = 0 AND n.adopted = 0 AND o.state <> 'planned' AND n.state <> 'planned'
     ORDER BY n.id DESC`,
-  list: "SELECT * FROM task WHERE $all OR state NOT IN ('done', 'failed') ORDER BY updated_at DESC, id DESC LIMIT 200",
+  list: "SELECT * FROM task WHERE $all OR state <> 'done' ORDER BY updated_at DESC, id DESC LIMIT 200",
   insert: `INSERT INTO task (project, repo, key, title, origin_pr, state, target_branch, spec_dir, issue_json, profile, subtasks,
       workflow_json, note, created_at, updated_at)
     VALUES ($project, $repo, $key, $title, $origin, $state, $target, $spec_dir, $issue, $profile, $subtasks, $workflow, $note, $now, $now)
@@ -751,7 +752,7 @@ const Q = {
     VALUES ($task, $ord, $kind, $title, $branch, $base, $pr, $remote, $state, $keys, $start, $spec_dir, $adopted, $now, $now) RETURNING id`,
   afterPart: "UPDATE task_part SET after_part = $after WHERE id = $id",
   // spec.md section 6.20.11: the tasks that the status read of the sync covers.
-  subtaskTasks: "SELECT id FROM task WHERE subtasks = 1 AND state NOT IN ('done', 'failed') ORDER BY id",
+  subtaskTasks: "SELECT id FROM task WHERE subtasks = 1 AND state <> 'done' ORDER BY id",
   subtaskStatus: "UPDATE task_subtask SET status = $status, category = $category, status_at = $at WHERE task = $task AND key = $key",
   // spec.md section 6.20.14: a key that is new in Jira after the approval, and a key that Jira no longer lists.
   subtaskNew: `INSERT INTO task_subtask (task, key, ord, summary, status, category, issue_json, links_json, read_at, status_at, added_at)
@@ -1344,7 +1345,7 @@ export function defaultReviewers(db: Database, t: TaskRow, project = t.project, 
 }
 
 // A failed or cancelled run stops the task with its reason. Resume runs the step again. The usage limit stops it too, with the CLI
-// text. A done or failed task keeps its state.
+// text. A done task keeps its state.
 export function stopForRun(db: Database, ref: TaskRef, step: number | null, e: Pick<Ending, "status" | "text">, now = Date.now()) {
   const r = advance(db, ref, { type: "STOP" }, {}, now);
   if (r.status !== 200) return;
@@ -4394,7 +4395,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
-    if (t.state === "done" || t.state === "failed") return conflict(db, t, "The task is closed. Reopen it to change the note.");
+    if (t.state === "done") return conflict(db, t, "The task is closed. Reopen it to change the note.");
     const next = input.note || null;
     if (t.note === next) return { status: 200, task: taskDto(db, t) };
     patch(db, id, t.version, { note: next }, now());
@@ -4465,7 +4466,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   // "Add to plan" and the approval of the changed plan.
   async function readStatuses(db: Database, id: number, maxAge: number): Promise<boolean> {
     const t = taskRow(db, id);
-    if (t?.subtasks !== 1 || t.state === "done" || t.state === "failed") return false;
+    if (t?.subtasks !== 1 || t.state === "done") return false;
     const reads = statusReads.get(db) ?? new Map<number, number>();
     statusReads.set(db, reads);
     const last = reads.get(id);
@@ -4666,7 +4667,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   function external(db: Database, id: number, item: number, input: TaskExternalInput): TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
-    if (t.state === "done" || t.state === "failed") return conflict(db, t, TASK_STATE_TEXT[t.state]);
+    if (t.state === "done") return conflict(db, t, TASK_STATE_TEXT[t.state]);
     const event = ({ done: "DONE", waive: "WAIVE", reopen: "REOPEN" } as const)[input.action];
     const r = db.transaction(() => {
       const a = advanceExternal(db, { task: id, version: input.version, item }, { type: event }, "user", now());
